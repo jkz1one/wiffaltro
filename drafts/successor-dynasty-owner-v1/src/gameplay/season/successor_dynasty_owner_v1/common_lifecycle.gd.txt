@@ -1,6 +1,7 @@
 extends RefCounted
 const ClubLeagueCareer=preload("res://src/gameplay/season/club_league_career.gd")
 ## Common close identity is independent of the Dynasty-local ordinal chain.
+const LeagueAdmission=preload("league_admission.gd")
 const C = preload("codec.gd")
 const Adapter = preload("session_adapter.gd")
 const Life = preload("lifecycle.gd")
@@ -225,11 +226,12 @@ static func _archive_shape(owner) -> bool:
 		and owner._digest(a.sha256) and owner.active=="ordinary" and state.ordinal==2 \
 		and (state.proposal.is_empty() or state.proposal.get("kind")==ARCHIVED_NEXT_KIND) \
 		and t.get("league") in ["dugout","sponsorship"] \
-		and (t.get("league")=="dugout" or (t.get("kind")==SPONSOR_TRANSITION and state.status=="active")) \
+		and (t.get("league")=="dugout" or (t.get("kind")==SPONSOR_TRANSITION \
+			and (state.status=="active" or sponsorship_complete_scope(owner,owner.session)))) \
 		and (not t.has("kind") or (t.basis.archive_origin.sha256==a.sha256 \
 			and t.basis.archive_origin.kind==Start.archive_origin_kind(t.league))) \
 		and (state.status=="active" or (state.status=="closed" and (state.last_close.get("reason")=="abandon" \
-			or (state.last_close.get("reason")=="complete" and starter_dugout_complete_scope(owner,owner.session)))))
+			or (state.last_close.get("reason")=="complete" and archived_complete_scope(owner,owner.session)))))
 
 # Previous owner may be reconstructed in memory, but only these two
 # ordered flat entries are stored. The Standard raw bytes appear once.
@@ -415,6 +417,34 @@ static func starter_dugout_complete_scope(owner, season: SeasonState) -> bool:
 		and season.physical.pending.is_empty() and season.physical.needed.is_empty() \
 		and season.physical.error.is_empty() and not season.physical.projecting
 
+# Shared native completion checks stay separate from the archived league identity.
+static func archived_complete_scope(owner, season: SeasonState) -> bool:
+	return starter_dugout_complete_scope(owner,season) or sponsorship_complete_scope(owner,season)
+
+static func sponsorship_complete_scope(owner, season: SeasonState) -> bool:
+	if not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) or season==null or season!=owner.session \
+			or owner.active!="ordinary" or not owner.paused.is_empty() or not owner._missing_dynasty(owner) \
+			or not owner.migration_v3.is_empty() or not season.league_live \
+			or season.league_rules.get("league")!="sponsorship" or season.league_rules.get("tier")!=0 \
+			or not ClubLeagueCareer.rules_valid(season.league_rules,season.season_seed): return false
+	var state: Dictionary=owner.ordinary_state
+	if state.get("ordinal")!=2 or state.get("proposal")!={} \
+			or state.get("archive",{}).get("kind")!=ARCHIVE_KIND \
+			or state.get("last_transition",{}).get("kind")!=SPONSOR_TRANSITION: return false
+	var physical=season.physical
+	if season.phase!=SeasonState.Phase.COMPLETE or season.round_index!=10 \
+			or season.picks.size()!=4 or season.results.size()!=33 or season.build==null \
+			or season.build.pack_pending() or physical==null or physical.cursor!=physical.reports.size() \
+			or not physical.pending.is_empty() or not physical.needed.is_empty() \
+			or not physical.error.is_empty() or physical.projecting: return false
+	var managed: int=season.player_results.size()
+	if managed not in [10,11,12] or physical.reports.size()!=33-managed: return false
+	var ids: Dictionary={}
+	for row: Dictionary in season.results:
+		if not C.whole(row.get("id"),0,32) or ids.has(int(row.id)): return false
+		ids[int(row.id)]=true
+	return _starter_dugout_paid_terminal(season)
+
 static func _starter_dugout_paid_terminal(season: SeasonState) -> bool:
 	if not _starter_dugout_rewards_match(season): return false
 	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary): return row.team)
@@ -446,7 +476,7 @@ static func ordinary_current_valid(owner, season: SeasonState, current: Dictiona
 		if state.status!="active" or owner.common.sequence!=0 or not C.same(owner.common.aggregate,birth): return false
 	if state.has("archive") and (not archive_play_scope(season) \
 		or (state.status=="closed" and not StandardArchive.marked(season) \
-			and not (starter_dugout_complete_scope(owner,season) if state.last_close.get("reason")=="complete" \
+			and not (archived_complete_scope(owner,season) if state.last_close.get("reason")=="complete" \
 				else archived_abandon_scope(owner,season)))): return false
 	if state.start_basis_sha256!=Life.digest(season.career.start_basis): return false
 	var basis: Dictionary=season.career.start_basis
@@ -508,7 +538,7 @@ static func _close_paired_complete(owner, current: Dictionary) -> bool:
 static func close(owner, reason: String) -> bool:
 	if owner.ordinary_state.has("archive") and not StandardArchive.marked(owner.session):
 		if reason=="complete":
-			if not starter_dugout_complete_scope(owner,owner.session) or not _starter_dugout_paid_terminal(owner.session): return false
+			if not archived_complete_scope(owner,owner.session) or not _starter_dugout_paid_terminal(owner.session): return false
 		elif reason!="abandon" or owner.active!="ordinary" or not archived_abandon_scope(owner,owner.session): return false
 	if not valid(owner) or not owner.playable() or reason not in ["complete","abandon"]: return false
 	var season: SeasonState=owner.session
