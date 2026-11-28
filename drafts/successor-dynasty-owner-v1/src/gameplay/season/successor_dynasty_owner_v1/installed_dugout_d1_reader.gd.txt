@@ -43,7 +43,7 @@ static func _wire(job: Dictionary) -> String:
 static func _valid(job: Variant) -> bool:
 	if not Store.Codec.keys(job,["revision","page","nonce"]):
 		if not Store.Codec.keys(job,["revision","page","nonce","part"]) \
-				or not job.part is String or job.part not in ["dugout","dynasty","academy"]: return false
+				or not job.part is String or job.part not in ["dugout","dynasty","academy","standard_d1"]: return false
 	return Store.BaseArchive._digest(job.revision) and Store.BaseArchive._digest(job.page) \
 		and Store.BaseArchive._digest(job.nonce) and job.revision!=job.nonce and job.page!=job.nonce
 
@@ -88,14 +88,26 @@ static func _split_headroom() -> bool:
 func start(expected: PackedByteArray) -> bool:
 	return _start_read(expected,true)
 
+static func _selected_source(part: String,worker: bool=false) -> Dictionary:
+	if part=="academy": return Store._installed_academy_history_source(worker)
+	if part=="standard_d1": return Store._installed_standard_d1_source(worker)
+	return Store._installed_dugout_d1_source(worker)
+
 func start_academy(expected: PackedByteArray) -> bool:
-	if not _children.is_empty() or not is_inside_tree() or not Store._installed_dugout_d1_lane() or not _package(): return false
-	var source:=Store._installed_academy_history_source()
+	return _start_exact_archive(expected,"academy")
+
+func start_standard_d1(expected: PackedByteArray) -> bool:
+	return _start_exact_archive(expected,"standard_d1")
+
+func _start_exact_archive(expected: PackedByteArray,part: String) -> bool:
+	if part not in ["academy","standard_d1"] or not _children.is_empty() or not is_inside_tree() \
+			or not Store._installed_dugout_d1_lane() or not _package(): return false
+	var source:=_selected_source(part)
 	if source.is_empty() or expected.is_empty() or source.bytes!=expected: return false
 	_verified.clear()
 	_verified_wallet_types=""
 	var job: Dictionary={"revision":Store.BaseArchive._hash(expected),"page":source.pin}
-	if not _launch_part(job,"academy"): return false
+	if not _launch_part(job,part): return false
 	_arm(expected)
 	return true
 
@@ -172,7 +184,7 @@ static func _decode(bytes: PackedByteArray, job: Dictionary, code: int) -> Dicti
 	if not text.ends_with("\n") or lines.size()!=2 or not lines[0].begins_with("Godot Engine v"): return {}
 	var prefix: String=FRAME+_wire(job)
 	if lines[1]==prefix: return {"wallet_types":""}
-	if job.get("part") in ["academy","dynasty"] or not lines[1].begins_with(prefix+" "): return {}
+	if job.get("part") in ["academy","dynasty","standard_d1"] or not lines[1].begins_with(prefix+" "): return {}
 	var wallet: String=lines[1].trim_prefix(prefix+" ")
 	return {"wallet_types":wallet} if Earned.valid_wallet_types(wallet) else {}
 
@@ -206,8 +218,7 @@ func _process(_delta: float) -> void:
 	if not all_ready: return
 	# The provisional Dynasty reply alone cannot publish an admitted result.
 	# Both nonces and the same current content-addressed input are required.
-	var academy: bool=_children[0].job.get("part")=="academy"
-	var source:=Store._installed_academy_history_source() if academy else Store._installed_dugout_d1_source()
+	var source:=_selected_source(_children[0].job.get("part",""))
 	var fresh: bool=not source.is_empty() and source.bytes==_expected
 	for child: Dictionary in _children:
 		if not _matches(source,child.job): fresh=false
@@ -224,15 +235,21 @@ func verified_wallets() -> String:
 # The parent may consume only its completed matching, still-current job.
 func verified_revision(expected: PackedByteArray) -> bool:
 	if not _children.is_empty() or _verified.is_empty() or not is_inside_tree() \
-			or _verified.get("part")=="academy" or not Store._installed_dugout_d1_lane() \
+			or _verified.get("part") in ["academy","standard_d1"] or not Store._installed_dugout_d1_lane() \
 			or Store.BaseArchive._hash(expected)!=_verified.revision: return false
 	var source:=Store._installed_dugout_d1_source()
 	return _matches(source,_verified) and source.bytes==expected
 
 func verified_academy_revision(expected: PackedByteArray) -> bool:
-	if not _children.is_empty() or _verified.get("part")!="academy" or not is_inside_tree() \
+	return _verified_archive_revision(expected,"academy")
+
+func verified_standard_d1_revision(expected: PackedByteArray) -> bool:
+	return _verified_archive_revision(expected,"standard_d1")
+
+func _verified_archive_revision(expected: PackedByteArray,part: String) -> bool:
+	if not _children.is_empty() or _verified.get("part")!=part or not is_inside_tree() \
 			or not Store._installed_dugout_d1_lane() or Store.BaseArchive._hash(expected)!=_verified.revision: return false
-	var source:=Store._installed_academy_history_source()
+	var source:=_selected_source(part)
 	return _matches(source,_verified) and source.bytes==expected
 
 func worker(job: Dictionary) -> void:
@@ -240,8 +257,8 @@ func worker(job: Dictionary) -> void:
 	if not _valid(job) or not _package() or not Store._installed_dugout_d1_read_worker():
 		get_tree().quit(3); return
 	var part: String=job.get("part","")
-	var academy: bool=part=="academy"
-	var source:=Store._installed_academy_history_source(true) if academy else Store._installed_dugout_d1_source(true)
+	var history: bool=part in ["academy","standard_d1"]
+	var source:=_selected_source(part,true)
 	if not _matches(source,job):
 		get_tree().quit(8); return
 	# Hold strong references for the existing replay. The same catalog and
@@ -251,10 +268,13 @@ func worker(job: Dictionary) -> void:
 		if ResourceLoader.exists(path):
 			var asset: Resource=ResourceLoader.load(path)
 			if asset!=null: assets.append(asset)
-	if not part.is_empty() and not academy and not _split_shape(source):
+	if not part.is_empty() and not history and not _split_shape(source):
 		get_tree().quit(8); return
 	var wallets: String=""
-	if academy:
+	if part=="standard_d1":
+		if not Store.verify_installed_standard_d1_draft(source):
+			get_tree().quit(8); return
+	elif part=="academy":
 		var restored: RefCounted=Store.Owner.restore(source.value)
 		if restored==null or not Store.installed_owner_shape(restored) or not Store.Owner.Common.academy_chain_scope(restored):
 			get_tree().quit(8); return
@@ -281,8 +301,8 @@ func worker(job: Dictionary) -> void:
 			wallets=Earned.wallet_types(restored)
 			if wallets.is_empty():
 				get_tree().quit(8); return
-	var again:=Store._installed_academy_history_source(true) if academy else Store._installed_dugout_d1_source(true)
-	if not _matches(again,job) or again.bytes!=source.bytes or (not academy and again.pages!=source.pages):
+	var again:=_selected_source(part,true)
+	if not _matches(again,job) or again.bytes!=source.bytes or (not history and again.pages!=source.pages):
 		get_tree().quit(8); return
 	assets.clear()
 	print(FRAME+_wire(job)+(" "+wallets if not wallets.is_empty() else ""))

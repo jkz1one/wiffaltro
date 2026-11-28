@@ -1040,6 +1040,56 @@ func request_installed_academy() -> void:
 	_lifecycle_dialog.popup_centered(Vector2i(640,240))
 	_lifecycle_dialog.get_cancel_button().grab_focus()
 
+func installed_standard_d1_available() -> bool:
+	return season!=null and career_owner!=null and career_owner.session==season \
+		and Store.installed_standard_d1_available(career_owner)
+
+func request_installed_standard_d1() -> void:
+	if not _available() or not installed_standard_d1_available() or not _owned() \
+			or menu==null or not menu.visible or menu.page!="home": return
+	_lifecycle_action="installed_standard_d1"
+	_lifecycle_owner=career_owner; _lifecycle_season=season; _lifecycle_bytes=saved_bytes.duplicate()
+	_lifecycle_dialog.title="Start Standard D1?"
+	_lifecycle_dialog.dialog_text="Keep your Standard Base championship and Club Credits. Draft four players for the next difficulty with fresh Season Cash."
+	_lifecycle_dialog.popup_centered(Vector2i(640,240))
+	_lifecycle_dialog.get_cancel_button().grab_focus()
+
+func _begin_installed_standard_d1(expected: PackedByteArray) -> bool:
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_installed_standard_d1.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking your Standard D1 draft and earlier championship. Nothing is being written."
+	show_season()
+	if not reader.start_standard_d1(expected):
+		_finish_installed_standard_d1("refused",reader,_installed_dugout_d1_epoch,expected)
+	return true
+
+func _finish_installed_standard_d1(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var view:=Store.adopt_installed_standard_d1_read(reader,expected) if outcome=="verified" else {}
+	_drop_installed_dugout_d1()
+	if view.is_empty(): notice="The saved Standard D1 draft could not be verified. No files changed."
+	else: _open_installed_dugout_d1(view)
+	show_season()
+
+func pick_installed_standard_d1(id: String,expected: PackedByteArray) -> void:
+	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="standard_d1_draft" \
+			or saved_bytes!=expected or menu==null or not menu.visible or menu.page!="home": return
+	_busy=true
+	var result:=Store.pick_installed_standard_d1(expected,id)
+	_busy=false
+	var outcome: String=result.get("outcome","")
+	if outcome=="saved":
+		_open_installed_dugout_d1(result.view)
+	elif outcome=="renamed_unverified":
+		installed_dugout_d1_draft={}; saved_bytes=PackedByteArray()
+		notice="Your pick was written but could not be verified. Use Continue to check it."
+	else:
+		notice="That pick was not saved. Use Continue before retrying."
+	show_season()
+
 func request_installed_sponsorship() -> void:
 	if not _available() or not installed_sponsorship_available() or not _owned() \
 			or menu==null or not menu.visible or menu.page!="home": return
@@ -1171,6 +1221,7 @@ func _finish_installed_academy(outcome: String,reader: Node,epoch: int,expected:
 func _continue_installed_dugout_d1() -> bool:
 	if season!=null or not Store._installed_dugout_d1_lane(): return false
 	var expected:=Store.raw()
+	if Store.installed_standard_d1_header(expected): return _begin_installed_standard_d1(expected)
 	var value: Dictionary=Owner._bytes_value(expected)
 	if Store._installed_academy_history_shape(value): return _begin_installed_academy(expected)
 	var equipment: bool=value.get("kind")==Store.EquipmentBase.DRAFT_KIND
@@ -2769,6 +2820,27 @@ func _confirm_lifecycle() -> void:
 			notice="Academy could not start. Your banked Sponsorship championship is unchanged."
 			show_season()
 		else: _retain_prepared(ticket,Store.prepared_candidate(ticket),before)
+		return
+	if action=="installed_standard_d1":
+		var before:=_lifecycle_bytes.duplicate()
+		var owner:=_lifecycle_owner
+		var bound: bool=owner==career_owner and _lifecycle_season==season and saved_bytes==before
+		_cancel_lifecycle()
+		if not bound or not _available() or not installed_standard_d1_available() or not _owned() \
+				or menu==null or not menu.visible or menu.page!="home": return
+		_busy=true
+		var written:=Store.write_installed_standard_d1_draft(owner,before)
+		_busy=false
+		var outcome: String=written.get("outcome","")
+		if outcome in ["saved","renamed_unverified"]:
+			career_owner=null; season=null; saved_bytes=PackedByteArray()
+			if outcome=="saved":
+				_begin_installed_standard_d1(written.bytes)
+				return
+			notice="The Standard D1 draft was written but could not be verified. Use Continue to check it."
+		else:
+			notice="Standard D1 could not start. Your banked Standard title is unchanged."
+		show_season()
 		return
 	if action=="installed_sponsorship":
 		var before:=_lifecycle_bytes.duplicate()

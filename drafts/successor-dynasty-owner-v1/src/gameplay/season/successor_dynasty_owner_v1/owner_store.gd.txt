@@ -73,6 +73,7 @@ const EquipmentBase = preload("earned_equipment_base.gd")
 const EarnedNamedBase = preload("earned_named_base.gd")
 static var _installed_equipment_bound: PackedByteArray
 static var _installed_named_base_bound: PackedByteArray
+static var _installed_standard_d1_bound: PackedByteArray
 static var _installed_dugout_d1_bound: Dictionary={}
 static var _installed_dugout_d1_play: Dictionary={}
 static var _installed_dugout_d1_cpu: Dictionary={}
@@ -650,6 +651,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 	return same
 
 static func _invalidate() -> void:
+	_installed_standard_d1_bound=PackedByteArray()
 	_installed_equipment_bound=PackedByteArray()
 	_installed_named_base_bound=PackedByteArray()
 	_installed_dugout_d1_bound={}
@@ -3567,6 +3569,31 @@ static func _installed_dugout_d1_read_worker() -> bool:
 
 # On either side of the native read-only worker boundary, identify only
 # the existing Academy chain. This is a shape check, not title authority.
+static func installed_standard_d1_header(expected: PackedByteArray) -> bool:
+	var contract=preload("standard_d1_transition.gd")
+	var size: int=contract.SLOT_HEADER.length()
+	return expected.size()>=size and expected.slice(0,size).get_string_from_utf8()==contract.SLOT_HEADER
+
+static func _installed_standard_d1_source(worker: bool=false) -> Dictionary:
+	if saving or _ticket!=null: return {}
+	if worker:
+		if not _installed_dugout_d1_read_worker() or _installed_paths_blocked() \
+				or not _base_archive_absent(INSTALLED_PATH+".tmp") \
+				or not _base_archive_absent(INSTALLED_PATH+INSTALLED_BACKUP_STAGE): return {}
+	elif not _installed_dugout_d1_lane(): return {}
+	var stored:=_base_archive_member(INSTALLED_PATH)
+	if stored.is_empty() or not stored.present: return {}
+	var bytes:=_installed_payload(stored.bytes)
+	if not installed_standard_d1_header(bytes): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var data: Dictionary=contract._durable_shape(bytes)
+	return {} if data.is_empty() else {"bytes":bytes,"pin":data.stamp,"value":data}
+
+static func verify_installed_standard_d1_draft(source: Dictionary) -> bool:
+	if not _installed_dugout_d1_read_worker() or source.is_empty(): return false
+	var contract=preload("standard_d1_transition.gd")
+	return contract.restore_witnessed_d1_draft(source.value.witness,source.value.draft)!=null
+
 static func _installed_academy_history_source(worker: bool=false) -> Dictionary:
 	if saving or _ticket!=null: return {}
 	if worker:
@@ -5146,6 +5173,77 @@ static func adopt_installed_academy_read(reader: Node,expected: PackedByteArray)
 	_owner_bytes=expected.duplicate(); _paused=candidate.paused.duplicate(true); _active=candidate.active
 	_metadata=Codec.data_fields(candidate,Owner.META_FIELDS); _imported_sha256=candidate.imported_sha256
 	return candidate
+
+# Only the exact admitted, closed ordinary Standard Base champion is a
+# possible source. The final confirmation still rederives native entitlement.
+static func installed_standard_d1_available(owner: RefCounted) -> bool:
+	if not _installed_dugout_d1_lane() or owner==null or owner!=_owner \
+			or owner.session!=_owner_session or owner.active!="ordinary" or not installed_owner_shape(owner): return false
+	var state: Dictionary=owner.ordinary_state
+	var row: Dictionary=state.get("last_close",{})
+	var season: SeasonState=owner.session
+	return state.get("ordinal")==1 and state.get("status")=="closed" and state.get("proposal")=={} \
+		and not state.has("archive") and row.get("reason")=="complete" and row.get("league")=="standard" \
+		and row.get("tier")==0 and season.phase==SeasonState.Phase.COMPLETE and season.champion==0 \
+		and season.results.size()==33 and owner.common.aggregate.titles.get("0")==true
+
+static func write_installed_standard_d1_draft(owner: RefCounted,expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or not installed_standard_d1_available(owner) or not match_owner(owner,expected): return {}
+	var seed: int=("ordinary:%s:2:nextseed"%owner.ordinary_state.lineage).hash() & 0x7fffffff
+	var bytes:=_prepare_standard_d1_slot(owner,expected,seed)
+	if bytes.is_empty() or not installed_standard_d1_header(bytes) or not match_owner(owner,expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome!="not_renamed": _invalidate()
+	return {"outcome":outcome,"bytes":bytes if outcome=="saved" else PackedByteArray()}
+
+static func _installed_standard_d1_view(bytes: PackedByteArray,witness: Dictionary,draft: SeasonState) -> Dictionary:
+	if draft==null or not Owner.Previous.d1_draft_scope(draft): return {}
+	var contract=preload("standard_d1_transition.gd")
+	# Callers already bound a full witness replay. This projection reads only
+	# its aggregate label; it does not grant any new progression or write.
+	var old: Dictionary=Owner._bytes_value(contract._unpack_closed_source(witness))
+	var currency: Variant=old.get("common",{}).get("aggregate",{}).get("currency")
+	if not Codec.whole(currency,0,2147483647): return {}
+	return {"state":"standard_d1_draft","bytes":bytes,"picks":draft.picks.duplicate(),"offers":draft.offers(),
+		"credits":int(currency),"cash":draft.cash()}
+
+static func adopt_installed_standard_d1_read(reader: Node,expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or not is_instance_valid(reader) \
+			or reader.get_script()!=load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd") \
+			or not reader.verified_standard_d1_revision(expected): return {}
+	var source:=_installed_standard_d1_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var draft: SeasonState=Owner.Previous.restore_d1_draft(source.value.draft)
+	var view:=_installed_standard_d1_view(expected,source.value.witness,draft)
+	if view.is_empty() or not _matches(expected): return {}
+	_invalidate()
+	_installed_standard_d1_bound=expected.duplicate()
+	return view
+
+static func pick_installed_standard_d1(expected: PackedByteArray,id: String) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound \
+			or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var source:=_installed_standard_d1_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var draft: SeasonState=Owner.Previous.restore_d1_draft(source.value.draft)
+	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.offers().has(id) or not draft.choose_player(id): return {}
+	var image: Dictionary=Owner.Previous.capture_d1_draft(draft)
+	if image.is_empty(): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var body: PackedByteArray=contract._durable_candidate(source.value.witness,image)
+	if body.is_empty() or contract._durable_shape(body).is_empty(): return {}
+	var view:=_installed_standard_d1_view(body,source.value.witness,draft)
+	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(body,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d1_bound=body
+		return {"outcome":"saved","view":view}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
 
 static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArray) -> Dictionary:
 	if not is_instance_valid(reader) or reader.get_script()!=load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd") \
