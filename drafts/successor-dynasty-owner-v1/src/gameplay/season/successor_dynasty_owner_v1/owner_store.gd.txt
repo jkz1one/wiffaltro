@@ -3565,6 +3565,32 @@ static func _installed_dugout_d1_read_worker() -> bool:
 	return OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
 		and LeagueAdmission.installed_career_worker()
 
+# On either side of the native read-only worker boundary, identify only
+# the existing Academy chain. This is a shape check, not title authority.
+static func _installed_academy_history_source(worker: bool=false) -> Dictionary:
+	if saving or _ticket!=null: return {}
+	if worker:
+		if not _installed_dugout_d1_read_worker() or _installed_paths_blocked() \
+				or not _base_archive_absent(INSTALLED_PATH+".tmp") \
+				or not _base_archive_absent(INSTALLED_PATH+INSTALLED_BACKUP_STAGE): return {}
+	elif not _installed_dugout_d1_lane(): return {}
+	var stored:=_base_archive_member(INSTALLED_PATH)
+	if stored.is_empty() or not stored.present: return {}
+	var body:=_installed_payload(stored.bytes)
+	if body.is_empty(): return {}
+	var value: Variant=Owner._bytes_value(body)
+	if not _installed_academy_history_shape(value): return {}
+	return {"bytes":body,"pin":value.ordinary_state.archive.entries[1].sha256,"value":value}
+
+static func _installed_academy_history_shape(value: Variant) -> bool:
+	if not value is Dictionary or value.get("active")!="ordinary": return false
+	var state: Variant=value.get("ordinary_state")
+	if not state is Dictionary or state.get("ordinal")!=3 or state.get("status")!="active" \
+			or not Owner.Common._two_archive_shape(state.get("archive"),Owner.Common.ACADEMY_CHAIN,Owner.Common.ARCHIVE_KIND): return false
+	var transition: Variant=state.get("last_transition")
+	return transition is Dictionary and transition.get("kind")==Owner.Common.ACADEMY_TRANSITION \
+		and transition.get("league")=="academy"
+
 # Snapshot only this fixed revision and its one immutable page. Never fall
 # back to .bak, an unbound path, or another saved-career dialect.
 static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
@@ -5100,6 +5126,27 @@ static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
 			and "doubleheader" in EarnedNamedBase.Unlocks.from_titles(source.current.common.aggregate.titles)}
 
 # The menu cannot supply a child result, an archive path, or a saved session.
+# The owning process materializes only the canonical current session after
+# its own fixed child has replayed the full exact revision and both archives.
+# No restore object or writable authority is accepted from the pipe.
+static func adopt_installed_academy_read(reader: Node,expected: PackedByteArray) -> RefCounted:
+	if saving or _ticket!=null or not is_instance_valid(reader) \
+			or reader.get_script()!=load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd") \
+			or not reader.verified_academy_revision(expected): return null
+	var source:=_installed_academy_history_source()
+	if source.is_empty() or source.bytes!=expected: return null
+	var native:=Owner._restore_canonical(source.value)
+	if native==null or not Owner.Common.academy_chain_scope(native.owner) \
+			or not _starter_owner_allowed(native.owner): return null
+	var snapshot:=RawGuard.capture(native.owner)
+	if snapshot.is_empty() or not _matches(expected): return null
+	var candidate: RefCounted=native.owner
+	_invalidate()
+	_owner=candidate; _owner_session=candidate.session; _owner_raw=snapshot
+	_owner_bytes=expected.duplicate(); _paused=candidate.paused.duplicate(true); _active=candidate.active
+	_metadata=Codec.data_fields(candidate,Owner.META_FIELDS); _imported_sha256=candidate.imported_sha256
+	return candidate
+
 static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArray) -> Dictionary:
 	if not is_instance_valid(reader) or reader.get_script()!=load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd") \
 			or not reader.verified_revision(expected): return {}

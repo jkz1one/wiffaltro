@@ -1143,10 +1143,36 @@ func _start_installed_dugout_d1(owner: RefCounted, expected: PackedByteArray) ->
 	else: notice="The draft could not be saved. Reload before retrying."
 	show_season()
 
+func _begin_installed_academy(expected: PackedByteArray) -> bool:
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_installed_academy.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking your Academy save and both earlier seasons. Nothing is being written."
+	show_season()
+	if not reader.start_academy(expected):
+		_finish_installed_academy("refused",reader,_installed_dugout_d1_epoch,expected)
+	return true
+
+func _finish_installed_academy(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	_busy=true
+	var candidate: RefCounted=Store.adopt_installed_academy_read(reader,expected) if outcome=="verified" else null
+	_drop_installed_dugout_d1()
+	if candidate==null:
+		notice="The saved Academy career could not be verified. No files changed."
+	else:
+		career_owner=candidate; season=candidate.session; saved_bytes=expected
+		_base_archive_view=false; notice=""
+	_busy=false
+	show_season()
+
 func _continue_installed_dugout_d1() -> bool:
 	if season!=null or not Store._installed_dugout_d1_lane(): return false
 	var expected:=Store.raw()
 	var value: Dictionary=Owner._bytes_value(expected)
+	if Store._installed_academy_history_shape(value): return _begin_installed_academy(expected)
 	var equipment: bool=value.get("kind")==Store.EquipmentBase.DRAFT_KIND
 	var named: bool=value.get("kind")==Store.EarnedNamedBase.KIND
 	if not equipment and not named and value.get("kind")!=Store.INSTALLED_DUGOUT_D1_KIND: return false
