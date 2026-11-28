@@ -310,13 +310,29 @@ static func private_mixed_append() -> bool:
 static func installed_owner_shape(owner: RefCounted) -> bool:
 	if owner==null or owner.get_script()!=Owner or owner.active!="ordinary" or owner.session==null \
 		or not owner.paused.is_empty() or not Owner._missing_dynasty(owner) or not owner.migration_v3.is_empty() \
-		or owner.ordinary_state.has("archive") or Owner.Mixed.marked_state(owner.ordinary_state) \
+		or Owner.Mixed.marked_state(owner.ordinary_state) \
 		or Owner.MixedAppend.marked_state(owner.ordinary_state) \
 		or Owner.Common.cross_proposal_kind(owner.ordinary_state.get("proposal",{}).get("kind")): return false
+	if owner.ordinary_state.has("archive"):
+		return OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) and _installed_sponsorship_owner_shape(owner)
 	var current: SeasonState=owner.session
 	return (not current.league_live and current.career!=null \
 		and current.career.start_basis.get("kind")!="common-standard-d1-transition-v1") \
 		or (current.league_live and current.league_rules.get("league")=="dugout" and current.league_rules.get("tier",-1)==0)
+
+# Narrow Forward lane only. Owner.restore still authenticates the entire
+# archived Standard proposal/close on cold reads before this shape can pass.
+static func _installed_sponsorship_owner_shape(owner: RefCounted) -> bool:
+	var state: Dictionary=owner.ordinary_state
+	var transition: Variant=state.get("last_transition")
+	var archive: Variant=state.get("archive")
+	var current: SeasonState=owner.session
+	return transition is Dictionary and archive is Dictionary and state.get("ordinal")==2 \
+		and state.get("status")=="active" and state.get("proposal")=={} \
+		and transition.get("kind")==Owner.Common.SPONSOR_TRANSITION and archive.get("kind")==Owner.Common.ARCHIVE_KIND \
+		and current.league_live and current.league_rules.get("league")=="sponsorship" \
+		and current.league_rules.get("tier")==0 and Owner.Common.archive_play_scope(current) \
+		and Owner.Common._archive_shape(owner)
 
 static func _starter_owner_allowed(owner: RefCounted) -> bool:
 	if LeagueAdmission.installed_career_feature():
@@ -1509,6 +1525,39 @@ static func _commit_exact_cross_league(owner: RefCounted,expected: PackedByteArr
 	var data: Dictionary=projected.data
 	var snapshot: Dictionary=RawGuard.capture(candidate)
 	if data.is_empty() or snapshot.is_empty() or not match_owner(owner,expected): return null
+	_ticket=RefCounted.new()
+	_candidate=candidate;_candidate_session=candidate.session;_candidate_raw=snapshot;_candidate_data=data
+	_expected=expected.duplicate();_written=PackedByteArray()
+	_write_admitted()
+	return _ticket
+
+# The installed menu can present the fixed earned destination; only the
+# exact admitted owner and revision below can arm the ordinary writer.
+static func installed_sponsorship_available(owner: RefCounted) -> bool:
+	return _installed_dugout_d1_lane() and owner!=null and owner==_owner \
+		and owner.session==_owner_session and not owner.ordinary_state.has("archive") \
+		and installed_owner_shape(owner) and Owner.Common.cross_target_open(owner,"sponsorship")
+
+static func prepare_installed_sponsorship_and_write(owner: RefCounted, expected: PackedByteArray) -> RefCounted:
+	forget_projection()
+	last_error=""
+	if saving or _ticket!=null or not installed_sponsorship_available(owner) or not match_owner(owner,expected):
+		return null
+	var state: Dictionary=owner.ordinary_state
+	var seed: int=("ordinary:%s:%d:nextseed"%[state.lineage,2]).hash() & 0x7fffffff
+	var proposal:=_cross_proposal_projection(owner,expected,"sponsorship",seed)
+	if proposal.is_empty(): return null
+	var proposed:=_native_encoded(proposal.data)
+	if proposed.is_empty() or proposed.size()>Owner.Common.ARCHIVE_MAX: return null
+	# The destination's normal archive retains that native earned proposal.
+	# Never rotate the installed save merely to persist an intermediate review.
+	var projected:=_cross_activation_projection(proposal.owner,proposed,"sponsorship")
+	if projected.is_empty(): return null
+	var candidate: RefCounted=projected.owner
+	if not installed_owner_shape(candidate): return null
+	var data: Dictionary=projected.data
+	var snapshot:=RawGuard.capture(candidate)
+	if snapshot.is_empty() or not installed_sponsorship_available(owner) or not match_owner(owner,expected): return null
 	_ticket=RefCounted.new()
 	_candidate=candidate;_candidate_session=candidate.session;_candidate_raw=snapshot;_candidate_data=data
 	_expected=expected.duplicate();_written=PackedByteArray()
