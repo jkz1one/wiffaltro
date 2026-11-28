@@ -555,15 +555,31 @@ static func _local_draft(value: Variant,live: bool,verified_current: bool) -> Se
 # The next mandatory operation validates its paid history along with the new
 # signed result: paired settlement for a journal row, or full capture_current
 # for the final held result. Do not replay that same history twice here.
-static func _paired_replay_boundary(draft: SeasonState) -> SeasonState:
-	if not paired_play_ready(draft): return null
+static func _paired_replay_native_image(draft: SeasonState) -> Dictionary:
+	if not paired_play_ready(draft): return {}
 	var api:=Archive._owner()
 	var prefix: Dictionary=api.Adapter.Ordinary._capture_structural(draft)
-	if prefix.is_empty(): return null
+	if prefix.is_empty(): return {}
 	var native: Variant=api._bytes_value(JSON.stringify(prefix,"",true,true).to_utf8_buffer())
-	if not Archive.C.same(prefix,native): return null
-	var ready: SeasonState=api.Adapter.Ordinary._restore_shape(native,false)
+	if not native is Dictionary or not Archive.C.same(prefix,native): return {}
+	return native
+
+static func _paired_replay_boundary(draft: SeasonState) -> SeasonState:
+	var native:=_paired_replay_native_image(draft)
+	if native.is_empty(): return null
+	var ready: SeasonState=Archive._owner().Adapter.Ordinary._restore_shape(native,false)
 	return ready if paired_play_ready(ready) else null
+
+# Only consecutive closed journal rows call this on a state reconstructed
+# locally by the preceding replay. Early V4 and any currently held game
+# still require original native hydration. The later request dialect
+# canonicalizes wallet arrays itself; keep structural replay and exact JSON
+# equality here, then the same physical and independent final history gates.
+static func _paired_replayed_paid_boundary(draft: SeasonState) -> SeasonState:
+	if draft==null or not draft.round_index in [3,4,5,6,7,8,9] or draft.career==null \
+			or not Paired.Live.CommonStart.detached_earned_doubleheader(draft.career.start_basis):
+		return _paired_replay_boundary(draft)
+	return null if _paired_replay_native_image(draft).is_empty() else draft
 
 # Re-derive both proven seasons and the exact close, then the draft and its
 # original picks. The supplied title, aggregate and page are never authority.
