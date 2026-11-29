@@ -112,13 +112,62 @@ static func prepare_regular_managed(season: SeasonState) -> Dictionary:
 	return {"kind":"regular_home","season":season,"state":state,"build":season.build,"context":null,
 		"fixture":fixture.duplicate(true),"field":field,"venue":""}
 
+# Read-only routing from Standard's existing top-four bracket. It adds no
+# admission, save, or payout. The caller must still prove the seeded history.
+static func seeded_bracket(seeds: Variant,fixtures: Variant) -> Dictionary:
+	if not seeds is Array or seeds.size()!=4 or not fixtures is Array or fixtures.size()!=2: return {}
+	var ordered: Array[int]=[]
+	for seed: Variant in seeds:
+		if not Codec.whole(seed,0,5) or ordered.has(int(seed)): return {}
+		ordered.append(int(seed))
+	var games: Array[Dictionary]=[]
+	var club: Dictionary={}
+	var sibling: Dictionary={}
+	for i in range(2):
+		var f: Dictionary={"id":30+i,"round":10,"away":ordered[3-i],"home":ordered[i]}
+		if not Codec.same(fixtures[i],f): return {}
+		games.append(f)
+		if f.home==0 or f.away==0:
+			club=f.duplicate()
+	if not club.is_empty():
+		sibling=games[1 if club.id==30 else 0].duplicate()
+	return {"games":games,"club":club,"sibling":sibling}
+
+# Future Store wiring can use this only after re-deriving the completed
+# exact regular season and identifying its durable seeded receipt. Reuse
+# the authored home/away match factories, not Dugout's different save.
+static func prepare_seeded_semifinal(season: SeasonState) -> Dictionary:
+	if season==null or season.build==null or season.career==null or season.phase!=SeasonState.Phase.SEMIFINAL \
+			or season.difficulty!=1 or not season.league_rules.is_empty() or season.round_index!=10 \
+			or season.picks.size()!=4 or season.results.size()!=30 or season.player_results.size()!=10 \
+			or season.champion!=-1 or not season.final_fixture.is_empty() \
+			or not season.build.d1_pricing_valid() or season.build.pack_pending(): return {}
+	var plan:=seeded_bracket(season.playoff_seeds,season.semifinals)
+	if plan.is_empty() or plan.club.is_empty() or not Codec.same(plan.club,season.pending_fixture()): return {}
+	var fixture: Dictionary=plan.club
+	if fixture.away==0:
+		var authored:=_venue_context(season)
+		if authored==null: return {}
+		authored.semifinals.assign(plan.games.duplicate(true))
+		var opening:=_prepare_managed_away(season,authored,fixture,int(fixture.id),10)
+		if opening.is_empty(): return {}
+		opening.kind="semifinal_away"
+		opening.build=season.build
+		return opening
+	var field: FieldDefinition=SeasonState.field_for_fixture(fixture,season)
+	if field==null or field!=ContentDB.get_field(&"field.starter_backyard"): return {}
+	var state: MatchState=Physical._match_materialized(season,fixture)
+	if state==null or not state.stadium.is_empty() or not state.sure_shot.enable_current_evidence(): return {}
+	return {"kind":"semifinal_home","season":season,"state":state,"build":season.build,"context":null,
+		"fixture":fixture.duplicate(true),"field":field,"venue":""}
+
 static func lab_for(opening: Dictionary) -> PitchBatLab:
 	if opening.is_empty(): return null
 	var lab:=PitchBatLab.new()
 	lab._configured_match=opening.state
 	lab._npc_season=opening.context
 	lab._field_id=opening.field.id
-	lab._player_home=opening.get("kind") in ["round_two","regular_home"]
+	lab._player_home=opening.get("kind") in ["round_two","regular_home","semifinal_home"]
 	lab._managed_match=true
 	return lab
 
@@ -148,7 +197,12 @@ static func _round_two_bound(app: SeasonApp,opening: Dictionary) -> bool:
 
 static func _bound(app: SeasonApp, opening: Dictionary) -> bool:
 	if opening.get("kind")=="round_two": return _round_two_bound(app,opening)
-	if opening.get("kind")=="regular_home":
+	var kind: String=opening.get("kind","")
+	if kind in ["regular_home","semifinal_home"]:
+		if kind=="semifinal_home":
+			if app.season==null or app.season.phase!=SeasonState.Phase.SEMIFINAL: return false
+			var plan:=seeded_bracket(app.season.playoff_seeds,app.season.semifinals)
+			if plan.is_empty() or not Codec.same(plan.club,opening.fixture): return false
 		return _round_two_bound(app,opening) and app.season.build==opening.build \
 			and app.season.round_index==opening.fixture.round and opening.fixture.home==0
 	if app.season!=opening.season or not is_instance_valid(app.lab) or app.lab._player_home \
@@ -157,9 +211,15 @@ static func _bound(app: SeasonApp, opening: Dictionary) -> bool:
 	var authored:=_venue_context(app.season)
 	if authored==null or not Codec.same(authored.npc_venues,opening.context.npc_venues) \
 			or authored._npc_replay_run!=opening.context._npc_replay_run: return false
+	if kind=="semifinal_away":
+		if app.season.phase!=SeasonState.Phase.SEMIFINAL: return false
+		var plan:=seeded_bracket(app.season.playoff_seeds,app.season.semifinals)
+		if plan.is_empty() or not Codec.same(plan.club,opening.fixture) \
+				or not Codec.same(plan.games,opening.context.semifinals): return false
+		authored.semifinals.assign(plan.games.duplicate(true))
 	var canonical: Dictionary=SeasonVenues.for_fixture(authored,opening.fixture)
 	var lineage: bool=app.season.build==opening.build and app.season.round_index==opening.fixture.round \
-		if opening.get("kind") in ["round_three","regular_away"] else Codec.same(Codec.capture_d1_draft(app.season),opening.snapshot)
+		if kind in ["round_three","regular_away","semifinal_away"] else Codec.same(Codec.capture_d1_draft(app.season),opening.snapshot)
 	return not canonical.is_empty() and lineage and Codec.same(app.season.pending_fixture(),opening.fixture) \
 		and StadiumLayoutSnapshot.key(canonical)==opening.venue \
 		and Codec.same(app.lab._match_state.stadium,canonical) \
