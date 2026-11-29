@@ -14,6 +14,7 @@ const MAX_MS: int=240000
 const MAX_STANDARD_MS: int=540000
 const STANDARD_OPENING: String="standard_d1_opening"
 const STANDARD_ROUND_TWO: String="standard_d1_round_two"
+const STANDARD_ROUND_THREE: String="standard_d1_round_three"
 
 var _job: Dictionary={}
 var _expected: PackedByteArray
@@ -36,7 +37,14 @@ static func _wire(data: Dictionary) -> String:
 	return JSON.stringify(data,"",true,true)
 
 static func _standard(job: Dictionary) -> bool:
-	return job.get("lane") in [STANDARD_OPENING,STANDARD_ROUND_TWO]
+	return job.get("lane") in [STANDARD_OPENING,STANDARD_ROUND_TWO,STANDARD_ROUND_THREE]
+
+static func _standard_lane(round_number: int) -> String:
+	match round_number:
+		0: return STANDARD_OPENING
+		1: return STANDARD_ROUND_TWO
+		2: return STANDARD_ROUND_THREE
+	return ""
 
 static func _valid(job: Variant) -> bool:
 	if not job is Dictionary: return false
@@ -48,7 +56,11 @@ static func _valid(job: Variant) -> bool:
 	if not Store.Codec.keys(job,keys) or not job.fixture is String \
 			or not job.fixture.is_valid_int() or str(int(job.fixture))!=job.fixture: return false
 	var expected: Array=[1,2,4,5]
-	if standard: expected=[1,2] if job.lane==STANDARD_OPENING else [4,5]
+	if standard:
+		match job.lane:
+			STANDARD_OPENING: expected=[1,2]
+			STANDARD_ROUND_TWO: expected=[4,5]
+			STANDARD_ROUND_THREE: expected=[7,8]
 	return int(job.fixture) in expected and Store.BaseArchive._digest(job.nonce) \
 		and Store.BaseArchive._digest(job.revision) and Store.BaseArchive._digest(job.request) \
 		and job.nonce!=job.revision and job.nonce!=job.request
@@ -96,7 +108,7 @@ func start_standard_opening(expected: PackedByteArray) -> bool:
 			or not exe.is_absolute_path() or not FileAccess.file_exists(exe.get_basename()+".pck"): return false
 	var plan:=Store.installed_standard_d1_cpu_plan(expected)
 	if plan.is_empty(): return false
-	var job: Dictionary={"lane":STANDARD_ROUND_TWO if plan.get("round",0)==1 else STANDARD_OPENING,"fixture":str(int(plan.next.fixture.id)), \
+	var job: Dictionary={"lane":_standard_lane(int(plan.get("round",-1))),"fixture":str(int(plan.next.fixture.id)), \
 		"revision":Store.BaseArchive._hash(expected),"request":plan.request,"nonce":Crypto.new().generate_random_bytes(32).hex_encode()}
 	return _launch(job,expected)
 
@@ -292,7 +304,7 @@ func _standard_opening_worker(job: Dictionary) -> void:
 		get_tree().quit(8);return
 	var plan:=Store.installed_standard_d1_cpu_plan(source.bytes,true)
 	if plan.is_empty() or plan.request!=job.request or str(int(plan.next.fixture.id))!=job.fixture \
-			or (plan.get("round",0)==1)!=(job.lane==STANDARD_ROUND_TWO):
+			or _standard_lane(int(plan.get("round",-1)))!=job.lane:
 		get_tree().quit(8);return
 	var selected: Dictionary=plan.next
 	var npc: Script=load(Store.STANDARD_D1_NPC_PATH)
