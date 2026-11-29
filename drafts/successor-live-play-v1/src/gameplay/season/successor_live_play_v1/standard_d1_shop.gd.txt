@@ -1,5 +1,5 @@
 extends RefCounted
-## One detached opening market branch; no entitlement, App, or Store writer.
+## Detached Standard D1 market transactions; no entitlement, App, or Store writer.
 const Settle=preload("standard_d1_settlement.gd")
 const NativeSeason=preload("res://src/gameplay/season/season_state_operations_2.gd")
 const KIND="common-standard-d1-opening-shop-v1"
@@ -39,19 +39,44 @@ static func _adopt_unchanged_roster(season: SeasonState, next: SeasonBuild) -> b
 	NativeSeason._source_public_adopt_build(season,next)
 	return season.build==next
 
-static func _checkout(season: SeasonState, reviewed: Dictionary, command: Dictionary) -> bool:
-	if reviewed.is_empty() or not Settle.Codec.same(reviewed,_market(season)) \
+static func _checkout(season: SeasonState, reviewed: Dictionary, command: Dictionary,visit: int=1) -> bool:
+	if reviewed.is_empty() or not Settle.Codec.same(reviewed,_market(season,visit)) \
 			or not Settle.Codec.primitive(command): return false
 	var offer: Variant=command.get("offer")
 	if not offer is String or not reviewed.offers.has(offer): return false
 	var build:=season.build
-	var exact: Dictionary={"id":"d1-opening-shop:%d" % build.revision(),"rev":build.revision(),
-		"op":"buy","offer":offer,"mode":"hold","player":"","pitch":"","replace":""}
+	var exact:=_buy_command(build.revision(),offer,visit)
 	if not Settle.Codec.same(command,exact) or build._requests.has(exact.id): return false
 	var next:=build.candidate(exact)
 	if next==null or next.revision()!=build.revision()+1 or not next.d1_pricing_valid() \
 			or next.cash()!=build.cash()-int(reviewed.offers[offer].price): return false
 	return _adopt_unchanged_roster(season,next)
+
+static func _buy_command(revision: int,offer: String,visit: int) -> Dictionary:
+	var prefix: String="d1-opening-shop:" if visit==1 else "d1-round-two-shop:"
+	return {"id":prefix+str(revision),"rev":revision,"op":"buy",
+		"offer":offer,"mode":"hold","player":"","pitch":"","replace":""}
+
+# Derive the compact receipt from the already proved paid season. A cold
+# read replays this transaction; no duplicate build or wallet is stored.
+static func checkout_round_two(season: SeasonState, choice: String) -> Dictionary:
+	var quote:=quote_round_two(season)
+	var selected: String=""
+	for key: String in quote.get("offers",{}):
+		if key.sha256_text()!=choice: continue
+		if not selected.is_empty(): return {}
+		selected=key
+	if selected.is_empty() or season.pending_fixture().get("id")!=6: return {}
+	var before:=season.build
+	var wallet: Dictionary=before._bank.view()
+	var command:=_buy_command(before.revision(),selected,2)
+	if not wallet.held.is_empty() or not _checkout(season,quote,command,2): return {}
+	var after: Dictionary=season.build._bank.view()
+	if after.held.size()!=1 or after.held[0].kind!="held" \
+			or after.held[0].item!=quote.offers[selected].item \
+			or not Settle.Codec.same(wallet.rewards,after.rewards): return {}
+	return {"version":1,"reviewed":quote,"command":command,"post_market":_market(season,2),
+		"held":after.held[0].id,"build_sha256":Settle.Npc.canonical(season.build.to_data()).sha256_text()}
 
 static func quote(pending: PackedByteArray, settled: PackedByteArray) -> Dictionary:
 	var exact:=Settle._verified(settled,pending)
