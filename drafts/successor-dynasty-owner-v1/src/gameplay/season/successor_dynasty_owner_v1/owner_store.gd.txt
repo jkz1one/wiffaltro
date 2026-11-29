@@ -3592,7 +3592,7 @@ static func _installed_standard_d1_slot(bytes: PackedByteArray) -> Dictionary:
 		return contract._durable_shape(bytes)
 	var text:=bytes.slice(INSTALLED_STANDARD_D1_HELD.length()).get_string_from_utf8()
 	var value: Variant=JSON.parse_string(text)
-	if not value is Dictionary or not Codec.whole(value.get("version"),1,4) \
+	if not value is Dictionary or not Codec.whole(value.get("version"),1,5) \
 			or not value.get("witness") is Dictionary or not value.get("draft") is Dictionary \
 			or not value.get("human") is Dictionary or not contract.Start.sha(value.get("stamp")) \
 			or contract._slot_text(value)!=text: return {}
@@ -3603,9 +3603,12 @@ static func _installed_standard_d1_slot(bytes: PackedByteArray) -> Dictionary:
 	if value.version>=3:
 		expected_keys.append("settlement")
 		if value.reports.size()!=2 or not value.get("settlement") is Dictionary: return {}
-	if value.version==4:
+	if value.version>=4:
 		expected_keys.append("shop")
 		if not value.get("shop") is Dictionary: return {}
+	if value.version==5:
+		expected_keys.append("held_use")
+		if not value.get("held_use") is Dictionary: return {}
 	if not SeasonOwnership._keys(value,expected_keys): return {}
 	var body: Dictionary=value.duplicate()
 	body.erase("stamp")
@@ -3640,6 +3643,11 @@ static func verify_installed_standard_d1_draft(source: Dictionary) -> bool:
 	var contract=preload("standard_d1_transition.gd")
 	var draft: SeasonState=contract.restore_witnessed_d1_draft(source.value.witness,source.value.draft)
 	if draft==null: return false
+	if source.value.has("held_use"):
+		var player: Variant=source.value.held_use.get("player")
+		if not player is String: return false
+		var native:=_project_installed_standard_d1_use(source.value,player)
+		return not native.is_empty() and Codec.same(source.value.held_use,native.receipt)
 	if source.value.has("shop"):
 		var durable_shop: Dictionary=source.value.shop
 		var inputs:=_standard_d1_shop_inputs(source.value)
@@ -5281,6 +5289,7 @@ static func adopt_installed_standard_d1_read(reader: Node,expected: PackedByteAr
 		# held games. Do not run another replay on the UI frame.
 		view=_installed_standard_d1_paid_view(view,source.value.settlement)
 		if source.value.has("shop"): view=_installed_standard_d1_shop_view(view,source.value.shop)
+		if source.value.has("held_use"): view=_installed_standard_d1_used_view(view,source.value.held_use)
 	elif source.value.has("human"):
 		if source.value.has("reports"):
 			if _installed_standard_d1_jobs(source.value).is_empty(): return {}
@@ -5538,6 +5547,12 @@ static func _installed_standard_d1_shop_view(view: Dictionary,shop: Dictionary) 
 	view.cash=int(shop.post_market.cash)
 	view.held=held.item
 	view.spent=int(held.price)
+	view.use_targets=[]
+	if held.item=="development.power":
+		var restored:=_installed_standard_d1_shop_build(shop)
+		if restored!=null:
+			for target: Dictionary in restored.targets(held.item):
+				if target.get("pitch")=="" and target.get("replace")=="": view.use_targets.append(target.player)
 	return view
 
 static func buy_installed_standard_d1_shop(expected: PackedByteArray,quote: Dictionary,offer: String) -> Dictionary:
@@ -5572,6 +5587,110 @@ static func buy_installed_standard_d1_shop(expected: PackedByteArray,quote: Dict
 	saving=false
 	if outcome=="saved":
 		_installed_standard_d1_bound=body
+		return {"outcome":"saved","view":view}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
+static func _installed_standard_d1_shop_build(shop: Dictionary) -> SeasonBuild:
+	var raw: Variant=shop.get("build")
+	if not raw is Dictionary or not Codec.whole(raw.get("seed"),0,2147483647) \
+			or not raw.get("roster") is Array or not raw.get("pool") is Array or not raw.get("blocked") is Array: return null
+	var roster: Array[String]=[]
+	var pool: Array[String]=[]
+	var blocked: Array[String]=[]
+	for group: Array in [raw.roster,raw.pool,raw.blocked]:
+		for id: Variant in group:
+			if not id is String: return null
+	roster.assign(raw.roster);pool.assign(raw.pool);blocked.assign(raw.blocked)
+	# This is the authored successor journal, not the legacy SeasonBuild format.
+	var factory: Script=load("res://src/gameplay/season/successor_league_general_v2/build.gd")
+	var build: SeasonBuild=factory.from_data(raw,int(raw.seed),roster,pool,blocked)
+	return build if build!=null and build.d1_pricing_valid() and Codec.same(build.to_data(),raw) \
+		and Codec.same(build._bank.to_data(),shop.get("wallet",{})) else null
+
+static func _installed_standard_d1_power(team: TeamMatchState,player: String) -> int:
+	if team==null: return -1
+	for member: PlayerMatchState in team.roster:
+		if String(member.definition.id)==player: return member.definition.power
+	return -1
+
+# Reuse the paid market and the native Use transaction, including the
+# physical team factory rather than a UI-only attribute counter.
+static func _project_installed_standard_d1_use(value: Dictionary,player: String) -> Dictionary:
+	if player.is_empty() or not value.get("shop") is Dictionary: return {}
+	var inputs:=_standard_d1_shop_inputs(value)
+	if inputs.is_empty(): return {}
+	var api: Script=load(STANDARD_D1_SHOP_PATH)
+	var native: Dictionary=api.Settle._verified(inputs.settled,inputs.pending)
+	if native.is_empty() or not api._open(native.season): return {}
+	var purchased: Dictionary=value.shop
+	if not purchased.get("reviewed") is Dictionary or not purchased.get("command") is Dictionary: return {}
+	var replay: Dictionary=api._project_exact(native,api.Settle.Contract._source_digest(inputs.settled),purchased.reviewed,purchased.command)
+	if replay.is_empty() or not Codec.same(replay,purchased): return {}
+	var season: SeasonState=native.season
+	var build: SeasonBuild=season.build
+	var cards: Array=build._bank.view().held
+	var target: Dictionary={"player":player,"pitch":"","replace":""}
+	if cards.size()!=1 or cards[0].item!="development.power" or cards[0].kind!="held" \
+			or not build.targets(cards[0].item).has(target): return {}
+	var fixture: Dictionary=season.pending_fixture()
+	if fixture.get("id")!=3 or fixture.get("round")!=1 or fixture.get("home")!=0: return {}
+	var original:=_installed_standard_d1_power(season._make_team(0,3),player)
+	if original<0: return {}
+	var command: Dictionary={"id":"d1-held-development:%d"%build.revision(),"rev":build.revision(),"op":"use", \
+		"receipt":cards[0].id,"player":player,"pitch":"","replace":""}
+	var after:=build.candidate(command)
+	if after==null or after.cash()!=build.cash() or after.revision()!=build.revision()+1 \
+			or not after._bank.view().held.is_empty() or not api._adopt_unchanged_roster(season,after): return {}
+	var physical: Script=load("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd")
+	var match_state: MatchState=physical._match_materialized(season,fixture)
+	var field:=SeasonState.field_for_fixture(fixture,season)
+	if match_state==null or field==null or _installed_standard_d1_power(match_state.home_team,player)!=original+1 \
+			or not Codec.same(season.results,value.settlement.results): return {}
+	var receipt: Dictionary={"version":1,"player":player,"command":command,"cash":after.cash(), \
+		"before_power":original,"power":original+1,"build":after.to_data(),"wallet":after._bank.to_data(), \
+		"fixture":fixture,"field":String(field.id),"stadium":StadiumLayoutSnapshot.key(match_state.stadium)}
+	if receipt.build.is_empty() or receipt.wallet.is_empty(): return {}
+	return {"receipt":receipt,"season":season,"match":match_state}
+
+static func _installed_standard_d1_used_view(view: Dictionary,used: Dictionary) -> Dictionary:
+	if view.is_empty() or not used.get("player") is String or not Codec.whole(used.get("power"),1,10) \
+			or not Codec.whole(used.get("before_power"),0,9) or used.power!=used.before_power+1 \
+			or used.get("cash")!=view.cash or used.get("fixture",{}).get("id")!=3: return {}
+	view.state="standard_d1_held_used"
+	view.use_targets=[]
+	view.applied_player=used.player
+	view.power_before=int(used.before_power)
+	view.power=int(used.power)
+	return view
+
+static func use_installed_standard_d1_held(expected: PackedByteArray,player: String) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound: return {}
+	var source:=_installed_standard_d1_source()
+	if source.is_empty() or source.bytes!=expected or source.value.version!=4: return {}
+	var actual:=_project_installed_standard_d1_use(source.value,player)
+	if actual.is_empty(): return {}
+	var previous: Dictionary=source.value
+	var body: Dictionary=previous.duplicate()
+	body.version=5
+	body.held_use=actual.receipt
+	body.erase("stamp")
+	var contract=preload("standard_d1_transition.gd")
+	body.stamp=contract._slot_text(body).sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D1_HELD+contract._slot_text(body)).to_utf8_buffer()
+	var stage:=_installed_standard_d1_slot(bytes)
+	if stage.is_empty() or not Codec.same(stage.held_use,actual.receipt): return {}
+	for key: String in ["witness","draft","human","reports","settlement","shop"]:
+		if not Codec.same(previous[key],stage[key]): return {}
+	var draft: SeasonState=Owner.Previous.restore_d1_draft(stage.draft)
+	var view:=_installed_standard_d1_paid_view(_installed_standard_d1_view(bytes,stage.witness,draft),stage.settlement)
+	view=_installed_standard_d1_used_view(_installed_standard_d1_shop_view(view,stage.shop),stage.held_use)
+	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d1_bound=bytes
 		return {"outcome":"saved","view":view}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
