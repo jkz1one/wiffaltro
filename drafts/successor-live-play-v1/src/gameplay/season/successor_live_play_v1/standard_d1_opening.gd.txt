@@ -90,13 +90,35 @@ static func regular_plan(season: SeasonState) -> Dictionary:
 		fixtures.append({"id":id,"away":away,"home":home,"field":String(field.id),"park":park,"venue":key})
 	return {"round":round_number+1,"fixtures":fixtures} if clubs.size()==6 else {}
 
+# The schedule chooses the real home/away fixture for any later regular
+# date. The currently proved managed home lane uses the native stock yard;
+# unsupported owned geometry is never silently substituted.
+static func prepare_regular_managed(season: SeasonState) -> Dictionary:
+	var plan:=regular_plan(season)
+	if plan.is_empty(): return {}
+	var selected: Dictionary=plan.fixtures[0]
+	var fixture:=season.pending_fixture()
+	if season.build.pack_pending(): return {}
+	if int(selected.home)!=0:
+		var away:=_prepare_managed_away(season,_venue_context(season),fixture,int(selected.id),season.round_index)
+		if away.is_empty() or away.venue!=selected.venue: return {}
+		away.kind="regular_away"
+		away.build=season.build
+		return away
+	var field: FieldDefinition=SeasonState.field_for_fixture(fixture,season)
+	if field!=ContentDB.get_field(&"field.starter_backyard") or not selected.venue.is_empty(): return {}
+	var state: MatchState=Physical._match_materialized(season,fixture)
+	if state==null or not state.stadium.is_empty() or not state.sure_shot.enable_current_evidence(): return {}
+	return {"kind":"regular_home","season":season,"state":state,"build":season.build,"context":null,
+		"fixture":fixture.duplicate(true),"field":field,"venue":""}
+
 static func lab_for(opening: Dictionary) -> PitchBatLab:
 	if opening.is_empty(): return null
 	var lab:=PitchBatLab.new()
 	lab._configured_match=opening.state
 	lab._npc_season=opening.context
 	lab._field_id=opening.field.id
-	lab._player_home=opening.get("kind")=="round_two"
+	lab._player_home=opening.get("kind") in ["round_two","regular_home"]
 	lab._managed_match=true
 	return lab
 
@@ -126,6 +148,9 @@ static func _round_two_bound(app: SeasonApp,opening: Dictionary) -> bool:
 
 static func _bound(app: SeasonApp, opening: Dictionary) -> bool:
 	if opening.get("kind")=="round_two": return _round_two_bound(app,opening)
+	if opening.get("kind")=="regular_home":
+		return _round_two_bound(app,opening) and app.season.build==opening.build \
+			and app.season.round_index==opening.fixture.round and opening.fixture.home==0
 	if app.season!=opening.season or not is_instance_valid(app.lab) or app.lab._player_home \
 			or app.lab._match_state!=opening.state or app.lab._npc_season!=opening.context \
 			or app._fixture_id!=opening.fixture.id: return false
@@ -133,8 +158,8 @@ static func _bound(app: SeasonApp, opening: Dictionary) -> bool:
 	if authored==null or not Codec.same(authored.npc_venues,opening.context.npc_venues) \
 			or authored._npc_replay_run!=opening.context._npc_replay_run: return false
 	var canonical: Dictionary=SeasonVenues.for_fixture(authored,opening.fixture)
-	var lineage: bool=app.season.build==opening.build and app.season.round_index==2 \
-		if opening.get("kind")=="round_three" else Codec.same(Codec.capture_d1_draft(app.season),opening.snapshot)
+	var lineage: bool=app.season.build==opening.build and app.season.round_index==opening.fixture.round \
+		if opening.get("kind") in ["round_three","regular_away"] else Codec.same(Codec.capture_d1_draft(app.season),opening.snapshot)
 	return not canonical.is_empty() and lineage and Codec.same(app.season.pending_fixture(),opening.fixture) \
 		and StadiumLayoutSnapshot.key(canonical)==opening.venue \
 		and Codec.same(app.lab._match_state.stadium,canonical) \
