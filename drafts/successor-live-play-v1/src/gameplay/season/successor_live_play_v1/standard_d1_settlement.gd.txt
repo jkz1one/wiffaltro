@@ -4,6 +4,7 @@ const Pending=preload("standard_d1_pending.gd")
 const Npc=preload("standard_d1_npc.gd")
 const Codec=preload("codec.gd")
 const Contract=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+const LeagueCareer=preload("res://src/gameplay/season/club_league_career.gd")
 const KIND: String="common-standard-d1-opening-settled-v1"
 const ROUND_TWO_KIND: String="common-standard-d1-round-two-settled-v1"
 const ROUND_THREE_KIND: String="common-standard-d1-round-three-settled-v1"
@@ -19,7 +20,7 @@ class OpeningResolver extends SeasonPhysicalFixtures:
 		if season!=_owner or not projecting or cursor>=_rows.size() or fixture.get("id")!=cursor+_first_id:
 			return {}
 		var data: Dictionary=_rows[cursor]
-		for member: String in ["id","round","away","home"]:
+		for member: String in ["id","round","away","home","neutral"]:
 			if data.get(member)!=fixture.get(member): return {}
 		cursor+=1
 		return data.duplicate(true)
@@ -286,6 +287,68 @@ static func _project_cpu_final(season: SeasonState,bracket: Dictionary,regular: 
 	context.physical=resolver
 	var job:=Npc._prepare_cpu_final(season,context,pin)
 	return {"job":job,"season":season} if not job.is_empty() else {}
+
+# Final is an already validated physical report, never a statistical rerun.
+# Complete the detached game and project its carried career award separately.
+static func _close_cpu_final(terminal: Dictionary,report: Dictionary) -> Dictionary:
+	var season: SeasonState=terminal.get("season")
+	if season==null or season.get_script()!=FinalRegularSeedFork or season.phase!=SeasonState.Phase.FINAL \
+			or season.round_index!=10 or season.results.size()!=32 or season.player_results.size()!=10 \
+			or season.career==null or season.career.active_tier()!=1 or season.career.runs.size()!=1 \
+			or season.champion!=-1 or season.playoff_seeds.has(0) or not season.league_rules.is_empty() \
+			or season.career.runs[0].get("league")!="standard" or season.career.runs[0].get("status")!="active": return {}
+	var job: Dictionary=terminal.job
+	var result:=_npc_result(report,job)
+	if result.is_empty() or result.get("id")!=32 or result.get("round")!=11 or result.get("neutral")!=true \
+			or not Codec.same(season.final_fixture,job.fixture): return {}
+	var before_player:=season.build.to_data()
+	var prefix:=season.results.duplicate(true)
+	var prior: Dictionary={}
+	for club in range(6):
+		var bank: Dictionary=_club_build(season,club)._bank.view()
+		if bank.rewards.has("32"): return {}
+		prior[str(club)]=bank.rewards.duplicate()
+	var resolver:=OpeningResolver.new()
+	resolver._owner=season;resolver._first_id=32
+	resolver._rows.assign([result]);resolver.projecting=true
+	season.physical=resolver
+	var playoffs:=preload("playoffs.gd")
+	var complete: bool=playoffs.prepare_final(season)
+	resolver._owner=null;resolver.projecting=false
+	if not complete or resolver.cursor!=1 or season.phase!=SeasonState.Phase.COMPLETE or season.results.size()!=33 \
+			or not Codec.same(season.results.slice(0,32),prefix) or not Codec.same(season.results[-1],result) \
+			or not Codec.same(season.build.to_data(),before_player) or season.champion!=SeasonState._winner(result): return {}
+	var awards: Dictionary={}
+	for club in range(6):
+		var key:=str(club)
+		var ledger: Dictionary=prior[key].duplicate()
+		if club in [int(result.home),int(result.away)]:
+			ledger["32"]=club==season.champion
+			var bank:=_club_build(season,club)
+			var events:=_reward_events(bank)
+			if events.is_empty() or events[-1].get("game")!=32 or events[-1].get("win")!=ledger["32"]: return {}
+			awards[key]=events[-1].duplicate(true)
+		if not Codec.same(_club_build(season,club)._bank.view().rewards,ledger): return {}
+	if awards.size()!=2 or not season.career.sync(season): return {}
+	# The live projection intentionally keeps its one-session row active even
+	# at GAME_END. Its authenticated Base title supplies the prior progression
+	# gate; the closed row uses the actual carried ordinal, never the local 1.
+	var native: Dictionary=season.career.runs[-1]
+	var carried: Dictionary=season.career.start_basis
+	var proof:=ClubSeasonRecord.capture(season)
+	if not Contract.valid(carried) or native.get("status")!="active" or native.get("tier")!=1 \
+			or native.get("league")!="standard" or not native.get("receipt",{}).is_empty() \
+			or not Codec.same(native.proof,proof) or season.career.cleared(1,"standard"): return {}
+	var receipt:=ClubSeasonRecord.receipt(proof,true,1)
+	if receipt.is_empty() or receipt.finish!="missed": return {}
+	var titles: Dictionary={carried.entitlement.title_key:true}
+	var record: Dictionary=native.duplicate(true)
+	record.id=int(carried.basis.ordinal)
+	record.status="completed"
+	record.receipt=receipt.duplicate(true)
+	var accepted:=ClubCareer._progression_record(record,titles)
+	if accepted.get("finish")!="missed" or titles.has(LeagueCareer.title_key("standard",1)): return {}
+	return {"season":season,"receipt":receipt,"awards":awards,"proof":proof,"run":record}
 
 static func _reward_events(build: SeasonBuild) -> Array:
 	return build._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")
