@@ -5,13 +5,15 @@ const Npc=preload("standard_d1_npc.gd")
 const Codec=preload("codec.gd")
 const Contract=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
 const KIND: String="common-standard-d1-opening-settled-v1"
+const ROUND_TWO_KIND: String="common-standard-d1-round-two-settled-v1"
 const LIMIT: int=4*1024*1024
 
 class OpeningResolver extends SeasonPhysicalFixtures:
 	var _owner: SeasonState
 	var _rows: Array[Dictionary]=[]
+	var _first_id: int=1
 	func resolve(season: SeasonState, fixture: Dictionary) -> Dictionary:
-		if season!=_owner or not projecting or cursor>=_rows.size() or fixture.get("id")!=cursor+1:
+		if season!=_owner or not projecting or cursor>=_rows.size() or fixture.get("id")!=cursor+_first_id:
 			return {}
 		var data: Dictionary=_rows[cursor]
 		for member: String in ["id","round","away","home"]:
@@ -101,6 +103,72 @@ static func _project_checked(checked: Dictionary, pending_sha: String) -> Dictio
 		"results":candidate.results.duplicate(true),"player_results":candidate.player_results.duplicate(true),
 		"build":candidate.build.to_data(),"opponents":candidate.opponents.to_data(),
 		"career":candidate.career.runs[0].duplicate(true),"rewards":rewards}}
+
+# Same reviewed settlement path, only for a checked detached post-upgrade
+# Round Two. Nothing here owns the installed slot or writes any bytes.
+static func project_round_two(checked: Dictionary,prior: Dictionary) -> Dictionary:
+	if checked.is_empty() or not Codec.whole(prior.get("round_index"),1,1) \
+			or not prior.get("rewards") is Dictionary or prior.rewards.size()!=6 \
+			or not checked.get("reports") is Array or checked.reports.size()!=2 or checked.jobs.size()!=2: return {}
+	var season: SeasonState=checked.human.season
+	if season==null or season.phase!=SeasonState.Phase.REGULAR or season.round_index!=1 \
+			or not Codec.same(season.results,prior.results) or not Codec.same(season.player_results,prior.player_results) \
+			or not Codec.same(checked.human.fixture,season.pending_fixture()) or checked.human.fixture.id!=3: return {}
+	var match_one:=_npc_result(checked.reports[0],checked.jobs[0])
+	var match_two:=_npc_result(checked.reports[1],checked.jobs[1])
+	if match_one.is_empty() or match_two.is_empty(): return {}
+	var before: Dictionary={}
+	for club in range(6):
+		var build:=_club_build(season,club)
+		var key: String=str(club)
+		var events:=_reward_events(build)
+		var history: Dictionary=build._bank.view().rewards
+		if not build.d1_pricing_valid() or events.size()!=1 or not prior.rewards.has(key) \
+				or not Codec.same(events[0],prior.rewards[key].reward_event) \
+				or not Codec.same(history,{str(int(events[0].game)):events[0].win}): return {}
+		before[key]={"cash":build.cash(),"first":events[0].duplicate(true)}
+	var human: Dictionary=checked.report
+	if not Pending._valid_human(human,checked.human,3): return {}
+	var resolver:=OpeningResolver.new()
+	resolver._owner=season;resolver._first_id=4
+	resolver._rows.assign([match_one,match_two]);resolver.projecting=true
+	season.physical=resolver
+	var h: Array=human.human
+	var fixture: Dictionary=checked.human.fixture
+	var ok:=season._validate_player_result(3,int(h[1]),int(h[2]),h[3],h[4],h[5],h[6],h[7],h[8],h[9],h[10],h[11],h[12], \
+		[],human.venue,null,null,null,null,{},null,null,fixture)
+	resolver._owner=null;resolver.projecting=false
+	if not ok or resolver.cursor!=2 or season.round_index!=2 or season.results.size()!=6 or season.player_results.size()!=2 \
+			or not Codec.same(season.results.slice(0,3),prior.results) \
+			or not Codec.same(season.player_results.slice(0,1),prior.player_results) \
+			or not season.career.sync(season) or season.career.active_tier()!=1: return {}
+	var rewards:=_round_two_rewards(season,before)
+	if rewards.is_empty(): return {}
+	return {"version":1,"kind":ROUND_TWO_KIND,"round_index":2,"results":season.results.duplicate(true), \
+		"player_results":season.player_results.duplicate(true),"build":season.build.to_data(), \
+		"opponents":season.opponents.to_data(),"career":season.career.runs[0].duplicate(true),"rewards":rewards}
+
+static func _reward_events(build: SeasonBuild) -> Array:
+	return build._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")
+
+static func _round_two_rewards(season: SeasonState,before: Dictionary) -> Dictionary:
+	var rows: Dictionary={}
+	for game: Dictionary in season.results.slice(3,6):
+		if game.get("round")!=1 or not Codec.whole(game.get("id"),3,5): return {}
+		for club: int in [int(game.away),int(game.home)]:
+			var key: String=str(club)
+			if rows.has(key) or not before.has(key): return {}
+			var build:=_club_build(season,club)
+			var events:=_reward_events(build)
+			var won: bool=SeasonState._winner(game)==club
+			var first: Dictionary=before[key].first
+			var rewards: Dictionary={str(int(first.game)):first.win,str(int(game.id)):won}
+			if not build.d1_pricing_valid() or events.size()!=2 or not Codec.same(events[0],first) \
+					or events[1].game!=game.id or events[1].win!=won \
+					or not Codec.same(build._bank.view().rewards,rewards): return {}
+			rows[key]={"fixture":int(game.id),"win":won,"opening_cash":before[key].cash, \
+				"closing_cash":build.cash(),"reward_event":events[1].duplicate(true)}
+	return rows if rows.size()==6 else {}
 
 static func restore(bytes: PackedByteArray, pending_bytes: PackedByteArray) -> Dictionary:
 	return _verified(bytes,pending_bytes).get("receipt",{})

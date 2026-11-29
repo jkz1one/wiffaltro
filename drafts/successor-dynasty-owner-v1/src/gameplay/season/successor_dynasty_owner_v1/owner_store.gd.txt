@@ -3592,7 +3592,7 @@ static func _installed_standard_d1_slot(bytes: PackedByteArray) -> Dictionary:
 		return contract._durable_shape(bytes)
 	var text:=bytes.slice(INSTALLED_STANDARD_D1_HELD.length()).get_string_from_utf8()
 	var value: Variant=JSON.parse_string(text)
-	if not value is Dictionary or not Codec.whole(value.get("version"),1,7) \
+	if not value is Dictionary or not Codec.whole(value.get("version"),1,8) \
 			or not value.get("witness") is Dictionary or not value.get("draft") is Dictionary \
 			or not value.get("human") is Dictionary or not contract.Start.sha(value.get("stamp")) \
 			or contract._slot_text(value)!=text: return {}
@@ -3612,9 +3612,12 @@ static func _installed_standard_d1_slot(bytes: PackedByteArray) -> Dictionary:
 	if value.version>=6:
 		expected_keys.append("round_two_human")
 		if not value.get("round_two_human") is Dictionary: return {}
-	if value.version==7:
+	if value.version>=7:
 		expected_keys.append("round_two_reports")
 		if not value.get("round_two_reports") is Array or value.round_two_reports.size() not in [1,2]: return {}
+	if value.version==8:
+		expected_keys.append("round_two_settlement")
+		if not value.get("round_two_settlement") is Dictionary or value.round_two_reports.size()!=2: return {}
 	if not SeasonOwnership._keys(value,expected_keys): return {}
 	var body: Dictionary=value.duplicate()
 	body.erase("stamp")
@@ -3655,7 +3658,12 @@ static func verify_installed_standard_d1_draft(source: Dictionary) -> bool:
 		var native:=_project_installed_standard_d1_use(source.value,player)
 		if native.is_empty() or not Codec.same(source.value.held_use,native.receipt): return false
 		if not source.value.has("round_two_human"): return true
-		return not _installed_standard_d1_round_two_jobs(source.value,native).is_empty()
+		var checked:=_installed_standard_d1_round_two_jobs(source.value,native)
+		if checked.is_empty(): return false
+		if not source.value.has("round_two_settlement"): return true
+		var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
+		var receipt: Dictionary=api.project_round_two(checked,source.value.settlement)
+		return not receipt.is_empty() and contract._slot_text(receipt)==contract._slot_text(source.value.round_two_settlement)
 	if source.value.has("shop"):
 		var durable_shop: Dictionary=source.value.shop
 		var inputs:=_standard_d1_shop_inputs(source.value)
@@ -5299,6 +5307,7 @@ static func adopt_installed_standard_d1_read(reader: Node,expected: PackedByteAr
 		if source.value.has("shop"): view=_installed_standard_d1_shop_view(view,source.value.shop)
 		if source.value.has("held_use"): view=_installed_standard_d1_used_view(view,source.value.held_use)
 		if source.value.has("round_two_human"): view=_installed_standard_d1_round_two_view(view,source.value.round_two_human,source.value.get("round_two_reports",[]))
+		if source.value.has("round_two_settlement"): view=_installed_standard_d1_round_two_paid_view(view,source.value.round_two_settlement)
 	elif source.value.has("human"):
 		if source.value.has("reports"):
 			if _installed_standard_d1_jobs(source.value).is_empty(): return {}
@@ -5411,7 +5420,7 @@ static func _installed_standard_d1_round_two_jobs(value: Dictionary,native: Dict
 	var reports: Array=value.get("round_two_reports",[])
 	for i in range(reports.size()):
 		if not npc.valid(reports[i],jobs[i]): return {}
-	return {"human":origin,"jobs":jobs,"reports":reports}
+	return {"human":origin,"jobs":jobs,"reports":reports,"report":value.round_two_human}
 
 static func installed_standard_d1_cpu_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
 	if not worker and (expected.is_empty() or expected!=_installed_standard_d1_bound): return {}
@@ -5624,7 +5633,9 @@ static func _installed_standard_d1_paid_view(view: Dictionary,receipt: Dictionar
 static func settle_installed_standard_d1(expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound: return {}
 	var source:=_installed_standard_d1_source()
-	if source.is_empty() or source.bytes!=expected or source.value.version!=2 or source.value.reports.size()!=2: return {}
+	if source.is_empty() or source.bytes!=expected: return {}
+	if source.value.version==7: return _settle_installed_standard_d1_round_two(expected,source.value)
+	if source.value.version!=2 or source.value.reports.size()!=2: return {}
 	var receipt:=_project_installed_standard_d1_settlement(source.value)
 	if receipt.is_empty(): return {}
 	var prior: Dictionary=source.value
@@ -5639,6 +5650,52 @@ static func settle_installed_standard_d1(expected: PackedByteArray) -> Dictionar
 			or not Codec.same(stage.settlement,receipt): return {}
 	var draft: SeasonState=Owner.Previous.restore_d1_draft(stage.draft)
 	var view:=_installed_standard_d1_paid_view(_installed_standard_d1_view(body,stage.witness,draft),stage.settlement)
+	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(body,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d1_bound=body
+		return {"outcome":"saved","view":view}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
+static func _installed_standard_d1_round_two_paid_view(view: Dictionary,receipt: Dictionary) -> Dictionary:
+	if view.is_empty() or receipt.get("round_index")!=2 or not receipt.get("results") is Array \
+			or receipt.results.size()!=6 or not receipt.get("rewards") is Dictionary or receipt.rewards.size()!=6: return {}
+	var cash: Variant=receipt.rewards.get("0",{}).get("closing_cash")
+	if not Codec.whole(cash,0,100000): return {}
+	view.state="standard_d1_round_two_paid"
+	view.cash=int(cash)
+	view.scores=[]
+	for row: Dictionary in receipt.results.slice(3,6):
+		view.scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	return view
+
+static func _settle_installed_standard_d1_round_two(expected: PackedByteArray,old: Dictionary) -> Dictionary:
+	if old.version!=7 or old.round_two_reports.size()!=2 or not old.held_use.get("player") is String: return {}
+	var native:=_project_installed_standard_d1_use(old,old.held_use.player)
+	if native.is_empty() or not Codec.same(old.held_use,native.receipt): return {}
+	var checked:=_installed_standard_d1_round_two_jobs(old,native)
+	if checked.is_empty(): return {}
+	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
+	var receipt: Dictionary=api.project_round_two(checked,old.settlement)
+	if receipt.is_empty(): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var next: Dictionary=old.duplicate()
+	next.version=8
+	next.round_two_settlement=receipt
+	next.erase("stamp")
+	next.stamp=contract._slot_text(next).sha256_text()
+	var body: PackedByteArray=(INSTALLED_STANDARD_D1_HELD+contract._slot_text(next)).to_utf8_buffer()
+	var stage:=_installed_standard_d1_slot(body)
+	if stage.is_empty() or contract._slot_text(stage.round_two_settlement)!=contract._slot_text(receipt): return {}
+	for key: String in ["witness","draft","human","reports","settlement","shop","held_use","round_two_human","round_two_reports"]:
+		if not Codec.same(stage[key],old[key]): return {}
+	var draft: SeasonState=Owner.Previous.restore_d1_draft(stage.draft)
+	var view:=_installed_standard_d1_paid_view(_installed_standard_d1_view(body,stage.witness,draft),stage.settlement)
+	view=_installed_standard_d1_used_view(_installed_standard_d1_shop_view(view,stage.shop),stage.held_use)
+	view=_installed_standard_d1_round_two_paid_view(view,stage.round_two_settlement)
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
 	saving=true
 	var outcome:=_write_exact_result(body,expected,false)
