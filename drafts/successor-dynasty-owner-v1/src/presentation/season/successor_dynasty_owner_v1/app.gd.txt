@@ -1631,12 +1631,13 @@ func _complete_installed_standard_d1_cpu(_report: Dictionary,runner: Node,expect
 	_installed_dugout_d1_cpu_done(runner,result.get("view",{}),"The CPU result was not verified. Your previous checkpoint is unchanged.")
 
 func settle_installed_standard_d1(expected: PackedByteArray) -> void:
+	var state: String=installed_dugout_d1_draft.get("state","")
 	if _busy or is_instance_valid(ai_runner) or installed_dugout_d1_reading() \
-			or installed_dugout_d1_draft.get("state") not in ["standard_d1_held","standard_d1_round_two_held"] or saved_bytes!=expected \
+			or state not in ["standard_d1_held","standard_d1_round_two_held","standard_d1_round_three_held"] or saved_bytes!=expected \
 			or installed_dugout_d1_draft.get("cpu_scores",[]).size()!=2 \
 			or menu==null or not menu.visible or menu.page!="home": return
-	if installed_dugout_d1_draft.get("state")=="standard_d1_round_two_held":
-		_begin_round_two_payout(expected)
+	if state in ["standard_d1_round_two_held","standard_d1_round_three_held"]:
+		_begin_round_two_payout(expected,state=="standard_d1_round_three_held")
 		return
 	_busy=true
 	notice="Settling the three saved games… Keep this window open."
@@ -1647,22 +1648,23 @@ func settle_installed_standard_d1(expected: PackedByteArray) -> void:
 	_busy=false
 	_show_installed_standard_payout(outcome)
 
-func _begin_round_two_payout(expected: PackedByteArray) -> void:
+func _begin_round_two_payout(expected: PackedByteArray,round_three: bool=false) -> void:
 	_installed_dugout_d1_epoch+=1
 	var reader:=InstalledD1Reader.new()
 	_installed_dugout_d1_reader=reader
 	add_child(reader)
-	reader.completed.connect(_finish_round_two_payout.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
-	notice="Checking the three Round 2 games… Nothing is being written."
+	reader.completed.connect(_finish_round_two_payout.bind(reader,_installed_dugout_d1_epoch,expected,round_three),CONNECT_ONE_SHOT)
+	notice="Checking the three Round %d games… Nothing is being written."%(3 if round_three else 2)
 	show_season()
-	if not reader.start_round_two_payout(expected):
-		_finish_round_two_payout("refused",reader,_installed_dugout_d1_epoch,expected)
+	if not reader.start_round_two_payout(expected,round_three):
+		_finish_round_two_payout("refused",reader,_installed_dugout_d1_epoch,expected,round_three)
 
-func _finish_round_two_payout(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+func _finish_round_two_payout(outcome: String,reader: Node,epoch: int,expected: PackedByteArray,round_three: bool=false) -> void:
 	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
 	var result: Dictionary={}
-	if outcome=="verified" and saved_bytes==expected and installed_dugout_d1_draft.get("state")=="standard_d1_round_two_held":
-		result=Store.settle_installed_standard_d1_round_two(expected,reader)
+	var state: String="standard_d1_round_three_held" if round_three else "standard_d1_round_two_held"
+	if outcome=="verified" and saved_bytes==expected and installed_dugout_d1_draft.get("state")==state:
+		result=Store.settle_installed_standard_d1_regular(expected,reader,3 if round_three else 2)
 	_drop_installed_dugout_d1()
 	_show_installed_standard_payout(result)
 
