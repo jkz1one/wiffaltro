@@ -5,6 +5,7 @@ const Common=preload("common_lifecycle.gd")
 const Intent=preload("standard_d1_intent.gd")
 const Life=preload("lifecycle.gd")
 const KIND: String="common-standard-d1-transition-v1"
+const RETRY: String="common-standard-d1-carried-retry-v1"
 
 static func derive(owner: RefCounted, seed_value: int) -> Dictionary:
 	var title: Dictionary=Intent.qualify(owner,seed_value)
@@ -16,7 +17,8 @@ static func derive(owner: RefCounted, seed_value: int) -> Dictionary:
 
 static func valid(value: Variant) -> bool:
 	if not value is Dictionary or not SeasonOwnership._keys(value,["version","kind","basis","entitlement"]) \
-			or not SeasonOwnership._whole(value.version,1,1) or value.kind!=KIND or not Start.valid(value.basis): return false
+			or not SeasonOwnership._whole(value.version,1,2) or value.kind!=KIND or not Start.valid(value.basis): return false
+	if value.version==2: return _valid_retry(value.basis,value.entitlement)
 	var basis: Dictionary=value.basis
 	var title: Variant=value.entitlement
 	if not title is Dictionary or not SeasonOwnership._keys(title,["kind","profile","lineage","from","to","seed","close","fold","proof","title_key"]) \
@@ -41,6 +43,27 @@ static func valid(value: Variant) -> bool:
 			or ClubSeasonRecord.analyze(proof).get("finish")!="champion": return false
 	var receipt: Dictionary=ClubSeasonRecord.receipt(proof,close.first_title,0)
 	return not receipt.is_empty() and ClubCareer.same(receipt,close.receipt) and ClubCareer.same(receipt,fold.receipt)
+
+static func _valid_retry(basis: Dictionary,value: Variant) -> bool:
+	if not value is Dictionary or not SeasonOwnership._keys(value,["kind","title_key","source_close","source_sha256",
+			"closed_run_sha256","from","to","sequence","common_sha256","credits","receipt"]) or value.kind!=RETRY \
+			or value.title_key!=Intent.ClubLeagueCareer.title_key("standard",0) \
+			or not SeasonOwnership._whole(value.from,2,ClubCareer.MAX_RUNS-1) \
+			or not SeasonOwnership._whole(value.to,int(value.from)+1,int(value.from)+1) or basis.ordinal!=value.to \
+			or not SeasonOwnership._whole(value.sequence,int(value.from),ClubCareer.MAX_RUNS*2) \
+			or value.sequence!=basis.common_sequence or value.common_sha256!=basis.common_sha256 \
+			or not Start.sha(value.source_sha256) or not Start.sha(value.closed_run_sha256) \
+			or value.source_close!="%s:%d:close"%[basis.lineage,int(value.from)] \
+			or basis.seed!=retry_seed(basis.lineage,int(value.to)) or not SeasonOwnership._whole(value.credits,0,2147483647):
+		return false
+	var a: Variant=value.receipt
+	return SeasonOwnership._keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
+		and SeasonOwnership._whole(a.version,2,2) and a.finish=="missed" and SeasonOwnership._whole(a.wins,0,10) \
+		and SeasonOwnership._whole(a.finish_award,36,36) and SeasonOwnership._whole(a.record_bonus,int(15*int(a.wins)/10.0),int(15*int(a.wins)/10.0)) \
+		and SeasonOwnership._whole(a.first_bonus,0,0) and SeasonOwnership._whole(a.total,36+int(a.record_bonus),36+int(a.record_bonus))
+
+static func retry_seed(lineage: String,ordinal: int) -> int:
+	return ("ordinary:%s:%d:nextseed"%[lineage,ordinal]).hash() & 0x7fffffff
 
 # Retain the exact admitted Common V4 bytes, not the rotating backup or only
 # the compact score projection. The digest is an integrity check, not authority.
@@ -91,6 +114,8 @@ static func restore_witnessed_d1_draft(witness: Variant, draft: Variant) -> Seas
 	var season: SeasonState=codec.restore_d1_draft(draft)
 	if season==null: return null
 	var stored: Dictionary=season.career.start_basis
+	# The old Base-champion reader is not a retry archive admission.
+	if stored.get("version")!=1: return null
 	var derived:=rederive_from_witness(witness,int(stored.basis.seed))
 	return season if not derived.is_empty() and ClubCareer.same(stored,derived) else null
 
