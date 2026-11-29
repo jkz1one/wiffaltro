@@ -1453,6 +1453,44 @@ func _installed_dugout_d1_round_menu(expected: PackedByteArray) -> bool:
 		and installed_dugout_d1_draft.get("state") in ["unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","scramble_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"] and saved_bytes==expected \
 		and menu!=null and menu.visible and menu.page=="home"
 
+func installed_standard_d1_cpu_running() -> bool:
+	return installed_dugout_d1_draft.get("state")=="standard_d1_held" and is_instance_valid(ai_runner) \
+		and ai_runner.get_script()==load(Store.INSTALLED_PHYSICAL_CHILD)
+
+func play_installed_standard_d1_cpu(expected: PackedByteArray) -> void:
+	if _busy or is_instance_valid(ai_runner) or installed_dugout_d1_reading() \
+			or installed_dugout_d1_draft.get("state")!="standard_d1_held" or saved_bytes!=expected \
+			or installed_dugout_d1_draft.get("cpu_scores",[]).size()>=2 \
+			or menu==null or not menu.visible or menu.page!="home": return
+	_busy=true
+	var api: Script=load(Store.INSTALLED_PHYSICAL_CHILD)
+	var runner: Node=api.new()
+	ai_runner=runner
+	add_child(runner)
+	runner.finished.connect(_complete_installed_standard_d1_cpu.bind(runner,expected),CONNECT_ONE_SHOT)
+	runner.failed.connect(func(reason: String) -> void: _installed_dugout_d1_cpu_done(runner,{},reason),CONNECT_ONE_SHOT)
+	if not runner.start_standard_opening(expected):
+		_installed_dugout_d1_cpu_done(runner,{},"The assigned CPU game could not start. Your save is unchanged.")
+		return
+	show_season()
+
+func cancel_installed_standard_d1_cpu() -> void:
+	if not installed_standard_d1_cpu_running(): return
+	ai_runner.cancel()
+	_installed_dugout_d1_cpu_done(ai_runner,{},"CPU game canceled. Your saved results are unchanged.")
+
+func _complete_installed_standard_d1_cpu(_report: Dictionary,runner: Node,expected: PackedByteArray) -> void:
+	if runner!=ai_runner or not _busy or not installed_standard_d1_cpu_running(): return
+	var result: Dictionary={}
+	if saved_bytes==expected: result=Store.write_installed_standard_d1_cpu(expected,runner)
+	if result.get("outcome")=="renamed_unverified":
+		ai_runner=null;runner.queue_free();_busy=false
+		_open_installed_dugout_d1({})
+		notice="The CPU result needs verification. Use Continue to check your save."
+		show_season()
+		return
+	_installed_dugout_d1_cpu_done(runner,result.get("view",{}),"The CPU result was not verified. Your previous checkpoint is unchanged.")
+
 func play_installed_dugout_d1_cpu(expected: PackedByteArray) -> void:
 	if not _installed_dugout_d1_round_menu(expected): return
 	_busy=true
