@@ -8,6 +8,7 @@ const KIND: String="common-standard-d1-opening-settled-v1"
 const ROUND_TWO_KIND: String="common-standard-d1-round-two-settled-v1"
 const ROUND_THREE_KIND: String="common-standard-d1-round-three-settled-v1"
 const REGULAR_KIND: String="common-standard-d1-regular-settled-v1"
+const FINAL_REGULAR_KIND: String="common-standard-d1-final-regular-seeded-v1"
 const LIMIT: int=4*1024*1024
 
 class OpeningResolver extends SeasonPhysicalFixtures:
@@ -22,6 +23,46 @@ class OpeningResolver extends SeasonPhysicalFixtures:
 			if data.get(member)!=fixture.get(member): return {}
 		cursor+=1
 		return data.duplicate(true)
+
+# Like the earned Doubleheader last-date fork, this transaction stops at
+# seeding. CPU or managed postseason play belongs to a later receipt.
+# Its exact runtime type is not an installed or public career owner.
+class FinalRegularSeedFork extends "res://src/gameplay/season/successor_live_play_v1/runtime.gd":
+	func _begin_playoffs() -> bool:
+		if round_index!=10 or phase!=SeasonState.Phase.REGULAR or results.size()!=30 or player_results.size()!=10 \
+				or not playoff_seeds.is_empty() or not semifinals.is_empty() or not final_fixture.is_empty() or champion!=-1 \
+				or not physical is OpeningResolver or not physical.projecting or physical.cursor!=2: return false
+		var ranked: Array[Dictionary]=standings()
+		if ranked.size()!=6: return false
+		for row: Dictionary in ranked.slice(0,4): playoff_seeds.append(int(row.team))
+		for pair: int in range(2):
+			semifinals.append({"id":30+pair,"round":10,"home":playoff_seeds[pair],"away":playoff_seeds[3-pair]})
+		phase=SeasonState.Phase.SEMIFINAL
+		return true
+
+static func _final_seed_fork(source: SeasonState) -> SeasonState:
+	if source==null or source.round_index!=9 or source.phase!=SeasonState.Phase.REGULAR \
+			or source.build==null or not source.build.d1_pricing_valid() or source.ownership==null \
+			or source.career==null or source.career.active_tier()!=1 or source.opponents==null \
+			or not source.league_rules.is_empty() or source.opponents.clubs.size()!=5: return null
+	var result:=FinalRegularSeedFork.new()
+	if not Pending.Codec.install_fields(result,Pending.Codec.FIELDS,Pending.Codec.data_fields(source,Pending.Codec.FIELDS)): return null
+	var detach=preload("res://src/gameplay/season/successor_owner_career_v1/pending.gd")
+	result.ownership=source.ownership.fork()
+	result.build=detach._fork_build(source.build)
+	result.career=source.career.fork()
+	result.opponents=load("res://src/gameplay/season/successor_league_general_v2/opponents.gd").new()
+	result.opponents._format=source.opponents._format
+	result.opponents.draft_rule=source.opponents.draft_rule
+	result.opponents.draft_order.assign(source.opponents.draft_order)
+	if result.build==null or result.ownership==source.ownership or result.build==source.build or result.career==source.career: return null
+	for club: String in source.opponents.clubs:
+		var row: Dictionary=source.opponents.clubs[club].duplicate(true)
+		var original: SeasonBuild=row.build
+		row.build=detach._fork_build(original)
+		if row.build==null or row.build==original: return null
+		result.opponents.clubs[club]=row
+	return result
 
 static func _npc_result(report: Dictionary, job: Dictionary) -> Dictionary:
 	var state: MatchState=job.state
@@ -117,11 +158,12 @@ static func project_round_three(checked: Dictionary,first: Dictionary,second: Di
 static func project_regular_date(checked: Dictionary,history: Array[Dictionary]) -> Dictionary:
 	return _project_regular(checked,history) if history.size()>=3 else {}
 
-static func _project_regular(checked: Dictionary,history: Array[Dictionary]) -> Dictionary:
+static func project_final_regular(checked: Dictionary,history: Array[Dictionary]) -> Dictionary:
+	return _project_regular(checked,history,true) if history.size()==9 else {}
+
+static func _project_regular(checked: Dictionary,history: Array[Dictionary],seed_terminal: bool=false) -> Dictionary:
 	var index: int=history.size()
-	# Final regular date may run an automatic postseason; it has a distinct
-	# terminal report/grant validator and must not enter this ordinary path.
-	if index<1 or index>=9 or checked.is_empty() \
+	if index<1 or (index!=9 if seed_terminal else index>=9) or checked.is_empty() \
 			or not checked.get("reports") is Array or checked.reports.size()!=2 or checked.jobs.size()!=2: return {}
 	for i in range(index):
 		if not Codec.whole(history[i].get("round_index"),i+1,i+1) \
@@ -151,6 +193,9 @@ static func _project_regular(checked: Dictionary,history: Array[Dictionary]) -> 
 		before[key]={"cash":build.cash(),"events":events.duplicate(true),"wallet":wallet}
 	var human: Dictionary=checked.report
 	if not Pending._valid_human(human,checked.human,fixture_id): return {}
+	if seed_terminal:
+		season=_final_seed_fork(season)
+		if season==null: return {}
 	var resolver:=OpeningResolver.new()
 	resolver._owner=season;resolver._first_id=fixture_id+1
 	resolver._rows.assign([match_one,match_two]);resolver.projecting=true
@@ -167,10 +212,16 @@ static func _project_regular(checked: Dictionary,history: Array[Dictionary]) -> 
 			or not season.career.sync(season) or season.career.active_tier()!=1: return {}
 	var rewards:=_regular_rewards(season,before,index)
 	if rewards.is_empty(): return {}
-	var kind: String=ROUND_TWO_KIND if index==1 else (ROUND_THREE_KIND if index==2 else REGULAR_KIND)
-	return {"version":1,"kind":kind,"round_index":index+1,"results":season.results.duplicate(true), \
+	var kind: String=FINAL_REGULAR_KIND if seed_terminal else (ROUND_TWO_KIND if index==1 else (ROUND_THREE_KIND if index==2 else REGULAR_KIND))
+	var receipt: Dictionary={"version":1,"kind":kind,"round_index":index+1,"results":season.results.duplicate(true), \
 		"player_results":season.player_results.duplicate(true),"build":season.build.to_data(), \
 		"opponents":season.opponents.to_data(),"career":season.career.runs[0].duplicate(true),"rewards":rewards}
+	if seed_terminal:
+		if season.phase!=SeasonState.Phase.SEMIFINAL or season.playoff_seeds.size()!=4 or season.semifinals.size()!=2 \
+				or not season.final_fixture.is_empty() or season.champion!=-1 or season.player_results.size()!=10: return {}
+		receipt.playoff_seeds=season.playoff_seeds.duplicate()
+		receipt.semifinals=season.semifinals.duplicate(true)
+	return receipt
 
 static func _reward_events(build: SeasonBuild) -> Array:
 	return build._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")
