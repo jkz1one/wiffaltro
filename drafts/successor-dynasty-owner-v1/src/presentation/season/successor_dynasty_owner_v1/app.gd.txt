@@ -1090,6 +1090,47 @@ func pick_installed_standard_d1(id: String,expected: PackedByteArray) -> void:
 		notice="That pick was not saved. Use Continue before retrying."
 	show_season()
 
+func play_installed_standard_d1(expected: PackedByteArray) -> void:
+	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="standard_d1_draft" \
+			or installed_dugout_d1_draft.get("picks",[]).size()!=4 or saved_bytes!=expected \
+			or menu==null or not menu.visible or menu.page!="home": return
+	_busy=true
+	var opened:=Store.open_installed_standard_d1_match(self)
+	_busy=false
+	if opened: return
+	Store.retire_installed_standard_d1_match(self)
+	if is_instance_valid(lab) and not _close_match(false):
+		_installed_game_save_status("The away field could not open safely. Your save was not changed.")
+		return
+	season=null; _season_game=false; _fixture_id=-1
+	notice="The away field could not be verified. Your draft is unchanged."
+	show_season()
+
+func _mount_installed_standard_d1_match(opening: Dictionary) -> bool:
+	# The detached D1 lab factory takes the authored venue epoch/context,
+	# which differs from the one-session player ledger. Keep normal owner
+	# launch and every original-game scene unchanged.
+	var api: Script=load(Store.STANDARD_D1_OPENING_PATH)
+	var opened: PitchBatLab=api.lab_for(opening)
+	if opened==null or season!=null or is_instance_valid(lab): return false
+	season=opening.season; _fixture_id=int(opening.fixture.id); _season_game=true
+	_result_recorded=false; _result_saved=false
+	sales.reset()
+	loadout.close()
+	_continue.text="SAVE COMPLETED GAME"
+	_continue.hide()
+	menu.hide()
+	lab=opened
+	opened.name="ActiveMatch"
+	opened.match_return_requested.connect(finish_game)
+	opened.menu_exit_requested.connect(ask_leave_game)
+	add_child(opened)
+	if starter_player(): StarterMatchControls.new().install(opened)
+	if is_instance_valid(opened._pause_menu):
+		PitchBatLabPauseMenu._button(opened._pause_menu._main,"QUIT GAME",func() -> void:
+			if lab==opened: _request_quit())
+	return lab==opened and api._bound(self,opening)
+
 func request_installed_sponsorship() -> void:
 	if not _available() or not installed_sponsorship_available() or not _owned() \
 			or menu==null or not menu.visible or menu.page!="home": return
@@ -1361,13 +1402,30 @@ func _finish_installed_dugout_d1_game() -> void:
 		return
 	var first_save: bool=_installed_dugout_d1_return.is_empty()
 	if first_save:
-		_installed_dugout_d1_return=Store.save_installed_dugout_d1_managed(self)
+		_installed_dugout_d1_return=Store.save_installed_standard_d1_opening(self) \
+			if installed_dugout_d1_draft.get("state")=="standard_d1_draft" else Store.save_installed_dugout_d1_managed(self)
 	if _installed_dugout_d1_return.is_empty():
 		_busy=false
 		notice="The completed game could not be saved. It remains open."
 		_installed_game_save_status("Your game is still open. This result was not saved. Choose Continue to try again.")
 		return
 	var checked: Dictionary={}
+	var standard: String=_installed_dugout_d1_return.get("state","")
+	if standard in ["standard_d1_held","standard_d1_recheck"]:
+		if Store.raw()!=_installed_dugout_d1_return.bytes or not _close_match():
+			_busy=false
+			_installed_game_save_status("The game has not fully reopened. Choose Continue to recheck your save.")
+			return
+		_busy=false
+		_clear_installed_game_save_status()
+		if standard=="standard_d1_recheck":
+			var written: PackedByteArray=_installed_dugout_d1_return.bytes
+			_open_installed_dugout_d1({})
+			_begin_installed_standard_d1(written)
+		else:
+			_open_installed_dugout_d1(_installed_dugout_d1_return)
+			show_season()
+		return
 	if first_save and (_installed_dugout_d1_return.get("state") in ["equipment_held","earnings_held","scramble_held","doubleheader_held","doubleheader_club_semifinal_held","doubleheader_club_managed_final_held"] or \
 			(_installed_dugout_d1_return.get("ordinal",0)>=4 and _installed_dugout_d1_return.get("state")=="dynasty_pending")):
 		# The synchronous Store returns this exact view only after the write,
@@ -2050,7 +2108,8 @@ func _confirm_exit() -> void:
 	var mode: String = _exit_mode
 	var exiting_season: SeasonState = _exit_season
 	var envelope: RefCounted = _exit_envelope
-	var d1: bool=not installed_dugout_d1_draft.is_empty() and Store.installed_dugout_d1_match_bound(self)
+	var d1: bool=not installed_dugout_d1_draft.is_empty() and (Store.installed_dugout_d1_match_bound(self) \
+		or Store.installed_standard_d1_match_bound(self))
 	var matches: bool = mode in ["leave", "quit"] and season == _exit_season \
 		and career_owner == envelope and (d1 or (career_owner != null and career_owner.session == season)) \
 		and is_instance_valid(lab) and lab == _exit_lab and lab._match_state == _exit_state
@@ -2062,7 +2121,9 @@ func _confirm_exit() -> void:
 		return
 	if season != exiting_season or career_owner != envelope or (not d1 and (career_owner == null or career_owner.session != season)) or is_instance_valid(lab) or _exit_blocked():
 		return # Cleanup may have invoked callbacks; never quit a replacement owner.
-	if d1: season=null
+	if d1:
+		Store.retire_installed_standard_d1_match(self)
+		season=null
 	if mode == "quit":
 		_quit_now()
 	else:
