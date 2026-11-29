@@ -3735,6 +3735,9 @@ static func _installed_standard_regular_date_shapes(dates: Variant,version: int)
 			keys.append("seeded")
 			if round_number!=10 or row.get("reports",[]).size()!=2 \
 					or _installed_standard_final_regular_receipt(row.seeded).is_empty(): return false
+		if row.has("cpu_semifinals"):
+			keys.append("cpu_semifinals")
+			if not row.has("seeded") or not row.cpu_semifinals is Array or row.cpu_semifinals.size() not in [1,2]: return false
 		if row.has("after_shop"):
 			keys.append("after_shop")
 			if not paid or not _installed_standard_regular_shop_shape(row.after_shop,round_number): return false
@@ -5639,9 +5642,14 @@ static func installed_standard_d1_cpu_plan(expected: PackedByteArray,worker: boo
 		round_number=season.round_index
 	elif Codec.whole(source.value.get("version"),INSTALLED_STANDARD_D1_ORDERED_VERSION,INSTALLED_STANDARD_D1_JOURNAL_VERSION):
 		var ordered:=_project_standard_d1_ordered_regular(source.value)
-		if ordered.is_empty() or not ordered.has("held") or not Codec.whole(ordered.season.round_index,5,9): return {}
-		checked=ordered.held
-		round_number=ordered.season.round_index
+		if ordered.is_empty(): return {}
+		if ordered.has("semifinals"):
+			checked=ordered.semifinals
+			round_number=10
+		else:
+			if not ordered.has("held") or not Codec.whole(ordered.season.round_index,5,9): return {}
+			checked=ordered.held
+			round_number=ordered.season.round_index
 	elif not source.value.has("settlement"):
 		checked=_installed_standard_d1_jobs(source.value)
 	if checked.is_empty() or checked.reports.size()>=checked.jobs.size(): return {}
@@ -5655,7 +5663,7 @@ static func write_installed_standard_d1_cpu(expected: PackedByteArray,runner: No
 	if certified.is_empty(): return {}
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
 	var plan: Dictionary={}
-	if certified.get("lane")==runner.get_script().STANDARD_REGULAR:
+	if certified.get("lane") in [runner.get_script().STANDARD_REGULAR,runner.get_script().STANDARD_SEMIFINAL]:
 		# This plan came from the exact Runner that verified the child result.
 		# Recheck disk custody and binding; the domain proof need not be
 		# rebuilt on an identical revision a second time.
@@ -5668,7 +5676,8 @@ static func write_installed_standard_d1_cpu(expected: PackedByteArray,runner: No
 		if not source is Dictionary or source.get("bytes")!=expected \
 				or not next is Dictionary or not next.get("binding") is Dictionary \
 				or not next.get("fixture") is Dictionary or not checked is Dictionary \
-				or not Codec.whole(prepared.get("round"),3,9) \
+				or not Codec.whole(prepared.get("round"),3,10) \
+				or (int(prepared.round)==10)!=(certified.get("lane")==runner.get_script().STANDARD_SEMIFINAL) \
 				or str(int(next.fixture.get("id",-1)))!=certified.get("fixture") \
 				or not checked.get("jobs") is Array or not checked.get("reports") is Array \
 				or checked.jobs.size()!=2 or checked.reports.size()>=checked.jobs.size() \
@@ -5679,6 +5688,7 @@ static func write_installed_standard_d1_cpu(expected: PackedByteArray,runner: No
 		plan=installed_standard_d1_cpu_plan(expected)
 	if plan.is_empty() or certified.get("request")!=plan.request or not npc.valid(certified.get("report"),plan.next): return {}
 	if plan.round in [1,2]: return _write_installed_standard_d1_regular_cpu(expected,plan,certified.report)
+	if plan.round==10: return _write_installed_standard_d1_semifinal_cpu(expected,plan,certified.report)
 	if plan.round>=3: return _write_installed_standard_d1_later_cpu(expected,plan,certified.report)
 	var old: Dictionary=plan.source.value
 	var reports: Array=plan.checked.reports.duplicate()
@@ -6086,11 +6096,17 @@ static func _replay_standard_d1_regular_dates(season: SeasonState,old: Dictionar
 		var checked:=_installed_standard_d1_regular_jobs(old,opening.prepare_regular_managed(season),dated)
 		if checked.is_empty(): return {}
 		if dated.has("seeded"):
-			var projected_final: Dictionary=settle.project_final_regular(checked,history)
+			var projected_final: Dictionary=settle.project_final_regular_state(checked,history)
 			var retained_final:=_installed_standard_final_regular_receipt(dated.seeded)
 			if projected_final.is_empty() or retained_final.is_empty() \
-					or contract._slot_text(projected_final)!=contract._slot_text(retained_final): return {}
-			return {"season":season,"history":history,"final_regular_receipt":retained_final}
+					or contract._slot_text(projected_final.receipt)!=contract._slot_text(retained_final): return {}
+			var result: Dictionary={"season":projected_final.season,"history":history,"final_regular_receipt":retained_final}
+			if not retained_final.playoff_seeds.any(func(seed: Variant) -> bool: return int(seed)==0):
+				var bracket:=_installed_standard_d1_cpu_semifinal_jobs(projected_final.season,old,dated,retained_final)
+				if bracket.is_empty(): return {}
+				result.semifinals=bracket
+			elif dated.has("cpu_semifinals"): return {}
+			return result
 		if not dated.has("settlement"):
 			return {"season":season,"history":history,"held":checked} if i==dates.size()-1 else {}
 		var receipt: Dictionary=settle.project_regular_date(checked,history)
@@ -8612,6 +8628,58 @@ static func _installed_standard_d1_regular_jobs(value: Dictionary,origin: Dictio
 		if not npc.valid(reports[i],jobs[i]): return {}
 	return {"human":origin,"jobs":jobs,"reports":reports,"report":row.human}
 
+static func _installed_standard_d1_cpu_semifinal_jobs(season: SeasonState,old: Dictionary,row: Dictionary,receipt: Dictionary) -> Dictionary:
+	var opening: Script=load(STANDARD_D1_OPENING_PATH)
+	var context: SeasonState=opening._venue_context(season)
+	if context==null: return {}
+	context.semifinals.assign(season.semifinals.duplicate(true))
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	var pin: String=npc.canonical({"draft":old.draft,"seeded":receipt}).sha256_text()
+	var jobs: Array[Dictionary]=[]
+	for i in range(2):
+		var job: Dictionary=npc._prepare_seeded_semifinal(season,context,30+i,pin)
+		if job.is_empty(): return {}
+		jobs.append(job)
+	var reports: Array=row.get("cpu_semifinals",[])
+	if reports.size()>jobs.size(): return {}
+	for i in range(reports.size()):
+		if not npc.valid(reports[i],jobs[i]): return {}
+	return {"jobs":jobs,"reports":reports}
+
+static func _write_installed_standard_d1_semifinal_cpu(expected: PackedByteArray,plan: Dictionary,report: Dictionary) -> Dictionary:
+	var old: Dictionary=plan.source.value
+	var row: Dictionary=old.regular_dates[-1].duplicate()
+	if row.get("round")!=10 or not row.has("seeded") or plan.checked.reports.size()>=2: return {}
+	var reports: Array=plan.checked.reports.duplicate()
+	reports.append(report)
+	row.cpu_semifinals=reports
+	var next: Dictionary=old.duplicate()
+	var dates: Array=old.regular_dates.duplicate()
+	dates[-1]=row
+	next.regular_dates=dates
+	var contract=preload("standard_d1_transition.gd")
+	next.erase("stamp")
+	next.stamp=contract._slot_text(next).sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D1_HELD+contract._slot_text(next)).to_utf8_buffer()
+	var stage:=_installed_standard_d1_slot(bytes)
+	if stage.is_empty() or contract._slot_text(stage.regular_dates[-1])!=contract._slot_text(row) \
+			or not Codec.same(stage.regular_dates.slice(0,-1),old.regular_dates.slice(0,-1)): return {}
+	for key: String in old:
+		if key not in ["stamp","regular_dates"] and not Codec.same(stage[key],old[key]): return {}
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if not npc.valid(stage.regular_dates[-1].cpu_semifinals[-1],plan.next): return {}
+	var base:=_installed_standard_regular_shop_view(bytes,stage)
+	var view:=_installed_standard_regular_dates_view(base,stage.regular_dates)
+	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d1_bound=bytes
+		return {"outcome":"saved","view":view}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
 static func _write_installed_standard_d1_later_cpu(expected: PackedByteArray,plan: Dictionary,report: Dictionary) -> Dictionary:
 	var old: Dictionary=plan.source.value
 	var ordered: bool=Codec.whole(old.get("version"),INSTALLED_STANDARD_D1_ORDERED_VERSION,INSTALLED_STANDARD_D1_JOURNAL_VERSION)
@@ -8732,7 +8800,12 @@ static func _installed_standard_regular_dates_view(view: Dictionary,dates: Array
 		if date.has("seeded"):
 			var final_receipt:=_installed_standard_final_regular_receipt(date.seeded)
 			if final_receipt.is_empty(): return {}
-			return _installed_standard_regular_paid_view(view,final_receipt)
+			var seeded:=_installed_standard_regular_paid_view(view,final_receipt)
+			if seeded.is_empty(): return {}
+			seeded.cpu_scores=[]
+			for report: Dictionary in date.get("cpu_semifinals",[]):
+				seeded.cpu_scores.append([int(report.binding.fixture.id),int(report.physical.away_runs),int(report.physical.home_runs)])
+			return seeded
 		if date.has("settlement"):
 			var receipt:=_installed_standard_regular_receipt(date.settlement,int(date.round))
 			if receipt.is_empty(): return {}
