@@ -21,6 +21,10 @@ const MAX_PAYOUT: int=1024*1024
 # The measured Round 4 receipt needs 1,292,848 bytes. This still fits the
 # unchanged 2 MiB pipe frame; earlier lanes retain their original caps.
 const MAX_REGULAR_PAYOUT: int=1536*1024
+# A later-date raw receipt may exceed the wire limit; validate the exact
+# byte count and digest before parsing, with an independent expansion cap.
+const MAX_REGULAR_INFLATED: int=4*1024*1024
+const REGULAR_DEFLATE_PREFIX: String="z1:"
 const MAX_MS: int=720000
 # Exported replay repeatedly asks ResourceLoader for these authored inputs.
 # Retain them only in the one-shot worker, with no report or verdict caching.
@@ -225,6 +229,35 @@ static func _frame_limit(job: Dictionary) -> int:
 static func _payout_limit(job: Dictionary) -> int:
 	return MAX_REGULAR_PAYOUT if job.get("part")==REGULAR_PAYOUT else MAX_PAYOUT
 
+static func _encode_payout_wire(text: String,job: Dictionary) -> String:
+	var raw:=text.to_utf8_buffer()
+	if raw.is_empty(): return ""
+	if raw.size()<=_payout_limit(job): return text
+	if job.get("part")!=REGULAR_PAYOUT or raw.size()>MAX_REGULAR_INFLATED: return ""
+	var z:=raw.compress(FileAccess.COMPRESSION_DEFLATE)
+	if z.is_empty(): return ""
+	var packet: Dictionary={"count":str(raw.size()),"hash":Store.BaseArchive._hash(raw),"data":Marshalls.raw_to_base64(z)}
+	var encoded: String=REGULAR_DEFLATE_PREFIX+_wire(packet)
+	return encoded if encoded.to_utf8_buffer().size()<=_payout_limit(job) else ""
+
+static func _decode_payout_wire(encoded: String,job: Dictionary) -> String:
+	if encoded.is_empty() or encoded.to_utf8_buffer().size()>_payout_limit(job): return ""
+	if not encoded.begins_with(REGULAR_DEFLATE_PREFIX): return encoded
+	if job.get("part")!=REGULAR_PAYOUT: return ""
+	var stored:=encoded.trim_prefix(REGULAR_DEFLATE_PREFIX)
+	var packet: Variant=JSON.parse_string(stored)
+	if not Store.Codec.keys(packet,["count","hash","data"]) or _wire(packet)!=stored \
+			or not packet.count is String or not packet.count.is_valid_int() or str(int(packet.count))!=packet.count \
+			or not Store.BaseArchive._digest(packet.hash) or not packet.data is String or packet.data.is_empty(): return ""
+	var count: int=int(packet.count)
+	if count<=MAX_REGULAR_PAYOUT or count>MAX_REGULAR_INFLATED: return ""
+	var packed:=Marshalls.base64_to_raw(packet.data)
+	if packed.is_empty() or Marshalls.raw_to_base64(packed)!=packet.data: return ""
+	var raw:=packed.decompress(count,FileAccess.COMPRESSION_DEFLATE)
+	if raw.size()!=count or Store.BaseArchive._hash(raw)!=packet.hash: return ""
+	var decoded:=raw.get_string_from_utf8()
+	return decoded if decoded.to_utf8_buffer()==raw else ""
+
 func _drain(child: Dictionary) -> bool:
 	var out: FileAccess=child.out
 	var err: FileAccess=child.err
@@ -247,8 +280,8 @@ static func _decode(bytes: PackedByteArray, job: Dictionary, code: int) -> Dicti
 	var prefix: String=FRAME+_wire(job)
 	if job.get("part") in [ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,REGULAR_PAYOUT]:
 		if not lines[1].begins_with(prefix+" "): return {}
-		var encoded: String=lines[1].trim_prefix(prefix+" ")
-		if encoded.is_empty() or encoded.to_utf8_buffer().size()>_payout_limit(job): return {}
+		var encoded: String=_decode_payout_wire(lines[1].trim_prefix(prefix+" "),job)
+		if encoded.is_empty(): return {}
 		var payout: Variant=JSON.parse_string(encoded)
 		var contract=preload("standard_d1_transition.gd")
 		var visit: int=3 if job.part==ROUND_THREE_PAYOUT else 2
@@ -436,8 +469,8 @@ func worker(job: Dictionary) -> void:
 		if payout.is_empty():
 			get_tree().quit(8);return
 		var contract=preload("standard_d1_transition.gd")
-		wallets=contract._slot_text(payout)
-		if wallets.is_empty() or wallets.to_utf8_buffer().size()>_payout_limit(job):
+		wallets=_encode_payout_wire(contract._slot_text(payout),job)
+		if wallets.is_empty():
 			get_tree().quit(8);return
 	elif part==ROUND_TWO_BUY:
 		var purchase:=Store.worker_standard_d1_round_two_buy(source,job.choice)
