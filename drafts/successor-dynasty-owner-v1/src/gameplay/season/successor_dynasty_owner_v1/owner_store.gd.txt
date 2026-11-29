@@ -77,7 +77,7 @@ static var _installed_standard_d1_bound: PackedByteArray
 static var _installed_standard_d1_play: Dictionary={}
 static var _installed_standard_regular_shop: Dictionary={}
 const INSTALLED_STANDARD_D1_HELD: String="WIFFALTRO-COMMON-STANDARD-D1-OPENING/1\n"
-const INSTALLED_STANDARD_D1_JOURNAL_VERSION: int=18
+const INSTALLED_STANDARD_D1_JOURNAL_VERSION: int=19
 const STANDARD_D1_OPENING_PATH: String="res://src/gameplay/season/successor_live_play_v1/standard_d1_opening.gd"
 const STANDARD_D1_PENDING_PATH: String="res://src/gameplay/season/successor_live_play_v1/standard_d1_pending.gd"
 const STANDARD_D1_NPC_PATH: String="res://src/gameplay/season/successor_live_play_v1/standard_d1_npc.gd"
@@ -3641,16 +3641,19 @@ static func _installed_standard_d1_slot(bytes: PackedByteArray) -> Dictionary:
 		if not _installed_standard_regular_shop_shape(value.get("regular_shop")): return {}
 	if value.version>=15:
 		expected_keys.append("regular_dates")
-		if not value.get("regular_dates") is Array or value.regular_dates.size()!=1: return {}
+		if not value.get("regular_dates") is Array or value.regular_dates.size()!=(2 if value.version==19 else 1): return {}
 		var row: Variant=value.regular_dates[0]
 		var date_keys: Array=["round","human"]
 		if value.version>=16: date_keys.append("reports")
 		if value.version>=17: date_keys.append("settlement")
-		if value.version>=18: date_keys.append("after_shop")
+		if value.version==18 or (value.version==19 and row is Dictionary and row.has("after_shop")): date_keys.append("after_shop")
 		if not Codec.keys(row,date_keys) or not Codec.whole(row.round,4,4) or not row.human is Dictionary: return {}
 		if value.version>=16 and (not row.reports is Array or row.reports.size()<1 or row.reports.size()>2): return {}
 		if value.version>=17 and (row.reports.size()!=2 or not standard_d1_regular_payout_valid(row.settlement,int(row.round))): return {}
-		if value.version>=18 and not _installed_standard_regular_shop_shape(row.after_shop,int(row.round)): return {}
+		if row.has("after_shop") and not _installed_standard_regular_shop_shape(row.after_shop,int(row.round)): return {}
+		if value.version==19:
+			var next: Variant=value.regular_dates[1]
+			if not Codec.keys(next,["round","human"]) or not Codec.whole(next.round,5,5) or not next.human is Dictionary: return {}
 	if not SeasonOwnership._keys(value,expected_keys): return {}
 	var body: Dictionary=value.duplicate()
 	body.erase("stamp")
@@ -3724,13 +3727,16 @@ static func verify_installed_standard_d1_draft(source: Dictionary,side: Dictiona
 		if source.value.has("regular_shop") and not shop.replay_regular_shop(checked.human.season,source.value.regular_shop): return false
 		if not source.value.has("regular_dates"): return true
 		var later: Dictionary=opening_api.prepare_regular_managed(checked.human.season)
-		var regular:=_installed_standard_d1_regular_jobs(source.value,later)
-		if regular.is_empty(): return false
 		var date: Dictionary=source.value.regular_dates[0]
+		var regular:=_installed_standard_d1_regular_jobs(source.value,later,date)
+		if regular.is_empty(): return false
 		if not date.has("settlement"): return true
 		var recomputed_date: Dictionary=api.project_regular_date(regular,_standard_d1_early_settlements(source.value))
 		if recomputed_date.is_empty() or contract._slot_text(recomputed_date)!=contract._slot_text(date.settlement): return false
-		return not date.has("after_shop") or shop.replay_regular_shop(later.season,date.after_shop)
+		if date.has("after_shop") and not shop.replay_regular_shop(later.season,date.after_shop): return false
+		if source.value.regular_dates.size()==1: return true
+		var next_opening: Dictionary=opening_api.prepare_regular_managed(later.season)
+		return _installed_standard_d1_regular_human_valid(source.value.regular_dates[1],next_opening)
 	if source.value.has("shop"):
 		var durable_shop: Dictionary=source.value.shop
 		var inputs:=_standard_d1_shop_inputs(source.value)
@@ -5388,6 +5394,8 @@ static func adopt_installed_standard_d1_read(reader: Node,expected: PackedByteAr
 					if source.value.has("regular_dates"):
 						var date: Dictionary=source.value.regular_dates[0]
 						view=_installed_standard_regular_later_shop_view(expected,source.value) if date.has("settlement") else _installed_standard_regular_held_view(view,date)
+						if source.value.regular_dates.size()==2:
+							view=_installed_standard_regular_held_view(view,source.value.regular_dates[1])
 		elif source.value.has("round_two_shop"):
 			var targets: Array=reader.verified_round_two_targets(expected)
 			if not standard_d1_round_two_targets_valid(targets): return {}
@@ -5450,8 +5458,8 @@ static func open_installed_standard_d1_match(app: Variant) -> bool:
 		if season==null: return false
 		var api: Script=load(STANDARD_D1_OPENING_PATH)
 		opening=api.prepare_round_three(season)
-	elif Codec.whole(source.value.get("version"),13,14):
-		var ready:=_project_installed_standard_d1_regular_managed(source.value)
+	elif Codec.whole(source.value.get("version"),13,14) or Codec.whole(source.value.get("version"),17,18):
+		var ready:=_project_installed_standard_d1_next_managed(source.value)
 		if ready==null: return false
 		var api: Script=load(STANDARD_D1_OPENING_PATH)
 		opening=api.prepare_regular_managed(ready)
@@ -8365,6 +8373,17 @@ static func _project_installed_standard_d1_regular_managed(old: Dictionary) -> S
 		if not shop.replay_regular_shop(session,old.regular_shop): return null
 	return session
 
+static func _project_installed_standard_d1_next_managed(old: Dictionary) -> SeasonState:
+	if Codec.whole(old.get("version"),13,14): return _project_installed_standard_d1_regular_managed(old)
+	if not Codec.whole(old.get("version"),17,18): return null
+	var paid:=_project_installed_standard_d1_regular_paid(old)
+	if paid.is_empty(): return null
+	var season: SeasonState=paid.season
+	var journal: Dictionary=old.regular_dates[0].get("after_shop",{})
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	if not journal.is_empty() and not shop.replay_regular_shop(season,journal): return null
+	return season
+
 static func _installed_standard_d1_regular_human_valid(row: Dictionary,opening: Dictionary) -> bool:
 	if opening.is_empty() or opening.get("kind") not in ["regular_home","regular_away"] \
 			or row.get("round")!=int(opening.fixture.round)+1: return false
@@ -8374,8 +8393,8 @@ static func _installed_standard_d1_regular_human_valid(row: Dictionary,opening: 
 # After the installed Round 3 receipt, bind the next CPU games to the
 # live schedule and the exact persisted human report. The request does not
 # depend on the append-only CPU prefix, so the first result remains valid.
-static func _installed_standard_d1_regular_jobs(value: Dictionary,origin: Dictionary) -> Dictionary:
-	var row: Dictionary=value.regular_dates[-1]
+static func _installed_standard_d1_regular_jobs(value: Dictionary,origin: Dictionary,date: Dictionary={}) -> Dictionary:
+	var row: Dictionary=date if not date.is_empty() else value.regular_dates[-1]
 	if not _installed_standard_d1_regular_human_valid(row,origin): return {}
 	var api: Script=load(STANDARD_D1_OPENING_PATH)
 	var calendar: Dictionary=api.regular_plan(origin.season)
@@ -8439,13 +8458,15 @@ static func _installed_standard_regular_held_view(view: Dictionary,row: Dictiona
 	return view
 
 static func _save_installed_standard_regular_human(app: Variant,expected: PackedByteArray,opening: Dictionary,old: Dictionary) -> Dictionary:
-	if not Codec.whole(old.get("version"),13,14) or not Codec.same(opening.season.results,old.round_three_settlement.results) \
-			or not Codec.same(opening.season.player_results,old.round_three_settlement.player_results): return {}
-	if old.has("regular_shop"):
+	var later: bool=Codec.whole(old.get("version"),17,18)
+	if not later and not Codec.whole(old.get("version"),13,14): return {}
+	var paid: Dictionary=old.regular_dates[0].settlement if later else old.round_three_settlement
+	var journal: Dictionary=old.regular_dates[0].get("after_shop",{}) if later else old.get("regular_shop",{})
+	if not Codec.same(opening.season.results,paid.results) or not Codec.same(opening.season.player_results,paid.player_results): return {}
+	if not journal.is_empty():
 		var shop: Script=load(STANDARD_D1_SHOP_PATH)
-		if shop.regular_build_pin(opening.season.build)!=old.regular_shop.build_sha256 \
-				or opening.season.build.cash()!=old.regular_shop.cash: return {}
-	elif not Codec.same(opening.season.build.to_data(),old.round_three_settlement.build):
+		if shop.regular_build_pin(opening.season.build)!=journal.build_sha256 or opening.season.build.cash()!=journal.cash: return {}
+	elif not Codec.same(opening.season.build.to_data(),paid.build):
 		return {}
 	var api: Script=load(STANDARD_D1_OPENING_PATH)
 	var report: Dictionary=api.capture(app,opening)
@@ -8453,17 +8474,19 @@ static func _save_installed_standard_regular_human(app: Variant,expected: Packed
 	if not _installed_standard_d1_regular_human_valid(row,opening): return {}
 	var contract=preload("standard_d1_transition.gd")
 	var next: Dictionary=old.duplicate()
-	next.version=15
-	next.regular_dates=[row]
+	next.version=19 if later else 15
+	next.regular_dates=[old.regular_dates[0],row] if later else [row]
 	next.erase("stamp")
 	next.stamp=contract._slot_text(next).sha256_text()
 	var body: PackedByteArray=(INSTALLED_STANDARD_D1_HELD+contract._slot_text(next)).to_utf8_buffer()
 	var stage:=_installed_standard_d1_slot(body)
-	if stage.is_empty() or not _installed_standard_d1_regular_human_valid(stage.regular_dates[0],opening) \
-			or contract._slot_text(stage.regular_dates[0])!=contract._slot_text(row): return {}
+	if stage.is_empty() or not _installed_standard_d1_regular_human_valid(stage.regular_dates[-1],opening) \
+			or contract._slot_text(stage.regular_dates[-1])!=contract._slot_text(row): return {}
+	if later and not Codec.same(stage.regular_dates[0],old.regular_dates[0]): return {}
 	for key: String in old:
-		if key not in ["version","stamp"] and not Codec.same(stage[key],old[key]): return {}
-	var view:=_installed_standard_regular_held_view(_installed_standard_regular_shop_view(body,stage),stage.regular_dates[0])
+		if key not in ["version","stamp","regular_dates"] and not Codec.same(stage[key],old[key]): return {}
+	var base:=_installed_standard_regular_later_shop_view(body,stage) if later else _installed_standard_regular_shop_view(body,stage)
+	var view:=_installed_standard_regular_held_view(base,stage.regular_dates[-1])
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected) \
 			or not installed_standard_d1_match_bound(app): return {}
 	saving=true
@@ -8489,7 +8512,7 @@ static func _installed_standard_regular_shop_view(expected: PackedByteArray,old:
 	return view
 
 static func _installed_standard_regular_later_shop_view(expected: PackedByteArray,old: Dictionary) -> Dictionary:
-	var date: Dictionary=old.regular_dates[-1]
+	var date: Dictionary=old.regular_dates[0]
 	var view:=_installed_standard_regular_paid_view(_installed_standard_regular_shop_view(expected,old),date.settlement)
 	if not view.is_empty() and date.has("after_shop"): view.cash=int(date.after_shop.cash)
 	return view
