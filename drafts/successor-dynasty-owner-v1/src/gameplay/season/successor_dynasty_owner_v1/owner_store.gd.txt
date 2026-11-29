@@ -3592,7 +3592,7 @@ static func _installed_standard_d1_slot(bytes: PackedByteArray) -> Dictionary:
 		return contract._durable_shape(bytes)
 	var text:=bytes.slice(INSTALLED_STANDARD_D1_HELD.length()).get_string_from_utf8()
 	var value: Variant=JSON.parse_string(text)
-	if not value is Dictionary or not Codec.whole(value.get("version"),1,9) \
+	if not value is Dictionary or not Codec.whole(value.get("version"),1,10) \
 			or not value.get("witness") is Dictionary or not value.get("draft") is Dictionary \
 			or not value.get("human") is Dictionary or not contract.Start.sha(value.get("stamp")) \
 			or contract._slot_text(value)!=text: return {}
@@ -3618,9 +3618,12 @@ static func _installed_standard_d1_slot(bytes: PackedByteArray) -> Dictionary:
 	if value.version>=8:
 		expected_keys.append("round_two_settlement")
 		if not value.get("round_two_settlement") is Dictionary or value.round_two_reports.size()!=2: return {}
-	if value.version==9:
+	if value.version>=9:
 		expected_keys.append("round_two_shop")
 		if not standard_d1_round_two_shop_valid(value.get("round_two_shop")): return {}
+	if value.version==10:
+		expected_keys.append("round_two_use")
+		if not standard_d1_round_two_use_valid(value.get("round_two_use"),value.round_two_shop): return {}
 	if not SeasonOwnership._keys(value,expected_keys): return {}
 	var body: Dictionary=value.duplicate()
 	body.erase("stamp")
@@ -3650,7 +3653,7 @@ static func _standard_d1_held_valid(draft: SeasonState, human: Dictionary) -> bo
 	var pending: Script=load(STANDARD_D1_PENDING_PATH)
 	return pending._valid_human(human,opening)
 
-static func verify_installed_standard_d1_draft(source: Dictionary) -> bool:
+static func verify_installed_standard_d1_draft(source: Dictionary,side: Dictionary) -> bool:
 	if not _installed_dugout_d1_read_worker() or source.is_empty(): return false
 	var contract=preload("standard_d1_transition.gd")
 	var draft: SeasonState=contract.restore_witnessed_d1_draft(source.value.witness,source.value.draft)
@@ -3671,7 +3674,16 @@ static func verify_installed_standard_d1_draft(source: Dictionary) -> bool:
 		var shop: Script=load(STANDARD_D1_SHOP_PATH)
 		var stored: Dictionary=source.value.round_two_shop
 		var replayed: Dictionary=shop.checkout_round_two(checked.human.season,stored.command.offer.sha256_text())
-		return not replayed.is_empty() and contract._slot_text(replayed)==contract._slot_text(stored)
+		if replayed.is_empty() or contract._slot_text(replayed)!=contract._slot_text(stored): return false
+		if not source.value.has("round_two_use"):
+			var targets: Array=shop.round_two_targets(checked.human.season,stored)
+			if not standard_d1_round_two_targets_valid(targets): return false
+			side.round_two_targets=targets
+			return true
+		var used: Dictionary=source.value.round_two_use
+		var target: Dictionary=_standard_d1_round_two_target(used.command)
+		var expected: Dictionary=shop.use_round_two(checked.human.season,stored,shop.round_two_target_choice(target))
+		return not expected.is_empty() and contract._slot_text(expected)==contract._slot_text(used)
 	if source.value.has("shop"):
 		var durable_shop: Dictionary=source.value.shop
 		var inputs:=_standard_d1_shop_inputs(source.value)
@@ -5319,7 +5331,12 @@ static func adopt_installed_standard_d1_read(reader: Node,expected: PackedByteAr
 		if source.value.has("held_use"): view=_installed_standard_d1_used_view(view,source.value.held_use)
 		if source.value.has("round_two_human"): view=_installed_standard_d1_round_two_view(view,source.value.round_two_human,source.value.get("round_two_reports",[]))
 		if source.value.has("round_two_settlement"): view=_installed_standard_d1_round_two_paid_view(view,source.value.round_two_settlement)
-		if source.value.has("round_two_shop"): view=_installed_standard_d1_round_two_shop_view(view,source.value.round_two_shop)
+		if source.value.has("round_two_use"):
+			view=_installed_standard_d1_round_two_used_view(view,source.value.round_two_use)
+		elif source.value.has("round_two_shop"):
+			var targets: Array=reader.verified_round_two_targets(expected)
+			if not standard_d1_round_two_targets_valid(targets): return {}
+			view=_installed_standard_d1_round_two_shop_view(view,source.value.round_two_shop,targets)
 	elif source.value.has("human"):
 		if source.value.has("reports"):
 			if _installed_standard_d1_jobs(source.value).is_empty(): return {}
@@ -5795,7 +5812,8 @@ static func installed_standard_d1_worker_market(source: Dictionary) -> Dictionar
 static func _worker_standard_d1_round_two_paid(source: Dictionary) -> SeasonState:
 	if not _installed_dugout_d1_read_worker() or source.is_empty(): return null
 	var old: Dictionary=source.value
-	if old.version!=8 or not old.held_use.get("player") is String: return null
+	# The canonical JSON reader returns version numbers as floats.
+	if not Codec.whole(old.get("version"),8,9) or not old.held_use.get("player") is String: return null
 	var native:=_project_installed_standard_d1_use(old,old.held_use.player)
 	if native.is_empty() or not Codec.same(old.held_use,native.receipt): return null
 	var checked:=_installed_standard_d1_round_two_jobs(old,native)
@@ -5807,6 +5825,7 @@ static func _worker_standard_d1_round_two_paid(source: Dictionary) -> SeasonStat
 	return checked.human.season
 
 static func worker_standard_d1_round_two_market(source: Dictionary) -> Dictionary:
+	if source.get("value",{}).get("version")!=8: return {}
 	var season:=_worker_standard_d1_round_two_paid(source)
 	if season==null: return {}
 	var api: Script=load(STANDARD_D1_SHOP_PATH)
@@ -5814,11 +5833,14 @@ static func worker_standard_d1_round_two_market(source: Dictionary) -> Dictionar
 	return quote if installed_standard_d1_market_valid(quote,2) else {}
 
 static func worker_standard_d1_round_two_buy(source: Dictionary,choice: String) -> Dictionary:
+	if source.get("value",{}).get("version")!=8: return {}
 	var season:=_worker_standard_d1_round_two_paid(source)
 	if season==null: return {}
 	var api: Script=load(STANDARD_D1_SHOP_PATH)
 	var receipt: Dictionary=api.checkout_round_two(season,choice)
-	return receipt if standard_d1_round_two_shop_valid(receipt) else {}
+	if not standard_d1_round_two_shop_valid(receipt): return {}
+	var targets: Array=api.round_two_targets(season,receipt)
+	return {"receipt":receipt,"targets":targets} if standard_d1_round_two_targets_valid(targets) else {}
 
 static func standard_d1_round_two_shop_valid(receipt: Variant) -> bool:
 	if not Codec.keys(receipt,["version","reviewed","command","post_market","held","build_sha256"]) \
@@ -5839,12 +5861,13 @@ static func standard_d1_round_two_shop_valid(receipt: Variant) -> bool:
 		and Codec.same(receipt.post_market.offers,remaining) \
 		and receipt.post_market.reroll==quote.reroll and receipt.post_market.ordinary_reroll==quote.ordinary_reroll
 
-static func _installed_standard_d1_round_two_shop_view(view: Dictionary,shop: Dictionary) -> Dictionary:
+static func _installed_standard_d1_round_two_shop_view(view: Dictionary,shop: Dictionary,targets: Array) -> Dictionary:
 	if view.is_empty() or not standard_d1_round_two_shop_valid(shop): return {}
 	view.state="standard_d1_round_two_shop_paid"
 	view.cash=int(shop.post_market.cash)
 	view.round_two_held=shop.reviewed.offers[shop.command.offer].item
 	view.round_two_spent=int(shop.reviewed.offers[shop.command.offer].price)
+	view.round_two_targets=targets.duplicate(true)
 	return view
 
 static func buy_installed_standard_d1_round_two(expected: PackedByteArray,quote: Dictionary,offer: String,reader: Node) -> Dictionary:
@@ -5854,8 +5877,10 @@ static func buy_installed_standard_d1_round_two(expected: PackedByteArray,quote:
 	var source:=_installed_standard_d1_source()
 	if source.is_empty() or source.bytes!=expected or source.value.version!=8: return {}
 	var old: Dictionary=source.value
-	var receipt: Dictionary=reader.take_round_two_buy(expected,offer)
-	if not standard_d1_round_two_shop_valid(receipt) or receipt.command.offer!=offer \
+	var package: Dictionary=reader.take_round_two_buy(expected,offer)
+	var receipt: Dictionary=package.get("receipt",{})
+	var targets: Array=package.get("targets",[])
+	if not standard_d1_round_two_targets_valid(targets) or not standard_d1_round_two_shop_valid(receipt) or receipt.command.offer!=offer \
 			or not Codec.same(receipt.reviewed,quote) or quote.cash!=old.round_two_settlement.rewards["0"].closing_cash: return {}
 	var contract=preload("standard_d1_transition.gd")
 	var next: Dictionary=old.duplicate()
@@ -5871,7 +5896,106 @@ static func buy_installed_standard_d1_round_two(expected: PackedByteArray,quote:
 	# The checkout proof rechecked the complete source. Use the same
 	# verified regular-season labels as the payout writer.
 	var labels:=_installed_standard_d1_round_two_labels(body,stage)
-	var view:=_installed_standard_d1_round_two_shop_view(labels,stage.round_two_shop)
+	var view:=_installed_standard_d1_round_two_shop_view(labels,stage.round_two_shop,targets)
+	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(body,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d1_bound=body
+		return {"outcome":"saved","view":view}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
+static func _standard_d1_round_two_target(command: Dictionary) -> Dictionary:
+	return {"player":command.player,"pitch":command.pitch,"replace":command.replace}
+
+static func standard_d1_round_two_target_valid(target: Variant) -> bool:
+	return Codec.keys(target,["player","pitch","replace"]) and target.player is String \
+		and SeasonPlayerCatalog.ROWS.has(target.player) and target.pitch is String \
+		and target.pitch.length()<=96 and (target.pitch.is_empty() or target.pitch.begins_with("pitch.")) \
+		and target.replace is String and target.replace.is_empty()
+
+static func standard_d1_round_two_targets_valid(targets: Variant) -> bool:
+	if not targets is Array or targets.is_empty() or targets.size()>32: return false
+	var seen: Array=[]
+	for target: Variant in targets:
+		if not standard_d1_round_two_target_valid(target) or seen.has(target): return false
+		seen.append(target)
+	return true
+
+static func _standard_d1_round_two_player_shape(value: Variant) -> bool:
+	if not Codec.keys(value,["control","stamina","power","contact","fielding","capacity","pitches"]) \
+			or not Codec.whole(value.capacity,1,8) or not value.pitches is Dictionary \
+			or value.pitches.is_empty() or value.pitches.size()>int(value.capacity): return false
+	for stat: String in ["control","stamina","power","contact","fielding"]:
+		if not Codec.whole(value[stat],0,SeasonDevelopment.STAT_CAP): return false
+	for pitch: Variant in value.pitches:
+		if not pitch is String or not pitch.begins_with("pitch.") or pitch.length()>96 \
+				or not Codec.whole(value.pitches[pitch],0,SeasonDevelopment.PITCH_CAP): return false
+	return true
+
+static func standard_d1_round_two_use_valid(receipt: Variant,purchase: Dictionary={}) -> bool:
+	if not Codec.keys(receipt,["version","command","item","cash","fixture","before","after","build_sha256"]) \
+			or not Codec.whole(receipt.version,1,1) or not Codec.whole(receipt.cash,0,100000) \
+			or not receipt.item is String or not DevelopmentShopCatalog.CARDS.has(receipt.item) \
+			or not BaseArchive._digest(receipt.build_sha256) \
+			or not Codec.keys(receipt.command,["id","rev","op","receipt","player","pitch","replace"]) \
+			or not Codec.whole(receipt.command.rev,1,100000) or not receipt.command.receipt is String \
+			or not receipt.command.receipt.begins_with("purchase:") or receipt.command.receipt.length()>32 \
+			or not Codec.keys(receipt.fixture,["id","round","away","home"]) or receipt.fixture.id!=6 \
+			or receipt.fixture.round!=2 or receipt.fixture.away!=0 or not Codec.whole(receipt.fixture.home,1,5) \
+			or not _standard_d1_round_two_player_shape(receipt.before) or not _standard_d1_round_two_player_shape(receipt.after): return false
+	var target:=_standard_d1_round_two_target(receipt.command)
+	if not standard_d1_round_two_target_valid(target): return false
+	var api: Script=load(STANDARD_D1_SHOP_PATH)
+	var command: Dictionary=api.round_two_use_command(int(receipt.command.rev),receipt.command.receipt,target)
+	if not Codec.same(receipt.command,command) \
+			or not api.round_two_player_delta(receipt.before,receipt.after,receipt.item,target.pitch): return false
+	return purchase.is_empty() or (receipt.item==api.round_two_item(purchase) and receipt.command.receipt==purchase.held \
+		and receipt.command.rev==purchase.post_market.rev and receipt.cash==purchase.post_market.cash)
+
+static func worker_standard_d1_round_two_use(source: Dictionary,choice: String) -> Dictionary:
+	if source.get("value",{}).get("version")!=9: return {}
+	var season:=_worker_standard_d1_round_two_paid(source)
+	if season==null: return {}
+	var api: Script=load(STANDARD_D1_SHOP_PATH)
+	var purchase: Dictionary=source.value.round_two_shop
+	var replayed: Dictionary=api.checkout_round_two(season,purchase.command.offer.sha256_text())
+	var contract=preload("standard_d1_transition.gd")
+	if replayed.is_empty() or contract._slot_text(replayed)!=contract._slot_text(purchase): return {}
+	var receipt: Dictionary=api.use_round_two(season,purchase,choice)
+	return receipt if standard_d1_round_two_use_valid(receipt,purchase) else {}
+
+static func _installed_standard_d1_round_two_used_view(view: Dictionary,receipt: Dictionary) -> Dictionary:
+	if view.is_empty() or not standard_d1_round_two_use_valid(receipt): return {}
+	view.state="standard_d1_round_two_upgrade_used"
+	view.cash=int(receipt.cash)
+	view.round_two_used=receipt.duplicate(true)
+	return view
+
+static func use_installed_standard_d1_round_two(expected: PackedByteArray,target: Dictionary,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound \
+			or not standard_d1_round_two_target_valid(target) or not is_instance_valid(reader) \
+			or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
+	var source:=_installed_standard_d1_source()
+	if source.is_empty() or source.bytes!=expected or source.value.version!=9: return {}
+	var old: Dictionary=source.value
+	var receipt: Dictionary=reader.take_round_two_use(expected,target)
+	if not standard_d1_round_two_use_valid(receipt,old.round_two_shop) \
+			or not Codec.same(_standard_d1_round_two_target(receipt.command),target): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var next: Dictionary=old.duplicate()
+	next.version=10
+	next.round_two_use=receipt
+	next.erase("stamp")
+	next.stamp=contract._slot_text(next).sha256_text()
+	var body: PackedByteArray=(INSTALLED_STANDARD_D1_HELD+contract._slot_text(next)).to_utf8_buffer()
+	var stage:=_installed_standard_d1_slot(body)
+	if stage.is_empty() or not Codec.same(stage.round_two_use,receipt): return {}
+	for key: String in ["witness","draft","human","reports","settlement","shop","held_use","round_two_human","round_two_reports","round_two_settlement","round_two_shop"]:
+		if not Codec.same(stage[key],old[key]): return {}
+	var view:=_installed_standard_d1_round_two_used_view(_installed_standard_d1_round_two_labels(body,stage),stage.round_two_use)
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
 	saving=true
 	var outcome:=_write_exact_result(body,expected,false)

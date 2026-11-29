@@ -78,6 +78,75 @@ static func checkout_round_two(season: SeasonState, choice: String) -> Dictionar
 	return {"version":1,"reviewed":quote,"command":command,"post_market":_market(season,2),
 		"held":after.held[0].id,"build_sha256":Settle.Npc.canonical(season.build.to_data()).sha256_text()}
 
+static func round_two_target_choice(target: Dictionary) -> String:
+	return Settle.Npc.canonical([target.player,target.pitch,target.replace]).sha256_text()
+
+static func round_two_use_command(rev: int,held: String,target: Dictionary) -> Dictionary:
+	return {"id":"d1-round-two-held:"+str(rev),"rev":rev,"op":"use","receipt":held,
+		"player":target.player,"pitch":target.pitch,"replace":target.replace}
+
+static func round_two_item(purchase: Dictionary) -> String:
+	return purchase.reviewed.offers[purchase.command.offer].item
+
+static func round_two_targets(season: SeasonState,purchase: Dictionary) -> Array:
+	return season.build.targets(round_two_item(purchase))
+
+static func _fixture_player(season: SeasonState,fixture_id: int,id: String) -> Dictionary:
+	var team:=season._make_team(0,fixture_id)
+	if team==null: return {}
+	for member: PlayerMatchState in team.roster:
+		var p:=member.definition
+		if String(p.id)!=id: continue
+		var pitches: Dictionary={}
+		for pitch: PitchDefinition in p.starting_pitches:
+			pitches[String(pitch.id)]=pitch.mastery_level
+		# These are the actual fixture player's resources, not catalog defaults.
+		return {"control":p.control,"stamina":p.stamina,"power":p.power,"contact":p.contact,
+			"fielding":p.fielding,"capacity":p.pitch_capacity,"pitches":pitches}
+	return {}
+
+static func round_two_player_delta(before: Dictionary,after: Dictionary,item: String,pitch: String) -> bool:
+	if before.is_empty() or after.is_empty(): return false
+	var exact:=before.duplicate(true)
+	var definition: Dictionary=DevelopmentShopCatalog.CARDS.get(item,{})
+	if definition.get("op")=="stat" and pitch.is_empty():
+		var family: String=definition.family
+		if family=="pitching":
+			exact.control=int(exact.control)+1
+			exact.stamina=int(exact.stamina)+1
+		elif family in ["contact","power","fielding"]:
+			exact[family]=int(exact[family])+1
+		else: return false
+	elif definition.get("op") in ["mastery","round_out"] and before.pitches.has(pitch):
+		exact.pitches[pitch]=int(before.pitches[pitch])+1
+	else: return false
+	return Settle.Codec.same(exact,after)
+
+static func use_round_two(season: SeasonState,purchase: Dictionary,choice: String) -> Dictionary:
+	var build:=season.build
+	var wallet: Dictionary=build._bank.view()
+	var item:=round_two_item(purchase)
+	if wallet.held.size()!=1 or wallet.held[0].id!=purchase.held or wallet.held[0].item!=item: return {}
+	var target: Dictionary={}
+	for found: Dictionary in round_two_targets(season,purchase):
+		if round_two_target_choice(found)!=choice: continue
+		if not target.is_empty(): return {}
+		target=found
+	var fixture: Dictionary=season.pending_fixture()
+	if target.is_empty() or fixture.get("id")!=6 or fixture.get("round")!=2 or fixture.get("away")!=0: return {}
+	var before:=_fixture_player(season,6,target.player)
+	if before.is_empty(): return {}
+	var command:=round_two_use_command(build.revision(),purchase.held,target)
+	var next:=build.candidate(command)
+	if next==null or next.revision()!=build.revision()+1 or next.cash()!=build.cash() \
+			or not next.d1_pricing_valid() or not next._bank.view().held.is_empty() \
+			or not Settle.Codec.same(wallet.rewards,next._bank.view().rewards) \
+			or not _adopt_unchanged_roster(season,next): return {}
+	var after:=_fixture_player(season,6,target.player)
+	if not round_two_player_delta(before,after,item,target.pitch): return {}
+	return {"version":1,"command":command,"item":item,"cash":next.cash(),"fixture":fixture,
+		"before":before,"after":after,"build_sha256":Settle.Npc.canonical(next.to_data()).sha256_text()}
+
 static func quote(pending: PackedByteArray, settled: PackedByteArray) -> Dictionary:
 	var exact:=Settle._verified(settled,pending)
 	return {} if exact.is_empty() or not _open(exact.season) else _market(exact.season)
