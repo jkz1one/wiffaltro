@@ -15,6 +15,34 @@ static func prepare(snapshot: Variant, fixture_id: int=1) -> Dictionary:
 	var season: SeasonState=Draft.restore_d1_draft(snapshot)
 	return _prepare_owned(season,Opening._venue_context(season),fixture_id,canonical(snapshot).sha256_text()) if season!=null else {}
 
+# Select the existing author-reviewed contact and geometry contract from
+# the exact bound snapshot, never from a fixture's position in the schedule.
+# Only regular public fixtures enter this D1 opener. Report17/15 and older
+# ordinary report shapes remain separate.
+static func _venue_family(stadium: Dictionary) -> String:
+	if not StadiumNpcSnapshot.valid(stadium) or stadium.get("version")!=StadiumNpcSnapshot.PUBLIC_FIXTURE_VERSION:
+		return ""
+	match stadium.manifest.id:
+		"AY-02": return "ay02" if stadium.manifest.revision==1 else ""
+		"AY-03": return "ay03" if StadiumNpcYardThreeContacts.matches(stadium) else ""
+	return "public" if StadiumNpcPublicContacts.matches(stadium) else ""
+
+static func _venue_property(lab: PitchBatLab,family: String) -> Node:
+	match family:
+		"ay02": return StadiumNpcYardTwoRuntimeV1._property(lab)
+		"ay03": return StadiumNpcYardThreeRuntimeV1._property(lab)
+		"public": return StadiumNpcPublicRuntime._property(lab)
+	return null
+
+static func _venue_evidence(surfaces: Variant,plays: Array,provenance: Variant,stadium: Dictionary) -> bool:
+	match _venue_family(stadium):
+		"ay02": return StadiumNpcYardTwoContacts.valid(surfaces,plays,stadium) \
+			and StadiumNpcYardTwoContacts.provenance(provenance,stadium)
+		"ay03": return StadiumNpcYardThreeContacts.valid(surfaces,plays,stadium) \
+			and StadiumNpcYardThreeContacts.provenance(provenance,stadium)
+		"public": return StadiumNpcPublicContacts.evidence(surfaces,plays,provenance,stadium)
+	return false
+
 # Fresh match and binding projection. Raw report admission still happens in valid().
 static func _prepare_owned(season: SeasonState, context: SeasonState, fixture_id: int, draft_sha256: String) -> Dictionary:
 	if fixture_id not in [1,2] or season==null or context==null or season.picks.size()!=4 or season.pending_fixture().get("id")!=0: return {}
@@ -24,10 +52,7 @@ static func _prepare_owned(season: SeasonState, context: SeasonState, fixture_id
 	var stadium: Dictionary=SeasonVenues.for_fixture(context,fixture)
 	var field: FieldDefinition=SeasonVenues.field_for_fixture(context,fixture)
 	if field==null or field.id!=&"field.npc_venue": return {}
-	# Keep the existing fixture-1 public family. The second job has only
-	# qualified its authored AY-03 field and native contact contract.
-	if fixture_id==1 and not StadiumNpcPublicContacts.matches(stadium): return {}
-	if fixture_id==2 and not StadiumNpcYardThreeContacts.matches(stadium): return {}
+	if _venue_family(stadium).is_empty(): return {}
 	var state: MatchState=Physical._match_materialized(season,fixture,stadium)
 	if state==null or state.pitch_catalog.is_empty() or not state.league_rules.is_empty(): return {}
 	var seed: int=Physical.seed_for(season,fixture)
@@ -44,8 +69,7 @@ static func capture(lab: PitchBatLab, job: Dictionary) -> Dictionary:
 			or lab._automation.seed!=binding.seed or state.phase!=MatchState.Phase.GAME_END \
 			or StadiumLayoutSnapshot.key(state.stadium)!=binding.venue \
 			or not StadiumPropertyRuntime.npc_installed_bound(lab,state.stadium): return {}
-	var property: Node=StadiumNpcYardThreeRuntimeV1._property(lab) if int(job.fixture.id)==2 \
-		else StadiumNpcPublicRuntime._property(lab)
+	var property:=_venue_property(lab,_venue_family(state.stadium))
 	if not is_instance_valid(property): return {}
 	var body: Dictionary=General._capture_core(lab)
 	body.current_pitch_bound=state.pitch_catalog
@@ -72,10 +96,7 @@ static func valid(report: Variant, job: Dictionary) -> bool:
 	var baseball: Dictionary=body.duplicate()
 	baseball.field=String(PitchBatLab.FIELD_ID)
 	if not General._valid_core(baseball,{},[],false,state.pitch_catalog): return false
-	if int(job.fixture.id)==2:
-		if not StadiumNpcYardThreeContacts.valid(report.surfaces,body.plays,state.stadium) \
-				or not StadiumNpcYardThreeContacts.provenance(report.yard,state.stadium): return false
-	elif not StadiumNpcPublicContacts.evidence(report.surfaces,body.plays,report.yard,state.stadium): return false
+	if not _venue_evidence(report.surfaces,body.plays,report.yard,state.stadium): return false
 	for index in range(2):
 		var team: TeamMatchState=state.away_team if index==0 else state.home_team
 		var row: Dictionary=body.teams[index]
