@@ -5756,13 +5756,13 @@ static func _standard_d1_shop_inputs(value: Dictionary) -> Dictionary:
 	return {} if frozen.is_empty() else {"pending":pending.Npc.canonical(frozen).to_utf8_buffer(), \
 		"settled":pending.Npc.canonical(value.settlement).to_utf8_buffer()}
 
-static func installed_standard_d1_market_valid(row: Variant) -> bool:
-	if not Codec.keys(row,["cash","rev","reroll","ordinary_reroll","offers"]) or not row.offers is Dictionary \
+static func installed_standard_d1_market_valid(row: Variant,visit: int=1) -> bool:
+	if visit not in [1,2] or not Codec.keys(row,["cash","rev","reroll","ordinary_reroll","offers"]) or not row.offers is Dictionary \
 			or row.offers.size()>32 or not Codec.whole(row.cash,0,100000) or not Codec.whole(row.rev,0,100000) \
 			or not Codec.whole(row.ordinary_reroll,0,1000) or not Codec.whole(row.reroll,0,1001): return false
 	if int(row.reroll)!=(0 if row.ordinary_reroll==0 else int(row.ordinary_reroll)+1): return false
 	for key: Variant in row.offers:
-		if not key is String or not key.begins_with("visit:1:") or key.length()>96: return false
+		if not key is String or not key.begins_with("visit:%d:"%visit) or key.length()>96: return false
 		var item: Variant=row.offers[key]
 		if not Codec.keys(item,["item","price"]) or not item.item is String \
 				or not DevelopmentShopCatalog.CARDS.has(item.item) or not Codec.whole(item.price,1,1000): return false
@@ -5778,11 +5778,27 @@ static func installed_standard_d1_worker_market(source: Dictionary) -> Dictionar
 	var quote: Dictionary=api.quote(inputs.pending,inputs.settled)
 	return quote if installed_standard_d1_market_valid(quote) else {}
 
-static func adopt_installed_standard_d1_market(reader: Node,expected: PackedByteArray) -> Dictionary:
+# Prove both payouts from the exact archive before the read-only next quote.
+static func worker_standard_d1_round_two_market(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
+	var old: Dictionary=source.value
+	if old.version!=8 or not old.held_use.get("player") is String: return {}
+	var native:=_project_installed_standard_d1_use(old,old.held_use.player)
+	if native.is_empty() or not Codec.same(old.held_use,native.receipt): return {}
+	var checked:=_installed_standard_d1_round_two_jobs(old,native)
+	if checked.is_empty(): return {}
+	var api: Script=load(STANDARD_D1_SHOP_PATH)
+	var receipt: Dictionary=api.Settle.project_round_two(checked,old.settlement)
+	var contract=preload("standard_d1_transition.gd")
+	if receipt.is_empty() or contract._slot_text(receipt)!=contract._slot_text(old.round_two_settlement): return {}
+	var quote: Dictionary=api.quote_round_two(checked.human.season)
+	return quote if installed_standard_d1_market_valid(quote,2) else {}
+
+static func adopt_installed_standard_d1_market(reader: Node,expected: PackedByteArray,round_two: bool=false) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound \
 			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
-	var quote: Dictionary=reader.verified_standard_market(expected)
-	return quote if installed_standard_d1_market_valid(quote) else {}
+	var quote: Dictionary=reader.verified_standard_market(expected,round_two)
+	return quote if installed_standard_d1_market_valid(quote,2 if round_two else 1) else {}
 
 static func _installed_standard_d1_shop_view(view: Dictionary,shop: Dictionary,include_targets: bool=true) -> Dictionary:
 	if view.is_empty() or not installed_standard_d1_market_valid(shop.get("post_market")) \
