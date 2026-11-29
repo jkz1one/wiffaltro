@@ -27,6 +27,7 @@ var _start_ms: int=0
 var _poll: int=0
 var _runner: Node
 var _standard_result: Dictionary={}
+var _standard_launch_plan: Dictionary={}
 
 static func _parent() -> bool:
 	return OS.has_feature(Store.LeagueAdmission.CAREER_FORWARD_FEATURE) and Store.LeagueAdmission.installed_career_owned()
@@ -114,7 +115,11 @@ func start_standard_opening(expected: PackedByteArray) -> bool:
 	if plan.is_empty(): return false
 	var job: Dictionary={"lane":_standard_lane(int(plan.get("round",-1))),"fixture":str(int(plan.next.fixture.id)), \
 		"revision":Store.BaseArchive._hash(expected),"request":plan.request,"nonce":Crypto.new().generate_random_bytes(32).hex_encode()}
-	return _launch(job,expected)
+	if not _launch(job,expected): return false
+	# Keep the detached, already qualified plan under this exact child lease.
+	# A canceled result may not return or reuse it.
+	if job.lane==STANDARD_REGULAR: _standard_launch_plan=plan
+	return true
 
 func _launch(job: Dictionary,expected: PackedByteArray) -> bool:
 	if not _valid(job): return false
@@ -144,6 +149,7 @@ func cancel() -> void:
 	_job={}
 	_expected.clear()
 	_standard_result={}
+	_standard_launch_plan={}
 	set_process(false)
 
 func _exit_tree() -> void: cancel()
@@ -197,10 +203,13 @@ func _process(_delta: float) -> void:
 	var report:=decode(_buffer,_job,code) if _drain() and Store.raw()==_expected else {}
 	var job:=_job
 	var expected:=_expected.duplicate()
+	var launch_plan:=_standard_launch_plan
 	cancel()
 	if report.is_empty(): failed.emit("The CPU result could not be verified. Your saved round is unchanged.")
 	else:
-		if _standard(job): _standard_result={"bytes":expected,"request":job.request,"report":report}
+		if _standard(job):
+			_standard_result={"bytes":expected,"request":job.request,"report":report,"lane":job.lane,"fixture":job.fixture}
+			if job.lane==STANDARD_REGULAR: _standard_result.prepared=launch_plan
 		finished.emit(report)
 
 func consume_standard_opening(expected: PackedByteArray) -> Dictionary:

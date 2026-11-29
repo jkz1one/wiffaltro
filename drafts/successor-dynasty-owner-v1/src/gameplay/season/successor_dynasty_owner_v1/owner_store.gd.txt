@@ -5635,10 +5635,31 @@ static func write_installed_standard_d1_cpu(expected: PackedByteArray,runner: No
 	if not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD): return {}
 	var certified: Dictionary=runner.consume_standard_opening(expected)
 	if certified.is_empty(): return {}
-	var plan:=installed_standard_d1_cpu_plan(expected)
-	if plan.is_empty() or certified.get("request")!=plan.request: return {}
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
-	if not npc.valid(certified.get("report"),plan.next): return {}
+	var plan: Dictionary={}
+	if certified.get("lane")==runner.get_script().STANDARD_REGULAR:
+		# This plan came from the exact Runner that verified the child result.
+		# Recheck disk custody and binding; the domain proof need not be
+		# rebuilt on an identical revision a second time.
+		var prepared: Variant=certified.get("prepared")
+		if not prepared is Dictionary or saving or _ticket!=null or expected.is_empty() \
+				or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
+		var source: Variant=prepared.get("source")
+		var next: Variant=prepared.get("next")
+		var checked: Variant=prepared.get("checked")
+		if not source is Dictionary or source.get("bytes")!=expected \
+				or not next is Dictionary or not next.get("binding") is Dictionary \
+				or not next.get("fixture") is Dictionary or not checked is Dictionary \
+				or not Codec.whole(prepared.get("round"),3,8) \
+				or str(int(next.fixture.get("id",-1)))!=certified.get("fixture") \
+				or not checked.get("jobs") is Array or not checked.get("reports") is Array \
+				or checked.jobs.size()!=2 or checked.reports.size()>=checked.jobs.size() \
+				or not Codec.same(checked.jobs[checked.reports.size()].binding,next.binding) \
+				or npc.canonical(next.binding).sha256_text()!=certified.get("request"): return {}
+		plan=prepared
+	else:
+		plan=installed_standard_d1_cpu_plan(expected)
+	if plan.is_empty() or certified.get("request")!=plan.request or not npc.valid(certified.get("report"),plan.next): return {}
 	if plan.round in [1,2]: return _write_installed_standard_d1_regular_cpu(expected,plan,certified.report)
 	if plan.round>=3: return _write_installed_standard_d1_later_cpu(expected,plan,certified.report)
 	var old: Dictionary=plan.source.value
