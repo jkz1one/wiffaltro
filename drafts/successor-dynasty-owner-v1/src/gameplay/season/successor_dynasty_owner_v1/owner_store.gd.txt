@@ -5468,8 +5468,10 @@ static func _installed_standard_d1_labels(bytes: PackedByteArray,witness: Dictio
 # Neither the menu's display copy nor persisted data can supply this cache.
 static func _remember_installed_standard_opening_labels(source: Dictionary,view: Dictionary) -> void:
 	_installed_standard_d1_opening_labels={}
-	if source.get("version")!=2 or source.get("reports",[]).size()!=2 \
-			or view.get("state")!="standard_d1_held" or _installed_standard_d1_bound.is_empty() \
+	var visit: Variant=source.get("version",0)
+	var lane: String=view.get("state","")
+	if not ((visit==2 and lane=="standard_d1_held") or (visit==3 and lane=="standard_d1_paid")) \
+			or source.get("reports",[]).size()!=2 or _installed_standard_d1_bound.is_empty() \
 			or view.get("bytes")!=_installed_standard_d1_bound or not view.get("picks") is Array \
 			or not view.get("offers") is Array or not Codec.whole(view.get("credits"),0,2147483647) \
 			or not Codec.whole(view.get("cash"),0,100000): return
@@ -6017,8 +6019,8 @@ static func settle_installed_standard_d1(expected: PackedByteArray,reader: Node)
 	var outcome:=_write_exact_result(body,expected,false)
 	saving=false
 	if outcome=="saved":
-		_installed_standard_d1_opening_labels={}
 		_installed_standard_d1_bound=body
+		_remember_installed_standard_opening_labels(stage,view)
 		return {"outcome":"saved","view":view}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
@@ -6614,8 +6616,8 @@ static func _installed_standard_d1_round_two_labels(body: PackedByteArray,stage:
 static func _standard_d1_shop_inputs(value: Dictionary) -> Dictionary:
 	if not value.has("settlement") or value.get("reports",[]).size()!=2: return {}
 	var pending: Script=load(STANDARD_D1_PENDING_PATH)
-	var frozen: Dictionary=pending.pack(value.draft,value.human,value.reports)
-	return {} if frozen.is_empty() else {"pending":pending.Npc.canonical(frozen).to_utf8_buffer(), \
+	var framed: PackedByteArray=pending._untrusted_wire(value.draft,value.human,value.reports)
+	return {} if framed.is_empty() else {"pending":framed, \
 		"settled":pending.Npc.canonical(value.settlement).to_utf8_buffer()}
 
 static func installed_standard_d1_market_valid(row: Variant,visit: int=1) -> bool:
@@ -6918,6 +6920,62 @@ static func adopt_installed_standard_d1_market(reader: Node,expected: PackedByte
 	var quote: Dictionary=reader.verified_standard_market(expected,round_two)
 	return quote if installed_standard_d1_market_valid(quote,2 if round_two else 1) else {}
 
+# The exact source, fixture physics and settlement are proved in the existing
+# read-only child. Fetch a purchase projection, never a save or write authority.
+static func worker_standard_d1_opening_buy(source: Dictionary,choice: String) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or not BaseArchive._digest(choice) \
+			or source.get("value",{}).get("version")!=3: return {}
+	var input:=_standard_d1_shop_inputs(source.value)
+	if input.is_empty(): return {}
+	var api: Script=load(STANDARD_D1_SHOP_PATH)
+	var exact: Dictionary=api.Settle._verified(input.settled,input.pending)
+	if exact.is_empty() or not api._open(exact.season): return {}
+	var quote: Dictionary=api._market(exact.season)
+	if not installed_standard_d1_market_valid(quote): return {}
+	var selection: String=""
+	for offer: String in quote.offers:
+		if offer.sha256_text()!=choice: continue
+		if not selection.is_empty() or quote.offers[offer].price>quote.cash: return {}
+		selection=offer
+	if selection.is_empty(): return {}
+	var receipt: Dictionary=api._project_exact(exact,api.Settle.Contract._source_digest(input.settled),quote,
+		api._buy_command(int(quote.rev),selection,1))
+	if receipt.is_empty(): return {}
+	var result: Dictionary={"receipt":receipt,"targets":exact.season.build.targets(quote.offers[selection].item)}
+	return result if standard_d1_opening_purchase_valid(result) else {}
+
+static func standard_d1_opening_purchase_valid(row: Variant) -> bool:
+	if not Codec.keys(row,["receipt","targets"]) or not standard_d1_round_two_targets_valid(row.targets): return false
+	var rec: Variant=row.receipt
+	var api: Script=load(STANDARD_D1_SHOP_PATH)
+	if not Codec.keys(rec,["version","kind","settled_sha256","pending_sha256","reviewed","command","post_market",
+			"build","wallet","rewards"]) or not Codec.whole(rec.version,1,1) or rec.kind!=api.KIND \
+			or not BaseArchive._digest(rec.settled_sha256) or not BaseArchive._digest(rec.pending_sha256) \
+			or not installed_standard_d1_market_valid(rec.reviewed) or not installed_standard_d1_market_valid(rec.post_market) \
+			or not rec.build is Dictionary or not rec.wallet is Dictionary or not rec.rewards is Dictionary \
+			or not rec.command is Dictionary or not rec.command.get("offer") is String: return false
+	var offer: String=rec.command.offer
+	var quote: Dictionary=rec.reviewed
+	if not quote.offers.has(offer) or quote.offers[offer].price>quote.cash: return false
+	var remaining: Dictionary=quote.offers.duplicate()
+	remaining.erase(offer)
+	return Codec.same(rec.command,api._buy_command(int(quote.rev),offer,1)) \
+		and rec.post_market.rev==int(quote.rev)+1 and rec.post_market.cash==quote.cash-quote.offers[offer].price \
+		and Codec.same(rec.post_market.offers,remaining) and rec.post_market.reroll==quote.reroll \
+		and rec.post_market.ordinary_reroll==quote.ordinary_reroll
+
+static func _installed_standard_d1_opening_target_view(view: Dictionary,targets: Array) -> Dictionary:
+	if view.is_empty() or not standard_d1_round_two_targets_valid(targets): return {}
+	var api: Script=load(STANDARD_D1_SHOP_PATH)
+	view.use_choices={}
+	view.use_targets=[]
+	for target: Dictionary in targets:
+		var choice: String=target.player if view.held=="development.power" else api.round_two_target_choice(target)
+		if view.use_choices.has(choice): return {}
+		view.use_choices[choice]=target.duplicate()
+		view.use_targets.append(choice)
+	return view
+
 static func _installed_standard_d1_shop_view(view: Dictionary,shop: Dictionary,include_targets: bool=true) -> Dictionary:
 	if view.is_empty() or not installed_standard_d1_market_valid(shop.get("post_market")) \
 			or not shop.get("reviewed") is Dictionary or not shop.get("command") is Dictionary: return {}
@@ -6931,31 +6989,26 @@ static func _installed_standard_d1_shop_view(view: Dictionary,shop: Dictionary,i
 	view.use_targets=[]
 	if include_targets:
 		var restored:=_installed_standard_d1_shop_build(shop)
-		if restored!=null:
-			var api: Script=load(STANDARD_D1_SHOP_PATH)
-			view.use_choices={}
-			for target: Dictionary in restored.targets(held.item):
-				if not standard_d1_round_two_target_valid(target): return {}
-				var choice: String=target.player if held.item=="development.power" else api.round_two_target_choice(target)
-				if view.use_choices.has(choice): return {}
-				view.use_choices[choice]=target.duplicate()
-				view.use_targets.append(choice)
+		if restored!=null: return _installed_standard_d1_opening_target_view(view,restored.targets(held.item))
 	return view
 
-static func buy_installed_standard_d1_shop(expected: PackedByteArray,quote: Dictionary,offer: String) -> Dictionary:
+static func buy_installed_standard_d1_shop(expected: PackedByteArray,quote: Dictionary,offer: String,reader: Node) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound \
 			or not installed_standard_d1_market_valid(quote) or not quote.offers.has(offer) \
-			or quote.offers[offer].price>quote.cash: return {}
+			or quote.offers[offer].price>quote.cash or not is_instance_valid(reader) \
+			or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
 	var source:=_installed_standard_d1_source()
 	if source.is_empty() or source.bytes!=expected or source.value.version!=3: return {}
 	var prior: Dictionary=source.value
-	var inputs:=_standard_d1_shop_inputs(prior)
-	if inputs.is_empty(): return {}
+	var proof: Dictionary=reader.take_round_one_buy(expected,offer)
+	if not standard_d1_opening_purchase_valid(proof): return {}
+	var receipt: Dictionary=proof.receipt
 	var api: Script=load(STANDARD_D1_SHOP_PATH)
-	var command: Dictionary={"id":"d1-opening-shop:%d"%int(quote.rev),"rev":int(quote.rev),"op":"buy", \
-		"offer":offer,"mode":"hold","player":"","pitch":"","replace":""}
-	var receipt: Dictionary=api.project(inputs.pending,inputs.settled,quote,command)
-	if receipt.is_empty() or not Codec.same(receipt.rewards,prior.settlement.rewards): return {}
+	if not Codec.same(receipt.reviewed,quote) or receipt.command.offer!=offer \
+			or receipt.pending_sha256!=prior.settlement.pending_sha256 \
+			or receipt.settled_sha256!=api.Settle.Npc.canonical(prior.settlement).sha256_text() \
+			or not Codec.same(receipt.rewards,prior.settlement.rewards) \
+			or quote.cash!=prior.settlement.rewards["0"].closing_cash: return {}
 	var contract=preload("standard_d1_transition.gd")
 	var next: Dictionary={"version":4,"witness":prior.witness,"draft":prior.draft,"human":prior.human, \
 		"reports":prior.reports,"settlement":prior.settlement,"shop":receipt}
@@ -6965,14 +7018,18 @@ static func buy_installed_standard_d1_shop(expected: PackedByteArray,quote: Dict
 	if stage.is_empty() or not Codec.same(stage.witness,prior.witness) or not Codec.same(stage.draft,prior.draft) \
 			or not Codec.same(stage.human,prior.human) or not Codec.same(stage.reports,prior.reports) \
 			or not Codec.same(stage.settlement,prior.settlement) or not Codec.same(stage.shop,receipt): return {}
-	var draft: SeasonState=Owner.Previous.restore_d1_draft(stage.draft)
-	var view:=_installed_standard_d1_paid_view(_installed_standard_d1_view(body,stage.witness,draft),stage.settlement)
-	view=_installed_standard_d1_shop_view(view,stage.shop)
+	var labels:=_bound_installed_standard_opening_labels(expected,body)
+	if labels.is_empty():
+		var draft: SeasonState=Owner.Previous.restore_d1_draft(stage.draft)
+		labels=_installed_standard_d1_view(body,stage.witness,draft)
+	var view:=_installed_standard_d1_paid_view(labels,stage.settlement)
+	view=_installed_standard_d1_opening_target_view(_installed_standard_d1_shop_view(view,stage.shop,false),proof.targets)
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
 	saving=true
 	var outcome:=_write_exact_result(body,expected,false)
 	saving=false
 	if outcome=="saved":
+		_installed_standard_d1_opening_labels={}
 		_installed_standard_d1_bound=body
 		return {"outcome":"saved","view":view}
 	if outcome=="renamed_unverified": _invalidate()

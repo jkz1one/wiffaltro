@@ -1231,15 +1231,25 @@ func _complete_installed_standard_d1_round_two_buy(result: String,reader: Node,e
 
 func buy_installed_standard_d1_shop(expected: PackedByteArray,quote: Dictionary,offer: String) -> void:
 	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="standard_d1_paid" \
-			or saved_bytes!=expected or quote.is_empty() or not Store.Codec.same(quote,installed_standard_d1_market) \
-			or menu==null or not menu.visible or menu.page!="home": return
-	_busy=true
-	notice="Checking this purchase… Keep this window open."
+			or saved_bytes!=expected or not Store.installed_standard_d1_market_valid(quote) \
+			or not Store.Codec.same(quote,installed_standard_d1_market) or not quote.offers.has(offer) \
+			or quote.offers[offer].price>quote.cash or menu==null or not menu.visible or menu.page!="home": return
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_complete_installed_standard_d1_opening_buy.bind(reader,_installed_dugout_d1_epoch,expected,quote.duplicate(true),offer),CONNECT_ONE_SHOT)
+	notice="Checking this purchase… Nothing has been written yet."
 	show_season()
-	await get_tree().process_frame
-	await get_tree().process_frame
-	var outcome:=Store.buy_installed_standard_d1_shop(expected,quote,offer) if saved_bytes==expected else {}
-	_busy=false
+	if not reader.start_round_one_buy(expected,offer):
+		_complete_installed_standard_d1_opening_buy("refused",reader,_installed_dugout_d1_epoch,expected,quote,offer)
+
+func _complete_installed_standard_d1_opening_buy(result: String,reader: Node,epoch: int,
+		expected: PackedByteArray,quote: Dictionary,offer: String) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var outcome:=Store.buy_installed_standard_d1_shop(expected,quote,offer,reader) \
+		if result=="verified" and saved_bytes==expected and Store.Codec.same(quote,installed_standard_d1_market) else {}
+	_drop_installed_dugout_d1()
 	if outcome.get("outcome")=="saved":
 		_open_installed_dugout_d1(outcome.view)
 	elif outcome.get("outcome")=="renamed_unverified":
