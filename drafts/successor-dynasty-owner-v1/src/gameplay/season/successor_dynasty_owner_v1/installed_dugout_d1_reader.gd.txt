@@ -1,6 +1,6 @@
 extends Node
 ## A fixed read-only child proves immutable career history without stalling the menu.
-## Only revision-bound journal number types may accompany a verified read.
+## Only bounded independently replayed market quotes or journal types may accompany a verified read.
 ## No path, save body, draft choice, or write authority crosses this protocol.
 signal completed(outcome: String)
 
@@ -34,6 +34,7 @@ var _children: Array[Dictionary]=[]
 var _expected: PackedByteArray
 var _verified: Dictionary={}
 var _verified_wallet_types: String=""
+var _verified_market: Dictionary={}
 var _start_ms: int
 var _next_poll: int
 
@@ -43,7 +44,7 @@ static func _wire(job: Dictionary) -> String:
 static func _valid(job: Variant) -> bool:
 	if not Store.Codec.keys(job,["revision","page","nonce"]):
 		if not Store.Codec.keys(job,["revision","page","nonce","part"]) \
-				or not job.part is String or job.part not in ["dugout","dynasty","academy","standard_d1"]: return false
+				or not job.part is String or job.part not in ["dugout","dynasty","academy","standard_d1","standard_d1_shop"]: return false
 	return Store.BaseArchive._digest(job.revision) and Store.BaseArchive._digest(job.page) \
 		and Store.BaseArchive._digest(job.nonce) and job.revision!=job.nonce and job.page!=job.nonce
 
@@ -90,7 +91,7 @@ func start(expected: PackedByteArray) -> bool:
 
 static func _selected_source(part: String,worker: bool=false) -> Dictionary:
 	if part=="academy": return Store._installed_academy_history_source(worker)
-	if part=="standard_d1": return Store._installed_standard_d1_source(worker)
+	if part in ["standard_d1","standard_d1_shop"]: return Store._installed_standard_d1_source(worker)
 	return Store._installed_dugout_d1_source(worker)
 
 func start_academy(expected: PackedByteArray) -> bool:
@@ -99,13 +100,17 @@ func start_academy(expected: PackedByteArray) -> bool:
 func start_standard_d1(expected: PackedByteArray) -> bool:
 	return _start_exact_archive(expected,"standard_d1")
 
+func start_standard_d1_shop(expected: PackedByteArray) -> bool:
+	return _start_exact_archive(expected,"standard_d1_shop")
+
 func _start_exact_archive(expected: PackedByteArray,part: String) -> bool:
-	if part not in ["academy","standard_d1"] or not _children.is_empty() or not is_inside_tree() \
+	if part not in ["academy","standard_d1","standard_d1_shop"] or not _children.is_empty() or not is_inside_tree() \
 			or not Store._installed_dugout_d1_lane() or not _package(): return false
 	var source:=_selected_source(part)
 	if source.is_empty() or expected.is_empty() or source.bytes!=expected: return false
 	_verified.clear()
 	_verified_wallet_types=""
+	_verified_market={}
 	var job: Dictionary={"revision":Store.BaseArchive._hash(expected),"page":source.pin}
 	if not _launch_part(job,part): return false
 	_arm(expected)
@@ -124,6 +129,7 @@ func _start_read(expected: PackedByteArray,allow_split: bool) -> bool:
 	if source.is_empty() or expected.is_empty() or source.bytes!=expected: return false
 	_verified.clear()
 	_verified_wallet_types=""
+	_verified_market={}
 	var job: Dictionary={"revision":Store.BaseArchive._hash(expected),"page":source.pin}
 	if allow_split and _split_shape(source) and _split_headroom():
 		if not _launch_part(job,"dugout") or not _launch_part(job,"dynasty"):
@@ -152,6 +158,7 @@ func cancel() -> void:
 	_stop_children()
 	_verified.clear()
 	_verified_wallet_types=""
+	_verified_market={}
 
 func _stop_children() -> void:
 	for child: Dictionary in _children:
@@ -183,6 +190,12 @@ static func _decode(bytes: PackedByteArray, job: Dictionary, code: int) -> Dicti
 	var lines: PackedStringArray=text.split("\n",false)
 	if not text.ends_with("\n") or lines.size()!=2 or not lines[0].begins_with("Godot Engine v"): return {}
 	var prefix: String=FRAME+_wire(job)
+	if job.get("part")=="standard_d1_shop":
+		if not lines[1].begins_with(prefix+" "): return {}
+		var encoded: String=lines[1].trim_prefix(prefix+" ")
+		var market: Variant=JSON.parse_string(encoded)
+		if not Store.installed_standard_d1_market_valid(market) or encoded!=_wire(market): return {}
+		return {"wallet_types":"","market":market}
 	if lines[1]==prefix: return {"wallet_types":""}
 	if job.get("part") in ["academy","dynasty","standard_d1"] or not lines[1].begins_with(prefix+" "): return {}
 	var wallet: String=lines[1].trim_prefix(prefix+" ")
@@ -224,9 +237,11 @@ func _process(_delta: float) -> void:
 		if not _matches(source,child.job): fresh=false
 	var witness: Dictionary=_children[0].job.duplicate() if fresh else {}
 	var wallets: String=_children[0].reply.wallet_types if fresh else ""
+	var market: Dictionary=_children[0].reply.get("market",{}) if fresh else {}
 	_stop_children()
 	_verified=witness
 	_verified_wallet_types=wallets
+	_verified_market=market
 	completed.emit("verified" if fresh else "stale")
 
 func verified_wallets() -> String:
@@ -235,7 +250,7 @@ func verified_wallets() -> String:
 # The parent may consume only its completed matching, still-current job.
 func verified_revision(expected: PackedByteArray) -> bool:
 	if not _children.is_empty() or _verified.is_empty() or not is_inside_tree() \
-			or _verified.get("part") in ["academy","standard_d1"] or not Store._installed_dugout_d1_lane() \
+			or _verified.get("part") in ["academy","standard_d1","standard_d1_shop"] or not Store._installed_dugout_d1_lane() \
 			or Store.BaseArchive._hash(expected)!=_verified.revision: return false
 	var source:=Store._installed_dugout_d1_source()
 	return _matches(source,_verified) and source.bytes==expected
@@ -245,6 +260,9 @@ func verified_academy_revision(expected: PackedByteArray) -> bool:
 
 func verified_standard_d1_revision(expected: PackedByteArray) -> bool:
 	return _verified_archive_revision(expected,"standard_d1")
+
+func verified_standard_market(expected: PackedByteArray) -> Dictionary:
+	return _verified_market.duplicate(true) if _verified_archive_revision(expected,"standard_d1_shop") else {}
 
 func _verified_archive_revision(expected: PackedByteArray,part: String) -> bool:
 	if not _children.is_empty() or _verified.get("part")!=part or not is_inside_tree() \
@@ -257,7 +275,7 @@ func worker(job: Dictionary) -> void:
 	if not _valid(job) or not _package() or not Store._installed_dugout_d1_read_worker():
 		get_tree().quit(3); return
 	var part: String=job.get("part","")
-	var history: bool=part in ["academy","standard_d1"]
+	var history: bool=part in ["academy","standard_d1","standard_d1_shop"]
 	var source:=_selected_source(part,true)
 	if not _matches(source,job):
 		get_tree().quit(8); return
@@ -271,9 +289,14 @@ func worker(job: Dictionary) -> void:
 	if not part.is_empty() and not history and not _split_shape(source):
 		get_tree().quit(8); return
 	var wallets: String=""
-	if part=="standard_d1":
+	if part in ["standard_d1","standard_d1_shop"]:
 		if not Store.verify_installed_standard_d1_draft(source):
 			get_tree().quit(8); return
+		if part=="standard_d1_shop":
+			var quote:=Store.installed_standard_d1_worker_market(source)
+			if quote.is_empty():
+				get_tree().quit(8);return
+			wallets=_wire(JSON.parse_string(_wire(quote)))
 	elif part=="academy":
 		var restored: RefCounted=Store.Owner.restore(source.value)
 		if restored==null or not Store.installed_owner_shape(restored) or not Store.Owner.Common.academy_chain_scope(restored):

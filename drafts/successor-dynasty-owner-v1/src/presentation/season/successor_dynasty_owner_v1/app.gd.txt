@@ -18,6 +18,7 @@ const InstalledD1Reader=preload("res://src/gameplay/season/successor_dynasty_own
 var _installed_dugout_d1_reader: Node
 var _installed_dugout_d1_epoch: int=0
 var installed_dugout_d1_draft: Dictionary={}
+var installed_standard_d1_market: Dictionary={}
 var _installed_dugout_d1_return: Dictionary={}
 var _installed_dugout_d1_shop: SeasonShopWindow
 
@@ -1131,6 +1132,54 @@ func _mount_installed_standard_d1_match(opening: Dictionary) -> bool:
 			if lab==opened: _request_quit())
 	return lab==opened and api._bound(self,opening)
 
+func review_installed_standard_d1_shop(expected: PackedByteArray) -> void:
+	if _busy or installed_dugout_d1_reading() or not installed_standard_d1_market.is_empty() \
+			or installed_dugout_d1_draft.get("state")!="standard_d1_paid" or saved_bytes!=expected \
+			or menu==null or not menu.visible or menu.page!="home": return
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_complete_installed_standard_d1_shop_review.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking the Round 1 Shop… Nothing is being written."
+	show_season()
+	if not reader.start_standard_d1_shop(expected):
+		_complete_installed_standard_d1_shop_review("refused",reader,_installed_dugout_d1_epoch,expected)
+
+func _complete_installed_standard_d1_shop_review(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var quote:=Store.adopt_installed_standard_d1_market(reader,expected) if outcome=="verified" and saved_bytes==expected else {}
+	_drop_installed_dugout_d1()
+	installed_standard_d1_market=quote
+	notice="" if not quote.is_empty() else "The Shop quote could not be verified. Your save is unchanged."
+	show_season()
+
+func close_installed_standard_d1_market() -> void:
+	if _busy or installed_dugout_d1_reading(): return
+	installed_standard_d1_market={}
+	notice=""
+	show_season()
+
+func buy_installed_standard_d1_shop(expected: PackedByteArray,quote: Dictionary,offer: String) -> void:
+	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="standard_d1_paid" \
+			or saved_bytes!=expected or quote.is_empty() or not Store.Codec.same(quote,installed_standard_d1_market) \
+			or menu==null or not menu.visible or menu.page!="home": return
+	_busy=true
+	notice="Checking this purchase… Keep this window open."
+	show_season()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var outcome:=Store.buy_installed_standard_d1_shop(expected,quote,offer) if saved_bytes==expected else {}
+	_busy=false
+	if outcome.get("outcome")=="saved":
+		_open_installed_dugout_d1(outcome.view)
+	elif outcome.get("outcome")=="renamed_unverified":
+		_open_installed_dugout_d1({})
+		notice="The purchase needs verification. Open Continue to check the exact save."
+	else:
+		notice="This purchase was not saved. Your previous checkpoint is unchanged."
+	show_season()
+
 func request_installed_sponsorship() -> void:
 	if not _available() or not installed_sponsorship_available() or not _owned() \
 			or menu==null or not menu.visible or menu.page!="home": return
@@ -1311,6 +1360,7 @@ func _open_installed_dugout_d1(view: Dictionary) -> void:
 	career_owner=null; season=null
 	saved_bytes=view.get("bytes",PackedByteArray())
 	installed_dugout_d1_draft=view
+	installed_standard_d1_market={}
 	_installed_dugout_d1_return={}
 	notice=""
 
