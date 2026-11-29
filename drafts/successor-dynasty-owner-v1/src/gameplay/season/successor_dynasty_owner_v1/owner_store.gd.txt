@@ -5634,7 +5634,6 @@ static func settle_installed_standard_d1(expected: PackedByteArray) -> Dictionar
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound: return {}
 	var source:=_installed_standard_d1_source()
 	if source.is_empty() or source.bytes!=expected: return {}
-	if source.value.version==7: return _settle_installed_standard_d1_round_two(expected,source.value)
 	if source.value.version!=2 or source.value.reports.size()!=2: return {}
 	var receipt:=_project_installed_standard_d1_settlement(source.value)
 	if receipt.is_empty(): return {}
@@ -5672,7 +5671,27 @@ static func _installed_standard_d1_round_two_paid_view(view: Dictionary,receipt:
 		view.scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
 	return view
 
-static func _settle_installed_standard_d1_round_two(expected: PackedByteArray,old: Dictionary) -> Dictionary:
+static func standard_d1_round_two_payout_valid(receipt: Variant) -> bool:
+	if not Codec.keys(receipt,["version","kind","round_index","results","player_results","build","opponents","career","rewards"]) \
+			or not Codec.whole(receipt.version,1,1) or receipt.kind!="common-standard-d1-round-two-settled-v1" \
+			or not Codec.whole(receipt.round_index,2,2) or not receipt.results is Array or receipt.results.size()!=6 \
+			or not receipt.player_results is Array or receipt.player_results.size()!=2 \
+			or not receipt.build is Dictionary or not receipt.opponents is Dictionary or not receipt.career is Dictionary \
+			or not receipt.rewards is Dictionary or receipt.rewards.size()!=6: return false
+	for i in range(6):
+		var row: Variant=receipt.rewards.get(str(i))
+		if not Codec.keys(row,["fixture","win","opening_cash","closing_cash","reward_event"]) \
+				or not Codec.whole(row.fixture,3,5) or not row.win is bool \
+				or not Codec.whole(row.opening_cash,0,100000) or not Codec.whole(row.closing_cash,0,100000) \
+				or not row.reward_event is Dictionary or row.reward_event.get("game")!=row.fixture \
+				or row.reward_event.get("win")!=row.win: return false
+	if int(receipt.rewards["0"].closing_cash)-int(receipt.rewards["0"].opening_cash)!= \
+			(18 if receipt.rewards["0"].win else 12): return false
+	return Codec.primitive(receipt)
+
+static func worker_standard_d1_round_two_payout(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
+	var old: Dictionary=source.value
 	if old.version!=7 or old.round_two_reports.size()!=2 or not old.held_use.get("player") is String: return {}
 	var native:=_project_installed_standard_d1_use(old,old.held_use.player)
 	if native.is_empty() or not Codec.same(old.held_use,native.receipt): return {}
@@ -5680,7 +5699,18 @@ static func _settle_installed_standard_d1_round_two(expected: PackedByteArray,ol
 	if checked.is_empty(): return {}
 	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
 	var receipt: Dictionary=api.project_round_two(checked,old.settlement)
-	if receipt.is_empty(): return {}
+	return receipt if standard_d1_round_two_payout_valid(receipt) else {}
+
+static func settle_installed_standard_d1_round_two(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
+	var source:=_installed_standard_d1_source()
+	if source.is_empty() or source.bytes!=expected or source.value.version!=7 or source.value.round_two_reports.size()!=2: return {}
+	var old: Dictionary=source.value
+	var receipt: Dictionary=reader.take_round_two_payout(expected)
+	if not standard_d1_round_two_payout_valid(receipt) or receipt.rewards["0"].opening_cash!=old.held_use.cash \
+			or not Codec.same(receipt.results.slice(0,3),old.settlement.results) \
+			or not Codec.same(receipt.player_results.slice(0,1),old.settlement.player_results): return {}
 	var contract=preload("standard_d1_transition.gd")
 	var next: Dictionary=old.duplicate()
 	next.version=8

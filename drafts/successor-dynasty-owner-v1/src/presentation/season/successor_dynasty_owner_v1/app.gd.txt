@@ -1567,6 +1567,9 @@ func settle_installed_standard_d1(expected: PackedByteArray) -> void:
 			or installed_dugout_d1_draft.get("state") not in ["standard_d1_held","standard_d1_round_two_held"] or saved_bytes!=expected \
 			or installed_dugout_d1_draft.get("cpu_scores",[]).size()!=2 \
 			or menu==null or not menu.visible or menu.page!="home": return
+	if installed_dugout_d1_draft.get("state")=="standard_d1_round_two_held":
+		_begin_round_two_payout(expected)
+		return
 	_busy=true
 	notice="Settling the three saved games… Keep this window open."
 	show_season()
@@ -1574,6 +1577,28 @@ func settle_installed_standard_d1(expected: PackedByteArray) -> void:
 	await get_tree().process_frame
 	var outcome: Dictionary=Store.settle_installed_standard_d1(expected) if saved_bytes==expected else {}
 	_busy=false
+	_show_installed_standard_payout(outcome)
+
+func _begin_round_two_payout(expected: PackedByteArray) -> void:
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_round_two_payout.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking the three Round 2 games… Nothing is being written."
+	show_season()
+	if not reader.start_round_two_payout(expected):
+		_finish_round_two_payout("refused",reader,_installed_dugout_d1_epoch,expected)
+
+func _finish_round_two_payout(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var result: Dictionary={}
+	if outcome=="verified" and saved_bytes==expected and installed_dugout_d1_draft.get("state")=="standard_d1_round_two_held":
+		result=Store.settle_installed_standard_d1_round_two(expected,reader)
+	_drop_installed_dugout_d1()
+	_show_installed_standard_payout(result)
+
+func _show_installed_standard_payout(outcome: Dictionary) -> void:
 	if outcome.get("outcome")=="saved":
 		_open_installed_dugout_d1(outcome.view)
 	elif outcome.get("outcome")=="renamed_unverified":
