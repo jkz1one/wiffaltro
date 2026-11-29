@@ -5283,14 +5283,17 @@ static func write_installed_standard_d1_draft(owner: RefCounted,expected: Packed
 
 static func _installed_standard_d1_view(bytes: PackedByteArray,witness: Dictionary,draft: SeasonState) -> Dictionary:
 	if draft==null or not Owner.Previous.d1_draft_scope(draft): return {}
+	return _installed_standard_d1_labels(bytes,witness,draft.picks,draft.offers(),draft.cash())
+
+static func _installed_standard_d1_labels(bytes: PackedByteArray,witness: Dictionary,picks: Array,offers: Array,cash: int) -> Dictionary:
 	var contract=preload("standard_d1_transition.gd")
 	# Callers already bound a full witness replay. This projection reads only
 	# its aggregate label; it does not grant any new progression or write.
 	var old: Dictionary=Owner._bytes_value(contract._unpack_closed_source(witness))
 	var currency: Variant=old.get("common",{}).get("aggregate",{}).get("currency")
 	if not Codec.whole(currency,0,2147483647): return {}
-	return {"state":"standard_d1_draft","bytes":bytes,"picks":draft.picks.duplicate(),"offers":draft.offers(),
-		"credits":int(currency),"cash":draft.cash()}
+	return {"state":"standard_d1_draft","bytes":bytes,"picks":picks.duplicate(),"offers":offers.duplicate(),
+		"credits":int(currency),"cash":cash}
 
 static func adopt_installed_standard_d1_read(reader: Node,expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or not is_instance_valid(reader) \
@@ -5722,9 +5725,19 @@ static func settle_installed_standard_d1_round_two(expected: PackedByteArray,rea
 	if stage.is_empty() or contract._slot_text(stage.round_two_settlement)!=contract._slot_text(receipt): return {}
 	for key: String in ["witness","draft","human","reports","settlement","shop","held_use","round_two_human","round_two_reports"]:
 		if not Codec.same(stage[key],old[key]): return {}
-	var draft: SeasonState=Owner.Previous.restore_d1_draft(stage.draft)
-	var view:=_installed_standard_d1_paid_view(_installed_standard_d1_view(body,stage.witness,draft),stage.settlement)
-	view=_installed_standard_d1_used_view(_installed_standard_d1_shop_view(view,stage.shop),stage.held_use)
+	# The read-only payout proof already checked the exact native draft and
+	# this stage preserves that archive. For labels only use its four picks;
+	# do not restore another draft or calculate targets for the consumed card.
+	var prior_draft: Variant=stage.draft.get("state")
+	if not prior_draft is Dictionary or prior_draft.get("phase")!=SeasonState.Phase.REGULAR \
+			or not prior_draft.get("picks") is Array or prior_draft.picks.size()!=4: return {}
+	var picks: Array[String]=[]
+	for id: Variant in prior_draft.picks:
+		if not id is String or picks.has(id) or ContentDB.get_player(StringName(id))==null: return {}
+		picks.append(id)
+	var labels:=_installed_standard_d1_labels(body,stage.witness,picks,[],0)
+	var view:=_installed_standard_d1_paid_view(labels,stage.settlement)
+	view=_installed_standard_d1_used_view(_installed_standard_d1_shop_view(view,stage.shop,false),stage.held_use)
 	view=_installed_standard_d1_round_two_paid_view(view,stage.round_two_settlement)
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
 	saving=true
@@ -5771,7 +5784,7 @@ static func adopt_installed_standard_d1_market(reader: Node,expected: PackedByte
 	var quote: Dictionary=reader.verified_standard_market(expected)
 	return quote if installed_standard_d1_market_valid(quote) else {}
 
-static func _installed_standard_d1_shop_view(view: Dictionary,shop: Dictionary) -> Dictionary:
+static func _installed_standard_d1_shop_view(view: Dictionary,shop: Dictionary,include_targets: bool=true) -> Dictionary:
 	if view.is_empty() or not installed_standard_d1_market_valid(shop.get("post_market")) \
 			or not shop.get("reviewed") is Dictionary or not shop.get("command") is Dictionary: return {}
 	var offer: String=shop.command.get("offer","")
@@ -5782,7 +5795,7 @@ static func _installed_standard_d1_shop_view(view: Dictionary,shop: Dictionary) 
 	view.held=held.item
 	view.spent=int(held.price)
 	view.use_targets=[]
-	if held.item=="development.power":
+	if include_targets and held.item=="development.power":
 		var restored:=_installed_standard_d1_shop_build(shop)
 		if restored!=null:
 			for target: Dictionary in restored.targets(held.item):
