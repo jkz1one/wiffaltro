@@ -20,8 +20,14 @@ static func prepare(snapshot: Variant, fixture: Dictionary) -> Dictionary:
 
 # Constructs only a detached match projection, not an evidence admission API.
 static func _prepare_owned(season: SeasonState, context: SeasonState, fixture: Dictionary) -> Dictionary:
+	var opening:=_prepare_managed_away(season,context,fixture,0,0)
+	if not opening.is_empty(): opening.snapshot=Codec.capture_d1_draft(season)
+	return opening
+
+static func _prepare_managed_away(season: SeasonState, context: SeasonState, fixture: Dictionary,
+		expected_fixture: int, expected_round: int) -> Dictionary:
 	if season==null or context==null or season.picks.size()!=4 or not Codec.same(season.pending_fixture(),fixture) \
-			or fixture.get("id")!=0 or fixture.get("round")!=0 or fixture.get("away")!=0 \
+			or fixture.get("id")!=expected_fixture or fixture.get("round")!=expected_round or fixture.get("away")!=0 \
 			or not Codec.whole(fixture.get("home"),1,5) or fixture.get("neutral",false): return {}
 	var field: FieldDefinition=SeasonVenues.field_for_fixture(context,fixture)
 	var stadium: Dictionary=SeasonVenues.for_fixture(context,fixture)
@@ -30,7 +36,18 @@ static func _prepare_owned(season: SeasonState, context: SeasonState, fixture: D
 	var state: MatchState=Physical._match_materialized(season,fixture,stadium)
 	if state==null or not state.sure_shot.enable_current_evidence(): return {}
 	return {"season":season,"state":state,"context":context,"field":field,"venue":key,
-		"fixture":fixture.duplicate(true),"snapshot":Codec.capture_d1_draft(season)}
+		"fixture":fixture.duplicate(true)}
+
+static func prepare_round_three(season: SeasonState) -> Dictionary:
+	if season==null or season.phase!=SeasonState.Phase.REGULAR or season.round_index!=2 \
+			or not season.build.d1_pricing_valid() or season.results.size()!=6 or season.player_results.size()!=2: return {}
+	var opening:=_prepare_managed_away(season,_venue_context(season),season.pending_fixture(),6,2)
+	if opening.is_empty(): return {}
+	opening.kind="round_three"
+	# A managed game may mutate MatchState's playing data, not the build or
+	# the checked schedule it was admitted from. OwnerStore binds the latter.
+	opening.build=season.build
+	return opening
 
 static func lab_for(opening: Dictionary) -> PitchBatLab:
 	if opening.is_empty(): return null
@@ -75,8 +92,9 @@ static func _bound(app: SeasonApp, opening: Dictionary) -> bool:
 	if authored==null or not Codec.same(authored.npc_venues,opening.context.npc_venues) \
 			or authored._npc_replay_run!=opening.context._npc_replay_run: return false
 	var canonical: Dictionary=SeasonVenues.for_fixture(authored,opening.fixture)
-	return not canonical.is_empty() and Codec.same(app.season.pending_fixture(),opening.fixture) \
-		and Codec.same(Codec.capture_d1_draft(app.season),opening.snapshot) \
+	var lineage: bool=app.season.build==opening.build and app.season.round_index==2 \
+		if opening.get("kind")=="round_three" else Codec.same(Codec.capture_d1_draft(app.season),opening.snapshot)
+	return not canonical.is_empty() and lineage and Codec.same(app.season.pending_fixture(),opening.fixture) \
 		and StadiumLayoutSnapshot.key(canonical)==opening.venue \
 		and Codec.same(app.lab._match_state.stadium,canonical) \
 		and opening.field.id==&"field.npc_venue" \
