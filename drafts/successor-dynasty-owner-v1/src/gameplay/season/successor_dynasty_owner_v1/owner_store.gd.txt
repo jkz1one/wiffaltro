@@ -74,6 +74,7 @@ const EarnedNamedBase = preload("earned_named_base.gd")
 static var _installed_equipment_bound: PackedByteArray
 static var _installed_named_base_bound: PackedByteArray
 static var _installed_standard_d1_bound: PackedByteArray
+static var _installed_standard_d1_opening_labels: Dictionary={}
 static var _installed_standard_d1_play: Dictionary={}
 static var _installed_standard_regular_shop: Dictionary={}
 const INSTALLED_STANDARD_D1_HELD: String="WIFFALTRO-COMMON-STANDARD-D1-OPENING/1\n"
@@ -667,6 +668,7 @@ static func _invalidate() -> void:
 	_installed_standard_regular_shop={}
 	_installed_standard_d1_play={}
 	_installed_standard_d1_bound=PackedByteArray()
+	_installed_standard_d1_opening_labels={}
 	_installed_equipment_bound=PackedByteArray()
 	_installed_named_base_bound=PackedByteArray()
 	_installed_dugout_d1_bound={}
@@ -5460,6 +5462,30 @@ static func _installed_standard_d1_labels(bytes: PackedByteArray,witness: Dictio
 	return {"state":"standard_d1_draft","bytes":bytes,"picks":picks.duplicate(),"offers":offers.duplicate(),
 		"credits":currency,"cash":cash}
 
+# For the exact accepted two-report opening only, the roster and career
+# labels were just derived from the witnessed draft. Receipt validation and
+# the atomic writer still check the same source and complete staged contents.
+# Neither the menu's display copy nor persisted data can supply this cache.
+static func _remember_installed_standard_opening_labels(source: Dictionary,view: Dictionary) -> void:
+	_installed_standard_d1_opening_labels={}
+	if source.get("version")!=2 or source.get("reports",[]).size()!=2 \
+			or view.get("state")!="standard_d1_held" or _installed_standard_d1_bound.is_empty() \
+			or view.get("bytes")!=_installed_standard_d1_bound or not view.get("picks") is Array \
+			or not view.get("offers") is Array or not Codec.whole(view.get("credits"),0,2147483647) \
+			or not Codec.whole(view.get("cash"),0,100000): return
+	var labels: Dictionary={"state":"standard_d1_draft","picks":view.picks.duplicate(true), \
+		"offers":view.offers.duplicate(true),"credits":int(view.credits),"cash":int(view.cash)}
+	if view.has("retry_ordinal"): labels.retry_ordinal=int(view.retry_ordinal)
+	_installed_standard_d1_opening_labels={"bytes":_installed_standard_d1_bound.duplicate(),"view":labels}
+
+static func _bound_installed_standard_opening_labels(expected: PackedByteArray,body: PackedByteArray) -> Dictionary:
+	var cached:=_installed_standard_d1_opening_labels
+	if cached.is_empty() or expected.is_empty() or expected!=_installed_standard_d1_bound \
+			or cached.bytes!=expected or body.is_empty(): return {}
+	var view: Dictionary=cached.view.duplicate(true)
+	view.bytes=body
+	return view
+
 static func adopt_installed_standard_d1_read(reader: Node,expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or not is_instance_valid(reader) \
 			or reader.get_script()!=load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd") \
@@ -5497,6 +5523,7 @@ static func adopt_installed_standard_d1_read(reader: Node,expected: PackedByteAr
 	if view.is_empty() or not _matches(expected): return {}
 	_invalidate()
 	_installed_standard_d1_bound=expected.duplicate()
+	_remember_installed_standard_opening_labels(source.value,view)
 	return view
 
 static func pick_installed_standard_d1(expected: PackedByteArray,id: String) -> Dictionary:
@@ -5729,6 +5756,7 @@ static func write_installed_standard_d1_cpu(expected: PackedByteArray,runner: No
 	saving=false
 	if outcome=="saved":
 		_installed_standard_d1_bound=bytes
+		_remember_installed_standard_opening_labels(stage,view)
 		return {"outcome":"saved","view":view}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
@@ -5979,13 +6007,17 @@ static func settle_installed_standard_d1(expected: PackedByteArray,reader: Node)
 	if stage.is_empty() or not Codec.same(stage.witness,prior.witness) or not Codec.same(stage.draft,prior.draft) \
 			or not Codec.same(stage.human,prior.human) or not Codec.same(stage.reports,prior.reports) \
 			or not Codec.same(stage.settlement,receipt): return {}
-	var draft: SeasonState=Owner.Previous.restore_d1_draft(stage.draft)
-	var view:=_installed_standard_d1_paid_view(_installed_standard_d1_view(body,stage.witness,draft),stage.settlement)
+	var labels:=_bound_installed_standard_opening_labels(expected,body)
+	if labels.is_empty():
+		var draft: SeasonState=Owner.Previous.restore_d1_draft(stage.draft)
+		labels=_installed_standard_d1_view(body,stage.witness,draft)
+	var view:=_installed_standard_d1_paid_view(labels,stage.settlement)
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
 	saving=true
 	var outcome:=_write_exact_result(body,expected,false)
 	saving=false
 	if outcome=="saved":
+		_installed_standard_d1_opening_labels={}
 		_installed_standard_d1_bound=body
 		return {"outcome":"saved","view":view}
 	if outcome=="renamed_unverified": _invalidate()
