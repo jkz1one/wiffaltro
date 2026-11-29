@@ -5585,6 +5585,11 @@ static func installed_standard_d1_cpu_plan(expected: PackedByteArray,worker: boo
 		var origin: Dictionary=api.prepare_regular_managed(season)
 		checked=_installed_standard_d1_regular_jobs(source.value,origin)
 		round_number=season.round_index
+	elif Codec.whole(source.value.get("version"),22,22):
+		var ordered:=_project_standard_d1_ordered_regular(source.value)
+		if ordered.is_empty() or not ordered.has("held") or not Codec.whole(ordered.season.round_index,5,8): return {}
+		checked=ordered.held
+		round_number=ordered.season.round_index
 	elif not source.value.has("settlement"):
 		checked=_installed_standard_d1_jobs(source.value)
 	if checked.is_empty() or checked.reports.size()>=checked.jobs.size(): return {}
@@ -8477,15 +8482,22 @@ static func _installed_standard_d1_regular_jobs(value: Dictionary,origin: Dictio
 
 static func _write_installed_standard_d1_later_cpu(expected: PackedByteArray,plan: Dictionary,report: Dictionary) -> Dictionary:
 	var old: Dictionary=plan.source.value
+	var ordered: bool=Codec.whole(old.get("version"),22,22)
 	var later: bool=Codec.whole(old.get("version"),19,20)
-	if not later and not Codec.whole(old.get("version"),15,16): return {}
+	if not ordered and not later and not Codec.whole(old.get("version"),15,16): return {}
 	var next: Dictionary=old.duplicate()
 	var row: Dictionary=old.regular_dates[-1].duplicate()
 	var reports: Array=plan.checked.reports.duplicate()
 	reports.append(report)
 	row.reports=reports
-	next.version=20 if later else 16
-	next.regular_dates=[old.regular_dates[0],row] if later else [row]
+	if ordered:
+		var dates: Array=old.regular_dates.duplicate()
+		dates[dates.size()-1]=row
+		next.regular_dates=dates
+		next.version=22
+	else:
+		next.version=20 if later else 16
+		next.regular_dates=[old.regular_dates[0],row] if later else [row]
 	var contract=preload("standard_d1_transition.gd")
 	next.erase("stamp")
 	next.stamp=contract._slot_text(next).sha256_text()
@@ -8496,9 +8508,9 @@ static func _write_installed_standard_d1_later_cpu(expected: PackedByteArray,pla
 		if key not in ["version","stamp","regular_dates"] and not Codec.same(stage[key],old[key]): return {}
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
 	if not npc.valid(stage.regular_dates[-1].reports[-1],plan.next): return {}
-	if later and not Codec.same(stage.regular_dates[0],old.regular_dates[0]): return {}
-	var base:=_installed_standard_regular_later_shop_view(bytes,stage) if later else _installed_standard_regular_shop_view(bytes,stage)
-	var view:=_installed_standard_regular_held_view(base,stage.regular_dates[-1])
+	if not Codec.same(stage.regular_dates.slice(0,-1),old.regular_dates.slice(0,-1)): return {}
+	var base:=_installed_standard_regular_shop_view(bytes,stage)
+	var view:=_installed_standard_regular_dates_view(base,stage.regular_dates)
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
