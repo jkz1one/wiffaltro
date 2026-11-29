@@ -5480,6 +5480,11 @@ static func open_installed_standard_d1_match(app: Variant) -> bool:
 		if ready==null: return false
 		var api: Script=load(STANDARD_D1_OPENING_PATH)
 		opening=api.prepare_regular_managed(ready)
+	elif Codec.whole(source.value.get("version"),21,22):
+		var ordered:=_project_standard_d1_ordered_regular(source.value)
+		if ordered.is_empty() or not ordered.has("receipt") or ordered.season.round_index>=9: return false
+		var api: Script=load(STANDARD_D1_OPENING_PATH)
+		opening=api.prepare_regular_managed(ordered.season)
 	if opening.is_empty() or not _matches(expected) or not app._mount_installed_standard_d1_match(opening): return false
 	_installed_standard_d1_play={"app":weakref(app),"lab":weakref(app.lab),"bytes":expected.duplicate(),"opening":opening}
 	return installed_standard_d1_match_bound(app)
@@ -5954,6 +5959,10 @@ static func _project_installed_standard_d1_regular_paid(old: Dictionary) -> Dict
 	var contract=preload("standard_d1_transition.gd")
 	if receipt.is_empty() or contract._slot_text(receipt)!=contract._slot_text(old.regular_dates[0].settlement): return {}
 	return {"season":season,"receipt":receipt}
+
+static func _project_standard_d1_ordered_regular(old: Dictionary) -> Dictionary:
+	if not Codec.whole(old.get("version"),21,22): return {}
+	return _replay_standard_d1_regular_dates(_project_installed_standard_d1_regular_managed(old),old)
 
 static func _replay_standard_d1_regular_dates(season: SeasonState,old: Dictionary) -> Dictionary:
 	var dates: Array=old.get("regular_dates",[])
@@ -8511,10 +8520,13 @@ static func _installed_standard_regular_held_view(view: Dictionary,row: Dictiona
 	return view
 
 static func _save_installed_standard_regular_human(app: Variant,expected: PackedByteArray,opening: Dictionary,old: Dictionary) -> Dictionary:
-	var later: bool=Codec.whole(old.get("version"),17,18)
+	var ordered: bool=Codec.whole(old.get("version"),21,22)
+	var later: bool=ordered or Codec.whole(old.get("version"),17,18)
 	if not later and not Codec.whole(old.get("version"),13,14): return {}
-	var paid: Dictionary=old.regular_dates[0].settlement if later else old.round_three_settlement
-	var journal: Dictionary=old.regular_dates[0].get("after_shop",{}) if later else old.get("regular_shop",{})
+	var date: Dictionary=old.regular_dates[-1] if later else {}
+	if ordered and (not date.has("settlement") or not Codec.whole(date.round,5,8)): return {}
+	var paid: Dictionary=date.settlement if later else old.round_three_settlement
+	var journal: Dictionary=date.get("after_shop",{}) if later else old.get("regular_shop",{})
 	if not Codec.same(opening.season.results,paid.results) or not Codec.same(opening.season.player_results,paid.player_results): return {}
 	if not journal.is_empty():
 		var shop: Script=load(STANDARD_D1_SHOP_PATH)
@@ -8527,19 +8539,25 @@ static func _save_installed_standard_regular_human(app: Variant,expected: Packed
 	if not _installed_standard_d1_regular_human_valid(row,opening): return {}
 	var contract=preload("standard_d1_transition.gd")
 	var next: Dictionary=old.duplicate()
-	next.version=19 if later else 15
-	next.regular_dates=[old.regular_dates[0],row] if later else [row]
+	if ordered:
+		next.version=22
+		var dates: Array=old.regular_dates.duplicate()
+		dates.append(row)
+		next.regular_dates=dates
+	else:
+		next.version=19 if later else 15
+		next.regular_dates=[old.regular_dates[0],row] if later else [row]
 	next.erase("stamp")
 	next.stamp=contract._slot_text(next).sha256_text()
 	var body: PackedByteArray=(INSTALLED_STANDARD_D1_HELD+contract._slot_text(next)).to_utf8_buffer()
 	var stage:=_installed_standard_d1_slot(body)
 	if stage.is_empty() or not _installed_standard_d1_regular_human_valid(stage.regular_dates[-1],opening) \
 			or contract._slot_text(stage.regular_dates[-1])!=contract._slot_text(row): return {}
-	if later and not Codec.same(stage.regular_dates[0],old.regular_dates[0]): return {}
+	if later and not Codec.same(stage.regular_dates.slice(0,-1),old.regular_dates): return {}
 	for key: String in old:
 		if key not in ["version","stamp","regular_dates"] and not Codec.same(stage[key],old[key]): return {}
-	var base:=_installed_standard_regular_later_shop_view(body,stage) if later else _installed_standard_regular_shop_view(body,stage)
-	var view:=_installed_standard_regular_held_view(base,stage.regular_dates[-1])
+	var base:=_installed_standard_regular_shop_view(body,stage)
+	var view:=_installed_standard_regular_dates_view(base,stage.regular_dates)
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected) \
 			or not installed_standard_d1_match_bound(app): return {}
 	saving=true
