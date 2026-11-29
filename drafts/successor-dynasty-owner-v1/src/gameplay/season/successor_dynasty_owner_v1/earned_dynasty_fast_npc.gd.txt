@@ -13,6 +13,7 @@ const MAX_FRAME: int=2*1024*1024
 const MAX_MS: int=240000
 const MAX_STANDARD_MS: int=540000
 const STANDARD_OPENING: String="standard_d1_opening"
+const STANDARD_ROUND_TWO: String="standard_d1_round_two"
 
 var _job: Dictionary={}
 var _expected: PackedByteArray
@@ -34,16 +35,21 @@ static func _worker() -> bool:
 static func _wire(data: Dictionary) -> String:
 	return JSON.stringify(data,"",true,true)
 
+static func _standard(job: Dictionary) -> bool:
+	return job.get("lane") in [STANDARD_OPENING,STANDARD_ROUND_TWO]
+
 static func _valid(job: Variant) -> bool:
 	if not job is Dictionary: return false
 	var keys: Array=["fixture","nonce","revision","request"]
 	var standard: bool=job.has("lane")
 	if standard:
-		if job.lane!=STANDARD_OPENING: return false
+		if not _standard(job): return false
 		keys.append("lane")
 	if not Store.Codec.keys(job,keys) or not job.fixture is String \
 			or not job.fixture.is_valid_int() or str(int(job.fixture))!=job.fixture: return false
-	return int(job.fixture) in ([1,2] if standard else [1,2,4,5]) and Store.BaseArchive._digest(job.nonce) \
+	var expected: Array=[1,2,4,5]
+	if standard: expected=[1,2] if job.lane==STANDARD_OPENING else [4,5]
+	return int(job.fixture) in expected and Store.BaseArchive._digest(job.nonce) \
 		and Store.BaseArchive._digest(job.revision) and Store.BaseArchive._digest(job.request) \
 		and job.nonce!=job.revision and job.nonce!=job.request
 
@@ -90,7 +96,7 @@ func start_standard_opening(expected: PackedByteArray) -> bool:
 			or not exe.is_absolute_path() or not FileAccess.file_exists(exe.get_basename()+".pck"): return false
 	var plan:=Store.installed_standard_d1_cpu_plan(expected)
 	if plan.is_empty(): return false
-	var job: Dictionary={"lane":STANDARD_OPENING,"fixture":str(int(plan.next.fixture.id)), \
+	var job: Dictionary={"lane":STANDARD_ROUND_TWO if plan.get("round",0)==1 else STANDARD_OPENING,"fixture":str(int(plan.next.fixture.id)), \
 		"revision":Store.BaseArchive._hash(expected),"request":plan.request,"nonce":Crypto.new().generate_random_bytes(32).hex_encode()}
 	return _launch(job,expected)
 
@@ -154,7 +160,7 @@ static func decode(bytes: PackedByteArray,job: Dictionary,code: int) -> Dictiona
 	if length<1 or length>MAX_REPORT or result.bytes!=str(length): return {}
 	var report: Variant=JSON.parse_string(result.report)
 	if not report is Dictionary or not report.get("physical") is Dictionary: return {}
-	if job.get("lane")==STANDARD_OPENING:
+	if _standard(job):
 		var npc: Script=load(Store.STANDARD_D1_NPC_PATH)
 		if report.get("version")!=1 or report.get("kind")!=npc.REPORT \
 				or not report.get("binding") is Dictionary or npc.canonical(report.binding).sha256_text()!=job.request: return {}
@@ -166,7 +172,7 @@ func _process(_delta: float) -> void:
 	var now: int=Time.get_ticks_msec()
 	if now<_poll: return
 	_poll=now+50
-	if now-_start_ms>(MAX_STANDARD_MS if _job.get("lane")==STANDARD_OPENING else MAX_MS) or not _drain():
+	if now-_start_ms>(MAX_STANDARD_MS if _standard(_job) else MAX_MS) or not _drain():
 		cancel()
 		failed.emit("The CPU game did not finish. Your saved round is unchanged.")
 		return
@@ -178,7 +184,7 @@ func _process(_delta: float) -> void:
 	cancel()
 	if report.is_empty(): failed.emit("The CPU result could not be verified. Your saved round is unchanged.")
 	else:
-		if job.get("lane")==STANDARD_OPENING: _standard_result={"bytes":expected,"request":job.request,"report":report}
+		if _standard(job): _standard_result={"bytes":expected,"request":job.request,"report":report}
 		finished.emit(report)
 
 func consume_standard_opening(expected: PackedByteArray) -> Dictionary:
@@ -197,7 +203,7 @@ func worker(job: Dictionary) -> void:
 		await get_tree().process_frame
 		if absf(get_process_delta_time()-1.0/60.0)>0.000001:
 			get_tree().quit(3); return
-	if job.get("lane")==STANDARD_OPENING:
+	if _standard(job):
 		await _standard_opening_worker(job)
 		return
 	var source:=Store._installed_dugout_d1_source(true)
@@ -285,7 +291,8 @@ func _standard_opening_worker(job: Dictionary) -> void:
 	if source.is_empty() or Store.BaseArchive._hash(source.bytes)!=job.revision:
 		get_tree().quit(8);return
 	var plan:=Store.installed_standard_d1_cpu_plan(source.bytes,true)
-	if plan.is_empty() or plan.request!=job.request or str(int(plan.next.fixture.id))!=job.fixture:
+	if plan.is_empty() or plan.request!=job.request or str(int(plan.next.fixture.id))!=job.fixture \
+			or (plan.get("round",0)==1)!=(job.lane==STANDARD_ROUND_TWO):
 		get_tree().quit(8);return
 	var selected: Dictionary=plan.next
 	var npc: Script=load(Store.STANDARD_D1_NPC_PATH)
