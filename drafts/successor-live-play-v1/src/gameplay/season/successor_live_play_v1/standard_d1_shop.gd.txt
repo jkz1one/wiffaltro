@@ -60,6 +60,36 @@ static func quote_regular(season: SeasonState,visit: int) -> Dictionary:
 		offers[key]={"item":item,"kind":kind,"name":priced.name,"price":int(priced.price),"targets":count}
 	return {"visit":visit,"cash":b.cash(),"reroll":b.reroll_price(),"ordinary_reroll":SeasonReclamation.price(b._visit),"offers":offers}
 
+# The installed modal uses the ordinary native requests and candidate
+# semantics. The journal replays only confirmed Shop commands, never payouts.
+static func regular_build_pin(build: SeasonBuild) -> String:
+	var data:=build.to_data()
+	return Settle.Npc.canonical(data).sha256_text() if not data.is_empty() else ""
+
+static func regular_shop_candidate(season: SeasonState,command: Dictionary) -> SeasonBuild:
+	var before:=season.build
+	var id: Variant=command.get("id")
+	if season.phase!=SeasonState.Phase.REGULAR or season.round_index<3 or season.round_index>9 \
+			or not NativeSeason._source_public_shop_available(season) or not before.d1_pricing_valid() \
+			or not before._visit.open or before._visit.number!=season.round_index \
+			or not id is String or id.is_empty() or before._requests.has(id) \
+			or not Settle.Codec.whole(command.get("rev"),before.revision(),before.revision()) \
+			or not command.get("op") is String or not SeasonBuild.SHOP_OPS.has(command.op) or command.op=="open" \
+			or not Settle.Codec.primitive(command): return null
+	var next:=before.candidate(command.duplicate(true))
+	if next==null or next.revision()!=before.revision()+1 or not next.d1_pricing_valid() \
+			or next._visit.number!=before._visit.number or not next._visit.open \
+			or not Settle.Codec.same(next._bank.view().rewards,before._bank.view().rewards): return null
+	return next
+
+static func replay_regular_shop(season: SeasonState,journal: Dictionary) -> bool:
+	if not _open(season,int(journal.visit)): return false
+	for command: Dictionary in journal.commands:
+		var next:=regular_shop_candidate(season,command)
+		if next==null: return false
+		NativeSeason._source_public_adopt_build(season,next)
+	return regular_build_pin(season.build)==journal.build_sha256 and season.build.cash()==journal.cash
+
 static func _adopt_unchanged_roster(season: SeasonState, next: SeasonBuild) -> bool:
 	if next==null or next.roster()!=season.build.roster(): return false
 	# The Common public adopter intentionally refuses D1. Only these already
