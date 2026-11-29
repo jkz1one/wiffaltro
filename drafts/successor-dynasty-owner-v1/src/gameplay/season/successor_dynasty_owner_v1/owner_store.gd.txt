@@ -5796,7 +5796,13 @@ static func worker_standard_d1_round_two_payout(source: Dictionary) -> Dictionar
 static func worker_standard_d1_round_three_payout(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
 	var old: Dictionary=source.value
-	if old.version!=12 or old.round_three_reports.size()!=2: return {}
+	if old.version!=12: return {}
+	var projection:=_project_installed_standard_d1_round_three_paid(old)
+	var receipt: Dictionary=projection.get("receipt",{})
+	return receipt if standard_d1_regular_payout_valid(receipt,3) else {}
+
+static func _project_installed_standard_d1_round_three_paid(old: Dictionary) -> Dictionary:
+	if not Codec.whole(old.get("version"),12,13) or old.round_three_reports.size()!=2: return {}
 	var season:=_project_installed_standard_d1_round_three(old)
 	if season==null: return {}
 	var opening_api: Script=load(STANDARD_D1_OPENING_PATH)
@@ -5805,7 +5811,64 @@ static func worker_standard_d1_round_three_payout(source: Dictionary) -> Diction
 	if checked.is_empty(): return {}
 	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
 	var receipt: Dictionary=api.project_round_three(checked,old.settlement,old.round_two_settlement)
-	return receipt if standard_d1_regular_payout_valid(receipt,3) else {}
+	return {} if receipt.is_empty() else {"season":season,"receipt":receipt}
+
+static func standard_d1_regular_plan_valid(row: Variant) -> bool:
+	if not Codec.keys(row,["round","fixtures","market"]) or not Codec.whole(row.round,4,10) \
+			or not row.fixtures is Array or row.fixtures.size()!=3: return false
+	var first: int=(int(row.round)-1)*3
+	var clubs: Array[int]=[]
+	for i in range(3):
+		var f: Variant=row.fixtures[i]
+		if not Codec.keys(f,["id","away","home","field","park","venue"]) or not Codec.whole(f.id,first+i,first+i) \
+				or not Codec.whole(f.away,0,5) or not Codec.whole(f.home,0,5) or f.away==f.home \
+				or not f.field is String or not f.field.begins_with("field.") or f.field.length()>96 \
+				or not f.park is String or f.park.is_empty() or f.park.length()>96 or not f.venue is String \
+				or (i==0)!=(f.away==0 or f.home==0): return false
+		if f.home!=0 and (f.field!="field.npc_venue" or not BaseArchive._digest(f.venue)): return false
+		if f.home==0 and (f.field=="field.npc_venue" or (not f.venue.is_empty() and not BaseArchive._digest(f.venue))): return false
+		for c: int in [int(f.away),int(f.home)]:
+			if clubs.has(c): return false
+			clubs.append(c)
+	var market: Variant=row.market
+	if not Codec.keys(market,["visit","cash","reroll","ordinary_reroll","offers"]) \
+			or not Codec.whole(market.visit,int(row.round)-1,int(row.round)-1) \
+			or not Codec.whole(market.cash,0,100000) or not Codec.whole(market.reroll,0,1001) \
+			or not Codec.whole(market.ordinary_reroll,0,1000) or not market.offers is Dictionary or market.offers.size()>32: return false
+	if int(market.reroll)!=(0 if market.ordinary_reroll==0 else int(market.ordinary_reroll)+1): return false
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	for key: Variant in market.offers:
+		if not key is String or not key.begins_with("visit:%d:"%int(market.visit)) or key.length()>96: return false
+		var item: Variant=market.offers[key]
+		if not Codec.keys(item,["item","kind","name","price","targets"]) or not item.item is String \
+				or not item.kind is String or item.kind.is_empty() or item.kind!=shop.regular_offer_kind(item.item) \
+				or item.item.length()>96 or not item.name is String or item.name.is_empty() or item.name.length()>96 \
+				or not Codec.whole(item.price,1,1000): return false
+		if item.kind in ["development","lesson"]:
+			if not Codec.whole(item.targets,1,40): return false
+		elif not Codec.whole(item.targets,0,0): return false
+	return clubs.size()==6
+
+static func worker_standard_d1_regular_plan(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty() or source.value.version!=13: return {}
+	var old: Dictionary=source.value
+	var projected:=_project_installed_standard_d1_round_three_paid(old)
+	var contract=preload("standard_d1_transition.gd")
+	if projected.is_empty() or contract._slot_text(projected.receipt)!=contract._slot_text(old.round_three_settlement): return {}
+	var season: SeasonState=projected.season
+	var opening: Script=load(STANDARD_D1_OPENING_PATH)
+	var plan: Dictionary=opening.regular_plan(season)
+	if plan.is_empty(): return {}
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	plan.market=shop.quote_regular(season,int(plan.round)-1)
+	if not standard_d1_regular_plan_valid(plan) or plan.market.cash!=old.round_three_settlement.rewards["0"].closing_cash: return {}
+	return plan
+
+static func adopt_installed_standard_d1_regular_plan(reader: Node,expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
+	var plan: Dictionary=reader.verified_standard_regular_plan(expected)
+	return plan if standard_d1_regular_plan_valid(plan) else {}
 
 static func _installed_standard_d1_round_three_paid_view(view: Dictionary,receipt: Dictionary) -> Dictionary:
 	if view.is_empty() or receipt.get("round_index")!=3 or not receipt.get("results") is Array \
@@ -6113,7 +6176,7 @@ static func use_installed_standard_d1_round_two(expected: PackedByteArray,target
 	return {"outcome":outcome}
 
 static func _project_installed_standard_d1_round_three(old: Dictionary) -> SeasonState:
-	if not Codec.whole(old.get("version"),10,12): return null
+	if not Codec.whole(old.get("version"),10,13): return null
 	var season:=_project_installed_standard_d1_round_two_paid(old)
 	if season==null: return null
 	var shop: Script=load(STANDARD_D1_SHOP_PATH)

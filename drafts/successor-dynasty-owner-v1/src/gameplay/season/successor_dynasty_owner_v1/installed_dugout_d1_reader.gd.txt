@@ -12,6 +12,7 @@ const MAX_FRAME: int=12288
 const ROUND_TWO_PAYOUT: String="standard_d1_round_two_payout"
 const ROUND_THREE_PAYOUT: String="standard_d1_round_three_payout"
 const ROUND_TWO_MARKET: String="standard_d1_round_two_market"
+const REGULAR_PLAN: String="standard_d1_regular_plan"
 const ROUND_TWO_BUY: String="standard_d1_round_two_buy"
 const ROUND_TWO_USE: String="standard_d1_round_two_use"
 const MAX_PAYOUT_FRAME: int=2*1024*1024
@@ -57,7 +58,7 @@ static func _valid(job: Variant) -> bool:
 		if not Store.Codec.keys(job,["revision","page","nonce","part","choice"]) or not Store.BaseArchive._digest(job.choice): return false
 	elif not Store.Codec.keys(job,["revision","page","nonce"]):
 		if not Store.Codec.keys(job,["revision","page","nonce","part"]) \
-				or not job.part is String or job.part not in ["dugout","dynasty","academy","standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET]: return false
+				or not job.part is String or job.part not in ["dugout","dynasty","academy","standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET,REGULAR_PLAN]: return false
 	return Store.BaseArchive._digest(job.revision) and Store.BaseArchive._digest(job.page) \
 		and Store.BaseArchive._digest(job.nonce) and job.revision!=job.nonce and job.page!=job.nonce
 
@@ -104,7 +105,7 @@ func start(expected: PackedByteArray) -> bool:
 
 static func _selected_source(part: String,worker: bool=false) -> Dictionary:
 	if part=="academy": return Store._installed_academy_history_source(worker)
-	if part in ["standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET,ROUND_TWO_BUY,ROUND_TWO_USE]: return Store._installed_standard_d1_source(worker)
+	if part in ["standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET,REGULAR_PLAN,ROUND_TWO_BUY,ROUND_TWO_USE]: return Store._installed_standard_d1_source(worker)
 	return Store._installed_dugout_d1_source(worker)
 
 func start_academy(expected: PackedByteArray) -> bool:
@@ -115,6 +116,9 @@ func start_standard_d1(expected: PackedByteArray) -> bool:
 
 func start_standard_d1_shop(expected: PackedByteArray,round_two: bool=false) -> bool:
 	return _start_exact_archive(expected,ROUND_TWO_MARKET if round_two else "standard_d1_shop")
+
+func start_standard_regular_plan(expected: PackedByteArray) -> bool:
+	return _start_exact_archive(expected,REGULAR_PLAN)
 
 func start_round_two_payout(expected: PackedByteArray,round_three: bool=false) -> bool:
 	return _start_exact_archive(expected,ROUND_THREE_PAYOUT if round_three else ROUND_TWO_PAYOUT)
@@ -129,7 +133,7 @@ func start_round_two_use(expected: PackedByteArray,target: Dictionary) -> bool:
 	return _start_exact_archive(expected,ROUND_TWO_USE,shop.round_two_target_choice(target))
 
 func _start_exact_archive(expected: PackedByteArray,part: String,choice: String="") -> bool:
-	if part not in ["academy","standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET,ROUND_TWO_BUY,ROUND_TWO_USE] or not _children.is_empty() or not is_inside_tree() \
+	if part not in ["academy","standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET,REGULAR_PLAN,ROUND_TWO_BUY,ROUND_TWO_USE] or not _children.is_empty() or not is_inside_tree() \
 			or not Store._installed_dugout_d1_lane() or not _package(): return false
 	var source:=_selected_source(part)
 	if source.is_empty() or expected.is_empty() or source.bytes!=expected: return false
@@ -262,6 +266,12 @@ static func _decode(bytes: PackedByteArray, job: Dictionary, code: int) -> Dicti
 		var targets: Variant=JSON.parse_string(encoded)
 		if not Store.standard_d1_round_two_targets_valid(targets) or _wire(targets)!=encoded: return {}
 		return {"wallet_types":"","targets":targets}
+	if job.get("part")==REGULAR_PLAN:
+		if not lines[1].begins_with(prefix+" "): return {}
+		var encoded: String=lines[1].trim_prefix(prefix+" ")
+		var plan: Variant=JSON.parse_string(encoded)
+		if not Store.standard_d1_regular_plan_valid(plan) or _wire(plan)!=encoded: return {}
+		return {"wallet_types":"","market":plan}
 	if job.get("part") in ["standard_d1_shop",ROUND_TWO_MARKET]:
 		if not lines[1].begins_with(prefix+" "): return {}
 		var encoded: String=lines[1].trim_prefix(prefix+" ")
@@ -330,7 +340,7 @@ func verified_wallets() -> String:
 # The parent may consume only its completed matching, still-current job.
 func verified_revision(expected: PackedByteArray) -> bool:
 	if not _children.is_empty() or _verified.is_empty() or not is_inside_tree() \
-			or _verified.get("part") in ["academy","standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET,ROUND_TWO_BUY,ROUND_TWO_USE] or not Store._installed_dugout_d1_lane() \
+			or _verified.get("part") in ["academy","standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET,REGULAR_PLAN,ROUND_TWO_BUY,ROUND_TWO_USE] or not Store._installed_dugout_d1_lane() \
 			or Store.BaseArchive._hash(expected)!=_verified.revision: return false
 	var source:=Store._installed_dugout_d1_source()
 	return _matches(source,_verified) and source.bytes==expected
@@ -343,6 +353,9 @@ func verified_standard_d1_revision(expected: PackedByteArray) -> bool:
 
 func verified_standard_market(expected: PackedByteArray,round_two: bool=false) -> Dictionary:
 	return _verified_market.duplicate(true) if _verified_archive_revision(expected,ROUND_TWO_MARKET if round_two else "standard_d1_shop") else {}
+
+func verified_standard_regular_plan(expected: PackedByteArray) -> Dictionary:
+	return _verified_market.duplicate(true) if _verified_archive_revision(expected,REGULAR_PLAN) else {}
 
 func take_round_two_payout(expected: PackedByteArray,round_three: bool=false) -> Dictionary:
 	var part: String=ROUND_THREE_PAYOUT if round_three else ROUND_TWO_PAYOUT
@@ -381,7 +394,7 @@ func worker(job: Dictionary) -> void:
 	if not _valid(job) or not _package() or not Store._installed_dugout_d1_read_worker():
 		get_tree().quit(3); return
 	var part: String=job.get("part","")
-	var history: bool=part in ["academy","standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET,ROUND_TWO_BUY,ROUND_TWO_USE]
+	var history: bool=part in ["academy","standard_d1","standard_d1_shop",ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,ROUND_TWO_MARKET,REGULAR_PLAN,ROUND_TWO_BUY,ROUND_TWO_USE]
 	var source:=_selected_source(part,true)
 	if not _matches(source,job):
 		get_tree().quit(8); return
@@ -415,6 +428,13 @@ func worker(job: Dictionary) -> void:
 		if used.is_empty():
 			get_tree().quit(8);return
 		wallets=_wire(JSON.parse_string(_wire(used)))
+		if wallets.to_utf8_buffer().size()>MAX_FRAME-1024:
+			get_tree().quit(8);return
+	elif part==REGULAR_PLAN:
+		var plan:=Store.worker_standard_d1_regular_plan(source)
+		if plan.is_empty():
+			get_tree().quit(8);return
+		wallets=_wire(JSON.parse_string(_wire(plan)))
 		if wallets.to_utf8_buffer().size()>MAX_FRAME-1024:
 			get_tree().quit(8);return
 	elif part==ROUND_TWO_MARKET:

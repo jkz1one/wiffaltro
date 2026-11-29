@@ -49,6 +49,47 @@ static func prepare_round_three(season: SeasonState) -> Dictionary:
 	opening.build=season.build
 	return opening
 
+# Reuse the authored calendar, not the storage order of its rows or
+# round-specific venue guesses. This projection holds no match or wallet lease.
+static func regular_plan(season: SeasonState) -> Dictionary:
+	if season==null or season.career==null or season.build==null or season.phase!=SeasonState.Phase.REGULAR \
+			or season.round_index<3 or season.round_index>=10 or season.picks.size()!=4 \
+			or not season.build.d1_pricing_valid() or season.schedule.size()!=30 \
+			or season.results.size()!=season.round_index*3 or season.player_results.size()!=season.round_index: return {}
+	var context:=_venue_context(season)
+	if context==null: return {}
+	var round_number: int=season.round_index
+	var fixtures: Array[Dictionary]=[]
+	var clubs: Array[int]=[]
+	for i in range(3):
+		var id: int=round_number*3+i
+		var f: Dictionary=SeasonVenues.fixture_for_id(season,id)
+		if f.get("id")!=id or f.get("round")!=round_number or f.get("neutral",false) \
+				or not Codec.whole(f.get("away"),0,5) or not Codec.whole(f.get("home"),0,5): return {}
+		var away: int=int(f.away)
+		var home: int=int(f.home)
+		if away==home or clubs.has(away) or clubs.has(home) or (i==0)!=(away==0 or home==0): return {}
+		clubs.append(away);clubs.append(home)
+		if i==0 and not Codec.same(season.pending_fixture(),f): return {}
+		var field: FieldDefinition
+		var park: String
+		var key: String
+		if home==0:
+			field=SeasonState.field_for_fixture(f,season)
+			if field==null: return {}
+			park=field.display_name
+			var snapshot:=StadiumLayoutSnapshot.for_fixture(season,f)
+			key=StadiumLayoutSnapshot.key(snapshot)
+			if not snapshot.is_empty() and key.is_empty(): return {}
+		else:
+			field=SeasonVenues.field_for_fixture(context,f)
+			var snapshot:=SeasonVenues.for_fixture(context,f)
+			key=StadiumLayoutSnapshot.key(snapshot)
+			if field==null or field.id!=&"field.npc_venue" or key.is_empty(): return {}
+			park=String(snapshot.manifest.id)
+		fixtures.append({"id":id,"away":away,"home":home,"field":String(field.id),"park":park,"venue":key})
+	return {"round":round_number+1,"fixtures":fixtures} if clubs.size()==6 else {}
+
 static func lab_for(opening: Dictionary) -> PitchBatLab:
 	if opening.is_empty(): return null
 	var lab:=PitchBatLab.new()

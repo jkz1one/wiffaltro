@@ -6,10 +6,10 @@ const KIND="common-standard-d1-opening-shop-v1"
 
 static func _open(season: SeasonState,visit: int=1) -> bool:
 	var build:=season.build
-	if not NativeSeason._source_public_shop_available(season) or visit not in [1,2] or season.round_index!=visit \
+	if not NativeSeason._source_public_shop_available(season) or visit<1 or visit>9 or season.round_index!=visit \
 			or season.phase!=SeasonState.Phase.REGULAR or not build.d1_pricing_valid() \
 			or build._visit.get("open") or build._visit.get("number")!=visit: return false
-	var prefix: String="d1-opening-market:" if visit==1 else "d1-round-two-market:"
+	var prefix: String="d1-opening-market:" if visit==1 else ("d1-round-two-market:" if visit==2 else "d1-regular-market:%d:"%visit)
 	var next:=build.candidate({"id":prefix+str(build.revision()),
 		"rev":build.revision(),"op":"open"})
 	if next==null or next.revision()!=build.revision()+1 or next.cash()!=build.cash(): return false
@@ -31,6 +31,34 @@ static func _market(season: SeasonState,visit: int=1) -> Dictionary:
 
 static func quote_round_two(season: SeasonState) -> Dictionary:
 	return _market(season,2) if _open(season,2) else {}
+
+# Later reviews include every authored offer, not just player-targeted
+# development transactions. Reuse the price/availability lookup used
+# by the existing mixed-market Raincheck quote for nondevelopment offers.
+static func regular_offer_kind(item: String) -> String:
+	if DevelopmentShopCatalog.CARDS.has(item): return "development"
+	if item.begins_with("lesson.pitch."): return "lesson"
+	if item==SeasonRetraining.ID: return "retraining"
+	if not SeasonGearCatalog.item(item).is_empty(): return "gear"
+	if not SeasonSponsorCatalog.item(item).is_empty(): return "sponsor"
+	if SeasonAbilities.ITEMS.has(item): return "ability"
+	if SeasonTacticalCatalog.catalog().has(item): return "tactical"
+	return ""
+
+static func quote_regular(season: SeasonState,visit: int) -> Dictionary:
+	if visit<3 or visit>9 or not _open(season,visit): return {}
+	var b:=season.build
+	var offers: Dictionary={}
+	for key: String in b._visit.offers:
+		var item: String=b._visit.offers[key]
+		var kind:=regular_offer_kind(item)
+		if kind.is_empty(): return {}
+		var targeted: bool=kind in ["development","lesson"]
+		var priced:=b.shop_item(item) if targeted else SeasonRaincheck.quote(b,item)
+		var count: int=b.targets(item).size() if targeted else 0
+		if priced.is_empty() or (targeted and count<1): return {}
+		offers[key]={"item":item,"kind":kind,"name":priced.name,"price":int(priced.price),"targets":count}
+	return {"visit":visit,"cash":b.cash(),"reroll":b.reroll_price(),"ordinary_reroll":SeasonReclamation.price(b._visit),"offers":offers}
 
 static func _adopt_unchanged_roster(season: SeasonState, next: SeasonBuild) -> bool:
 	if next==null or next.roster()!=season.build.roster(): return false
