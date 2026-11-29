@@ -5885,10 +5885,69 @@ static func _project_installed_standard_d1_settlement(value: Dictionary) -> Dict
 	var reports: Array=value.get("reports",[])
 	if reports.size()!=2 or not value.has("human"): return {}
 	var pending: Script=load(STANDARD_D1_PENDING_PATH)
-	var frozen: Dictionary=pending.pack(value.draft,value.human,reports)
-	if frozen.is_empty(): return {}
+	var wire: PackedByteArray=pending._untrusted_wire(value.draft,value.human,reports)
+	if wire.is_empty(): return {}
+	# The settlement entry itself rigorously validates the draft, managed game
+	# and both physical reports. Framing here does not repeat that first check.
 	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
-	return api.project(pending.Npc.canonical(frozen).to_utf8_buffer())
+	return api.project(wire)
+
+static func standard_d1_opening_payout_valid(row: Variant) -> bool:
+	if not Codec.keys(row,["version","kind","pending_sha256","draft_sha256","human_sha256","human_venue",
+			"round_index","results","player_results","build","opponents","career","rewards"]) \
+			or not Codec.whole(row.version,1,1) or row.kind!="common-standard-d1-opening-settled-v1" \
+			or not Codec.whole(row.round_index,1,1) or not row.results is Array or row.results.size()!=3 \
+			or not row.player_results is Array or row.player_results.size()!=1 \
+			or not row.build is Dictionary or not row.opponents is Dictionary or not row.career is Dictionary \
+			or not Codec.keys(row.rewards,["0","1","2","3","4","5"]): return false
+	for key: String in ["pending_sha256","draft_sha256","human_sha256","human_venue"]:
+		if not BaseArchive._digest(row[key]): return false
+	var seen: Dictionary={}
+	for id in range(3):
+		var g: Variant=row.results[id]
+		if not g is Dictionary or not Codec.whole(g.get("id"),id,id) or not Codec.whole(g.get("round"),0,0) \
+				or not Codec.whole(g.get("away"),0,5) or not Codec.whole(g.get("home"),0,5) or g.away==g.home \
+				or not Codec.whole(g.get("away_runs"),0,100000) or not Codec.whole(g.get("home_runs"),0,100000) \
+				or g.away_runs==g.home_runs or (id==0)!=(g.away==0 or g.home==0): return false
+		var winner: int=int(g.away if g.away_runs>g.home_runs else g.home)
+		for club: int in [int(g.away),int(g.home)]:
+			if seen.has(club): return false
+			seen[club]=true
+			# CPU balances reflect their own shop and tactics; a valid close may be zero.
+			var award: Variant=row.rewards[str(club)]
+			if not Codec.keys(award,["fixture","win","opening_cash","closing_cash","reward_event"]) \
+					or not Codec.whole(award.fixture,id,id) or not award.win is bool or award.win!=(club==winner) \
+					or not Codec.whole(award.opening_cash,0,100000) or not Codec.whole(award.closing_cash,0,100000) \
+					or not award.reward_event is Dictionary or award.reward_event.get("op")!="reward" \
+					or award.reward_event.get("win")!=award.win or not Codec.whole(award.reward_event.get("game"),id,id): return false
+	var player: Variant=row.player_results[0]
+	var opener: Dictionary=row.results[0]
+	return seen.size()==6 and player is Dictionary and Codec.same(
+		[player.get("id"),player.get("away"),player.get("home"),player.get("away_runs"),player.get("home_runs")],
+		[opener.id,opener.away,opener.home,opener.away_runs,opener.home_runs])
+
+static func worker_standard_d1_opening_payout(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty() or source.value.version!=2 \
+			or source.value.reports.size()!=2: return {}
+	var receipt:=_project_installed_standard_d1_settlement(source.value)
+	return receipt if standard_d1_opening_payout_valid(receipt) else {}
+
+static func _round_one_payout_matches(prior: Dictionary,receipt: Dictionary) -> bool:
+	if not standard_d1_opening_payout_valid(receipt): return false
+	var pending: Script=load(STANDARD_D1_PENDING_PATH)
+	var wire: PackedByteArray=pending._untrusted_wire(prior.draft,prior.human,prior.reports)
+	var contract=preload("standard_d1_transition.gd")
+	if wire.is_empty() or receipt.pending_sha256!=contract._source_digest(wire) \
+			or receipt.draft_sha256!=pending.Npc.canonical(prior.draft).sha256_text() \
+			or receipt.human_sha256!=pending.Npc.canonical(prior.human).sha256_text() or receipt.human_venue!=prior.human.venue: return false
+	var human: Array=prior.human.human
+	if not Codec.same([receipt.results[0].away_runs,receipt.results[0].home_runs],[human[1],human[2]]): return false
+	for i in range(2):
+		var report: Dictionary=prior.reports[i]
+		var game: Dictionary=receipt.results[i+1]
+		if not Codec.same([game.id,game.away,game.home,game.away_runs,game.home_runs],
+				[report.binding.fixture.id,report.binding.fixture.away,report.binding.fixture.home,report.physical.away_runs,report.physical.home_runs]): return false
+	return true
 
 static func _installed_standard_d1_paid_view(view: Dictionary,receipt: Dictionary) -> Dictionary:
 	if view.is_empty() or receipt.get("round_index")!=1 or not receipt.get("results") is Array \
@@ -5902,14 +5961,15 @@ static func _installed_standard_d1_paid_view(view: Dictionary,receipt: Dictionar
 		view.scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
 	return view
 
-static func settle_installed_standard_d1(expected: PackedByteArray) -> Dictionary:
-	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound: return {}
+static func settle_installed_standard_d1(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
 	var source:=_installed_standard_d1_source()
 	if source.is_empty() or source.bytes!=expected: return {}
 	if source.value.version!=2 or source.value.reports.size()!=2: return {}
-	var receipt:=_project_installed_standard_d1_settlement(source.value)
-	if receipt.is_empty(): return {}
+	var receipt: Dictionary=reader.take_standard_d1_opening_payout(expected)
 	var prior: Dictionary=source.value
+	if not _round_one_payout_matches(prior,receipt): return {}
 	var saved: Dictionary={"version":3,"witness":prior.witness,"draft":prior.draft,"human":prior.human, \
 		"reports":prior.reports,"settlement":receipt}
 	var contract=preload("standard_d1_transition.gd")
