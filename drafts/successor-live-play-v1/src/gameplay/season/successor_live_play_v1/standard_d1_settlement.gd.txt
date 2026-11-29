@@ -230,6 +230,63 @@ static func _project_regular(checked: Dictionary,history: Array[Dictionary],seed
 		seeded.season=season
 	return receipt
 
+# Already-verified reports retain physical identity; the ordinary native venue
+# check consumes only their score headers and still demands the whole prefix.
+# This detached path never writes or qualifies a full Common or public owner.
+static func _project_cpu_final(season: SeasonState,bracket: Dictionary,regular: Array,pin: String) -> Dictionary:
+	if season==null or season.get_script()!=FinalRegularSeedFork or season.phase!=SeasonState.Phase.SEMIFINAL \
+			or season.round_index!=10 or season.results.size()!=30 or season.player_results.size()!=10 \
+			or season.playoff_seeds.size()!=4 or season.playoff_seeds.has(0) or season.semifinals.size()!=2 \
+			or not season.final_fixture.is_empty() or season.champion!=-1 or bracket.reports.size()!=2 \
+			or bracket.jobs.size()!=2 or regular.size()!=20: return {}
+	var semis: Array[Dictionary]=[]
+	for i in range(2):
+		var result:=_npc_result(bracket.reports[i],bracket.jobs[i])
+		if result.is_empty() or result.get("id")!=30+i or result.get("round")!=10: return {}
+		semis.append(result)
+	var raw: Array=regular+bracket.reports
+	var seen: Dictionary={}
+	var resolver:=SeasonPhysicalFixtures.new()
+	var prefix: Array=season.results+semis
+	for i in range(raw.size()):
+		var report: Dictionary=raw[i]
+		var id: int=1+3*floori(float(i)*0.5)+(i%2) if i<20 else 30+i-20
+		var fixture: Dictionary=report.binding.fixture
+		if fixture.get("id")!=id or seen.has(id): return {}
+		var result: Dictionary=prefix[id]
+		var body: Dictionary=report.physical
+		if not Codec.same([id,fixture.away,fixture.home,body.away_runs,body.home_runs],
+				[result.id,result.away,result.home,result.away_runs,result.home_runs]): return {}
+		resolver.reports.append({"fixture":id,"report":{"away_runs":int(body.away_runs),"home_runs":int(body.home_runs)}})
+		seen[id]=true
+	resolver.cursor=seen.size()
+	var before:=_club_build(season,0).to_data()
+	season.results.append_array(semis)
+	var playoffs:=preload("playoffs.gd")
+	playoffs.settle_semifinals(season)
+	if not Codec.same(_club_build(season,0).to_data(),before) or not playoffs.seed_final(season): return {}
+	var context: SeasonState=Npc.Opening._venue_context(season)
+	if context==null: return {}
+	var final: Dictionary=SeasonFinalVenue.capture_grand_i(context.season_seed,context._npc_replay_run)
+	if final.is_empty(): return {}
+	final.selection=SeasonFinalVenue.STANDARD_D1_SELECTION
+	context.final_venue=SeasonFinalVenue.normalized(final,context.season_seed,context._npc_replay_run)
+	if context.final_venue.is_empty(): return {}
+	context.round_index=season.round_index
+	context.phase=season.phase
+	context.picks.assign(season.picks)
+	context.teams.assign(season.teams)
+	context.results.assign(season.results)
+	context.player_results.assign(season.player_results)
+	context.playoff_seeds.assign(season.playoff_seeds)
+	context.semifinals.assign(season.semifinals)
+	context.final_fixture=season.final_fixture.duplicate(true)
+	context.build=season.build
+	context.opponents=season.opponents
+	context.physical=resolver
+	var job:=Npc._prepare_cpu_final(season,context,pin)
+	return {"job":job,"season":season} if not job.is_empty() else {}
+
 static func _reward_events(build: SeasonBuild) -> Array:
 	return build._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")
 
