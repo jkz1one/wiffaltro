@@ -68,6 +68,7 @@ static func retry_seed(lineage: String,ordinal: int) -> int:
 # Retain the exact admitted Common V4 bytes, not the rotating backup or only
 # the compact score projection. The digest is an integrity check, not authority.
 const WITNESS_KIND: String="common-standard-d1-closed-source-v1"
+const RETRY_WITNESS_KIND: String="common-standard-d1-carried-source-v1"
 const MAX_SOURCE: int=64*1024*1024
 const MAX_ENCODED: int=8*1024*1024
 
@@ -114,10 +115,45 @@ static func restore_witnessed_d1_draft(witness: Variant, draft: Variant) -> Seas
 	var season: SeasonState=codec.restore_d1_draft(draft)
 	if season==null: return null
 	var stored: Dictionary=season.career.start_basis
-	# The old Base-champion reader is not a retry archive admission.
-	if stored.get("version")!=1: return null
-	var derived:=rederive_from_witness(witness,int(stored.basis.seed))
-	return season if not derived.is_empty() and ClubCareer.same(stored,derived) else null
+	if stored.get("version")==1:
+		var derived:=rederive_from_witness(witness,int(stored.basis.seed))
+		return season if not derived.is_empty() and ClubCareer.same(stored,derived) else null
+	if stored.get("version")!=2: return null
+	var old:=retry_predecessor(witness)
+	if old.is_empty(): return null
+	var store: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+	var replay: Dictionary=store._project_standard_d1_retry(old)
+	return season if not replay.is_empty() and ClubCareer.same(stored,replay.transition) else null
+
+# The installed wrapper retains its ordinary rotating .bak as well. This
+# bounded lossless retained page keeps the prior exact payload after normal
+# saves rotate that backup. Its hash/shape alone cannot grant a retry.
+static func pack_retry_source(bytes: PackedByteArray) -> Dictionary:
+	if bytes.is_empty() or bytes.size()>MAX_SLOT: return {}
+	var f:=_pack_closed_source(bytes)
+	if f.is_empty(): return {}
+	f.kind=RETRY_WITNESS_KIND
+	return f
+
+static func unpack_retry_source(value: Variant) -> PackedByteArray:
+	if not value is Dictionary or value.get("kind")!=RETRY_WITNESS_KIND \
+			or not SeasonOwnership._whole(value.get("source_bytes"),1,MAX_SLOT): return PackedByteArray()
+	var copy: Dictionary=value.duplicate()
+	copy.kind=WITNESS_KIND
+	return _unpack_closed_source(copy)
+
+static func retry_predecessor(witness: Variant) -> Dictionary:
+	var bytes:=unpack_retry_source(witness)
+	if bytes.is_empty(): return {}
+	var store: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+	var source: Dictionary=store._installed_standard_d1_slot(bytes)
+	if source.is_empty() or not source.draft is Dictionary or not source.draft.get("career") is Dictionary: return {}
+	var transition: Variant=source.draft.career.get("start_basis",{})
+	# Only the currently admitted first D1 close is a restart source. Do not
+	# recursively follow arbitrary nested archives or a present-day backup.
+	if not transition is Dictionary or transition.get("version")!=1 or not valid(transition): return {}
+	var dates: Variant=source.get("regular_dates")
+	return source if dates is Array and dates.size()==7 and dates[-1].has("postseason_close") else {}
 
 # A separate candidate dialect until the owner has a strict async Continue route.
 # The entire former Common career (including dormant Dynasty/metadata) sits in
