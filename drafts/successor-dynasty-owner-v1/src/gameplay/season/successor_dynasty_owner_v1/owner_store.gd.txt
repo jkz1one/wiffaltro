@@ -6732,6 +6732,65 @@ static func _project_standard_d1_common_carry(old: Dictionary, budget: int) -> D
 		"source":receipt.run_sha256,"aggregate_sha256":lifecycle.digest(result.aggregate),"receipt":result.receipt},
 		"aggregate":result.aggregate,"before":before}
 
+# Pure derive from the final close authenticated by the same-call replay.
+# This descriptor is not an installed session, save, or writer capability.
+static func _standard_d2_offer_from_verified(transition: Dictionary, standard_close: Dictionary,
+		carried: Dictionary, source_sha: String) -> Dictionary:
+	var contract=preload("standard_d1_transition.gd")
+	if not contract.valid(transition) or not standard_d1_postseason_close_valid(standard_close) \
+			or standard_close.kind!="common-standard-d1-managed-final-close-v1" or not standard_close.title \
+			or not BaseArchive._digest(source_sha) or not carried.get("aggregate") is Dictionary \
+			or not carried.get("before") is Dictionary or not carried.get("close") is Dictionary: return {}
+	var start: Dictionary=transition.basis
+	var before: Dictionary=carried.before
+	var after: Dictionary=carried.aggregate
+	var close: Dictionary=carried.close
+	var progress:=preload("common_progress.gd")
+	var lifecycle:=preload("lifecycle.gd")
+	var title: String=progress.ClubLeagueCareer.title_key("standard",1)
+	var predecessor: String=progress.ClubLeagueCareer.title_key("standard",0)
+	var ordinal: int=int(start.ordinal)
+	var sequence: int=int(start.common_sequence)+1
+	if ordinal>=ClubCareer.MAX_RUNS or ordinal!=standard_close.ordinal \
+			or not progress.valid(before) or not progress.valid(after) \
+			or before.closed!=start.common_sequence or after.closed!=sequence \
+			or lifecycle.digest(before)!=start.common_sha256 or not before.titles.get(predecessor,false) \
+			or before.titles.has(title) or not after.titles.get(title,false) \
+			or before.currency!=standard_close.opening_credits or after.currency!=standard_close.closing_credits: return {}
+	var expected: Dictionary=before.titles.duplicate()
+	expected[title]=true
+	if not Codec.same(after.titles,expected) or not Codec.same(close,{
+			"id":"%s:%d:close"%[start.lineage,ordinal],"side":"ordinary","ordinal":ordinal,"sequence":sequence,
+			"source":standard_close.run_sha256,"aggregate_sha256":lifecycle.digest(after),"receipt":standard_close.award}): return {}
+	var common:=preload("common_lifecycle.gd")
+	var seed: int=contract.retry_seed(start.lineage,ordinal+1)
+	var basis: Dictionary=contract.Start.make(seed,start.lineage,ordinal+1,sequence,close.aggregate_sha256,
+		common.projection_from(after,start))
+	if basis.is_empty(): return {}
+	var replay:=preload("res://src/gameplay/season/dynasty_standard_replay.gd")
+	return {"kind":"earned-standard-d2-offer-v1","version":1,"source_slot_sha256":source_sha,
+		"source_run_sha256":standard_close.run_sha256,"source_close":close.id,
+		"credits":int(after.currency),"title":title,"profile":replay.profile(2),"basis":basis}
+
+# No caller can supply the earlier Common fold or a title bit as authority.
+# Reject non-championship outcomes cheaply, then rederive only exact custody.
+static func _project_standard_d2_offer(old: Dictionary, budget: int=1) -> Dictionary:
+	if budget<1 or budget>1: return {}
+	var dates: Variant=old.get("regular_dates")
+	if not dates is Array or dates.size()!=7 or not dates[-1] is Dictionary: return {}
+	var row: Dictionary=dates[-1]
+	var receipt: Variant=row.get("postseason_close")
+	if not row.has("managed_final") or not standard_d1_postseason_close_valid(receipt) \
+			or not receipt.title or not _standard_d1_postseason_close_bound(row): return {}
+	var draft: Variant=old.get("draft")
+	if not draft is Dictionary or not draft.get("career") is Dictionary: return {}
+	var transition: Variant=draft.career.get("start_basis")
+	var contract=preload("standard_d1_transition.gd")
+	if not contract.valid(transition): return {}
+	var source_sha: String=contract._slot_text(old).sha256_text()
+	return _standard_d2_offer_from_verified(transition,receipt,_project_standard_d1_common_carry(old,budget),source_sha)
+
+
 # Detached proof of the next D1 birth; never publishes an installed slot.
 # A native retry writer must separately retain/verify the closed source page.
 static func _project_standard_d1_retry(old: Dictionary, budget: int=1) -> Dictionary:
