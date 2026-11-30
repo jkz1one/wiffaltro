@@ -6624,29 +6624,33 @@ static func _project_standard_d1_postseason_close(terminal: Dictionary,row: Dict
 		"opponent_awards_sha256":contract._slot_text(closed.awards).sha256_text(),"champion":season.champion,
 		"final_score":[32,int(score.away_runs),int(score.home_runs)],"cash":season.cash(),"opening_credits":credits,
 		"closing_credits":credits+int(closed.receipt.total),"award":closed.receipt,"title":false}
-	return receipt if standard_d1_postseason_close_valid(receipt) else {}
+	if not standard_d1_postseason_close_valid(receipt): return {}
+	terminal["closed_season"]=season
+	return receipt
 
 # Projection only, not authority to replace Common or enter another season.
 # Both the earlier Common envelope and the complete D1 evidence remain retained.
-static func _project_standard_d1_common_carry(old: Dictionary) -> Dictionary:
+static func _project_standard_d1_common_carry(old: Dictionary, budget: int) -> Dictionary:
 	var dates: Array=old.get("regular_dates",[])
-	if dates.size()!=7 or not dates[-1].has("postseason_close") or not dates[-1].has("cpu_final"): return {}
+	if dates.size()!=7 or not _standard_d1_postseason_close_bound(dates[-1]): return {}
 	var ordered:=_project_standard_d1_ordered_regular(old)
 	var receipt: Dictionary=ordered.get("postseason_close",{})
 	var terminal: Dictionary=ordered.get("cpu_neutral_final",{}).get("terminal",{})
 	if receipt.is_empty() or terminal.is_empty(): return {}
-	var season: SeasonState=terminal.season
+	var season: SeasonState=terminal.get("closed_season")
+	if season==null: return {}
 	var contract=preload("standard_d1_transition.gd")
-	var origin: Dictionary=Owner._bytes_value(contract._unpack_closed_source(old.witness))
-	var common: Dictionary=origin.get("common",{})
+	var transition: Dictionary=season.career.start_basis
+	var common: Dictionary=contract._opening_common_for_close(old.witness,transition,budget)
 	var before: Dictionary=common.get("aggregate",{})
-	var start: Dictionary=season.career.start_basis.basis
+	var start: Dictionary=transition.basis
 	if not Codec.whole(common.get("sequence"),int(start.common_sequence),int(start.common_sequence)) \
 			or before.get("currency")!=receipt.opening_credits: return {}
 	var close_id: String="%s:%d:close"%[start.lineage,int(start.ordinal)]
 	var fold_index: int=int(common.sequence)+1
 	var progress:=preload("common_progress.gd")
-	var result:=progress.fold_installed_standard_d1_missed(before,season,close_id,fold_index)
+	var result:=progress.fold_installed_standard_d1_qualified_loss(before,season,close_id,fold_index) \
+		if receipt.award.finish=="semifinal" else progress.fold_installed_standard_d1_missed(before,season,close_id,fold_index)
 	if result.is_empty() or not Codec.same(result.receipt,receipt.award) \
 			or contract._slot_text(result.proof).sha256_text()!=receipt.season_sha256 \
 			or result.aggregate.currency!=receipt.closing_credits or not Codec.same(result.aggregate.titles,before.titles): return {}
@@ -6657,12 +6661,13 @@ static func _project_standard_d1_common_carry(old: Dictionary) -> Dictionary:
 
 # Detached proof of the next D1 birth; never publishes an installed slot.
 # A native retry writer must separately retain/verify the closed source page.
-static func _project_standard_d1_retry(old: Dictionary) -> Dictionary:
-	var carried:=_project_standard_d1_common_carry(old)
-	if carried.is_empty(): return {}
+static func _project_standard_d1_retry(old: Dictionary, budget: int=1) -> Dictionary:
+	if budget<0 or budget>=2: return {}
+	var prior: Variant=old.get("draft",{}).get("career",{}).get("start_basis",{})
 	var contract=preload("standard_d1_transition.gd")
-	var prior: Dictionary=old.draft.career.start_basis
-	if not contract.valid(prior) or prior.get("version")!=1: return {}
+	if not contract.valid(prior) or (prior.version==2 and budget==0): return {}
+	var carried:=_project_standard_d1_common_carry(old,budget)
+	if carried.is_empty(): return {}
 	var start: Dictionary=prior.basis
 	var close: Dictionary=carried.close
 	var aggregate: Dictionary=carried.aggregate
@@ -6708,9 +6713,9 @@ static func write_installed_standard_d1_retry(expected: PackedByteArray,reader: 
 	if source.is_empty() or source.bytes!=expected: return {}
 	var old: Dictionary=source.value
 	var dates: Array=old.get("regular_dates",[])
-	if dates.size()!=7 or not dates[-1].has("postseason_close"): return {}
+	if dates.size()!=7 or not _standard_d1_postseason_close_bound(dates[-1]): return {}
 	var prior: Dictionary=old.draft.career.start_basis
-	if prior.get("version")!=1: return {}
+	if prior.get("version")==2 and preload("standard_d1_transition.gd").retry_predecessor(old.witness,1).is_empty(): return {}
 	var closed: Dictionary=dates[-1].postseason_close
 	var proposal: Dictionary=reader.take_standard_d1_retry(expected)
 	if not standard_d1_retry_plan_valid(proposal): return {}

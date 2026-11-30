@@ -6,6 +6,9 @@ const Intent=preload("standard_d1_intent.gd")
 const Life=preload("lifecycle.gd")
 const KIND: String="common-standard-d1-transition-v1"
 const RETRY: String="common-standard-d1-carried-retry-v1"
+# At most two complete earlier D1 seasons in a carried draft. Each witness
+# keeps its original compressed and decoded limits; never infer a missing root.
+const RETRY_CHAIN_LIMIT: int=2
 
 static func derive(owner: RefCounted, seed_value: int) -> Dictionary:
 	var title: Dictionary=Intent.qualify(owner,seed_value)
@@ -57,10 +60,13 @@ static func _valid_retry(basis: Dictionary,value: Variant) -> bool:
 			or basis.seed!=retry_seed(basis.lineage,int(value.to)) or not SeasonOwnership._whole(value.credits,0,2147483647):
 		return false
 	var a: Variant=value.receipt
-	return SeasonOwnership._keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
-		and SeasonOwnership._whole(a.version,2,2) and a.finish=="missed" and SeasonOwnership._whole(a.wins,0,10) \
-		and SeasonOwnership._whole(a.finish_award,36,36) and SeasonOwnership._whole(a.record_bonus,int(15*int(a.wins)/10.0),int(15*int(a.wins)/10.0)) \
-		and SeasonOwnership._whole(a.first_bonus,0,0) and SeasonOwnership._whole(a.total,36+int(a.record_bonus),36+int(a.record_bonus))
+	if not SeasonOwnership._keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
+			or a.finish not in ["missed","semifinal"]: return false
+	var award: int=68 if a.finish=="semifinal" else 36
+	return SeasonOwnership._whole(a.version,2,2) and SeasonOwnership._whole(a.wins,0,10) \
+		and SeasonOwnership._whole(a.finish_award,award,award) \
+		and SeasonOwnership._whole(a.record_bonus,int(15*int(a.wins)/10.0),int(15*int(a.wins)/10.0)) \
+		and SeasonOwnership._whole(a.first_bonus,0,0) and SeasonOwnership._whole(a.total,award+int(a.record_bonus),award+int(a.record_bonus))
 
 static func retry_seed(lineage: String,ordinal: int) -> int:
 	return ("ordinary:%s:%d:nextseed"%[lineage,ordinal]).hash() & 0x7fffffff
@@ -119,10 +125,10 @@ static func restore_witnessed_d1_draft(witness: Variant, draft: Variant) -> Seas
 		var derived:=rederive_from_witness(witness,int(stored.basis.seed))
 		return season if not derived.is_empty() and ClubCareer.same(stored,derived) else null
 	if stored.get("version")!=2: return null
-	var old:=retry_predecessor(witness)
+	var old:=retry_predecessor(witness,RETRY_CHAIN_LIMIT)
 	if old.is_empty(): return null
 	var store: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
-	var replay: Dictionary=store._project_standard_d1_retry(old)
+	var replay: Dictionary=store._project_standard_d1_retry(old,RETRY_CHAIN_LIMIT-1)
 	return season if not replay.is_empty() and ClubCareer.same(stored,replay.transition) else null
 
 # The installed wrapper retains its ordinary rotating .bak as well. This
@@ -142,18 +148,48 @@ static func unpack_retry_source(value: Variant) -> PackedByteArray:
 	copy.kind=WITNESS_KIND
 	return _unpack_closed_source(copy)
 
-static func retry_predecessor(witness: Variant) -> Dictionary:
+static func retry_predecessor(witness: Variant, budget: int=RETRY_CHAIN_LIMIT) -> Dictionary:
+	if budget<1 or budget>RETRY_CHAIN_LIMIT: return {}
 	var bytes:=unpack_retry_source(witness)
 	if bytes.is_empty(): return {}
 	var store: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
 	var source: Dictionary=store._installed_standard_d1_slot(bytes)
 	if source.is_empty() or not source.draft is Dictionary or not source.draft.get("career") is Dictionary: return {}
 	var transition: Variant=source.draft.career.get("start_basis",{})
-	# Only the currently admitted first D1 close is a restart source. Do not
-	# recursively follow arbitrary nested archives or a present-day backup.
-	if not transition is Dictionary or transition.get("version")!=1 or not valid(transition): return {}
+	# Allow an already-carried season only if there is room for its own
+	# authenticated exact predecessor. No rotating-backup lookup or trust in
+	# the displayed credits; full replay rederives the chain before admission.
+	if not transition is Dictionary or not valid(transition): return {}
+	if transition.version==2 and (budget<2 or source.witness.get("kind")!=RETRY_WITNESS_KIND): return {}
+	if transition.version==1 and source.witness.get("kind")!=WITNESS_KIND: return {}
 	var dates: Variant=source.get("regular_dates")
 	return source if dates is Array and dates.size()==7 and dates[-1].has("postseason_close") else {}
+
+# No-write proof of the opening Common state for a possible later close.
+# Do not infer authority from the retry envelope's displayed credit count.
+static func _opening_common_for_close(witness: Dictionary, transition: Dictionary, budget: int=RETRY_CHAIN_LIMIT) -> Dictionary:
+	if not valid(transition): return {}
+	var basis: Dictionary=transition.basis
+	var aggregate: Dictionary={}
+	var sequence: int=-1
+	if transition.version==1:
+		var owner:=_replay_closed_source(witness)
+		if owner==null or not ClubCareer.same(derive(owner,int(basis.seed)),transition): return {}
+		aggregate=owner.common.aggregate
+		sequence=int(owner.common.sequence)
+	else:
+		var prior:=retry_predecessor(witness,budget)
+		if prior.is_empty(): return {}
+		var store: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+		var replay: Dictionary=store._project_standard_d1_retry(prior,budget-1)
+		if replay.is_empty() or not ClubCareer.same(transition,replay.transition): return {}
+		aggregate=replay.aggregate
+		sequence=int(replay.transition.basis.common_sequence)
+		if aggregate.get("currency")!=transition.entitlement.credits: return {}
+	if aggregate.is_empty() or sequence!=int(basis.common_sequence) or aggregate.get("closed")!=sequence \
+			or not Life.digest_matches(basis.common_sha256,aggregate): return {}
+	return {"aggregate":aggregate.duplicate(true),"sequence":sequence}
+
 
 # A separate candidate dialect until the owner has a strict async Continue route.
 # The entire former Common career (including dormant Dynasty/metadata) sits in
