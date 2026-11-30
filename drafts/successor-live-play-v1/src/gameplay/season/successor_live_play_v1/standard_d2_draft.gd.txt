@@ -68,3 +68,36 @@ static func draft_view(offer: Dictionary, picks: Array) -> Dictionary:
 	return {"kind":FORMAT,"picks":s.picks.duplicate(),"offers":s.offers(),"draft_rule":s.opponents.draft_rule,
 		"phase":s.phase,"cash":s.cash(),"credits":int(offer.credits),"seed":seed,"ordinal":ordinal,
 		"npc_venues":venues,"final_venue":final}
+
+
+# Pure materialization for the exact first D2 fixture. The installed owner
+# must still bind the current draft/immutable championship before mounting it;
+# no generic SeasonState entry, round settlement, or writer is activated here.
+static func prepare_opening(offer: Dictionary, picks: Array) -> Dictionary:
+	var season:=restore_detached(offer,picks)
+	if season==null or season.picks.size()!=4 or season.phase!=SeasonState.Phase.REGULAR \
+			or season.schedule.size()!=30 or season.build.pack_pending(): return {}
+	var fixture:=season.pending_fixture()
+	if fixture.get("id")!=0 or fixture.get("round")!=0 or fixture.get("neutral",false) \
+			or (fixture.get("away")==0)==(fixture.get("home")==0): return {}
+	var player_home: bool=fixture.home==0
+	if not StoreShape.whole(fixture.away if player_home else fixture.home,1,5): return {}
+	var context:=SeasonState.new()
+	context.season_seed=season.season_seed
+	context._npc_replay_run=int(offer.basis.ordinal)
+	context.schedule.assign(season.schedule.duplicate(true))
+	context.npc_venues=SeasonVenues.capture_five(context.season_seed,context._npc_replay_run,2)
+	if not SeasonVenues.matches_season(context) or not StoreShape.same(SeasonVenues.fixture_for_id(context,0),fixture):
+		return {}
+	var field:=SeasonVenues.field_for_fixture(context,fixture)
+	var stadium:=SeasonVenues.for_fixture(context,fixture)
+	var venue:=StadiumLayoutSnapshot.key(stadium) if not stadium.is_empty() else ""
+	if player_home:
+		if field!=ContentDB.get_field(&"field.starter_backyard") or not stadium.is_empty(): return {}
+	elif field!=ContentDB.get_field(&"field.npc_venue") or venue.is_empty(): return {}
+	var physical=preload("physical_fixtures.gd")
+	var state: MatchState=physical._match_materialized(season,fixture,stadium)
+	if state==null or not StoreShape.same(state.stadium,stadium) or not state.sure_shot.enable_current_evidence():
+		return {}
+	return {"kind":"standard_d2_opening","season":season,"state":state,"context":null if player_home else context,
+		"fixture":fixture.duplicate(true),"field":field,"venue":venue,"player_home":player_home}
