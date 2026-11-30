@@ -556,3 +556,35 @@ static func prepare_regular_siblings(opening: Dictionary,report: Dictionary,page
 			if seen.has(club): return []
 			seen[club]=true
 	return [first,second] if seen.size()==6 else []
+
+
+# Reuse the full checked D1 regular-date resolver with the D2 career
+# tier and exact native prior receipt chain. The mutable SeasonState is
+# detached and never gets write admission through this pure helper.
+static func project_regular_payout(base: Dictionary,opening: Dictionary,report: Dictionary,
+		jobs: Array,reports: Array,receipts: Array,credits: int) -> Dictionary:
+	if base.is_empty() or opening.is_empty() or opening.get("kind")!="standard_d2_regular" \
+			or base.season!=opening.season or jobs.size()!=2 or reports.size()!=2 or receipts.size()!=3: return {}
+	var season: SeasonState=base.season
+	var visit: int=season.round_index
+	if visit<2 or visit>8 or base.history.size()!=visit or credits<214: return {}
+	for pin: Variant in receipts:
+		if not Start.sha(pin): return {}
+	var history: Array[Dictionary]=[]
+	for row: Dictionary in base.history: history.append(row.duplicate(true))
+	history[-1].results=season.results.duplicate(true)
+	history[-1].player_results=season.player_results.duplicate(true)
+	var core=preload("standard_d1_settlement.gd")
+	var ordinary: Dictionary=core._project_regular({"human":opening,"report":report,"jobs":jobs,"reports":reports},
+		history,false,{},2)
+	if ordinary.is_empty(): return {}
+	var encoded: String=Transition._slot_text(ordinary)
+	var evidence: String=Transition._slot_text({"visit":visit,"pages":receipts,"prior":base.history})
+	if encoded.is_empty() or evidence.is_empty(): return {}
+	var scores: Array=[]
+	for index: int in range(visit*3,visit*3+3):
+		var row: Dictionary=ordinary.results[index]
+		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	return {"season":season,"receipt":{"version":1,"kind":"standard-d2-regular-payout-v1",
+		"evidence_sha256":evidence.sha256_text(),"projection_sha256":encoded.sha256_text(),"round_index":visit+1,
+		"cash":int(ordinary.rewards["0"].closing_cash),"credits":credits,"scores":scores,"rewards":ordinary.rewards}}
