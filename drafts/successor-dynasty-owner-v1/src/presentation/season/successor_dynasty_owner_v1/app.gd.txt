@@ -1076,6 +1076,77 @@ func _finish_installed_standard_d1(outcome: String,reader: Node,epoch: int,expec
 	else: _open_installed_dugout_d1(view)
 	show_season()
 
+func _begin_installed_standard_d2(expected: PackedByteArray) -> bool:
+	if expected.is_empty() or not Store.installed_standard_d2_header(expected) or installed_dugout_d1_reading(): return false
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_installed_standard_d2.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking your Standard D2 draft and championship archive. Nothing is being written."
+	show_season()
+	if not reader.start_standard_d2_cold(expected):
+		_finish_installed_standard_d2("refused",reader,_installed_dugout_d1_epoch,expected)
+	return true
+
+func _finish_installed_standard_d2(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var view:=Store.open_installed_standard_d2_draft(expected,reader) if outcome=="verified" else {}
+	_drop_installed_dugout_d1()
+	if view.is_empty(): notice="The Standard D2 draft could not be verified. No files changed."
+	else: _open_installed_dugout_d1(view)
+	show_season()
+
+func start_installed_standard_d2(expected: PackedByteArray) -> void:
+	if _busy or is_instance_valid(ai_runner) or installed_dugout_d1_reading() or saved_bytes!=expected \
+			or installed_dugout_d1_draft.get("state")!="standard_d1_postseason_closed" \
+			or not Store.standard_d1_postseason_close_valid(installed_dugout_d1_draft.get("postseason_close")) \
+			or not installed_dugout_d1_draft.postseason_close.title \
+			or menu==null or not menu.visible or menu.page!="home": return
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_start_installed_standard_d2.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking the D1 championship before starting your Standard D2 draft."
+	show_season()
+	if not reader.start_standard_d2_offer(expected):
+		_finish_start_installed_standard_d2("refused",reader,_installed_dugout_d1_epoch,expected)
+
+func _finish_start_installed_standard_d2(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var result: Dictionary={}
+	if outcome=="verified" and saved_bytes==expected and installed_dugout_d1_draft.get("state")=="standard_d1_postseason_closed":
+		result=Store.write_installed_standard_d2_birth(expected,reader)
+	_drop_installed_dugout_d1()
+	if result.get("outcome")=="saved":
+		_open_installed_dugout_d1({})
+		if _begin_installed_standard_d2(result.bytes): return
+	elif result.get("outcome")=="renamed_unverified":
+		_open_installed_dugout_d1({})
+		notice="The new draft needs verification. Use Continue to check it."
+		show_season()
+		return
+	notice="The Standard D2 draft could not start. Use Continue to check the last checkpoint."
+	show_season()
+
+func pick_installed_standard_d2(id: String,expected: PackedByteArray) -> void:
+	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="standard_d2_draft" \
+			or saved_bytes!=expected or menu==null or not menu.visible or menu.page!="home": return
+	_busy=true
+	var result:=Store.pick_installed_standard_d2(expected,id)
+	_busy=false
+	var outcome: String=result.get("outcome","")
+	if outcome=="saved":
+		_open_installed_dugout_d1(result.view)
+	elif outcome=="renamed_unverified":
+		_open_installed_dugout_d1({})
+		notice="Your pick was written but could not be verified. Use Continue to check it."
+	else:
+		notice="That pick was not saved. Use Continue before retrying."
+	show_season()
+
+
 func pick_installed_standard_d1(id: String,expected: PackedByteArray) -> void:
 	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="standard_d1_draft" \
 			or saved_bytes!=expected or menu==null or not menu.visible or menu.page!="home": return
@@ -1444,6 +1515,7 @@ func _finish_installed_academy(outcome: String,reader: Node,epoch: int,expected:
 func _continue_installed_dugout_d1() -> bool:
 	if season!=null or not Store._installed_dugout_d1_lane(): return false
 	var expected:=Store.raw()
+	if Store.installed_standard_d2_header(expected): return _begin_installed_standard_d2(expected)
 	if Store.installed_standard_d1_header(expected): return _begin_installed_standard_d1(expected)
 	var value: Dictionary=Owner._bytes_value(expected)
 	if Store._installed_academy_history_shape(value): return _begin_installed_academy(expected)
