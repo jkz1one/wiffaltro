@@ -180,3 +180,48 @@ static func prepare_opening_siblings(offer: Dictionary,picks: Array,report: Dict
 			if seen.has(member): return {}
 			seen[member]=true
 	return {"opening":opening,"jobs":[first,second],"opening_sha256":pin} if seen.size()==6 else {}
+
+
+# A pure replay of the three already completed games. Only the installed
+# revision-bound writer can make the receipt durable or grant its cash.
+static func project_opening_payout(offer: Dictionary,picks: Array,report: Dictionary,reports: Array) -> Dictionary:
+	if reports.size()!=2: return {}
+	var checked:=prepare_opening_siblings(offer,picks,report)
+	if checked.is_empty(): return {}
+	var core=preload("standard_d1_settlement.gd")
+	var season: SeasonState=checked.opening.season
+	var first: Dictionary=core._npc_result(reports[0],checked.jobs[0]) if reports[0] is Dictionary else {}
+	var second: Dictionary=core._npc_result(reports[1],checked.jobs[1]) if reports[1] is Dictionary else {}
+	if first.is_empty() or second.is_empty(): return {}
+	var before: Dictionary={}
+	for club: int in range(6):
+		var build: SeasonBuild=core._club_build(season,club)
+		if build==null or not build._bank._events.is_empty() or not build._bank.view().rewards.is_empty(): return {}
+		before[str(club)]=build.cash()
+	var evidence_text: String=Transition._slot_text({"opening":checked.opening_sha256,"reports":reports})
+	if evidence_text.is_empty(): return {}
+	var resolver=core.OpeningResolver.new()
+	resolver._owner=season
+	resolver._rows.assign([first,second])
+	resolver.projecting=true
+	season.physical=resolver
+	var human: Array=report.human
+	var fixture: Dictionary=checked.opening.fixture
+	var ok: bool=season._validate_player_result(0,int(human[1]),int(human[2]),human[3],human[4],
+		human[5],human[6],human[7],human[8],human[9],human[10],human[11],human[12],
+		[],report.venue,null,null,null,null,{},null,null,fixture)
+	resolver._owner=null
+	resolver.projecting=false
+	if not ok or resolver.cursor!=2 or season.round_index!=1 or season.results.size()!=3 or season.player_results.size()!=1 \
+			or not season.career.sync(season) or season.career.active_tier()!=2: return {}
+	var rewards: Dictionary=core._rewards(season,before)
+	if rewards.is_empty(): return {}
+	var evolution: String=Transition._slot_text({"build":season.build.to_data(),"opponents":season.opponents.to_data(),
+		"career":season.career.runs[0],"results":season.results,"player_results":season.player_results})
+	if evolution.is_empty(): return {}
+	var scores: Array=[]
+	for result: Dictionary in season.results:
+		scores.append([int(result.id),int(result.away_runs),int(result.home_runs)])
+	return {"version":1,"kind":"standard-d2-opening-payout-v1","evidence_sha256":evidence_text.sha256_text(),
+		"projection_sha256":evolution.sha256_text(),"round_index":season.round_index,"cash":season.cash(),
+		"credits":int(offer.credits),"scores":scores,"rewards":rewards}
