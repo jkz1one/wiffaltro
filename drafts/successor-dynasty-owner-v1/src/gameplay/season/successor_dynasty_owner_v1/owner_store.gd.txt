@@ -6869,13 +6869,17 @@ static func _standard_d2_head(bytes: PackedByteArray) -> Dictionary:
 	var d2: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
 	if not value is Dictionary: return {}
 	var held: bool=value.has("human")
+	var reports: bool=value.has("reports")
+	var version: int=3 if reports else (2 if held else 1)
 	var keys: Array=["version","offer","archive","picks","stamp"]
 	if held: keys.append("human")
-	if not Codec.keys(value,keys) or not Codec.whole(value.version,2 if held else 1,2 if held else 1) \
+	if reports: keys.append("reports")
+	if not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not contract.valid_retry_page(value.archive) or not d2.offer_shape(value.offer) \
 			or not BaseArchive._digest(value.stamp) or not value.picks is Array or value.picks.size()>4 \
 			or contract._slot_text(value)!=text: return {}
 	if held and (value.picks.size()!=4 or not value.human is Dictionary): return {}
+	if reports and (not held or not value.reports is Array or value.reports.size() not in [1,2]): return {}
 	var prior: Array=[]
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or id.length()>96 or id in prior: return {}
@@ -6884,10 +6888,11 @@ static func _standard_d2_head(bytes: PackedByteArray) -> Dictionary:
 	unsigned.erase("stamp")
 	return value if contract._slot_text(unsigned).sha256_text()==value.stamp else {}
 
-static func _make_standard_d2_head(offer: Dictionary,archive: Dictionary,picks: Array,human: Dictionary={}) -> PackedByteArray:
+static func _make_standard_d2_head(offer: Dictionary,archive: Dictionary,picks: Array,human: Dictionary={},reports: Array=[]) -> PackedByteArray:
 	var contract=preload("standard_d1_transition.gd")
-	var value: Dictionary={"version":1 if human.is_empty() else 2,"offer":offer,"archive":archive,"picks":picks}
+	var value: Dictionary={"version":3 if not reports.is_empty() else (1 if human.is_empty() else 2),"offer":offer,"archive":archive,"picks":picks}
 	if not human.is_empty(): value.human=human
+	if not reports.is_empty(): value.reports=reports
 	var text: String=contract._slot_text(value)
 	if text.is_empty(): return PackedByteArray()
 	value.stamp=text.sha256_text()
@@ -6976,10 +6981,70 @@ static func _standard_d2_checked_view(head: Dictionary) -> Dictionary:
 	var view:=_standard_d2_project_view(head.offer,head.picks)
 	if view.is_empty() or not head.has("human"): return view
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
-	var opening: Dictionary=api.prepare_opening(head.offer,head.picks)
-	if not api.report_valid(head.human,opening): return {}
+	var reports: Array=head.get("reports",[])
+	if reports.is_empty():
+		var opening: Dictionary=api.prepare_opening(head.offer,head.picks)
+		if not api.report_valid(head.human,opening): return {}
+	elif _checked_standard_d2_siblings(head).is_empty(): return {}
 	view.opening_score=head.human.human.slice(1,3)
+	view.cpu_scores=[]
+	for report: Dictionary in reports:
+		view.cpu_scores.append([int(report.binding.fixture.id),int(report.physical.away_runs),int(report.physical.home_runs)])
 	return view
+
+static func _checked_standard_d2_siblings(head: Dictionary) -> Dictionary:
+	if not head.get("human") is Dictionary: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var checked: Dictionary=api.prepare_opening_siblings(head.offer,head.picks,head.human)
+	if checked.is_empty(): return {}
+	var reports: Array=head.get("reports",[])
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if reports.size()>checked.jobs.size(): return {}
+	for i: int in range(reports.size()):
+		if not npc.valid(reports[i],checked.jobs[i]): return {}
+	return checked
+
+static func installed_standard_d2_cpu_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
+	if expected.is_empty() or (not worker and (expected!=_installed_standard_d2_bound or not _matches(expected))): return {}
+	var source:=_installed_standard_d2_source(worker)
+	if source.is_empty() or source.bytes!=expected or _standard_d2_archived_source(source.value).is_empty(): return {}
+	var checked:=_checked_standard_d2_siblings(source.value)
+	if checked.is_empty(): return {}
+	var count: int=source.value.get("reports",[]).size()
+	if count>=checked.jobs.size(): return {}
+	var next: Dictionary=checked.jobs[count]
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	return {"source":source,"next":next,"request":npc.canonical(next.binding).sha256_text()}
+
+static func write_installed_standard_d2_cpu(expected: PackedByteArray,runner: Node) -> Dictionary:
+	if not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD): return {}
+	var certified: Dictionary=runner.consume_standard_opening(expected)
+	if certified.is_empty() or certified.get("lane")!=runner.get_script().STANDARD_D2_OPENING: return {}
+	var plan:=installed_standard_d2_cpu_plan(expected)
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if plan.is_empty() or plan.request!=certified.get("request") or not npc.valid(certified.get("report"),plan.next): return {}
+	var prior: Dictionary=plan.source.value
+	var reports: Array=prior.get("reports",[]).duplicate()
+	reports.append(certified.report)
+	if not Codec.primitive(reports): return {}
+	var bytes:=_make_standard_d2_head(prior.offer,prior.archive,prior.picks,prior.human,reports)
+	var stage:=_standard_d2_head(bytes)
+	var contract=preload("standard_d1_transition.gd")
+	if stage.is_empty() or not Codec.same(prior.human,stage.human) or not Codec.same(prior.offer,stage.offer) \
+			or not Codec.same(prior.archive,stage.archive) or not Codec.same(prior.picks,stage.picks) \
+			or contract._slot_text(stage.reports)!=contract._slot_text(reports): return {}
+	var view:=_standard_d2_checked_view(stage)
+	if view.is_empty() or expected!=_installed_standard_d2_bound or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d2_bound=bytes.duplicate()
+		view.bytes=bytes.duplicate()
+		view.state="standard_d2_held"
+		return {"outcome":outcome,"view":view}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
 
 static func open_installed_standard_d2_match(app: Variant) -> bool:
 	var expected: PackedByteArray=app.saved_bytes
