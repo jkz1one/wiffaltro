@@ -6874,7 +6874,8 @@ static func _standard_d2_head(bytes: PackedByteArray) -> Dictionary:
 	var bought: bool=value.has("shop")
 	var used: bool=value.has("development")
 	var round_two: bool=value.has("round_two_human")
-	var version: int=7 if round_two else 6 if used else 5 if bought else (4 if paid else (3 if reports else (2 if held else 1)))
+	var round_two_cpus: bool=value.has("round_two_reports")
+	var version: int=8 if round_two_cpus else 7 if round_two else 6 if used else 5 if bought else (4 if paid else (3 if reports else (2 if held else 1)))
 	var keys: Array=["version","offer","archive","picks","stamp"]
 	if held: keys.append("human")
 	if reports: keys.append("reports")
@@ -6882,6 +6883,7 @@ static func _standard_d2_head(bytes: PackedByteArray) -> Dictionary:
 	if bought: keys.append("shop")
 	if used: keys.append("development")
 	if round_two: keys.append("round_two_human")
+	if round_two_cpus: keys.append("round_two_reports")
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not contract.valid_retry_page(value.archive) or not d2.offer_shape(value.offer) \
 			or not BaseArchive._digest(value.stamp) or not value.picks is Array or value.picks.size()>4 \
@@ -6897,6 +6899,8 @@ static func _standard_d2_head(bytes: PackedByteArray) -> Dictionary:
 	if round_two and (not used or not Codec.keys(value.round_two_human,["version","fixture","field","venue","pitch_catalog","human"]) \
 			or not Codec.whole(value.round_two_human.version,1,1) or not Codec.same(value.round_two_human.fixture,value.development.fixture) \
 			or not value.round_two_human.human is Array or not Codec.primitive(value.round_two_human)): return {}
+	if round_two_cpus and (not round_two or not value.round_two_reports is Array or value.round_two_reports.size() not in [1,2] \
+			or not Codec.primitive(value.round_two_reports)): return {}
 	var prior: Array=[]
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or id.length()>96 or id in prior: return {}
@@ -6905,9 +6909,9 @@ static func _standard_d2_head(bytes: PackedByteArray) -> Dictionary:
 	unsigned.erase("stamp")
 	return value if contract._slot_text(unsigned).sha256_text()==value.stamp else {}
 
-static func _make_standard_d2_head(offer: Dictionary,archive: Dictionary,picks: Array,human: Dictionary={},reports: Array=[],settlement: Dictionary={},shop: Dictionary={},development: Dictionary={},round_two: Dictionary={}) -> PackedByteArray:
+static func _make_standard_d2_head(offer: Dictionary,archive: Dictionary,picks: Array,human: Dictionary={},reports: Array=[],settlement: Dictionary={},shop: Dictionary={},development: Dictionary={},round_two: Dictionary={},round_two_cpus: Array=[]) -> PackedByteArray:
 	var contract=preload("standard_d1_transition.gd")
-	var version: int=7 if not round_two.is_empty() else 6 if not development.is_empty() else 5 if not shop.is_empty() else (4 if not settlement.is_empty() else (3 if not reports.is_empty() else (1 if human.is_empty() else 2)))
+	var version: int=8 if not round_two_cpus.is_empty() else 7 if not round_two.is_empty() else 6 if not development.is_empty() else 5 if not shop.is_empty() else (4 if not settlement.is_empty() else (3 if not reports.is_empty() else (1 if human.is_empty() else 2)))
 	var value: Dictionary={"version":version,"offer":offer,"archive":archive,"picks":picks}
 	if not human.is_empty(): value.human=human
 	if not reports.is_empty(): value.reports=reports
@@ -6915,6 +6919,7 @@ static func _make_standard_d2_head(offer: Dictionary,archive: Dictionary,picks: 
 	if not shop.is_empty(): value.shop=shop
 	if not development.is_empty(): value.development=development
 	if not round_two.is_empty(): value.round_two_human=round_two
+	if not round_two_cpus.is_empty(): value.round_two_reports=round_two_cpus
 	var text: String=contract._slot_text(value)
 	if text.is_empty(): return PackedByteArray()
 	value.stamp=text.sha256_text()
@@ -7024,6 +7029,9 @@ static func _standard_d2_checked_view(head: Dictionary) -> Dictionary:
 					var match_data: Dictionary=api._materialize_round_two(checked.season,receipt)
 					if match_data.is_empty() or not api.report_valid(head.round_two_human,match_data): return {}
 					_standard_d2_round_two_view(view,head.round_two_human)
+					var siblings: Array=head.get("round_two_reports",[])
+					if not siblings.is_empty() and _checked_standard_d2_round_two_siblings(head,match_data).is_empty(): return {}
+					_standard_d2_round_two_cpu_view(view,siblings)
 			else:
 				var targets: Array=api.opening_use_choices(checked.season)
 				if not _standard_d2_use_targets_valid(targets): return {}
@@ -7052,13 +7060,25 @@ static func _checked_standard_d2_siblings(head: Dictionary) -> Dictionary:
 		if not npc.valid(reports[i],checked.jobs[i]): return {}
 	return checked
 
-static func installed_standard_d2_cpu_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
+static func _checked_standard_d2_round_two_siblings(head: Dictionary,opening: Dictionary={}) -> Dictionary:
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var checked: Dictionary=api.prepare_round_two_siblings(head,opening)
+	if checked.is_empty(): return {}
+	var reports: Array=head.get("round_two_reports",[])
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if reports.size()>checked.jobs.size(): return {}
+	for i: int in range(reports.size()):
+		if not npc.valid(reports[i],checked.jobs[i]): return {}
+	return checked
+
+static func installed_standard_d2_cpu_plan(expected: PackedByteArray,worker: bool=false,round_two: bool=false) -> Dictionary:
 	if expected.is_empty() or (not worker and (expected!=_installed_standard_d2_bound or not _matches(expected))): return {}
 	var source:=_installed_standard_d2_source(worker)
 	if source.is_empty() or source.bytes!=expected or _standard_d2_archived_source(source.value).is_empty(): return {}
-	var checked:=_checked_standard_d2_siblings(source.value)
+	if int(source.value.version) not in ([7,8] if round_two else [2,3]): return {}
+	var checked:=_checked_standard_d2_round_two_siblings(source.value) if round_two else _checked_standard_d2_siblings(source.value)
 	if checked.is_empty(): return {}
-	var count: int=source.value.get("reports",[]).size()
+	var count: int=source.value.get("round_two_reports" if round_two else "reports",[]).size()
 	if count>=checked.jobs.size(): return {}
 	var next: Dictionary=checked.jobs[count]
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
@@ -7091,6 +7111,48 @@ static func write_installed_standard_d2_cpu(expected: PackedByteArray,runner: No
 		view.bytes=bytes.duplicate()
 		view.state="standard_d2_held"
 		return {"outcome":outcome,"view":view}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
+static func _standard_d2_round_two_cpu_view(view: Dictionary,reports: Array) -> void:
+	view.round_two_cpu_scores=[]
+	for row: Dictionary in reports:
+		view.round_two_cpu_scores.append([int(row.binding.fixture.id),int(row.physical.away_runs),int(row.physical.home_runs)])
+
+static func write_installed_standard_d2_round_two_cpu(expected: PackedByteArray,runner: Node,view: Dictionary) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d2_bound or not _matches(expected) \
+			or not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD) \
+			or view.get("state")!="standard_d2_round_two_held" or view.get("bytes")!=expected: return {}
+	var certified: Dictionary=runner.consume_standard_opening(expected)
+	if certified.is_empty() or certified.get("lane")!=runner.get_script().STANDARD_D2_ROUND_TWO: return {}
+	# As in the existing regular-date path, this plan was verified under
+	# the same exact launch lease. No second historical replay on the UI.
+	var plan: Dictionary=certified.get("prepared",{})
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if plan.is_empty() or plan.source.bytes!=expected or plan.request!=certified.get("request") \
+			or not npc.valid(certified.get("report"),plan.next): return {}
+	var prior: Dictionary=plan.source.value
+	if int(prior.version) not in [7,8] or _standard_d2_archived_source(prior).is_empty(): return {}
+	var reports: Array=prior.get("round_two_reports",[]).duplicate()
+	if reports.size()>=2 or int(plan.next.fixture.id)!=4+reports.size(): return {}
+	reports.append(certified.report)
+	var bytes:=_make_standard_d2_head(prior.offer,prior.archive,prior.picks,prior.human,prior.reports,
+		prior.settlement,prior.shop,prior.development,prior.round_two_human,reports)
+	var stage:=_standard_d2_head(bytes)
+	var contract=preload("standard_d1_transition.gd")
+	if stage.is_empty() or contract._slot_text(stage.round_two_reports)!=contract._slot_text(reports): return {}
+	for key: String in ["offer","archive","picks","human","reports","settlement","shop","development","round_two_human"]:
+		if contract._slot_text(stage[key])!=contract._slot_text(prior[key]): return {}
+	if not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d2_bound=bytes.duplicate()
+		var saved:=view.duplicate(true)
+		saved.bytes=bytes.duplicate()
+		_standard_d2_round_two_cpu_view(saved,stage.round_two_reports)
+		return {"outcome":outcome,"view":saved}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
