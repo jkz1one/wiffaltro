@@ -3747,6 +3747,10 @@ static func _installed_standard_regular_date_shapes(dates: Variant,version: int)
 			keys.append("qualified_settlement")
 			if not row.has("qualified_sibling") or row.has("cpu_semifinals") \
 					or not standard_d1_qualified_semifinals_valid(row.qualified_settlement): return false
+		if row.has("qualified_cpu_final"):
+			keys.append("qualified_cpu_final")
+			if not row.has("qualified_settlement") or row.has("cpu_final") or row.has("postseason_close") \
+					or not row.qualified_cpu_final is Dictionary: return false
 		if row.has("cpu_semifinals"):
 			keys.append("cpu_semifinals")
 			if not row.has("seeded") or not row.cpu_semifinals is Array or row.cpu_semifinals.size() not in [1,2]: return false
@@ -6266,6 +6270,21 @@ static func _replay_standard_d1_regular_dates(season: SeasonState,old: Dictionar
 						var paid:=_project_standard_d1_qualified_semifinals(projected_final.season,retained_final,dated)
 						if paid.is_empty() or contract._slot_text(paid.receipt)!=contract._slot_text(dated.qualified_settlement): return {}
 						result.qualified_settlement=paid
+						var f: Dictionary=paid.receipt.final_fixture
+						if f.away==0 or f.home==0:
+							if dated.has("qualified_cpu_final"): return {}
+						else:
+							var regular: Array=old.reports+old.round_two_reports+old.round_three_reports
+							for date: Dictionary in dates: regular.append_array(date.reports)
+							var receipt_pin: String=contract._slot_text(paid.receipt).sha256_text()
+							var terminal: Dictionary=settle._project_qualified_cpu_final(paid,regular,dated.qualified_sibling,receipt_pin)
+							if terminal.is_empty(): return {}
+							var final_reports: Array=[]
+							if dated.has("qualified_cpu_final"):
+								if not npc.valid(dated.qualified_cpu_final,terminal.job) \
+										or dated.qualified_cpu_final.physical.away_runs==dated.qualified_cpu_final.physical.home_runs: return {}
+								final_reports.append(dated.qualified_cpu_final)
+							result.cpu_neutral_final={"jobs":[terminal.job],"reports":final_reports,"terminal":terminal,"qualified":true}
 			return result
 		if not dated.has("settlement"):
 			return {"season":season,"history":history,"held":checked} if i==dates.size()-1 else {}
@@ -9250,10 +9269,16 @@ static func _installed_standard_d1_cpu_semifinal_jobs(season: SeasonState,old: D
 static func _write_installed_standard_d1_postseason_cpu(expected: PackedByteArray,plan: Dictionary,report: Dictionary) -> Dictionary:
 	var old: Dictionary=plan.source.value
 	var row: Dictionary=old.regular_dates[-1].duplicate()
-	if row.get("round")!=10 or not row.has("seeded") or row.has("cpu_final"): return {}
+	if row.get("round")!=10 or not row.has("seeded") or row.has("cpu_final") or row.has("qualified_cpu_final"): return {}
 	if plan.round==11:
-		if row.get("cpu_semifinals",[]).size()!=2 or not plan.checked.reports.is_empty(): return {}
-		row.cpu_final=report
+		if not plan.checked.reports.is_empty(): return {}
+		if plan.checked.get("qualified")==true:
+			if not row.has("qualified_settlement") or row.has("cpu_semifinals") \
+					or not Codec.same(plan.next.fixture,row.qualified_settlement.final_fixture): return {}
+			row.qualified_cpu_final=report
+		else:
+			if row.get("cpu_semifinals",[]).size()!=2: return {}
+			row.cpu_final=report
 	elif plan.round==10:
 		if plan.checked.get("qualified")==true:
 			if not row.has("managed_semifinal") or row.has("qualified_sibling") or row.has("cpu_semifinals") or plan.checked.jobs.size()!=1 or not plan.checked.reports.is_empty(): return {}
@@ -9279,8 +9304,13 @@ static func _write_installed_standard_d1_postseason_cpu(expected: PackedByteArra
 		if key not in ["stamp","regular_dates"] and not Codec.same(stage[key],old[key]): return {}
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
 	var stored: Dictionary=stage.regular_dates[-1]
-	var certified: Dictionary=stored.cpu_final if plan.round==11 else (stored.qualified_sibling if plan.checked.get("qualified")==true else stored.cpu_semifinals[-1])
+	var certified: Dictionary={}
+	if plan.round==11:
+		certified=stored.qualified_cpu_final if plan.checked.get("qualified")==true else stored.cpu_final
+	else:
+		certified=stored.qualified_sibling if plan.checked.get("qualified")==true else stored.cpu_semifinals[-1]
 	if not npc.valid(certified,plan.next): return {}
+	if plan.round==11 and plan.checked.get("qualified")==true and certified.physical.away_runs==certified.physical.home_runs: return {}
 	var base:=_installed_standard_regular_shop_view(bytes,stage)
 	var view:=_installed_standard_regular_dates_view(base,stage.regular_dates)
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
@@ -9504,6 +9534,9 @@ static func _installed_standard_regular_dates_view(view: Dictionary,dates: Array
 				seeded.state="standard_d1_qualified_semifinals_paid"
 				seeded.cash=int(paid.rewards["0"].closing_cash)
 				seeded.postseason_final_fixture=paid.final_fixture.duplicate(true)
+				if date.has("qualified_cpu_final"):
+					var report: Dictionary=date.qualified_cpu_final
+					seeded.cpu_final=[32,int(report.physical.away_runs),int(report.physical.home_runs)]
 			if date.has("cpu_final"):
 				var final: Dictionary=date.cpu_final
 				seeded.cpu_final=[32,int(final.physical.away_runs),int(final.physical.home_runs)]

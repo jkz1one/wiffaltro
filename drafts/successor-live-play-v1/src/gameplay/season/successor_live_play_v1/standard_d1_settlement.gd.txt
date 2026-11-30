@@ -394,6 +394,43 @@ static func _project_cpu_final(season: SeasonState,bracket: Dictionary,regular: 
 	var playoffs:=preload("playoffs.gd")
 	playoffs.settle_semifinals(season)
 	if not Codec.same(_club_build(season,0).to_data(),before) or not playoffs.seed_final(season): return {}
+	var job:=_prepare_grand_i_job(season,resolver,pin)
+	return {"job":job,"season":season} if not job.is_empty() else {}
+
+# A qualified club that lost its managed semifinal keeps that result and
+# reward. Only its two actual surviving opponents can enter this CPU final.
+# The caller already regenerated and checked the exact settlement certificate.
+static func _project_qualified_cpu_final(paid: Dictionary,regular: Array,sibling: Dictionary,pin: String) -> Dictionary:
+	var season: SeasonState=paid.get("season")
+	if not season is QualifiedSemifinalFork or season.phase!=SeasonState.Phase.FINAL 			or season.round_index!=10 or season.results.size()!=32 or season.player_results.size()!=11 			or not season.playoff_seeds.has(0) or season.champion!=-1 			or not Codec.same(season.final_fixture,paid.receipt.get("final_fixture")) 			or not Codec.whole(season.final_fixture.get("away"),1,5) 			or not Codec.whole(season.final_fixture.get("home"),1,5) 			or regular.size()!=20: return {}
+	var index: Dictionary={}
+	for result: Dictionary in season.results:
+		var id:=int(result.id)
+		if index.has(id): return {}
+		index[id]=result
+	var managed: Dictionary=season.player_results[-1]
+	if not Codec.whole(managed.get("id"),30,31) or SeasonState._winner(managed)==0: return {}
+	var other_id: int=61-int(managed.id)
+	var resolver:=SeasonPhysicalFixtures.new()
+	var reports: Array=regular+[sibling]
+	for i in range(reports.size()):
+		var report: Dictionary=reports[i]
+		var id: int=1+3*floori(float(i)*0.5)+(i%2) if i<20 else other_id
+		var fixture: Dictionary=report.binding.fixture
+		var result: Dictionary=index.get(id,{})
+		var body: Dictionary=report.physical
+		if result.is_empty() or fixture.get("id")!=id or not Codec.same(
+				[id,fixture.away,fixture.home,body.away_runs,body.home_runs],
+				[result.id,result.away,result.home,result.away_runs,result.home_runs]): return {}
+		resolver.reports.append({"fixture":id,"report":{"away_runs":int(body.away_runs),"home_runs":int(body.home_runs)}})
+	resolver.cursor=resolver.reports.size()
+	if resolver.cursor!=21: return {}
+	for club in range(6):
+		if _club_build(season,club)._bank.view().rewards.has("32"): return {}
+	var job:=_prepare_grand_i_job(season,resolver,pin,true)
+	return {"job":job,"season":season,"qualified":true} if not job.is_empty() else {}
+
+static func _prepare_grand_i_job(season: SeasonState,resolver: SeasonPhysicalFixtures,pin: String,qualified: bool=false) -> Dictionary:
 	var context: SeasonState=Npc.Opening._venue_context(season)
 	if context==null: return {}
 	var final: Dictionary=SeasonFinalVenue.capture_grand_i(context.season_seed,context._npc_replay_run)
@@ -413,8 +450,7 @@ static func _project_cpu_final(season: SeasonState,bracket: Dictionary,regular: 
 	context.build=season.build
 	context.opponents=season.opponents
 	context.physical=resolver
-	var job:=Npc._prepare_cpu_final(season,context,pin)
-	return {"job":job,"season":season} if not job.is_empty() else {}
+	return Npc._prepare_qualified_cpu_final(season,context,pin) if qualified else Npc._prepare_cpu_final(season,context,pin)
 
 # Final is an already validated physical report, never a statistical rerun.
 # Complete the detached game and project its carried career award separately.
