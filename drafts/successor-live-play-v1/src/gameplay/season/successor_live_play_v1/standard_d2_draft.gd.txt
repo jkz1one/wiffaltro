@@ -1,0 +1,70 @@
+extends RefCounted
+## Detached draft only. Shape, picks, or a Common title never authorize IO.
+## Installed custody must rederive the offer from the exact managed title.
+const Start=preload("common_start.gd")
+const StoreShape=preload("res://src/gameplay/season/successor_dynasty_owner_v1/codec.gd")
+const StandardReplay=preload("res://src/gameplay/season/dynasty_standard_replay.gd")
+const Transition=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+const KIND: String="earned-standard-d2-offer-v1"
+const FORMAT: String="wiffaltro-common-standard-d2-draft-v1"
+
+static func offer_shape(value: Variant) -> bool:
+	if not StoreShape.keys(value,["kind","version","source_slot_sha256","source_run_sha256","source_close",
+			"credits","title","profile","basis"]) or value.kind!=KIND or not StoreShape.whole(value.version,1,1) \
+			or value.title!="1" or not StoreShape.same(value.profile,StandardReplay.profile(2)) \
+			or not StoreShape.whole(value.credits,214,2147483647) or not Start.valid(value.basis) \
+			or not Start.sha(value.source_slot_sha256) or not Start.sha(value.source_run_sha256): return false
+	var basis: Dictionary=value.basis
+	var ordinal: int=int(basis.ordinal)
+	return ordinal>=3 and basis.get("common_sequence")>=2 and not basis.has("archive_origin") \
+		and value.source_close=="%s:%d:close"%[basis.lineage,ordinal-1] \
+		and basis.seed==Transition.retry_seed(basis.lineage,ordinal)
+
+static func _draft_build(build: SeasonBuild) -> bool:
+	return build!=null and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid() \
+		and build._bank!=null and build._events.is_empty() and build._bank._events.is_empty()
+
+static func scope(s: SeasonState) -> bool:
+	if s==null or s.career==null or not offer_shape(s.career.start_basis) or s.career.current!=1 \
+			or s.career.active_tier()!=2 or not s.league_rules.is_empty() or s.league_live or not s.league_career \
+			or s.opponents==null or s.opponents._format!=13 or s.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE \
+			or s.physical==null or s.ownership==null or not s.ownership._events.is_empty() or not _draft_build(s.build) \
+			or s.build._market!=0 or s.cash()!=0 or s.round_index!=0 or not s.results.is_empty() or not s.player_results.is_empty() \
+			or s.season_seed!=s.career.start_basis.basis.seed or not s.semifinals.is_empty() or not s.playoff_seeds.is_empty() \
+			or not s.final_fixture.is_empty() or s.champion!=-1 or not s.physical.pending.is_empty() \
+			or not s.physical.reports.is_empty() or not s.physical.needed.is_empty() or s.physical.projecting: return false
+	if s.phase==SeasonState.Phase.DRAFT:
+		return s.picks.size()<4 and s.opponents.clubs.is_empty()
+	if s.phase!=SeasonState.Phase.REGULAR or s.picks.size()!=4 or s.opponents.clubs.size()!=5: return false
+	for row: Variant in s.opponents.clubs.values():
+		if not row is Dictionary or not _draft_build(row.get("build")) or row.build._market!=12: return false
+	return true
+
+static func restore_detached(offer: Dictionary, picks: Array) -> SeasonState:
+	if not offer_shape(offer) or picks.size()>4: return null
+	var runtime: Script=load("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+	var s: SeasonState=runtime.create_common(offer.basis,"standard")
+	if s==null or not s.build.enable_d1_pricing(): return null
+	s.opponents.draft_rule=SeasonOpponentDraft.D2_RULE
+	s.career.start_basis=offer.duplicate(true)
+	if not s.career.sync(s) or not scope(s): return null
+	for id: Variant in picks:
+		if not id is String or not s.choose_player(String(id)): return null
+	return s if scope(s) and StoreShape.same(s.picks,picks) else null
+
+static func draft_view(offer: Dictionary, picks: Array) -> Dictionary:
+	var s:=restore_detached(offer,picks)
+	if s==null: return {}
+	# Retain exactly the real lineage ordinal, not the detached one-row
+	# LiveCareer index. Use authored neutral Grand II, not D1's Grand I.
+	var seed: int=s.season_seed
+	var ordinal: int=int(offer.basis.ordinal)
+	var venues:=SeasonVenues.capture_five(seed,ordinal,2)
+	var final:=SeasonFinalVenue.capture_grand_ii(seed,ordinal)
+	if venues.is_empty() or final.is_empty(): return {}
+	final.selection=SeasonFinalVenue.STANDARD_D2_SELECTION
+	final=SeasonFinalVenue.normalized(final,seed,ordinal)
+	if final.is_empty(): return {}
+	return {"kind":FORMAT,"picks":s.picks.duplicate(),"offers":s.offers(),"draft_rule":s.opponents.draft_rule,
+		"phase":s.phase,"cash":s.cash(),"credits":int(offer.credits),"seed":seed,"ordinal":ordinal,
+		"npc_venues":venues,"final_venue":final}
