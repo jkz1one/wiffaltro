@@ -1808,26 +1808,30 @@ func settle_installed_standard_d1(expected: PackedByteArray) -> void:
 		return
 	_begin_standard_d1_opening_payout(expected)
 
-func settle_installed_standard_d2(expected: PackedByteArray) -> void:
+func settle_installed_standard_d2(expected: PackedByteArray,round_two: bool=false) -> void:
+	var lane: String="standard_d2_round_two_held" if round_two else "standard_d2_held"
 	if _busy or is_instance_valid(ai_runner) or installed_dugout_d1_reading() or saved_bytes!=expected \
-			or installed_dugout_d1_draft.get("state")!="standard_d2_held" \
-			or installed_dugout_d1_draft.get("cpu_scores",[]).size()!=2 \
+			or installed_dugout_d1_draft.get("state")!=lane \
+			or installed_dugout_d1_draft.get("round_two_cpu_scores" if round_two else "cpu_scores",[]).size()!=2 \
 			or menu==null or not menu.visible or menu.page!="home": return
 	_installed_dugout_d1_epoch+=1
 	var reader:=InstalledD1Reader.new()
 	_installed_dugout_d1_reader=reader
 	add_child(reader)
-	reader.completed.connect(_finish_standard_d2_opening_payout.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
-	notice="Checking the three Standard D2 Round 1 games. Nothing is being written."
+	reader.completed.connect(_finish_standard_d2_opening_payout.bind(reader,_installed_dugout_d1_epoch,expected,round_two),CONNECT_ONE_SHOT)
+	notice="Checking the three Standard D2 Round %d games. Nothing is being written."%(2 if round_two else 1)
 	show_season()
-	if not reader.start_standard_d2_opening_payout(expected):
-		_finish_standard_d2_opening_payout("refused",reader,_installed_dugout_d1_epoch,expected)
+	var started: bool=reader.start_standard_d2_round_two_payout(expected) if round_two else reader.start_standard_d2_opening_payout(expected)
+	if not started:
+		_finish_standard_d2_opening_payout("refused",reader,_installed_dugout_d1_epoch,expected,round_two)
 
-func _finish_standard_d2_opening_payout(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+func _finish_standard_d2_opening_payout(outcome: String,reader: Node,epoch: int,expected: PackedByteArray,round_two: bool) -> void:
 	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
 	var result: Dictionary={}
-	if outcome=="verified" and saved_bytes==expected and installed_dugout_d1_draft.get("state")=="standard_d2_held":
-		result=Store.settle_installed_standard_d2(expected,reader)
+	var lane: String="standard_d2_round_two_held" if round_two else "standard_d2_held"
+	if outcome=="verified" and saved_bytes==expected and installed_dugout_d1_draft.get("state")==lane:
+		result=Store.settle_installed_standard_d2_round_two(expected,installed_dugout_d1_draft,reader) if round_two \
+			else Store.settle_installed_standard_d2(expected,reader)
 	_drop_installed_dugout_d1()
 	_show_installed_standard_payout(result)
 

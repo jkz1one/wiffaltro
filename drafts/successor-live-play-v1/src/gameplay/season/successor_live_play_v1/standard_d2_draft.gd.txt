@@ -443,3 +443,37 @@ static func prepare_round_two_siblings(head: Dictionary,opening: Dictionary={}) 
 			if seen.has(member): return {}
 			seen[member]=true
 	return {"opening":exact,"jobs":[first,second],"round_two_sha256":pin} if seen.size()==6 else {}
+
+
+static func round_two_evidence_sha256(head: Dictionary) -> String:
+	var text: String=Transition._slot_text({"prior":head.settlement,"market":head.shop,"development":head.development,
+		"human":head.round_two_human,"reports":head.round_two_reports})
+	return text.sha256_text() if not text.is_empty() else ""
+
+
+static func project_round_two_payout(head: Dictionary,prepared: Dictionary={}) -> Dictionary:
+	var reports: Array=head.get("round_two_reports",[])
+	if reports.size()!=2: return {}
+	var checked:=prepare_round_two_siblings(head) if prepared.is_empty() else prepared
+	if checked.is_empty(): return {}
+	var before: SeasonState=checked.opening.season
+	var prior: Dictionary=head.settlement.duplicate(true)
+	# These rows already came from the independently checked first payout;
+	# the compact installed receipt does not store them twice.
+	prior.results=before.results.duplicate(true)
+	prior.player_results=before.player_results.duplicate(true)
+	var core=preload("standard_d1_settlement.gd")
+	var ordinary: Dictionary=core._project_regular({"human":checked.opening,"report":head.round_two_human,
+		"jobs":checked.jobs,"reports":reports},[prior],false,{},2)
+	if ordinary.is_empty(): return {}
+	var history:=round_two_evidence_sha256(head)
+	var projection: String=Transition._slot_text(ordinary)
+	if history.is_empty() or projection.is_empty(): return {}
+	var scores: Array=[]
+	for index: int in range(3,6):
+		var row: Dictionary=ordinary.results[index]
+		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	var closing: Dictionary=ordinary.rewards["0"]
+	return {"version":1,"kind":"standard-d2-round-two-payout-v1","evidence_sha256":history,
+		"projection_sha256":projection.sha256_text(),"round_index":2,"cash":int(closing.closing_cash),
+		"credits":int(head.offer.credits),"scores":scores,"rewards":ordinary.rewards}
