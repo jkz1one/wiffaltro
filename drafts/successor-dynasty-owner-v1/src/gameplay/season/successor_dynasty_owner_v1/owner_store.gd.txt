@@ -6703,7 +6703,7 @@ static func _project_standard_d1_common_carry(old: Dictionary, budget: int) -> D
 	var ordered:=_project_standard_d1_ordered_regular(old)
 	var receipt: Dictionary=ordered.get("postseason_close",{})
 	var terminal: Dictionary=ordered.get("managed_final_terminal",{}) if dates[-1].has("managed_final") else ordered.get("cpu_neutral_final",{}).get("terminal",{})
-	if receipt.is_empty() or terminal.is_empty() or receipt.title: return {}
+	if receipt.is_empty() or terminal.is_empty() or (receipt.title and not dates[-1].has("managed_final")): return {}
 	var season: SeasonState=terminal.get("closed_season")
 	if season==null: return {}
 	var contract=preload("standard_d1_transition.gd")
@@ -6718,12 +6718,15 @@ static func _project_standard_d1_common_carry(old: Dictionary, budget: int) -> D
 	var progress:=preload("common_progress.gd")
 	var result: Dictionary={}
 	match receipt.award.finish:
+		"champion": result=progress.fold_installed_standard_d1_champion(before,season,close_id,fold_index)
 		"runner_up": result=progress.fold_installed_standard_d1_runner_up(before,season,close_id,fold_index)
 		"semifinal": result=progress.fold_installed_standard_d1_qualified_loss(before,season,close_id,fold_index)
 		"missed": result=progress.fold_installed_standard_d1_missed(before,season,close_id,fold_index)
+	var expected_titles: Dictionary=before.titles.duplicate()
+	if receipt.title: expected_titles[progress.ClubLeagueCareer.title_key("standard",1)]=true
 	if result.is_empty() or not Codec.same(result.receipt,receipt.award) \
 			or contract._slot_text(result.proof).sha256_text()!=receipt.season_sha256 \
-			or result.aggregate.currency!=receipt.closing_credits or not Codec.same(result.aggregate.titles,before.titles): return {}
+			or result.aggregate.currency!=receipt.closing_credits or not Codec.same(result.aggregate.titles,expected_titles): return {}
 	var lifecycle:=preload("lifecycle.gd")
 	return {"close":{"id":close_id,"side":"ordinary","ordinal":int(start.ordinal),"sequence":fold_index,
 		"source":receipt.run_sha256,"aggregate_sha256":lifecycle.digest(result.aggregate),"receipt":result.receipt},
@@ -6736,6 +6739,10 @@ static func _project_standard_d1_retry(old: Dictionary, budget: int=1) -> Dictio
 	var prior: Variant=old.get("draft",{}).get("career",{}).get("start_basis",{})
 	var contract=preload("standard_d1_transition.gd")
 	if not contract.valid(prior) or (prior.version==2 and budget==0): return {}
+	var dates: Array=old.get("regular_dates",[])
+	if dates.size()!=7 or not dates[-1] is Dictionary: return {}
+	var closed: Variant=dates[-1].get("postseason_close")
+	if closed is Dictionary and closed.get("title")==true: return {}
 	var carried:=_project_standard_d1_common_carry(old,budget)
 	if carried.is_empty(): return {}
 	var start: Dictionary=prior.basis
