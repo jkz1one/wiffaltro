@@ -452,6 +452,10 @@ static func round_two_evidence_sha256(head: Dictionary) -> String:
 
 
 static func project_round_two_payout(head: Dictionary,prepared: Dictionary={}) -> Dictionary:
+	return _project_round_two_paid(head,prepared).get("receipt",{})
+
+
+static func _project_round_two_paid(head: Dictionary,prepared: Dictionary={}) -> Dictionary:
 	var reports: Array=head.get("round_two_reports",[])
 	if reports.size()!=2: return {}
 	var checked:=prepare_round_two_siblings(head) if prepared.is_empty() else prepared
@@ -474,6 +478,21 @@ static func project_round_two_payout(head: Dictionary,prepared: Dictionary={}) -
 		var row: Dictionary=ordinary.results[index]
 		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
 	var closing: Dictionary=ordinary.rewards["0"]
-	return {"version":1,"kind":"standard-d2-round-two-payout-v1","evidence_sha256":history,
+	var receipt: Dictionary={"version":1,"kind":"standard-d2-round-two-payout-v1","evidence_sha256":history,
 		"projection_sha256":projection.sha256_text(),"round_index":2,"cash":int(closing.closing_cash),
 		"credits":int(head.offer.credits),"scores":scores,"rewards":ordinary.rewards}
+	return {"season":before,"receipt":receipt}
+
+
+# Bridge to the reusable regular driver. Old saves remain the authority;
+# the returned object is detached and has no installed writer attached.
+static func restore_regular_base(head: Dictionary) -> Dictionary:
+	if not head.has("round_two_settlement"): return {}
+	var replay:=_project_round_two_paid(head)
+	if replay.is_empty() or Transition._slot_text(replay.receipt)!=Transition._slot_text(head.round_two_settlement):
+		return {}
+	var season: SeasonState=replay.season
+	var fixture:=season.pending_fixture()
+	if season.round_index!=2 or fixture.get("id")!=6 or fixture.get("round")!=2 or season.results.size()!=6 \
+			or season.cash()!=int(replay.receipt.cash) or season.career.active_tier()!=2: return {}
+	return {"season":season,"history":[head.settlement.duplicate(true),head.round_two_settlement.duplicate(true)]}
