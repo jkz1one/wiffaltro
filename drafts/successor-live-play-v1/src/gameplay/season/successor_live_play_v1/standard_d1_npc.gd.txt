@@ -67,6 +67,32 @@ static func _prepare_seeded_semifinal(season: SeasonState,context: SeasonState,f
 	if fixture.get("round")!=10 or not Draft.same(fixture,SeasonVenues.fixture_for_id(context,fixture_id)): return {}
 	return _prepare_public(season,context,fixture,receipt_sha256)
 
+# Detached request builder for the other semifinal when club zero qualified.
+# The caller must prove the sealed seeded receipt and managed report; this
+# derives only the one in-bracket CPU fixture and grants no write authority.
+static func _prepare_qualified_sibling(opening: Dictionary, managed: Dictionary, receipt_pin: String) -> Dictionary:
+	if opening.is_empty() or receipt_pin.length()!=64:
+		return {}
+	for c: String in receipt_pin:
+		if not "0123456789abcdef".contains(c): return {}
+	var season: SeasonState=opening.get("season")
+	if season==null or season.phase!=SeasonState.Phase.SEMIFINAL or season.round_index!=10 \
+			or season.results.size()!=30 or season.player_results.size()!=10 or season.champion!=-1 \
+			or not season.final_fixture.is_empty(): return {}
+	var bracket:=Opening.seeded_bracket(season.playoff_seeds,season.semifinals)
+	if bracket.is_empty() or bracket.club.is_empty() or bracket.sibling.is_empty() \
+			or not Draft.same(bracket.club,season.pending_fixture()) \
+			or not Draft.same(bracket.club,opening.get("fixture")): return {}
+	var pending: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d1_pending.gd")
+	if not pending._valid_human(managed,opening,int(bracket.club.id)): return {}
+	var context:=Opening._venue_context(season)
+	if context==null: return {}
+	context.semifinals.assign(bracket.games.duplicate(true))
+	var sibling: Dictionary=SeasonVenues.fixture_for_id(context,int(bracket.sibling.id))
+	if not Draft.same(sibling,bracket.sibling): return {}
+	var pin:=canonical({"seeded_receipt":receipt_pin,"managed_semifinal":managed}).sha256_text()
+	return _prepare_public(season,context,sibling,pin)
+
 static func _prepare_public(season: SeasonState,context: SeasonState,fixture: Dictionary,draft_sha256: String) -> Dictionary:
 	if not Draft.whole(fixture.get("away"),1,5) or not Draft.whole(fixture.get("home"),1,5) \
 			or fixture.away==fixture.home or fixture.get("neutral",false): return {}

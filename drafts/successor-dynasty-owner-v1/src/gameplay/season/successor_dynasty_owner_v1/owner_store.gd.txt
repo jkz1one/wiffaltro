@@ -3740,6 +3740,9 @@ static func _installed_standard_regular_date_shapes(dates: Variant,version: int)
 		if row.has("managed_semifinal"):
 			keys.append("managed_semifinal")
 			if not row.has("seeded") or row.has("cpu_semifinals") or not row.managed_semifinal is Dictionary: return false
+		if row.has("qualified_sibling"):
+			keys.append("qualified_sibling")
+			if not row.has("managed_semifinal") or row.has("cpu_semifinals") or row.has("cpu_final") or not row.qualified_sibling is Dictionary: return false
 		if row.has("cpu_semifinals"):
 			keys.append("cpu_semifinals")
 			if not row.has("seeded") or not row.cpu_semifinals is Array or row.cpu_semifinals.size() not in [1,2]: return false
@@ -5737,7 +5740,7 @@ static func write_installed_standard_d1_cpu(expected: PackedByteArray,runner: No
 				or runner.get_script()._standard_lane(int(prepared.round))!=certified.get("lane") \
 				or str(int(next.fixture.get("id",-1)))!=certified.get("fixture") \
 				or not checked.get("jobs") is Array or not checked.get("reports") is Array \
-				or checked.jobs.size()!=(1 if int(prepared.round)==11 else 2) or checked.reports.size()>=checked.jobs.size() \
+				or checked.jobs.size()!=(1 if int(prepared.round)==11 or (int(prepared.round)==10 and checked.get("qualified")==true) else 2) or checked.reports.size()>=checked.jobs.size() \
 				or not Codec.same(checked.jobs[checked.reports.size()].binding,next.binding) \
 				or npc.canonical(next.binding).sha256_text()!=certified.get("request"): return {}
 		plan=prepared
@@ -6246,6 +6249,15 @@ static func _replay_standard_d1_regular_dates(season: SeasonState,old: Dictionar
 				if dated.has("managed_semifinal"):
 					var managed: Dictionary=opening.prepare_seeded_semifinal(projected_final.season)
 					if not _standard_d1_qualifying_semifinal_valid(dated.managed_semifinal,managed): return {}
+					var npc: Script=load(STANDARD_D1_NPC_PATH)
+					var seed_pin:String=contract._slot_text(retained_final).sha256_text()
+					var sibling_job:Dictionary=npc._prepare_qualified_sibling(managed,dated.managed_semifinal,seed_pin)
+					if sibling_job.is_empty(): return {}
+					var qualified_reports:Array=[]
+					if dated.has("qualified_sibling"):
+						if not npc.valid(dated.qualified_sibling,sibling_job): return {}
+						qualified_reports.append(dated.qualified_sibling)
+					result.semifinals={"jobs":[sibling_job],"reports":qualified_reports,"qualified":true}
 			return result
 		if not dated.has("settlement"):
 			return {"season":season,"history":history,"held":checked} if i==dates.size()-1 else {}
@@ -9104,10 +9116,14 @@ static func _write_installed_standard_d1_postseason_cpu(expected: PackedByteArra
 		if row.get("cpu_semifinals",[]).size()!=2 or not plan.checked.reports.is_empty(): return {}
 		row.cpu_final=report
 	elif plan.round==10:
-		if plan.checked.reports.size()>=2: return {}
-		var reports: Array=plan.checked.reports.duplicate()
-		reports.append(report)
-		row.cpu_semifinals=reports
+		if plan.checked.get("qualified")==true:
+			if not row.has("managed_semifinal") or row.has("qualified_sibling") or row.has("cpu_semifinals") or plan.checked.jobs.size()!=1 or not plan.checked.reports.is_empty(): return {}
+			row.qualified_sibling=report
+		else:
+			if row.has("managed_semifinal") or row.has("qualified_sibling") or plan.checked.reports.size()>=2: return {}
+			var reports: Array=plan.checked.reports.duplicate()
+			reports.append(report)
+			row.cpu_semifinals=reports
 	else: return {}
 	var next: Dictionary=old.duplicate()
 	var dates: Array=old.regular_dates.duplicate()
@@ -9124,7 +9140,7 @@ static func _write_installed_standard_d1_postseason_cpu(expected: PackedByteArra
 		if key not in ["stamp","regular_dates"] and not Codec.same(stage[key],old[key]): return {}
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
 	var stored: Dictionary=stage.regular_dates[-1]
-	var certified: Dictionary=stored.cpu_final if plan.round==11 else stored.cpu_semifinals[-1]
+	var certified: Dictionary=stored.cpu_final if plan.round==11 else (stored.qualified_sibling if plan.checked.get("qualified")==true else stored.cpu_semifinals[-1])
 	if not npc.valid(certified,plan.next): return {}
 	var base:=_installed_standard_regular_shop_view(bytes,stage)
 	var view:=_installed_standard_regular_dates_view(base,stage.regular_dates)
@@ -9339,6 +9355,9 @@ static func _installed_standard_regular_dates_view(view: Dictionary,dates: Array
 					or not Codec.whole(saved[1],0,100000) or not Codec.whole(saved[2],0,100000): return {}
 				seeded.state="standard_d1_semifinal_held"
 				seeded.managed_semifinal_score=[int(saved[0]),int(saved[1]),int(saved[2])]
+				if date.has("qualified_sibling"):
+					var other: Dictionary=date.qualified_sibling
+					seeded.cpu_scores=[[int(other.binding.fixture.id),int(other.physical.away_runs),int(other.physical.home_runs)]]
 			if date.has("cpu_final"):
 				var final: Dictionary=date.cpu_final
 				seeded.cpu_final=[32,int(final.physical.away_runs),int(final.physical.home_runs)]
