@@ -576,7 +576,8 @@ static func _matches(expected: PackedByteArray) -> bool:
 	return not DirAccess.dir_exists_absolute(slot_path()) and ((expected.is_empty() and not FileAccess.file_exists(slot_path())) or (not expected.is_empty() and FileAccess.file_exists(slot_path()) and raw() == expected))
 static func _write(season: RefCounted, expected: PackedByteArray, expected_snapshot: Dictionary) -> bool:
 	# Legacy unbound writer never modifies the private paired slot.
-	if season==null or season.get_script()!=Owner or _paired_owner(season) or _paired_settled(_owner): return false
+	if installed_standard_d2_header(expected) or season==null or season.get_script()!=Owner \
+			or _paired_owner(season) or _paired_settled(_owner): return false
 	if not _starter_owner_allowed(season) or _rollover_close_unverified or not _rollover_recovery_expected.is_empty(): return false
 	last_error = "The exact candidate is retained. Resolve the save obstruction, then retry."
 	if not _matches(expected):
@@ -6846,6 +6847,101 @@ static func worker_standard_d2_offer(source: Dictionary) -> Dictionary:
 	var contract=preload("standard_d1_transition.gd")
 	var result: Dictionary={"offer":offer,"draft_sha256":contract._slot_text(draft).sha256_text()}
 	return result if standard_d2_offer_plan_valid(result) else {}
+
+const INSTALLED_STANDARD_D2_DRAFT: String="WIFFALTRO-COMMON-STANDARD-D2-HEAD/1\n"
+const INSTALLED_STANDARD_D2_LIMIT: int=1024*1024
+
+# Inner dialect dispatch only, never restore or write authorization.
+static func installed_standard_d2_header(bytes: PackedByteArray) -> bool:
+	return bytes.slice(0,INSTALLED_STANDARD_D2_DRAFT.length()).get_string_from_ascii()==INSTALLED_STANDARD_D2_DRAFT
+
+static func _standard_d2_head(bytes: PackedByteArray) -> Dictionary:
+	if not installed_standard_d2_header(bytes) or bytes.size()>INSTALLED_STANDARD_D2_LIMIT: return {}
+	var text:=bytes.slice(INSTALLED_STANDARD_D2_DRAFT.length()).get_string_from_utf8()
+	var value: Variant=JSON.parse_string(text)
+	var contract=preload("standard_d1_transition.gd")
+	var d2: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	if not Codec.keys(value,["version","offer","archive","picks","stamp"]) or not Codec.whole(value.version,1,1) \
+			or not contract.valid_retry_page(value.archive) or not d2.offer_shape(value.offer) \
+			or not BaseArchive._digest(value.stamp) or not value.picks is Array or value.picks.size()>4 \
+			or contract._slot_text(value)!=text: return {}
+	var prior: Array=[]
+	for id: Variant in value.picks:
+		if not id is String or id.is_empty() or id.length()>96 or id in prior: return {}
+		prior.append(id)
+	var unsigned: Dictionary=value.duplicate()
+	unsigned.erase("stamp")
+	return value if contract._slot_text(unsigned).sha256_text()==value.stamp else {}
+
+static func _make_standard_d2_head(offer: Dictionary,archive: Dictionary,picks: Array) -> PackedByteArray:
+	var contract=preload("standard_d1_transition.gd")
+	var value: Dictionary={"version":1,"offer":offer,"archive":archive,"picks":picks}
+	var text: String=contract._slot_text(value)
+	if text.is_empty(): return PackedByteArray()
+	value.stamp=text.sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D2_DRAFT+contract._slot_text(value)).to_utf8_buffer()
+	return bytes if not _standard_d2_head(bytes).is_empty() else PackedByteArray()
+
+# Cheap custody check of the exact native D1 close. A shape or matching
+# title string by itself cannot call a writer; the single-use worker lease
+# is checked separately against the still-active D1 primary below.
+static func _standard_d2_offer_source_bound(offer: Dictionary,old: Dictionary) -> bool:
+	var d2: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	if not d2.offer_shape(offer): return false
+	var dates: Variant=old.get("regular_dates")
+	if not dates is Array or dates.size()!=7 or not dates[-1] is Dictionary: return false
+	var row: Dictionary=dates[-1]
+	if not row.has("managed_final") or not _standard_d1_postseason_close_bound(row): return false
+	var receipt: Dictionary=row.postseason_close
+	var draft: Variant=old.get("draft")
+	if not draft is Dictionary or not draft.get("career") is Dictionary: return false
+	var old_basis: Variant=draft.career.get("start_basis")
+	var contract=preload("standard_d1_transition.gd")
+	if not receipt.title or not contract.valid(old_basis): return false
+	var start: Dictionary=old_basis.basis
+	var basis: Dictionary=offer.basis
+	return offer.source_slot_sha256==contract._slot_text(old).sha256_text() \
+		and offer.source_run_sha256==receipt.run_sha256 and offer.credits==receipt.closing_credits \
+		and receipt.ordinal==int(start.ordinal) and basis.ordinal==int(start.ordinal)+1 \
+		and basis.common_sequence==int(start.common_sequence)+1 and basis.lineage==start.lineage
+
+static func _standard_d2_archived_source(head: Dictionary) -> Dictionary:
+	# Exact immutable bytes only; a rotating .bak never substitutes.
+	var archive: Variant=head.get("archive")
+	var contract=preload("standard_d1_transition.gd")
+	if not contract.valid_retry_page(archive) or not head.get("offer") is Dictionary: return {}
+	var raw:=_read_installed_standard_d1_retry_page(archive)
+	if raw.is_empty(): return {}
+	var value:=_installed_standard_d1_slot(raw)
+	return {"bytes":raw,"value":value} if not value.is_empty() and _standard_d2_offer_source_bound(head.offer,value) else {}
+
+# Boot and subsequent picks are deliberately separate lease consumers.
+# No menu path points here until cold Continue can authenticate this head.
+static func write_installed_standard_d2_birth(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER) \
+			or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var source:=_installed_standard_d1_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var plan: Dictionary=reader.take_standard_d2_offer(expected)
+	if not standard_d2_offer_plan_valid(plan) or not _standard_d2_offer_source_bound(plan.offer,source.value): return {}
+	var d2: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var view: Dictionary=d2.draft_view(plan.offer,[])
+	var contract=preload("standard_d1_transition.gd")
+	if view.is_empty() or contract._slot_text(view).sha256_text()!=plan.draft_sha256: return {}
+	var archive: Dictionary=contract.retry_page(expected)
+	var body:=_make_standard_d2_head(plan.offer,archive,[])
+	if body.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
+	saving=true
+	var retained: bool=_keep_installed_dugout_d1_page(expected) and _read_installed_standard_d1_retry_page(archive)==expected
+	var outcome: String="not_renamed"
+	if retained and expected==_installed_standard_d1_bound and _matches(expected):
+		outcome=_write_exact_result(body,expected,false)
+	saving=false
+	if outcome=="saved" or outcome=="renamed_unverified": _invalidate()
+	if outcome=="saved": return {"outcome":outcome,"bytes":body}
+	return {"outcome":outcome}
+
 
 static func standard_d1_retry_plan_valid(value: Variant) -> bool:
 	var contract=preload("standard_d1_transition.gd")
