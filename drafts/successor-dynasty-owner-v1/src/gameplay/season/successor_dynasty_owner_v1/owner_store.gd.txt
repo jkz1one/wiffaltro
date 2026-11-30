@@ -3237,6 +3237,20 @@ static func _keep_installed_dugout_d1_page(page: PackedByteArray) -> bool:
 			or not _base_archive_absent(path) or DirAccess.rename_absolute(tmp,path)!=OK: return false
 	return _base_archive_member(path).get("bytes",PackedByteArray())==page
 
+# Share the fixed installed archive namespace and immutable page writer.
+# Check the admitted profile, member shape, exact length and content hash;
+# a link never trusts a foreign path or falls back to the rotating backup.
+static func _read_installed_standard_d1_retry_page(ref: Dictionary) -> PackedByteArray:
+	var contract=preload("standard_d1_transition.gd")
+	if not contract.valid_retry_page(ref) or not (_installed_dugout_d1_read_worker() or _installed_dugout_d1_lane()) \
+			or not _installed_dugout_d1_page_root(false): return PackedByteArray()
+	var path:=_installed_dugout_d1_page_path(ref.source_sha256)
+	if path.is_empty() or not _base_archive_absent(path+".tmp"): return PackedByteArray()
+	var page:=_base_archive_member(path)
+	if page.is_empty() or not page.present or page.bytes.size()!=int(ref.source_bytes) \
+			or BaseArchive._hash(page.bytes)!=ref.source_sha256: return PackedByteArray()
+	return page.bytes
+
 # Only the dedicated installed draft view uses this. Never authorize a new
 # installed head from a file-supplied Champion assertion.
 static func write_installed_dugout_d1_birth(owner: RefCounted, expected: PackedByteArray) -> bool:
@@ -5461,7 +5475,7 @@ static func _installed_standard_d1_view(bytes: PackedByteArray,witness: Dictiona
 static func _standard_d1_witness_credits(witness: Dictionary) -> int:
 	var contract=preload("standard_d1_transition.gd")
 	# Read only an already bound archive, not a caller's fee or title.
-	if witness.get("kind")==contract.RETRY_WITNESS_KIND:
+	if contract.is_retry_witness(witness):
 		var prior: Dictionary=contract.retry_predecessor(witness)
 		if prior.is_empty(): return -1
 		var closed: Dictionary=prior.regular_dates[-1].postseason_close
@@ -5552,12 +5566,26 @@ static func pick_installed_standard_d1(expected: PackedByteArray,id: String) -> 
 	var image: Dictionary=Owner.Previous.capture_d1_draft(draft)
 	if image.is_empty(): return {}
 	var contract=preload("standard_d1_transition.gd")
-	var body: PackedByteArray=contract._durable_candidate(source.value.witness,image)
-	if body.is_empty() or contract._durable_shape(body).is_empty(): return {}
-	var view:=_installed_standard_d1_view(body,source.value.witness,draft)
+	var prior_witness: Dictionary=source.value.witness
+	var witness: Dictionary=prior_witness
+	var archive:=PackedByteArray()
+	if prior_witness.get("kind")==contract.RETRY_WITNESS_KIND:
+		# This is an already bound carried draft. Migrate on the first
+		# real pick, not on Continue and not as an independent save.
+		archive=contract.unpack_retry_source(prior_witness)
+		witness=contract.retry_page(archive)
+		if witness.is_empty() or witness.source_sha256!=prior_witness.source_sha256: return {}
+	var body: PackedByteArray=contract._durable_candidate(witness,image)
+	var staged: Dictionary=contract._durable_shape(body)
+	if staged.is_empty() or not Codec.same(staged.witness,witness) or not Codec.same(staged.draft,image): return {}
+	var view:=_installed_standard_d1_view(body,prior_witness,draft)
 	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
 	saving=true
-	var outcome:=_write_exact_result(body,expected,false)
+	var page_ready: bool=archive.is_empty() or (_keep_installed_dugout_d1_page(archive) \
+		and _read_installed_standard_d1_retry_page(witness)==archive)
+	var outcome: String="not_renamed"
+	if page_ready and expected==_installed_standard_d1_bound and _matches(expected):
+		outcome=_write_exact_result(body,expected,false)
 	saving=false
 	if outcome=="saved":
 		_installed_standard_d1_bound=body

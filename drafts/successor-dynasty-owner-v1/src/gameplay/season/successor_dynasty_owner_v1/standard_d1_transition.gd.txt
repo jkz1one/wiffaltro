@@ -75,6 +75,7 @@ static func retry_seed(lineage: String,ordinal: int) -> int:
 # the compact score projection. The digest is an integrity check, not authority.
 const WITNESS_KIND: String="common-standard-d1-closed-source-v1"
 const RETRY_WITNESS_KIND: String="common-standard-d1-carried-source-v1"
+const RETRY_PAGE_KIND: String="common-standard-d1-carried-page-v1"
 const MAX_SOURCE: int=64*1024*1024
 const MAX_ENCODED: int=8*1024*1024
 
@@ -141,7 +142,25 @@ static func pack_retry_source(bytes: PackedByteArray) -> Dictionary:
 	f.kind=RETRY_WITNESS_KIND
 	return f
 
+# A reference is not authority. The installed Store must read back the
+# exact pinned closed source, then the normal witnessed replay rederives it.
+static func valid_retry_page(value: Variant) -> bool:
+	return value is Dictionary and SeasonOwnership._keys(value,["version","kind","source_bytes","source_sha256"]) \
+		and value.kind==RETRY_PAGE_KIND and SeasonOwnership._whole(value.version,1,1) \
+		and SeasonOwnership._whole(value.source_bytes,1,MAX_SLOT) and Start.sha(value.source_sha256)
+
+static func retry_page(bytes: PackedByteArray) -> Dictionary:
+	if bytes.is_empty() or bytes.size()>MAX_SLOT: return {}
+	var ref: Dictionary={"version":1,"kind":RETRY_PAGE_KIND,"source_bytes":bytes.size(),"source_sha256":_source_digest(bytes)}
+	return ref if valid_retry_page(ref) else {}
+
+static func is_retry_witness(value: Variant) -> bool:
+	return value is Dictionary and value.get("kind") in [RETRY_WITNESS_KIND,RETRY_PAGE_KIND]
+
 static func unpack_retry_source(value: Variant) -> PackedByteArray:
+	if valid_retry_page(value):
+		var store: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+		return store._read_installed_standard_d1_retry_page(value)
 	if not value is Dictionary or value.get("kind")!=RETRY_WITNESS_KIND \
 			or not SeasonOwnership._whole(value.get("source_bytes"),1,MAX_SLOT): return PackedByteArray()
 	var copy: Dictionary=value.duplicate()
@@ -160,7 +179,7 @@ static func retry_predecessor(witness: Variant, budget: int=RETRY_CHAIN_LIMIT) -
 	# authenticated exact predecessor. No rotating-backup lookup or trust in
 	# the displayed credits; full replay rederives the chain before admission.
 	if not transition is Dictionary or not valid(transition): return {}
-	if transition.version==2 and (budget<2 or source.witness.get("kind")!=RETRY_WITNESS_KIND): return {}
+	if transition.version==2 and (budget<2 or not is_retry_witness(source.witness)): return {}
 	if transition.version==1 and source.witness.get("kind")!=WITNESS_KIND: return {}
 	var dates: Variant=source.get("regular_dates")
 	return source if dates is Array and dates.size()==7 and dates[-1].has("postseason_close") else {}
