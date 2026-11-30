@@ -3737,6 +3737,9 @@ static func _installed_standard_regular_date_shapes(dates: Variant,version: int)
 			keys.append("seeded")
 			if round_number!=10 or row.get("reports",[]).size()!=2 \
 					or _installed_standard_final_regular_receipt(row.seeded).is_empty(): return false
+		if row.has("managed_semifinal"):
+			keys.append("managed_semifinal")
+			if not row.has("seeded") or row.has("cpu_semifinals") or not row.managed_semifinal is Dictionary: return false
 		if row.has("cpu_semifinals"):
 			keys.append("cpu_semifinals")
 			if not row.has("seeded") or not row.cpu_semifinals is Array or row.cpu_semifinals.size() not in [1,2]: return false
@@ -5583,9 +5586,14 @@ static func open_installed_standard_d1_match(app: Variant) -> bool:
 		opening=api.prepare_regular_managed(ready)
 	elif Codec.whole(source.value.get("version"),21,INSTALLED_STANDARD_D1_JOURNAL_VERSION):
 		var ordered:=_project_standard_d1_ordered_regular(source.value)
-		if ordered.is_empty() or not ordered.has("receipt") or ordered.season.round_index>=10: return false
+		if ordered.is_empty(): return false
 		var api: Script=load(STANDARD_D1_OPENING_PATH)
-		opening=api.prepare_regular_managed(ordered.season)
+		if ordered.has("final_regular_receipt"):
+			var date: Dictionary=source.value.regular_dates[-1]
+			if date.has("managed_semifinal") or not ordered.final_regular_receipt.playoff_seeds.any(func(seed: Variant) -> bool: return int(seed)==0): return false
+			opening=api.prepare_seeded_semifinal(ordered.season)
+		elif ordered.has("receipt") and ordered.season.round_index<10:
+			opening=api.prepare_regular_managed(ordered.season)
 	if opening.is_empty() or not _matches(expected) or not app._mount_installed_standard_d1_match(opening): return false
 	_installed_standard_d1_play={"app":weakref(app),"lab":weakref(app.lab),"bytes":expected.duplicate(),"opening":opening}
 	return installed_standard_d1_match_bound(app)
@@ -5818,6 +5826,8 @@ static func save_installed_standard_d1_opening(app: Variant) -> Dictionary:
 		return _save_installed_standard_d1_round_three(app,expected,opening,source.value)
 	if opening.get("kind") in ["regular_home","regular_away"]:
 		return _save_installed_standard_regular_human(app,expected,opening,source.value)
+	if opening.get("kind") in ["semifinal_home","semifinal_away"]:
+		return _save_installed_standard_qualifying_semifinal(app,expected,opening,source.value)
 	if source.value.has("human") or not Codec.same(opening.snapshot,source.value.draft): return {}
 	var api: Script=load(STANDARD_D1_OPENING_PATH)
 	var human: Dictionary=api.capture(app,opening)
@@ -6211,6 +6221,7 @@ static func _replay_standard_d1_regular_dates(season: SeasonState,old: Dictionar
 					or contract._slot_text(projected_final.receipt)!=contract._slot_text(retained_final): return {}
 			var result: Dictionary={"season":projected_final.season,"history":history,"final_regular_receipt":retained_final}
 			if not retained_final.playoff_seeds.any(func(seed: Variant) -> bool: return int(seed)==0):
+				if dated.has("managed_semifinal"): return {}
 				var bracket:=_installed_standard_d1_cpu_semifinal_jobs(projected_final.season,old,dated,retained_final)
 				if bracket.is_empty(): return {}
 				result.semifinals=bracket
@@ -6230,7 +6241,11 @@ static func _replay_standard_d1_regular_dates(season: SeasonState,old: Dictionar
 						if closed.is_empty() or not Codec.same(closed,dated.postseason_close): return {}
 						result.postseason_close=closed
 					result.cpu_neutral_final={"jobs":[terminal.job],"reports":final_reports,"terminal":terminal}
-			elif dated.has("cpu_semifinals"): return {}
+			else:
+				if dated.has("cpu_semifinals"): return {}
+				if dated.has("managed_semifinal"):
+					var managed: Dictionary=opening.prepare_seeded_semifinal(projected_final.season)
+					if not _standard_d1_qualifying_semifinal_valid(dated.managed_semifinal,managed): return {}
 			return result
 		if not dated.has("settlement"):
 			return {"season":season,"history":history,"held":checked} if i==dates.size()-1 else {}
@@ -9174,6 +9189,75 @@ static func _installed_standard_regular_held_view(view: Dictionary,row: Dictiona
 		view.cpu_scores.append([int(report.binding.fixture.id),int(report.physical.away_runs),int(report.physical.home_runs)])
 	return view
 
+# Keep a qualified managed report separate from the eliminated club's two
+# CPU semifinal reports. A held report does not settle or advance the bracket.
+static func _standard_d1_qualifying_semifinal_valid(report: Variant,opening: Dictionary) -> bool:
+	if opening.get("kind") not in ["semifinal_home","semifinal_away"]: return false
+	var fixture: Dictionary=opening.fixture
+	if not Codec.whole(fixture.get("id"),30,31) or (fixture.get("away")==0)==(fixture.get("home")==0): return false
+	var pending: Script=load(STANDARD_D1_PENDING_PATH)
+	return pending._valid_human(report,opening,int(fixture.id))
+
+static func _save_installed_standard_qualifying_semifinal(app: Variant,expected: PackedByteArray,opening: Dictionary,old: Dictionary) -> Dictionary:
+	if not Codec.whole(old.get("version"),INSTALLED_STANDARD_D1_ORDERED_VERSION,INSTALLED_STANDARD_D1_JOURNAL_VERSION) \
+			or old.regular_dates.size()!=7: return {}
+	var last: Dictionary=old.regular_dates[-1]
+	if not last.has("seeded") or last.has("managed_semifinal") or last.has("cpu_semifinals"): return {}
+	var receipt:=_installed_standard_final_regular_receipt(last.seeded)
+	if receipt.is_empty() or not receipt.playoff_seeds.any(func(seed: Variant) -> bool: return int(seed)==0) \
+			or not Codec.same(opening.season.results,receipt.results) \
+			or not Codec.same(opening.season.player_results,receipt.player_results): return {}
+	var api: Script=load(STANDARD_D1_OPENING_PATH)
+	var report: Dictionary=api.capture(app,opening)
+	var staged:=_stage_installed_standard_qualifying_semifinal(old,opening,report)
+	if staged.is_empty(): return {}
+	var body: PackedByteArray=staged.body
+	var view: Dictionary=staged.view
+	if view.is_empty() or expected!=_installed_standard_d1_bound or not _matches(expected) \
+			or not installed_standard_d1_match_bound(app): return {}
+	saving=true
+	var outcome:=_write_exact_result(body,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d1_bound=body
+		retire_installed_standard_d1_match(app)
+		return view
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"bytes":body,"state":"standard_d1_recheck"}
+	return {}
+
+# Pure staging for the bound writer; never grants permission or writes a slot.
+static func _stage_installed_standard_qualifying_semifinal(old: Dictionary,opening: Dictionary,report: Dictionary) -> Dictionary:
+	if not old.get("regular_dates") is Array or old.regular_dates.size()!=7: return {}
+	if not _standard_d1_qualifying_semifinal_valid(report,opening): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var last: Dictionary=old.regular_dates[-1]
+	var row:=last.duplicate()
+	row.managed_semifinal=report
+	var dates: Array=old.regular_dates.duplicate()
+	dates[-1]=row
+	var next:=old.duplicate()
+	next.regular_dates=dates
+	next.erase("stamp")
+	next.stamp=contract._slot_text(next).sha256_text()
+	var body: PackedByteArray=(INSTALLED_STANDARD_D1_HELD+contract._slot_text(next)).to_utf8_buffer()
+	var stage:=_installed_standard_d1_slot(body)
+	# A real recovery stamina float may change precision on JSON round-trip.
+	# As in the regular writer, compare the changed row in canonical form.
+	var exact_row: String=contract._slot_text(row)
+	if stage.is_empty() or exact_row.is_empty() or stage.regular_dates.size()!=old.regular_dates.size() \
+			or contract._slot_text(stage.regular_dates[-1])!=exact_row \
+			or not Codec.same(stage.regular_dates.slice(0,-1),old.regular_dates.slice(0,-1)) \
+			or not _standard_d1_qualifying_semifinal_valid(stage.regular_dates[-1].managed_semifinal,opening): return {}
+	var inherited: Dictionary=stage.regular_dates[-1].duplicate()
+	inherited.erase("managed_semifinal")
+	if not Codec.same(inherited,last): return {}
+	for key: String in old:
+		if key not in ["stamp","regular_dates"] and not Codec.same(stage[key],old[key]): return {}
+	var view:=_installed_standard_regular_dates_view(_installed_standard_regular_shop_view(body,stage),stage.regular_dates)
+	return {} if view.is_empty() else {"body":body,"view":view}
+
 static func _save_installed_standard_regular_human(app: Variant,expected: PackedByteArray,opening: Dictionary,old: Dictionary) -> Dictionary:
 	var ordered: bool=Codec.whole(old.get("version"),21,INSTALLED_STANDARD_D1_JOURNAL_VERSION)
 	var later: bool=ordered or Codec.whole(old.get("version"),17,18)
@@ -9249,6 +9333,12 @@ static func _installed_standard_regular_dates_view(view: Dictionary,dates: Array
 			for report: Dictionary in date.get("cpu_semifinals",[]):
 				seeded.cpu_scores.append([int(report.binding.fixture.id),int(report.physical.away_runs),int(report.physical.home_runs)])
 			seeded.cpu_final=[]
+			if date.has("managed_semifinal"):
+				var saved: Variant=date.managed_semifinal.get("human")
+				if not saved is Array or saved.size()<3 or not Codec.whole(saved[0],30,31) \
+					or not Codec.whole(saved[1],0,100000) or not Codec.whole(saved[2],0,100000): return {}
+				seeded.state="standard_d1_semifinal_held"
+				seeded.managed_semifinal_score=[int(saved[0]),int(saved[1]),int(saved[2])]
 			if date.has("cpu_final"):
 				var final: Dictionary=date.cpu_final
 				seeded.cpu_final=[32,int(final.physical.away_runs),int(final.physical.home_runs)]
