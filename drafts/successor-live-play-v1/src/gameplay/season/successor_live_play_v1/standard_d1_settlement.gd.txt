@@ -455,16 +455,29 @@ static func _prepare_grand_i_job(season: SeasonState,resolver: SeasonPhysicalFix
 # Final is an already validated physical report, never a statistical rerun.
 # Complete the detached game and project its carried career award separately.
 static func _close_cpu_final(terminal: Dictionary,report: Dictionary) -> Dictionary:
-	var season: SeasonState=terminal.get("season")
-	if season==null or season.get_script()!=FinalRegularSeedFork or season.phase!=SeasonState.Phase.FINAL \
-			or season.round_index!=10 or season.results.size()!=32 or season.player_results.size()!=10 \
-			or season.career==null or season.career.active_tier()!=1 or season.career.runs.size()!=1 \
-			or season.champion!=-1 or season.playoff_seeds.has(0) or not season.league_rules.is_empty() \
-			or season.career.runs[0].get("league")!="standard" or season.career.runs[0].get("status")!="active": return {}
+	var source: SeasonState=terminal.get("season")
+	var qualified: bool=terminal.get("qualified")==true
+	if source==null or source.phase!=SeasonState.Phase.FINAL or source.round_index!=10 or source.results.size()!=32 \
+			or source.career==null or source.career.active_tier()!=1 or source.career.runs.size()!=1 \
+			or source.champion!=-1 or not source.league_rules.is_empty() \
+			or source.career.runs[0].get("league")!="standard" or source.career.runs[0].get("status")!="active": return {}
+	if qualified:
+		if source.get_script()!=QualifiedSemifinalFork or source.player_results.size()!=11 or not source.playoff_seeds.has(0): return {}
+		var managed: Dictionary=source.player_results[10]
+		if managed.get("id") not in [30,31] or 0 not in [managed.get("away"),managed.get("home")] \
+				or managed.get("away_runs")==managed.get("home_runs") or SeasonState._winner(managed)==0: return {}
+	elif source.get_script()!=FinalRegularSeedFork or source.player_results.size()!=10 or source.playoff_seeds.has(0): return {}
 	var job: Dictionary=terminal.job
 	var result:=_npc_result(report,job)
 	if result.is_empty() or result.get("id")!=32 or result.get("round")!=11 or result.get("neutral")!=true \
-			or not Codec.same(season.final_fixture,job.fixture): return {}
+			or result.away_runs==result.home_runs or 0 in [result.away,result.home] \
+			or not Codec.same(source.final_fixture,job.fixture): return {}
+	# Keep the admitted phase and ledger unchanged if any later gate refuses.
+	# Legacy callers already supply a single-use terminal for their Common fold.
+	var season: SeasonState=source
+	if qualified:
+		season=_detach_projection(source,QualifiedSemifinalFork.new())
+		if season==null: return {}
 	var before_player:=season.build.to_data()
 	var prefix:=season.results.duplicate(true)
 	var prior: Dictionary={}
@@ -504,14 +517,15 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary) -> Diction
 			or native.get("league")!="standard" or not native.get("receipt",{}).is_empty() \
 			or not Codec.same(native.proof,proof) or season.career.cleared(1,"standard"): return {}
 	var receipt:=ClubSeasonRecord.receipt(proof,true,1)
-	if receipt.is_empty() or receipt.finish!="missed": return {}
+	var finish: String="semifinal" if qualified else "missed"
+	if receipt.is_empty() or receipt.finish!=finish: return {}
 	var titles: Dictionary={carried.entitlement.title_key:true}
 	var record: Dictionary=native.duplicate(true)
 	record.id=int(carried.basis.ordinal)
 	record.status="completed"
 	record.receipt=receipt.duplicate(true)
 	var accepted:=ClubCareer._progression_record(record,titles)
-	if accepted.get("finish")!="missed" or titles.has(LeagueCareer.title_key("standard",1)): return {}
+	if accepted.get("finish")!=finish or titles.has(LeagueCareer.title_key("standard",1)): return {}
 	return {"season":season,"receipt":receipt,"awards":awards,"proof":proof,"run":record}
 
 static func _reward_events(build: SeasonBuild) -> Array:
