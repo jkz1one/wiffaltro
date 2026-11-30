@@ -3761,6 +3761,10 @@ static func _installed_standard_regular_date_shapes(dates: Variant,version: int)
 			keys.append("qualified_settlement")
 			if not row.has("qualified_sibling") or row.has("cpu_semifinals") \
 					or not standard_d1_qualified_semifinals_valid(row.qualified_settlement): return false
+		if row.has("managed_final"):
+			keys.append("managed_final")
+			if not row.has("qualified_settlement") or row.has("qualified_cpu_final") or row.has("cpu_final") \
+					or not _standard_d1_managed_final_shape(row.managed_final,row.qualified_settlement.final_fixture): return false
 		if row.has("qualified_cpu_final"):
 			keys.append("qualified_cpu_final")
 			if not row.has("qualified_settlement") or row.has("cpu_final") \
@@ -5629,8 +5633,11 @@ static func open_installed_standard_d1_match(app: Variant) -> bool:
 		var api: Script=load(STANDARD_D1_OPENING_PATH)
 		if ordered.has("final_regular_receipt"):
 			var date: Dictionary=source.value.regular_dates[-1]
-			if date.has("managed_semifinal") or not ordered.final_regular_receipt.playoff_seeds.any(func(seed: Variant) -> bool: return int(seed)==0): return false
-			opening=api.prepare_seeded_semifinal(ordered.season)
+			if ordered.has("managed_final_opening") and not date.has("managed_final"):
+				opening=ordered.managed_final_opening
+			else:
+				if date.has("managed_semifinal") or not ordered.final_regular_receipt.playoff_seeds.any(func(seed: Variant) -> bool: return int(seed)==0): return false
+				opening=api.prepare_seeded_semifinal(ordered.season)
 		elif ordered.has("receipt") and ordered.season.round_index<10:
 			opening=api.prepare_regular_managed(ordered.season)
 	if opening.is_empty() or not _matches(expected) or not app._mount_installed_standard_d1_match(opening): return false
@@ -5867,6 +5874,8 @@ static func save_installed_standard_d1_opening(app: Variant) -> Dictionary:
 		return _save_installed_standard_regular_human(app,expected,opening,source.value)
 	if opening.get("kind") in ["semifinal_home","semifinal_away"]:
 		return _save_installed_standard_qualifying_semifinal(app,expected,opening,source.value)
+	if opening.get("kind")=="managed_final":
+		return _save_installed_standard_managed_final(app,expected,opening,source.value)
 	if source.value.has("human") or not Codec.same(opening.snapshot,source.value.draft): return {}
 	var api: Script=load(STANDARD_D1_OPENING_PATH)
 	var human: Dictionary=api.capture(app,opening)
@@ -6300,7 +6309,23 @@ static func _replay_standard_d1_regular_dates(season: SeasonState,old: Dictionar
 						result.qualified_settlement=paid
 						var f: Dictionary=paid.receipt.final_fixture
 						if f.away==0 or f.home==0:
-							if dated.has("qualified_cpu_final") or dated.has("postseason_close"): return {}
+							if dated.has("qualified_cpu_final") or dated.has("cpu_final"): return {}
+							var retained: Array=old.reports+old.round_two_reports+old.round_three_reports
+							for date: Dictionary in dates: retained.append_array(date.reports)
+							var managed_final: Dictionary=settle._project_qualified_managed_final(paid,retained,dated.qualified_sibling)
+							if managed_final.is_empty(): return {}
+							result.managed_final_opening=managed_final
+							if dated.has("managed_final"):
+								var terminal: Dictionary={"paid":paid,"regular":retained,"sibling":dated.qualified_sibling}
+								var settled: Dictionary=settle._settle_qualified_managed_final(paid,retained,dated.qualified_sibling,dated.managed_final)
+								if settled.is_empty(): return {}
+								terminal["settled"]=settled
+								result.managed_final_terminal=terminal
+								if dated.has("postseason_close"):
+									var closed:=_project_standard_d1_postseason_close(terminal,dated,old.witness)
+									if closed.is_empty() or not Codec.same(closed,dated.postseason_close): return {}
+									result.postseason_close=closed
+							elif dated.has("postseason_close"): return {}
 						else:
 							var regular: Array=old.reports+old.round_two_reports+old.round_three_reports
 							for date: Dictionary in dates: regular.append_array(date.reports)
@@ -6609,16 +6634,23 @@ static func settle_installed_standard_d1_qualified_semifinals(expected: PackedBy
 	return {"outcome":outcome}
 
 static func standard_d1_postseason_close_valid(value: Variant) -> bool:
-	if not Codec.keys(value,["version","kind","tier","ordinal","final_sha256","season_sha256","run_sha256", 			"opponent_awards_sha256","final_score","champion","cash","opening_credits","closing_credits","award","title"]) 			or not Codec.whole(value.version,1,1) or value.kind not in ["common-standard-d1-postseason-close-v1","common-standard-d1-qualified-loss-close-v1"] 			or not Codec.whole(value.tier,1,1) or not Codec.whole(value.ordinal,1,ClubCareer.MAX_RUNS) 			or not Codec.whole(value.champion,1,5) or not Codec.whole(value.cash,0,100000) 			or not Codec.whole(value.opening_credits,0,2147483647) or not Codec.whole(value.closing_credits,0,2147483647) 			or not value.title is bool or value.title or not value.final_score is Array or value.final_score.size()!=3 			or not Codec.whole(value.final_score[0],32,32) or not Codec.whole(value.final_score[1],0,100000) 			or not Codec.whole(value.final_score[2],0,100000) or value.final_score[1]==value.final_score[2]: return false
+	if not Codec.keys(value,["version","kind","tier","ordinal","final_sha256","season_sha256","run_sha256", 			"opponent_awards_sha256","final_score","champion","cash","opening_credits","closing_credits","award","title"]) 			or not Codec.whole(value.version,1,1) or value.kind not in ["common-standard-d1-postseason-close-v1","common-standard-d1-qualified-loss-close-v1","common-standard-d1-managed-final-close-v1"] 			or not Codec.whole(value.tier,1,1) or not Codec.whole(value.ordinal,1,ClubCareer.MAX_RUNS) 			or not Codec.whole(value.champion,0,5) or not Codec.whole(value.cash,0,100000) 			or not Codec.whole(value.opening_credits,0,2147483647) or not Codec.whole(value.closing_credits,0,2147483647) 			or not value.title is bool or value.title!=(value.champion==0) or not value.final_score is Array or value.final_score.size()!=3 			or not Codec.whole(value.final_score[0],32,32) or not Codec.whole(value.final_score[1],0,100000) 			or not Codec.whole(value.final_score[2],0,100000) or value.final_score[1]==value.final_score[2]: return false
 	for key: String in ["final_sha256","season_sha256","run_sha256","opponent_awards_sha256"]:
 		if not BaseArchive._digest(value[key]): return false
 	var a: Variant=value.award
-	var qualified: bool=value.kind=="common-standard-d1-qualified-loss-close-v1"
-	var finish: String="semifinal" if qualified else "missed"
-	var finish_award: int=68 if qualified else 36
-	return Codec.keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) 		and Codec.whole(a.version,2,2) and a.finish==finish and Codec.whole(a.wins,0,10) 		and Codec.whole(a.finish_award,finish_award,finish_award) and Codec.whole(a.record_bonus,int(15*int(a.wins)/10.0),int(15*int(a.wins)/10.0)) 		and Codec.whole(a.first_bonus,0,0) and Codec.whole(a.total,finish_award+int(a.record_bonus),finish_award+int(a.record_bonus)) 		and int(value.closing_credits)==int(value.opening_credits)+int(a.total)
+	var managed: bool=value.kind=="common-standard-d1-managed-final-close-v1"
+	if value.title and not managed: return false
+	var finish: String=("champion" if value.title else "runner_up") if managed else ("semifinal" if value.kind=="common-standard-d1-qualified-loss-close-v1" else "missed")
+	var finish_award: int={"champion":189,"runner_up":99,"semifinal":68,"missed":36}[finish]
+	var bonus: int=25 if value.title else 0
+	return Codec.keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) 		and Codec.whole(a.version,2,2) and a.finish==finish and Codec.whole(a.wins,0,10) 		and Codec.whole(a.finish_award,finish_award,finish_award) and Codec.whole(a.record_bonus,int(15*int(a.wins)/10.0),int(15*int(a.wins)/10.0)) 		and Codec.whole(a.first_bonus,bonus,bonus) and a.total==finish_award+int(a.record_bonus)+bonus 		and int(value.closing_credits)==int(value.opening_credits)+int(a.total)
 
 static func _standard_d1_close_report(row: Dictionary) -> Dictionary:
+	if row.has("managed_final"):
+		var paid: Variant=row.get("qualified_settlement",{})
+		var report: Variant=row.managed_final
+		return report if paid is Dictionary and _standard_d1_managed_final_shape(report,paid.get("final_fixture",{})) \
+			and not row.has("qualified_cpu_final") and not row.has("cpu_final") else {}
 	var a: Variant=row.get("cpu_final",{})
 	var b: Variant=row.get("qualified_cpu_final",{})
 	if row.has("qualified_cpu_final"):
@@ -6630,28 +6662,35 @@ static func _standard_d1_postseason_close_bound(row: Dictionary) -> bool:
 	var report:=_standard_d1_close_report(row)
 	var qualified: bool=row.has("qualified_cpu_final")
 	var contract=preload("standard_d1_transition.gd")
-	return not report.is_empty() and standard_d1_postseason_close_valid(close) \
-		and (close.award.finish=="semifinal")==qualified and close.final_sha256==contract._slot_text(report).sha256_text()
+	if report.is_empty() or not standard_d1_postseason_close_valid(close) or close.final_sha256!=contract._slot_text(report).sha256_text(): return false
+	if row.has("managed_final"):
+		var fixture: Dictionary=report.fixture
+		var result: Array=report.human
+		return close.kind=="common-standard-d1-managed-final-close-v1" \
+			and Codec.same(close.final_score,[32,int(result[1]),int(result[2])]) \
+			and close.champion==(fixture.away if result[1]>result[2] else fixture.home)
+	return close.kind=="common-standard-d1-qualified-loss-close-v1" if qualified else close.kind=="common-standard-d1-postseason-close-v1"
 
 static func _project_standard_d1_postseason_close(terminal: Dictionary,row: Dictionary,witness: Dictionary) -> Dictionary:
 	var report:=_standard_d1_close_report(row)
 	var qualified: bool=row.has("qualified_cpu_final")
-	if terminal.is_empty() or report.is_empty() or (terminal.get("qualified")==true)!=qualified: return {}
+	var managed: bool=row.has("managed_final")
+	if terminal.is_empty() or report.is_empty() or (not managed and (terminal.get("qualified")==true)!=qualified): return {}
 	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
-	var closed: Dictionary=api._close_cpu_final(terminal,report)
+	var closed: Dictionary=terminal.get("settled",{}) if managed else api._close_cpu_final(terminal,report)
 	if closed.is_empty(): return {}
 	var season: SeasonState=closed.season
 	var credits:=_standard_d1_witness_credits(witness)
 	if credits<0: return {}
 	var contract=preload("standard_d1_transition.gd")
 	var score: Dictionary=season.results[-1]
-	var kind: String="common-standard-d1-qualified-loss-close-v1" if qualified else "common-standard-d1-postseason-close-v1"
+	var kind: String="common-standard-d1-managed-final-close-v1" if managed else ("common-standard-d1-qualified-loss-close-v1" if qualified else "common-standard-d1-postseason-close-v1")
 	var receipt: Dictionary={"version":1,"kind":kind,"tier":1,
 		"ordinal":int(season.career.start_basis.basis.ordinal),"final_sha256":contract._slot_text(report).sha256_text(),
 		"season_sha256":contract._slot_text(closed.proof).sha256_text(),"run_sha256":contract._slot_text(closed.run).sha256_text(),
 		"opponent_awards_sha256":contract._slot_text(closed.awards).sha256_text(),"champion":season.champion,
 		"final_score":[32,int(score.away_runs),int(score.home_runs)],"cash":season.cash(),"opening_credits":credits,
-		"closing_credits":credits+int(closed.receipt.total),"award":closed.receipt,"title":false}
+		"closing_credits":credits+int(closed.receipt.total),"award":closed.receipt,"title":season.champion==0}
 	if not standard_d1_postseason_close_valid(receipt): return {}
 	terminal["closed_season"]=season
 	return receipt
@@ -6663,8 +6702,8 @@ static func _project_standard_d1_common_carry(old: Dictionary, budget: int) -> D
 	if dates.size()!=7 or not _standard_d1_postseason_close_bound(dates[-1]): return {}
 	var ordered:=_project_standard_d1_ordered_regular(old)
 	var receipt: Dictionary=ordered.get("postseason_close",{})
-	var terminal: Dictionary=ordered.get("cpu_neutral_final",{}).get("terminal",{})
-	if receipt.is_empty() or terminal.is_empty(): return {}
+	var terminal: Dictionary=ordered.get("managed_final_terminal",{}) if dates[-1].has("managed_final") else ordered.get("cpu_neutral_final",{}).get("terminal",{})
+	if receipt.is_empty() or terminal.is_empty() or receipt.title: return {}
 	var season: SeasonState=terminal.get("closed_season")
 	if season==null: return {}
 	var contract=preload("standard_d1_transition.gd")
@@ -6677,8 +6716,11 @@ static func _project_standard_d1_common_carry(old: Dictionary, budget: int) -> D
 	var close_id: String="%s:%d:close"%[start.lineage,int(start.ordinal)]
 	var fold_index: int=int(common.sequence)+1
 	var progress:=preload("common_progress.gd")
-	var result:=progress.fold_installed_standard_d1_qualified_loss(before,season,close_id,fold_index) \
-		if receipt.award.finish=="semifinal" else progress.fold_installed_standard_d1_missed(before,season,close_id,fold_index)
+	var result: Dictionary={}
+	match receipt.award.finish:
+		"runner_up": result=progress.fold_installed_standard_d1_runner_up(before,season,close_id,fold_index)
+		"semifinal": result=progress.fold_installed_standard_d1_qualified_loss(before,season,close_id,fold_index)
+		"missed": result=progress.fold_installed_standard_d1_missed(before,season,close_id,fold_index)
 	if result.is_empty() or not Codec.same(result.receipt,receipt.award) \
 			or contract._slot_text(result.proof).sha256_text()!=receipt.season_sha256 \
 			or result.aggregate.currency!=receipt.closing_credits or not Codec.same(result.aggregate.titles,before.titles): return {}
@@ -6783,7 +6825,7 @@ static func worker_standard_d1_postseason_close(source: Dictionary) -> Dictionar
 	var row: Dictionary=dates[-1]
 	if _standard_d1_close_report(row).is_empty() or row.has("postseason_close"): return {}
 	var ordered:=_project_standard_d1_ordered_regular(value)
-	var terminal: Dictionary=ordered.get("cpu_neutral_final",{}).get("terminal",{})
+	var terminal: Dictionary=ordered.get("managed_final_terminal",{}) if row.has("managed_final") else ordered.get("cpu_neutral_final",{}).get("terminal",{})
 	return _project_standard_d1_postseason_close(terminal,row,value.witness)
 
 static func close_installed_standard_d1_postseason(expected: PackedByteArray,reader: Node) -> Dictionary:
@@ -9470,6 +9512,60 @@ static func _save_installed_standard_qualifying_semifinal(app: Variant,expected:
 		return {"bytes":body,"state":"standard_d1_recheck"}
 	return {}
 
+static func _standard_d1_managed_final_shape(report: Variant,fixture: Dictionary) -> bool:
+	return Codec.keys(report,["version","fixture","field","venue","pitch_catalog","human"]) \
+		and Codec.whole(report.version,1,1) and Codec.same(report.fixture,fixture) \
+		and (fixture.get("away")==0)!=(fixture.get("home")==0) and fixture.get("id")==32 \
+		and fixture.get("round")==11 and fixture.get("neutral")==true and report.field=="field.npc_venue" \
+		and BaseArchive._digest(report.pitch_catalog) and report.venue is String and not report.venue.is_empty() \
+		and report.human is Array and report.human.size()==13 and report.human[0]==32 \
+		and Codec.whole(report.human[1],0,100000) and Codec.whole(report.human[2],0,100000) and report.human[1]!=report.human[2]
+
+static func _save_installed_standard_managed_final(app: Variant,expected: PackedByteArray,opening: Dictionary,old: Dictionary) -> Dictionary:
+	var dates: Array=old.get("regular_dates",[]).duplicate()
+	if dates.size()!=7: return {}
+	var last: Dictionary=dates[-1]
+	var paid: Dictionary=last.get("qualified_settlement",{})
+	if not standard_d1_qualified_semifinals_valid(paid) or last.has("managed_final") \
+			or last.has("qualified_cpu_final") or last.has("cpu_final") or last.has("postseason_close") \
+			or not Codec.same(paid.final_fixture,opening.fixture): return {}
+	var api: Script=load(STANDARD_D1_OPENING_PATH)
+	var report: Dictionary=api.capture(app,opening)
+	var pending: Script=load(STANDARD_D1_PENDING_PATH)
+	if not _standard_d1_managed_final_shape(report,paid.final_fixture) or not pending._valid_human(report,opening,32): return {}
+	var row:=last.duplicate()
+	row.managed_final=report
+	dates[-1]=row
+	var contract=preload("standard_d1_transition.gd")
+	var next:=old.duplicate()
+	next.regular_dates=dates
+	next.erase("stamp")
+	next.stamp=contract._slot_text(next).sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D1_HELD+contract._slot_text(next)).to_utf8_buffer()
+	var stage:=_installed_standard_d1_slot(bytes)
+	if stage.is_empty() or contract._slot_text(stage.regular_dates[-1])!=contract._slot_text(row) \
+			or not Codec.same(stage.regular_dates.slice(0,-1),old.regular_dates.slice(0,-1)) \
+			or not pending._valid_human(stage.regular_dates[-1].managed_final,opening,32): return {}
+	var prior: Dictionary=stage.regular_dates[-1].duplicate()
+	prior.erase("managed_final")
+	if not Codec.same(prior,last): return {}
+	for key: String in old:
+		if key not in ["stamp","regular_dates"] and not Codec.same(stage[key],old[key]): return {}
+	var view:=_installed_standard_regular_dates_view(_installed_standard_regular_shop_view(bytes,stage),stage.regular_dates)
+	if view.is_empty() or view.state!="standard_d1_managed_final_held" or expected!=_installed_standard_d1_bound \
+			or not _matches(expected) or not installed_standard_d1_match_bound(app): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d1_bound=bytes
+		retire_installed_standard_d1_match(app)
+		return view
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"bytes":bytes,"state":"standard_d1_recheck"}
+	return {}
+
 # Pure staging for the bound writer; never grants permission or writes a slot.
 static func _stage_installed_standard_qualifying_semifinal(old: Dictionary,opening: Dictionary,report: Dictionary) -> Dictionary:
 	if not old.get("regular_dates") is Array or old.regular_dates.size()!=7: return {}
@@ -9592,6 +9688,11 @@ static func _installed_standard_regular_dates_view(view: Dictionary,dates: Array
 				seeded.state="standard_d1_qualified_semifinals_paid"
 				seeded.cash=int(paid.rewards["0"].closing_cash)
 				seeded.postseason_final_fixture=paid.final_fixture.duplicate(true)
+				if date.has("managed_final"):
+					var managed: Dictionary=date.managed_final
+					if not _standard_d1_managed_final_shape(managed,paid.final_fixture): return {}
+					seeded.state="standard_d1_managed_final_held"
+					seeded.managed_final_score=[32,int(managed.human[1]),int(managed.human[2])]
 				if date.has("qualified_cpu_final"):
 					var report: Dictionary=date.qualified_cpu_final
 					seeded.cpu_final=[32,int(report.physical.away_runs),int(report.physical.home_runs)]
@@ -9600,10 +9701,13 @@ static func _installed_standard_regular_dates_view(view: Dictionary,dates: Array
 				seeded.cpu_final=[32,int(final.physical.away_runs),int(final.physical.home_runs)]
 			if date.has("postseason_close"):
 				var closed: Dictionary=date.postseason_close
+				var managed_score: Array=seeded.get("managed_final_score",[])
 				if not standard_d1_postseason_close_valid(closed) or closed.opening_credits!=seeded.credits \
-						or closed.cash!=seeded.cash or not Codec.same(closed.final_score,seeded.cpu_final): return {}
+						or not Codec.same(closed.final_score,seeded.cpu_final if managed_score.is_empty() else managed_score) \
+						or (managed_score.is_empty() and closed.cash!=seeded.cash): return {}
 				seeded.state="standard_d1_postseason_closed"
 				seeded.credits=int(closed.closing_credits)
+				seeded.cash=int(closed.cash)
 				seeded.postseason_close=closed.duplicate(true)
 			return seeded
 		if date.has("settlement"):

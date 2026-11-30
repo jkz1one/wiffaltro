@@ -400,16 +400,17 @@ static func _project_cpu_final(season: SeasonState,bracket: Dictionary,regular: 
 # A qualified club that lost its managed semifinal keeps that result and
 # reward. Only its two actual surviving opponents can enter this CPU final.
 # The caller already regenerated and checked the exact settlement certificate.
-static func _project_qualified_cpu_final(paid: Dictionary,regular: Array,sibling: Dictionary,pin: String) -> Dictionary:
+static func _qualified_grand_resolver(paid: Dictionary,regular: Array,sibling: Dictionary,club_won: bool) -> SeasonPhysicalFixtures:
 	var season: SeasonState=paid.get("season")
-	if not season is QualifiedSemifinalFork or season.phase!=SeasonState.Phase.FINAL 			or season.round_index!=10 or season.results.size()!=32 or season.player_results.size()!=11 			or not season.playoff_seeds.has(0) or season.champion!=-1 			or not Codec.same(season.final_fixture,paid.receipt.get("final_fixture")) 			or not Codec.whole(season.final_fixture.get("away"),1,5) 			or not Codec.whole(season.final_fixture.get("home"),1,5) 			or regular.size()!=20: return {}
+	if not season is QualifiedSemifinalFork or season.phase!=SeasonState.Phase.FINAL 			or season.round_index!=10 or season.results.size()!=32 or season.player_results.size()!=11 			or not season.playoff_seeds.has(0) or season.champion!=-1 			or not Codec.same(season.final_fixture,paid.receipt.get("final_fixture")) 			or not Codec.whole(season.final_fixture.get("away"),0,5) 			or not Codec.whole(season.final_fixture.get("home"),0,5) 			or regular.size()!=20: return null
 	var index: Dictionary={}
 	for result: Dictionary in season.results:
 		var id:=int(result.id)
-		if index.has(id): return {}
+		if index.has(id): return null
 		index[id]=result
 	var managed: Dictionary=season.player_results[-1]
-	if not Codec.whole(managed.get("id"),30,31) or SeasonState._winner(managed)==0: return {}
+	if not Codec.whole(managed.get("id"),30,31) or (SeasonState._winner(managed)==0)!=club_won \
+			or (0 in [season.final_fixture.away,season.final_fixture.home])!=club_won: return null
 	var other_id: int=61-int(managed.id)
 	var resolver:=SeasonPhysicalFixtures.new()
 	var reports: Array=regular+[sibling]
@@ -421,35 +422,93 @@ static func _project_qualified_cpu_final(paid: Dictionary,regular: Array,sibling
 		var body: Dictionary=report.physical
 		if result.is_empty() or fixture.get("id")!=id or not Codec.same(
 				[id,fixture.away,fixture.home,body.away_runs,body.home_runs],
-				[result.id,result.away,result.home,result.away_runs,result.home_runs]): return {}
+				[result.id,result.away,result.home,result.away_runs,result.home_runs]): return null
 		resolver.reports.append({"fixture":id,"report":{"away_runs":int(body.away_runs),"home_runs":int(body.home_runs)}})
 	resolver.cursor=resolver.reports.size()
-	if resolver.cursor!=21: return {}
+	if resolver.cursor!=21: return null
 	for club in range(6):
-		if _club_build(season,club)._bank.view().rewards.has("32"): return {}
+		if _club_build(season,club)._bank.view().rewards.has("32"): return null
+	return resolver
+
+static func _project_qualified_cpu_final(paid: Dictionary,regular: Array,sibling: Dictionary,pin: String) -> Dictionary:
+	var resolver:=_qualified_grand_resolver(paid,regular,sibling,false)
+	if resolver==null: return {}
+	var season: SeasonState=paid.season
 	var job:=_prepare_grand_i_job(season,resolver,pin,true)
 	return {"job":job,"season":season,"qualified":true} if not job.is_empty() else {}
 
+# The exact bracket has already been rederived by the installed reader.
+# This is a detached view, grants no write permission, and never reruns a game.
+static func _project_qualified_managed_final(paid: Dictionary,regular: Array,sibling: Dictionary) -> Dictionary:
+	var resolver:=_qualified_grand_resolver(paid,regular,sibling,true)
+	if resolver==null: return {}
+	return Npc.Opening.prepare_qualified_final(paid.season,resolver)
+
+# Use the ordinary managed Final validation on a disposable fork. The owner
+# writer can retain the resulting receipt only after verifying the exact rail.
+static func _settle_qualified_managed_final(paid: Dictionary,regular: Array,sibling: Dictionary,report: Dictionary) -> Dictionary:
+	var source: SeasonState=paid.get("season")
+	if source==null: return {}
+	var detached:=_detach_projection(source,QualifiedSemifinalFork.new())
+	if detached==null: return {}
+	var local:=paid.duplicate()
+	local.season=detached
+	var opening:=_project_qualified_managed_final(local,regular,sibling)
+	if opening.is_empty() or not Pending._valid_human(report,opening,32) or report.human[1]==report.human[2]: return {}
+	var fixture: Dictionary=opening.fixture
+	var prior_results:=detached.results.duplicate(true)
+	var prior_human:=detached.player_results.duplicate(true)
+	var prior: Dictionary={}
+	for club in range(6):
+		var build:=_club_build(detached,club)
+		var ledger: Dictionary=build._bank.view().rewards
+		if ledger.has("32"): return {}
+		prior[str(club)]={"cash":build.cash(),"wallet":ledger.duplicate(),"build":build.to_data()}
+	detached.physical=opening.context.physical
+	detached.final_venue=opening.context.final_venue.duplicate(true)
+	detached._npc_replay_run=opening.context._npc_replay_run
+	var h: Array=report.human
+	var ok:=detached._validate_player_result(32,int(h[1]),int(h[2]),h[3],h[4],h[5],h[6],h[7],h[8],h[9],h[10],h[11],h[12], \
+		[],report.venue,null,null,null,null,{},null,null,fixture)
+	if not ok or detached.phase!=SeasonState.Phase.COMPLETE or detached.round_index!=10 \
+			or detached.results.size()!=33 or detached.player_results.size()!=12 or detached.physical.cursor!=21 \
+			or not Codec.same(detached.results.slice(0,32),prior_results) or not Codec.same(detached.player_results.slice(0,11),prior_human) \
+			or detached.champion!=SeasonState._winner(detached.results[-1]) or not detached.career.sync(detached): return {}
+	var rewards: Dictionary={}
+	for club in range(6):
+		var key:=str(club)
+		var build:=_club_build(detached,club)
+		var expected: Dictionary=prior[key].wallet.duplicate()
+		if club in [fixture.away,fixture.home]:
+			var won: bool=club==detached.champion
+			expected["32"]=won
+			var events:=_reward_events(build)
+			if events.is_empty() or events[-1].get("game")!=32 or events[-1].get("win")!=won: return {}
+			rewards[key]=events[-1].duplicate(true)
+		elif not Codec.same(build.to_data(),prior[key].build): return {}
+		if not Codec.same(build._bank.view().rewards,expected): return {}
+	var proof:=ClubSeasonRecord.capture(detached)
+	var carried: Dictionary=detached.career.start_basis
+	var native: Dictionary=detached.career.runs[-1]
+	var title: bool=detached.champion==0
+	var finish: String="champion" if title else "runner_up"
+	if rewards.size()!=2 or not Contract.valid(carried) or native.get("status")!="active" \
+			or native.get("tier")!=1 or native.get("league")!="standard" or not Codec.same(native.proof,proof) \
+			or not native.get("receipt",{}).is_empty(): return {}
+	var receipt:=ClubSeasonRecord.receipt(proof,true,1)
+	if receipt.get("finish")!=finish: return {}
+	var titles: Dictionary={carried.entitlement.title_key:true}
+	var record: Dictionary=native.duplicate(true)
+	record.id=int(carried.basis.ordinal)
+	record.status="completed"
+	record.receipt=receipt.duplicate(true)
+	if ClubCareer._progression_record(record,titles).get("finish")!=finish \
+			or titles.get(LeagueCareer.title_key("standard",1),false)!=title: return {}
+	return {"season":detached,"proof":proof,"run":record,"receipt":receipt,"awards":rewards}
+
 static func _prepare_grand_i_job(season: SeasonState,resolver: SeasonPhysicalFixtures,pin: String,qualified: bool=false) -> Dictionary:
-	var context: SeasonState=Npc.Opening._venue_context(season)
+	var context: SeasonState=Npc.Opening.grand_i_context(season,resolver)
 	if context==null: return {}
-	var final: Dictionary=SeasonFinalVenue.capture_grand_i(context.season_seed,context._npc_replay_run)
-	if final.is_empty(): return {}
-	final.selection=SeasonFinalVenue.STANDARD_D1_SELECTION
-	context.final_venue=SeasonFinalVenue.normalized(final,context.season_seed,context._npc_replay_run)
-	if context.final_venue.is_empty(): return {}
-	context.round_index=season.round_index
-	context.phase=season.phase
-	context.picks.assign(season.picks)
-	context.teams.assign(season.teams)
-	context.results.assign(season.results)
-	context.player_results.assign(season.player_results)
-	context.playoff_seeds.assign(season.playoff_seeds)
-	context.semifinals.assign(season.semifinals)
-	context.final_fixture=season.final_fixture.duplicate(true)
-	context.build=season.build
-	context.opponents=season.opponents
-	context.physical=resolver
 	return Npc._prepare_qualified_cpu_final(season,context,pin) if qualified else Npc._prepare_cpu_final(season,context,pin)
 
 # Final is an already validated physical report, never a statistical rerun.

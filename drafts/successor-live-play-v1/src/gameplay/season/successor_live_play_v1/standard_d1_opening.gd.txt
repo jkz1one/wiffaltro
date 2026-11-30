@@ -161,13 +161,59 @@ static func prepare_seeded_semifinal(season: SeasonState) -> Dictionary:
 	return {"kind":"semifinal_home","season":season,"state":state,"build":season.build,"context":null,
 		"fixture":fixture.duplicate(true),"field":field,"venue":""}
 
+# Build the same authored neutral Grand I context as the CPU final.
+# The supplied resolver has already been matched to the settled bracket
+# and regular history by Standard D1 settlement; it is not write authority.
+static func grand_i_context(season: SeasonState,resolver: SeasonPhysicalFixtures) -> SeasonState:
+	if season==null or resolver==null: return null
+	var context:=_venue_context(season)
+	if context==null: return null
+	var final:=SeasonFinalVenue.capture_grand_i(context.season_seed,context._npc_replay_run)
+	if final.is_empty(): return null
+	final.selection=SeasonFinalVenue.STANDARD_D1_SELECTION
+	context.final_venue=SeasonFinalVenue.normalized(final,context.season_seed,context._npc_replay_run)
+	if context.final_venue.is_empty(): return null
+	context.round_index=season.round_index
+	context.phase=season.phase
+	context.picks.assign(season.picks)
+	context.teams.assign(season.teams)
+	context.results.assign(season.results)
+	context.player_results.assign(season.player_results)
+	context.playoff_seeds.assign(season.playoff_seeds)
+	context.semifinals.assign(season.semifinals)
+	context.final_fixture=season.final_fixture.duplicate(true)
+	context.build=season.build
+	context.opponents=season.opponents
+	context.physical=resolver
+	return context
+
+static func prepare_qualified_final(season: SeasonState,resolver: SeasonPhysicalFixtures) -> Dictionary:
+	if season==null or season.build==null or season.career==null or season.phase!=SeasonState.Phase.FINAL \
+			or season.round_index!=10 or season.difficulty!=1 or not season.league_rules.is_empty() \
+			or season.picks.size()!=4 or season.results.size()!=32 or season.player_results.size()!=11 \
+			or season.champion!=-1 or not season.build.d1_pricing_valid() or season.build.pack_pending(): return {}
+	var fixture:=season.pending_fixture()
+	if fixture.get("id")!=32 or fixture.get("round")!=11 or fixture.get("neutral")!=true \
+			or (fixture.get("away")==0)==(fixture.get("home")==0) or not Codec.same(fixture,season.final_fixture): return {}
+	var context:=grand_i_context(season,resolver)
+	if context==null or not SeasonFinalVenue.standard_base_final_ready(context,fixture): return {}
+	var stadium:=SeasonVenues.for_fixture(context,fixture)
+	var field:=SeasonVenues.field_for_fixture(context,fixture)
+	var venue:=StadiumLayoutSnapshot.key(stadium)
+	if field==null or field.id!=&"field.npc_venue" or venue.is_empty(): return {}
+	var state: MatchState=Physical._match_materialized(season,fixture,stadium)
+	if state==null or not state.sure_shot.enable_current_evidence(): return {}
+	return {"kind":"managed_final","season":season,"state":state,"build":season.build,"context":context,
+		"fixture":fixture.duplicate(true),"field":field,"venue":venue}
+
 static func lab_for(opening: Dictionary) -> PitchBatLab:
 	if opening.is_empty(): return null
 	var lab:=PitchBatLab.new()
 	lab._configured_match=opening.state
 	lab._npc_season=opening.context
 	lab._field_id=opening.field.id
-	lab._player_home=opening.get("kind") in ["round_two","regular_home","semifinal_home"]
+	lab._player_home=opening.get("kind") in ["round_two","regular_home","semifinal_home"] \
+		or (opening.get("kind")=="managed_final" and opening.fixture.home==0)
 	lab._managed_match=true
 	return lab
 
@@ -198,6 +244,16 @@ static func _round_two_bound(app: SeasonApp,opening: Dictionary) -> bool:
 static func _bound(app: SeasonApp, opening: Dictionary) -> bool:
 	if opening.get("kind")=="round_two": return _round_two_bound(app,opening)
 	var kind: String=opening.get("kind","")
+	if kind=="managed_final":
+		if app.season!=opening.season or app.season==null or app.season.build!=opening.build \
+				or app.season.phase!=SeasonState.Phase.FINAL or not Codec.same(app.season.pending_fixture(),opening.fixture) \
+				or not is_instance_valid(app.lab) or app.lab._match_state!=opening.state or app._fixture_id!=32 \
+				or app.lab._player_home!=(opening.fixture.home==0) or app.lab._npc_season!=opening.context: return false
+		var stadium:=SeasonVenues.for_fixture(opening.context,opening.fixture)
+		return not stadium.is_empty() and StadiumLayoutSnapshot.key(stadium)==opening.venue \
+			and Codec.same(opening.state.stadium,stadium) and opening.field.id==&"field.npc_venue" \
+			and StadiumPropertyRuntime.npc_installed_bound(app.lab,stadium) \
+			and opening.state.pitch_catalog==Physical.catalog_for(app.season)
 	if kind in ["regular_home","semifinal_home"]:
 		if kind=="semifinal_home":
 			if app.season==null or app.season.phase!=SeasonState.Phase.SEMIFINAL: return false
