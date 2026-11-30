@@ -46,7 +46,11 @@ static func _final_seed_fork(source: SeasonState) -> SeasonState:
 			or source.build==null or not source.build.d1_pricing_valid() or source.ownership==null \
 			or source.career==null or source.career.active_tier()!=1 or source.opponents==null \
 			or not source.league_rules.is_empty() or source.opponents.clubs.size()!=5: return null
-	var result:=FinalRegularSeedFork.new()
+	return _detach_projection(source,FinalRegularSeedFork.new())
+
+# Fork the actual object graph, not a Dictionary holding a SeasonState.
+# Both projection lanes use the same original construction rules.
+static func _detach_projection(source: SeasonState,result: SeasonState) -> SeasonState:
 	if not Pending.Codec.install_fields(result,Pending.Codec.FIELDS,Pending.Codec.data_fields(source,Pending.Codec.FIELDS)): return null
 	var detach=preload("res://src/gameplay/season/successor_owner_career_v1/pending.gd")
 	result.ownership=source.ownership.fork()
@@ -64,6 +68,41 @@ static func _final_seed_fork(source: SeasonState) -> SeasonState:
 		if row.build==null or row.build==original: return null
 		result.opponents.clubs[club]=row
 	return result
+
+# The admitted regular seed is never used as the target for an attempted
+# semifinal. A failed physical commit can already have mutated its target.
+class QualifiedSemifinalFork extends "res://src/gameplay/season/successor_live_play_v1/runtime.gd":
+	var _managed_id: int=-1
+	var _sibling_id: int=-1
+	var _admitted_seeds: Array[int]=[]
+	var _admitted_games: Array[Dictionary]=[]
+	func _prepare_final() -> bool:
+		if phase!=SeasonState.Phase.SEMIFINAL or round_index!=10 or results.size()!=32 or player_results.size()!=11 \
+				or champion!=-1 or not final_fixture.is_empty() or not physical is OpeningResolver \
+				or not physical.projecting or physical._owner!=self or physical.cursor!=1 \
+				or physical._first_id!=_sibling_id or physical._rows.size()!=1 \
+				or results[30].get("id")!=_managed_id or results[31].get("id")!=_sibling_id \
+				or player_results[10].get("id")!=_managed_id or playoff_seeds!=_admitted_seeds or semifinals!=_admitted_games: return false
+		return preload("playoffs.gd").seed_final(self)
+
+# Detached only. A separate native caller must supply an independently
+# replayed and pinned Round 10 seed; this helper never accesses a save.
+static func _qualified_semifinal_fork(source: SeasonState) -> SeasonState:
+	if source==null or source.get_script()!=FinalRegularSeedFork or source.phase!=SeasonState.Phase.SEMIFINAL \
+			or source.round_index!=10 or source.results.size()!=30 or source.player_results.size()!=10 \
+			or source.champion!=-1 or not source.final_fixture.is_empty() or source.ownership==null \
+			or source.build==null or not source.build.d1_pricing_valid() or source.build.pack_pending() \
+			or source.career==null or source.career.active_tier()!=1 or source.opponents==null \
+			or not source.league_rules.is_empty() or source.opponents.clubs.size()!=5: return null
+	var bracket:=Npc.Opening.seeded_bracket(source.playoff_seeds,source.semifinals)
+	if bracket.is_empty() or bracket.club.is_empty() or not Codec.same(source.pending_fixture(),bracket.club): return null
+	var fresh:=QualifiedSemifinalFork.new()
+	if _detach_projection(source,fresh)==null: return null
+	fresh._managed_id=int(bracket.club.id)
+	fresh._sibling_id=int(bracket.sibling.id)
+	fresh._admitted_seeds.assign(source.playoff_seeds)
+	fresh._admitted_games.assign(source.semifinals.duplicate(true))
+	return fresh
 
 static func _npc_result(report: Dictionary, job: Dictionary) -> Dictionary:
 	var state: MatchState=job.state
@@ -230,6 +269,95 @@ static func _project_regular(checked: Dictionary,history: Array[Dictionary],seed
 		receipt.semifinals=season.semifinals.duplicate(true)
 		seeded.season=season
 	return receipt
+
+# A checked replay supplies the admitted object and the exact retained seed.
+# Every invocation obtains a disposable fork before any mutating operation.
+static func _project_qualified_semifinals(source: SeasonState, seed: Dictionary, managed: Dictionary, sibling: Dictionary) -> Dictionary:
+	if source==null or seed.get("kind")!=FINAL_REGULAR_KIND or seed.get("round_index")!=10 \
+			or not Codec.same(source.results,seed.get("results")) or not Codec.same(source.player_results,seed.get("player_results")) \
+			or not Codec.same(source.playoff_seeds,seed.get("playoff_seeds")) or not Codec.same(source.semifinals,seed.get("semifinals")) \
+			or source.build==null or source.opponents==null or source.career==null or source.career.runs.size()!=1 \
+			or not Codec.same(source.build.to_data(),seed.get("build")) or not Codec.same(source.opponents.to_data(),seed.get("opponents")) \
+			or not Codec.same(source.career.runs[0],seed.get("career")): return {}
+	var season:=_qualified_semifinal_fork(source)
+	if season==null: return {}
+	var opening: Dictionary=Npc.Opening.prepare_seeded_semifinal(season)
+	if opening.is_empty(): return {}
+	var receipt_pin:=Contract._slot_text(seed).sha256_text()
+	var job: Dictionary=Npc._prepare_qualified_sibling(opening,managed,receipt_pin)
+	if job.is_empty() or not Npc.valid(sibling,job): return {}
+	var cpu:=_npc_result(sibling,job)
+	var h: Array=managed.human
+	if cpu.is_empty() or h[1]==h[2] or cpu.away_runs==cpu.home_runs: return {}
+	var before: Dictionary={}
+	for club in range(6):
+		var build:=_club_build(season,club)
+		var events:=_reward_events(build)
+		if not build.d1_pricing_valid() or events.size()!=10: return {}
+		var budget: bool=club!=0 and season.opponents._format>=12 \
+			and not SeasonSchoolSponsors.active(build,"E08").is_empty()
+		before[str(club)]={"build":build.to_data(),"cash":build.cash(),"events":events.duplicate(true),
+			"wallet":build._bank.view().rewards.duplicate(true),"revision":build.revision(),
+			"budget":budget,"pregames":build._pregames.keys()}
+	var resolver:=OpeningResolver.new()
+	resolver._owner=season;resolver._first_id=int(cpu.id)
+	resolver._rows.assign([cpu]);resolver.projecting=true
+	season.physical=resolver
+	var fixture: Dictionary=opening.fixture
+	var ok:=season._validate_player_result(int(fixture.id),int(h[1]),int(h[2]),h[3],h[4],h[5],h[6],h[7],h[8],h[9],h[10],h[11],h[12], \
+		[],managed.venue,null,null,null,null,{},null,null,fixture)
+	resolver._owner=null;resolver.projecting=false
+	if not ok or resolver.cursor!=1 or season.round_index!=10 or season.phase!=SeasonState.Phase.FINAL \
+			or season.champion!=-1 or season.results.size()!=32 or season.player_results.size()!=11 \
+			or not Codec.same(season.results.slice(0,30),seed.results) or not Codec.same(season.player_results.slice(0,10),seed.player_results) \
+			or not Codec.same(season.results[31],cpu) or not season.career.sync(season) or season.career.active_tier()!=1: return {}
+	var rounds: Array=season.results.slice(30)
+	var rewards:=_qualified_semifinal_rewards(season,before,rounds)
+	if rewards.is_empty(): return {}
+	return {"season":season,"seed_sha256":receipt_pin,"semifinals":rounds.duplicate(true),
+		"final_fixture":season.final_fixture.duplicate(true),"rewards":rewards}
+
+static func _qualified_semifinal_rewards(season: SeasonState,before: Dictionary,games: Array) -> Dictionary:
+	var rows: Dictionary={}
+	for game: Dictionary in games:
+		for club: int in [int(game.away),int(game.home)]:
+			var key:=str(club)
+			if rows.has(key) or not before.has(key): return {}
+			var prior: Dictionary=before[key]
+			var build:=_club_build(season,club)
+			var events:=_reward_events(build)
+			var game_key:=str(int(game.id))
+			var won:=SeasonState._winner(game)==club
+			var wallet: Dictionary=prior.wallet.duplicate()
+			if wallet.has(game_key): return {}
+			wallet[game_key]=won
+			if not build.d1_pricing_valid() or events.size()!=11 \
+					or not Codec.same(events.slice(0,10),prior.events) or not Codec.same(build._bank.view().rewards,wallet) \
+					or events[10].game!=game.id or events[10].win!=won: return {}
+			var commands: Array=build.to_data().events
+			var old_commands: Array=prior.build.events
+			if not Codec.same(commands.slice(0,old_commands.size()),old_commands): return {}
+			var tail: Array=commands.slice(old_commands.size())
+			var adds: Array=tail.filter(func(row: Dictionary) -> bool: return row.get("op")=="successor_reward")
+			if adds.size()!=1 or adds[0].command.game!=game.id or adds[0].command.win!=won: return {}
+			if club==0:
+				# The managed reward also admits the exact earned progression row.
+				if tail.size()!=2 or not Codec._earned_round_events(tail[0],tail[1],int(game.id)): return {}
+			else:
+				# Authored E08 pregame policy also runs for non-survivors. It
+				# can precede the single reward but is not a shop checkout.
+				var offset: int=1 if prior.budget and not game_key in prior.pregames else 0
+				if tail.size()<=offset or not Codec.same(tail[offset],adds[0]): return {}
+				if offset==1:
+					var grant: Dictionary={"id":"ai:%d"%prior.revision,"rev":prior.revision,"op":"pregame","game":int(game.id)}
+					if not Codec.same(tail[0],grant): return {}
+				if not won and tail.size()!=offset+1: return {}
+			rows[key]={"fixture":int(game.id),"win":won,"opening_cash":prior.cash,
+				"closing_cash":build.cash(),"reward_event":events[10].duplicate(true)}
+	for club in range(6):
+		var key:=str(club)
+		if not rows.has(key) and not Codec.same(_club_build(season,club).to_data(),before[key].build): return {}
+	return rows if rows.size()==4 else {}
 
 # Already-verified reports retain physical identity; the ordinary native venue
 # check consumes only their score headers and still demands the whole prefix.

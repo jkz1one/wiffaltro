@@ -3743,6 +3743,10 @@ static func _installed_standard_regular_date_shapes(dates: Variant,version: int)
 		if row.has("qualified_sibling"):
 			keys.append("qualified_sibling")
 			if not row.has("managed_semifinal") or row.has("cpu_semifinals") or row.has("cpu_final") or not row.qualified_sibling is Dictionary: return false
+		if row.has("qualified_settlement"):
+			keys.append("qualified_settlement")
+			if not row.has("qualified_sibling") or row.has("cpu_semifinals") \
+					or not standard_d1_qualified_semifinals_valid(row.qualified_settlement): return false
 		if row.has("cpu_semifinals"):
 			keys.append("cpu_semifinals")
 			if not row.has("seeded") or not row.cpu_semifinals is Array or row.cpu_semifinals.size() not in [1,2]: return false
@@ -6258,6 +6262,10 @@ static func _replay_standard_d1_regular_dates(season: SeasonState,old: Dictionar
 						if not npc.valid(dated.qualified_sibling,sibling_job): return {}
 						qualified_reports.append(dated.qualified_sibling)
 					result.semifinals={"jobs":[sibling_job],"reports":qualified_reports,"qualified":true}
+					if dated.has("qualified_settlement"):
+						var paid:=_project_standard_d1_qualified_semifinals(projected_final.season,retained_final,dated)
+						if paid.is_empty() or contract._slot_text(paid.receipt)!=contract._slot_text(dated.qualified_settlement): return {}
+						result.qualified_settlement=paid
 			return result
 		if not dated.has("settlement"):
 			return {"season":season,"history":history,"held":checked} if i==dates.size()-1 else {}
@@ -6415,6 +6423,137 @@ static func settle_installed_standard_d1_later(expected: PackedByteArray,reader:
 	if outcome=="saved":
 		_installed_standard_d1_bound=body
 		return {"outcome":"saved","view":view}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
+# The native child derives this bounded receipt from the two held reports.
+# The full transient season is replayed, not copied into the owned slot.
+static func standard_d1_qualified_semifinals_valid(value: Variant) -> bool:
+	if not Codec.keys(value,["version","kind","seed_wire_sha256","managed_sha256","sibling_sha256",
+			"final_fixture","rewards","career_sha256"]) or not Codec.whole(value.version,1,1) \
+			or value.kind!="common-standard-d1-qualified-semifinals-v1": return false
+	for key: String in ["seed_wire_sha256","managed_sha256","sibling_sha256","career_sha256"]:
+		if not BaseArchive._digest(value[key]): return false
+	var f: Variant=value.final_fixture
+	if not Codec.keys(f,["id","round","away","home","neutral"]) or not Codec.whole(f.id,32,32) \
+			or not Codec.whole(f.round,11,11) or not Codec.whole(f.away,0,5) or not Codec.whole(f.home,0,5) \
+			or f.away==f.home or not f.neutral is bool or not f.neutral: return false
+	var rewards: Variant=value.rewards
+	if not rewards is Dictionary or rewards.size()!=4 or not rewards.has("0"): return false
+	var count: Dictionary={30:0,31:0}
+	var winners: Dictionary={}
+	for club: Variant in rewards:
+		if not club is String or not club in ["0","1","2","3","4","5"]: return false
+		var r: Variant=rewards[club]
+		if not Codec.keys(r,["fixture","win","opening_cash","closing_cash","ledger_sha256"]) \
+				or not Codec.whole(r.fixture,30,31) or not r.win is bool \
+				or not Codec.whole(r.opening_cash,0,100000) or not Codec.whole(r.closing_cash,0,100000) \
+				or not BaseArchive._digest(r.ledger_sha256): return false
+		var id:=int(r.fixture)
+		count[id]+=1
+		if r.win:
+			if winners.has(id): return false
+			winners[id]=int(club)
+	return count[30]==2 and count[31]==2 and winners.size()==2 \
+		and int(f.away) in winners.values() and int(f.home) in winners.values()
+
+static func _standard_d1_qualified_semifinals_bound(row: Dictionary,seed: Dictionary,receipt: Dictionary) -> bool:
+	if not standard_d1_qualified_semifinals_valid(receipt) or seed.is_empty(): return false
+	var contract=preload("standard_d1_transition.gd")
+	if receipt.seed_wire_sha256!=row.seeded.sha256_text() \
+			or receipt.managed_sha256!=contract._slot_text(row.managed_semifinal).sha256_text() \
+			or receipt.sibling_sha256!=contract._slot_text(row.qualified_sibling).sha256_text(): return false
+	var opening: Script=load(STANDARD_D1_OPENING_PATH)
+	var bracket: Dictionary=opening.seeded_bracket(seed.playoff_seeds,seed.semifinals)
+	if bracket.is_empty() or bracket.club.is_empty() or bracket.sibling.is_empty(): return false
+	var managed: Dictionary=row.managed_semifinal
+	var human: Variant=managed.get("human")
+	if not human is Array or human.size()!=13 or human[0]!=bracket.club.id \
+			or not Codec.same(managed.get("fixture"),bracket.club): return false
+	var other: Dictionary=row.qualified_sibling
+	if not other.get("binding") is Dictionary or not Codec.same(other.binding.get("fixture"),bracket.sibling) \
+			or not other.get("physical") is Dictionary: return false
+	var winners: Array[int]=[]
+	for game: Dictionary in [bracket.club,bracket.sibling]:
+		var away_runs: Variant=human[1] if game.id==bracket.club.id else other.physical.get("away_runs")
+		var home_runs: Variant=human[2] if game.id==bracket.club.id else other.physical.get("home_runs")
+		if not Codec.whole(away_runs,0,100000) or not Codec.whole(home_runs,0,100000) or away_runs==home_runs: return false
+		var winner: int=game.away if away_runs>home_runs else game.home
+		winners.append(winner)
+		for club: int in [int(game.away),int(game.home)]:
+			var r: Dictionary=receipt.rewards.get(str(club),{})
+			if r.get("fixture")!=game.id or r.get("win")!=(club==winner) \
+					or r.get("opening_cash")!=seed.rewards[str(club)].closing_cash: return false
+	var seed_order: Array[int]=[]
+	for club: Variant in seed.playoff_seeds: seed_order.append(int(club))
+	winners.sort_custom(func(a: int,b: int) -> bool: return seed_order.find(a)<seed_order.find(b))
+	return Codec.same(receipt.final_fixture,{"id":32,"round":11,"away":winners[1],"home":winners[0],"neutral":true})
+
+static func _project_standard_d1_qualified_semifinals(season: SeasonState,seed: Dictionary,row: Dictionary) -> Dictionary:
+	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
+	var projected: Dictionary=api._project_qualified_semifinals(season,seed,row.managed_semifinal,row.qualified_sibling)
+	if projected.is_empty(): return {}
+	var settled: SeasonState=projected.season
+	var contract=preload("standard_d1_transition.gd")
+	var rewards: Dictionary={}
+	for club: String in projected.rewards:
+		var earned: Dictionary=projected.rewards[club]
+		var build: SeasonBuild=api._club_build(settled,int(club))
+		var proof: String=contract._slot_text(build.to_data())
+		if proof.is_empty(): return {}
+		rewards[club]={"fixture":earned.fixture,"win":earned.win,"opening_cash":earned.opening_cash,
+			"closing_cash":earned.closing_cash,"ledger_sha256":proof.sha256_text()}
+	var career: String=contract._slot_text(settled.career.runs[0])
+	if career.is_empty(): return {}
+	var receipt: Dictionary={"version":1,"kind":"common-standard-d1-qualified-semifinals-v1",
+		"seed_wire_sha256":row.seeded.sha256_text(),"managed_sha256":contract._slot_text(row.managed_semifinal).sha256_text(),
+		"sibling_sha256":contract._slot_text(row.qualified_sibling).sha256_text(),"final_fixture":projected.final_fixture,
+		"rewards":rewards,"career_sha256":career.sha256_text()}
+	return {"season":settled,"receipt":receipt} if _standard_d1_qualified_semifinals_bound(row,seed,receipt) else {}
+
+static func worker_standard_d1_qualified_semifinals(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
+	var old: Dictionary=source.value
+	var dates: Array=old.get("regular_dates",[])
+	if dates.size()!=7 or not dates[-1].has("qualified_sibling") or dates[-1].has("qualified_settlement"): return {}
+	var ordered:=_project_standard_d1_ordered_regular(old)
+	if ordered.is_empty() or ordered.get("semifinals",{}).get("reports",[]).size()!=1: return {}
+	return _project_standard_d1_qualified_semifinals(ordered.season,ordered.final_regular_receipt,dates[-1]).get("receipt",{})
+
+static func settle_installed_standard_d1_qualified_semifinals(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d1_bound \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
+	var source:=_installed_standard_d1_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var old: Dictionary=source.value
+	var dates: Array=old.get("regular_dates",[]).duplicate()
+	if dates.size()!=7 or not dates[-1].has("qualified_sibling") or dates[-1].has("qualified_settlement"): return {}
+	var row: Dictionary=dates[-1].duplicate()
+	var receipt: Dictionary=reader.take_standard_qualified_semifinals(expected)
+	var seed:=_installed_standard_final_regular_receipt(row.seeded)
+	if not _standard_d1_qualified_semifinals_bound(row,seed,receipt): return {}
+	row.qualified_settlement=receipt
+	dates[-1]=row
+	var next: Dictionary=old.duplicate()
+	next.regular_dates=dates
+	var contract=preload("standard_d1_transition.gd")
+	next.erase("stamp")
+	next.stamp=contract._slot_text(next).sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D1_HELD+contract._slot_text(next)).to_utf8_buffer()
+	var stage:=_installed_standard_d1_slot(bytes)
+	if stage.is_empty() or contract._slot_text(stage.regular_dates[-1])!=contract._slot_text(row) \
+			or not Codec.same(stage.regular_dates.slice(0,-1),old.regular_dates.slice(0,-1)): return {}
+	for key: String in old:
+		if key not in ["stamp","regular_dates"] and not Codec.same(stage[key],old[key]): return {}
+	var view:=_installed_standard_regular_dates_view(_installed_standard_regular_shop_view(bytes,stage),stage.regular_dates)
+	if view.is_empty() or view.state!="standard_d1_qualified_semifinals_paid" \
+			or expected!=_installed_standard_d1_bound or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d1_bound=bytes
+		return {"outcome":outcome,"view":view}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
@@ -9358,6 +9497,13 @@ static func _installed_standard_regular_dates_view(view: Dictionary,dates: Array
 				if date.has("qualified_sibling"):
 					var other: Dictionary=date.qualified_sibling
 					seeded.cpu_scores=[[int(other.binding.fixture.id),int(other.physical.away_runs),int(other.physical.home_runs)]]
+			if date.has("qualified_settlement"):
+				var paid: Dictionary=date.qualified_settlement
+				if not _standard_d1_qualified_semifinals_bound(date,final_receipt,paid) \
+						or paid.rewards["0"].opening_cash!=seeded.cash: return {}
+				seeded.state="standard_d1_qualified_semifinals_paid"
+				seeded.cash=int(paid.rewards["0"].closing_cash)
+				seeded.postseason_final_fixture=paid.final_fixture.duplicate(true)
 			if date.has("cpu_final"):
 				var final: Dictionary=date.cpu_final
 				seeded.cpu_final=[32,int(final.physical.away_runs),int(final.physical.home_runs)]
