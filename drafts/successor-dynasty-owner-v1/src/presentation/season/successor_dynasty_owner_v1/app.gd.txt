@@ -1825,7 +1825,7 @@ func _finish_standard_d2_opening_payout(outcome: String,reader: Node,epoch: int,
 
 func buy_installed_standard_d2(offer: String,expected: PackedByteArray) -> void:
 	if _busy or is_instance_valid(ai_runner) or installed_dugout_d1_reading() or saved_bytes!=expected \
-			or installed_dugout_d1_draft.get("state")!="standard_d2_paid" \
+			or installed_dugout_d1_draft.get("state")!="standard_d2_paid" or installed_dugout_d1_draft.has("development") \
 			or menu==null or not menu.visible or menu.page!="home": return
 	var row: Variant=installed_dugout_d1_draft.get("market",{}).get("offers",{}).get(offer)
 	if not row is Dictionary or not row.get("available",false): return
@@ -1853,6 +1853,40 @@ func _finish_standard_d2_shop(outcome: String,reader: Node,epoch: int,expected: 
 		notice="Open Continue to check the purchase. Do not buy it again yet."
 	else:
 		notice="The purchase was not saved. Your prior season is unchanged."
+	show_season()
+
+func apply_installed_standard_d2(choice: String,expected: PackedByteArray) -> void:
+	if _busy or is_instance_valid(ai_runner) or installed_dugout_d1_reading() or saved_bytes!=expected \
+			or installed_dugout_d1_draft.get("state")!="standard_d2_paid" or installed_dugout_d1_draft.has("development") \
+			or menu==null or not menu.visible or menu.page!="home": return
+	var found: bool=false
+	for row: Dictionary in installed_dugout_d1_draft.get("use_choices",[]):
+		if row.choice==choice: found=true
+	if not found: return
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_standard_d2_development.bind(reader,_installed_dugout_d1_epoch,expected,choice),CONNECT_ONE_SHOT)
+	notice="Applying the held card to the selected player."
+	show_season()
+	if not reader.start_standard_d2_development(expected,choice):
+		_finish_standard_d2_development("refused",reader,_installed_dugout_d1_epoch,expected,choice)
+
+func _finish_standard_d2_development(outcome: String,reader: Node,epoch: int,expected: PackedByteArray,choice: String) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var result: Dictionary={}
+	if outcome=="verified" and saved_bytes==expected and installed_dugout_d1_draft.get("state")=="standard_d2_paid":
+		result=Store.apply_installed_standard_d2(expected,choice,installed_dugout_d1_draft,reader)
+	_drop_installed_dugout_d1()
+	if result.get("outcome")=="saved":
+		_open_installed_dugout_d1(result.view)
+		notice="Development saved for the next game."
+	elif result.get("outcome")=="renamed_unverified":
+		_open_installed_dugout_d1({})
+		notice="Open Continue to verify the upgrade before trying again."
+	else:
+		notice="The card was not applied. Your saved purchases are unchanged."
 	show_season()
 
 func _begin_standard_d1_opening_payout(expected: PackedByteArray) -> void:

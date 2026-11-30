@@ -321,3 +321,53 @@ static func project_opening_shop(projected: Dictionary,choices: Array,prior: Dic
 		if row.is_empty(): return {}
 		items.append(row)
 	return _opening_shop_receipt(s,before,items) if StoreShape.same(fixture,s.pending_fixture()) else {}
+
+
+static func opening_use_choices(season: SeasonState) -> Array[Dictionary]:
+	var rows: Array[Dictionary]=[]
+	if season==null or season.round_index!=1 or not season.build._visit.open: return rows
+	for held: Dictionary in season.build._bank.view().held:
+		if not DevelopmentShopCatalog.CARDS.has(held.item): continue
+		for target: Dictionary in season.build.targets(held.item):
+			var digest: String=Transition._slot_text([held.id,target.player,target.pitch,target.replace]).sha256_text()
+			rows.append({"choice":digest,"held":held.id,"item":held.item,"target":target.duplicate(true)})
+	return rows
+
+
+# Apply through the original ownership/development command and check that the
+# actual next game's player reflects only the authored statistical change.
+static func apply_opening_held(season: SeasonState,market: Dictionary,choice: String) -> Dictionary:
+	if season==null or market.is_empty() or not Start.sha(choice): return {}
+	var build:=season.build
+	var shop=preload("standard_d1_shop.gd")
+	var fixture:=season.pending_fixture()
+	var fid: int=int(fixture.get("id",-1))
+	if fixture.get("round")!=1 or fid<3 or fid>5 or (fixture.get("away")==0)==(fixture.get("home")==0) \
+			or build.cash()!=market.cash or shop.regular_build_pin(build)!=market.build_sha256: return {}
+	var chosen: Dictionary={}
+	for row: Dictionary in opening_use_choices(season):
+		if row.choice!=choice: continue
+		if not chosen.is_empty(): return {}
+		chosen=row
+	if chosen.is_empty(): return {}
+	var target: Dictionary=chosen.target
+	var before: Dictionary=shop._fixture_player(season,fid,target.player)
+	if before.is_empty(): return {}
+	var wallet: Dictionary=build._bank.view()
+	var command: Dictionary={"id":"d2-opening-use:"+str(build.revision()),"rev":build.revision(),"op":"use",
+		"receipt":chosen.held,"player":target.player,"pitch":target.pitch,"replace":target.replace}
+	var next:=build.candidate(command)
+	if next==null or next.revision()!=build.revision()+1 or next.cash()!=build.cash() or not next.d1_pricing_valid(): return {}
+	var held: Array=wallet.held.filter(func(row: Dictionary) -> bool: return row.id!=chosen.held)
+	var after_wallet: Dictionary=next._bank.view()
+	if held.size()!=wallet.held.size()-1 or not StoreShape.same(after_wallet.held,held) \
+			or not StoreShape.same(after_wallet.rewards,wallet.rewards) or not StoreShape.same(after_wallet.gear,wallet.gear) \
+			or not shop._adopt_unchanged_roster(season,next): return {}
+	var after: Dictionary=shop._fixture_player(season,fid,target.player)
+	if not shop.round_two_player_delta(before,after,chosen.item,target.pitch) \
+			or not StoreShape.same(fixture,season.pending_fixture()): return {}
+	var pin: String=shop.regular_build_pin(next)
+	if pin.is_empty(): return {}
+	return {"version":1,"kind":"standard-d2-opening-development-v1","market_sha256":Transition._slot_text(market).sha256_text(),
+		"choice":choice,"item":chosen.item,"target":target,"cash":next.cash(),"fixture":fixture,"before":before,"after":after,
+		"build_sha256":pin}
