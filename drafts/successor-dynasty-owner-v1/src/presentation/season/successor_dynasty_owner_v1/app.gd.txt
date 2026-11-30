@@ -1192,11 +1192,32 @@ func play_installed_standard_d1(expected: PackedByteArray) -> void:
 	notice="The field could not be verified. Your checkpoint is unchanged."
 	show_season()
 
+func play_installed_standard_d2(expected: PackedByteArray) -> void:
+	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="standard_d2_draft" \
+			or installed_dugout_d1_draft.get("picks",[]).size()!=4 or saved_bytes!=expected \
+			or menu==null or not menu.visible or menu.page!="home": return
+	_busy=true
+	notice="Checking your Standard D2 lineup and field…"
+	show_season()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var opened:=Store.open_installed_standard_d2_match(self) if saved_bytes==expected else false
+	_busy=false
+	if opened: return
+	Store.retire_installed_standard_d1_match(self)
+	if is_instance_valid(lab) and not _close_match(false):
+		_installed_game_save_status("The field could not open safely. Your save was not changed.")
+		return
+	season=null; _season_game=false; _fixture_id=-1
+	notice="The Standard D2 field could not be verified. Your checkpoint is unchanged."
+	show_season()
+
 func _mount_installed_standard_d1_match(opening: Dictionary) -> bool:
 	# The detached D1 lab factory takes the authored venue epoch/context,
 	# which differs from the one-session player ledger. Keep normal owner
 	# launch and every original-game scene unchanged.
-	var api: Script=load(Store.STANDARD_D1_OPENING_PATH)
+	var d2: bool=opening.get("kind")=="standard_d2_opening"
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd" if d2 else Store.STANDARD_D1_OPENING_PATH)
 	var opened: PitchBatLab=api.lab_for(opening)
 	if opened==null or season!=null or is_instance_valid(lab): return false
 	season=opening.season; _fixture_id=int(opening.fixture.id); _season_game=true
@@ -1215,7 +1236,7 @@ func _mount_installed_standard_d1_match(opening: Dictionary) -> bool:
 	if is_instance_valid(opened._pause_menu):
 		PitchBatLabPauseMenu._button(opened._pause_menu._main,"QUIT GAME",func() -> void:
 			if lab==opened: _request_quit())
-	return lab==opened and api._bound(self,opening)
+	return lab==opened and (api.bound(self,opening) if d2 else api._bound(self,opening))
 
 func review_installed_standard_d1_shop(expected: PackedByteArray) -> void:
 	var lane: String=installed_dugout_d1_draft.get("state","")
@@ -1658,8 +1679,11 @@ func _finish_installed_dugout_d1_game() -> void:
 		return
 	var first_save: bool=_installed_dugout_d1_return.is_empty()
 	if first_save:
-		_installed_dugout_d1_return=Store.save_installed_standard_d1_opening(self) \
-			if installed_dugout_d1_draft.get("state") in ["standard_d1_draft","standard_d1_held_used","standard_d1_round_two_upgrade_used","standard_d1_round_three_paid","standard_d1_regular_shop","standard_d1_regular_paid","standard_d1_final_regular_seeded","standard_d1_qualified_semifinals_paid"] else Store.save_installed_dugout_d1_managed(self)
+		if installed_dugout_d1_draft.get("state")=="standard_d2_draft":
+			_installed_dugout_d1_return=Store.save_installed_standard_d2_opening(self)
+		else:
+			_installed_dugout_d1_return=Store.save_installed_standard_d1_opening(self) \
+				if installed_dugout_d1_draft.get("state") in ["standard_d1_draft","standard_d1_held_used","standard_d1_round_two_upgrade_used","standard_d1_round_three_paid","standard_d1_regular_shop","standard_d1_regular_paid","standard_d1_final_regular_seeded","standard_d1_qualified_semifinals_paid"] else Store.save_installed_dugout_d1_managed(self)
 	if _installed_dugout_d1_return.is_empty():
 		_busy=false
 		notice="The completed game could not be saved. It remains open."
@@ -1667,17 +1691,18 @@ func _finish_installed_dugout_d1_game() -> void:
 		return
 	var checked: Dictionary={}
 	var standard: String=_installed_dugout_d1_return.get("state","")
-	if standard in ["standard_d1_held","standard_d1_round_two_held","standard_d1_round_three_held","standard_d1_regular_held","standard_d1_semifinal_held","standard_d1_managed_final_held","standard_d1_recheck"]:
+	if standard in ["standard_d1_held","standard_d1_round_two_held","standard_d1_round_three_held","standard_d1_regular_held","standard_d1_semifinal_held","standard_d1_managed_final_held","standard_d1_recheck","standard_d2_held","standard_d2_recheck"]:
 		if Store.raw()!=_installed_dugout_d1_return.bytes or not _close_match():
 			_busy=false
 			_installed_game_save_status("The game has not fully reopened. Choose Continue to recheck your save.")
 			return
 		_busy=false
 		_clear_installed_game_save_status()
-		if standard=="standard_d1_recheck":
+		if standard in ["standard_d1_recheck","standard_d2_recheck"]:
 			var written: PackedByteArray=_installed_dugout_d1_return.bytes
 			_open_installed_dugout_d1({})
-			_begin_installed_standard_d1(written)
+			if standard=="standard_d2_recheck": _begin_installed_standard_d2(written)
+			else: _begin_installed_standard_d1(written)
 		else:
 			_open_installed_dugout_d1(_installed_dugout_d1_return)
 			show_season()

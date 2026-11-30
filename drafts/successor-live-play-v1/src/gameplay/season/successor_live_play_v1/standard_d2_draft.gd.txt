@@ -101,3 +101,50 @@ static func prepare_opening(offer: Dictionary, picks: Array) -> Dictionary:
 		return {}
 	return {"kind":"standard_d2_opening","season":season,"state":state,"context":null if player_home else context,
 		"fixture":fixture.duplicate(true),"field":field,"venue":venue,"player_home":player_home}
+
+
+# Admission/ownership remain at the installed Store. These operate on its
+# exact materialized match and share the live game's physical capture path.
+static func lab_for(opening: Dictionary) -> PitchBatLab:
+	if opening.get("kind")!="standard_d2_opening": return null
+	var lab:=PitchBatLab.new()
+	lab._configured_match=opening.state
+	lab._npc_season=opening.context
+	lab._field_id=opening.field.id
+	lab._player_home=opening.player_home
+	lab._managed_match=true
+	return lab
+
+static func bound(app: SeasonApp, opening: Dictionary) -> bool:
+	if opening.get("kind")!="standard_d2_opening" or app==null or app.season!=opening.season \
+			or not scope(app.season) or not is_instance_valid(app.lab) or app._fixture_id!=0 \
+			or not StoreShape.same(app.season.pending_fixture(),opening.fixture): return false
+	var lab: PitchBatLab=app.lab
+	var physical=preload("physical_fixtures.gd")
+	if not lab._managed_match or lab._automation!=null or lab._match_state!=opening.state \
+			or lab._npc_season!=opening.context or lab._player_home!=opening.player_home \
+			or lab._field_definition==null or lab._field_id!=opening.field.id \
+			or lab._match_state.pitch_catalog!=physical.catalog_for(app.season): return false
+	if opening.player_home:
+		return opening.context==null and opening.venue=="" and lab._match_state.stadium.is_empty() \
+			and lab._field_definition==opening.field
+	# Public NPC stadium installation clones/remounts the field resource.
+	# Validate the installed property against the exact canonical snapshot,
+	# as the existing D1 away path does, not against its catalog pointer.
+	var stadium:=SeasonVenues.for_fixture(opening.context,opening.fixture)
+	return not stadium.is_empty() and StadiumLayoutSnapshot.key(stadium)==opening.venue \
+		and StoreShape.same(lab._match_state.stadium,stadium) and StadiumPropertyRuntime.npc_installed_bound(lab,stadium)
+
+static func capture_opening(app: SeasonApp, opening: Dictionary) -> Dictionary:
+	if not bound(app,opening): return {}
+	var human_api: Script=load("res://src/presentation/season/successor_live_play_v1/capture_human.gd")
+	var human: Array=human_api._capture_bound(app,bound.bind(app,opening))
+	if human.is_empty(): return {}
+	var report: Dictionary={"version":1,"fixture":opening.fixture.duplicate(true),"field":String(opening.field.id),
+		"venue":opening.venue,"pitch_catalog":opening.state.pitch_catalog,"human":human}
+	return report if report_valid(report,opening) else {}
+
+static func report_valid(report: Variant, opening: Dictionary) -> bool:
+	if opening.get("kind")!="standard_d2_opening": return false
+	var pending: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d1_pending.gd")
+	return pending._valid_human(report,opening,0) and report.human[1]!=report.human[2]
