@@ -113,7 +113,7 @@ static func prepare_opening(offer: Dictionary, picks: Array) -> Dictionary:
 # Admission/ownership remain at the installed Store. These operate on its
 # exact materialized match and share the live game's physical capture path.
 static func lab_for(opening: Dictionary) -> PitchBatLab:
-	if opening.get("kind")!="standard_d2_opening": return null
+	if opening.get("kind") not in ["standard_d2_opening","standard_d2_round_two"]: return null
 	var lab:=PitchBatLab.new()
 	lab._configured_match=opening.state
 	lab._npc_season=opening.context
@@ -123,9 +123,14 @@ static func lab_for(opening: Dictionary) -> PitchBatLab:
 	return lab
 
 static func bound(app: SeasonApp, opening: Dictionary) -> bool:
-	if opening.get("kind")!="standard_d2_opening" or app==null or app.season!=opening.season \
-			or not scope(app.season) or not is_instance_valid(app.lab) or app._fixture_id!=0 \
-			or not StoreShape.same(app.season.pending_fixture(),opening.fixture): return false
+	var second: bool=opening.get("kind")=="standard_d2_round_two"
+	if opening.get("kind") not in ["standard_d2_opening","standard_d2_round_two"] or app==null \
+			or app.season==null or app.season!=opening.season or not is_instance_valid(app.lab) \
+			or app._fixture_id!=int(opening.fixture.id) or not StoreShape.same(app.season.pending_fixture(),opening.fixture): return false
+	if second:
+		if app.season.round_index!=1 or app.season.build!=opening.build or app._fixture_id<3 or app._fixture_id>5: return false
+	else:
+		if not scope(app.season) or app._fixture_id!=0: return false
 	var lab: PitchBatLab=app.lab
 	var physical=preload("physical_fixtures.gd")
 	if not lab._managed_match or lab._automation!=null or lab._match_state!=opening.state \
@@ -152,9 +157,9 @@ static func capture_opening(app: SeasonApp, opening: Dictionary) -> Dictionary:
 	return report if report_valid(report,opening) else {}
 
 static func report_valid(report: Variant, opening: Dictionary) -> bool:
-	if opening.get("kind")!="standard_d2_opening": return false
+	if opening.get("kind") not in ["standard_d2_opening","standard_d2_round_two"]: return false
 	var pending: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d1_pending.gd")
-	return pending._valid_human(report,opening,0) and report.human[1]!=report.human[2]
+	return pending._valid_human(report,opening,int(opening.fixture.id)) and report.human[1]!=report.human[2]
 
 
 # Two read-only requests for the companions of a checked D2 human opener.
@@ -371,3 +376,45 @@ static func apply_opening_held(season: SeasonState,market: Dictionary,choice: St
 	return {"version":1,"kind":"standard-d2-opening-development-v1","market_sha256":Transition._slot_text(market).sha256_text(),
 		"choice":choice,"item":chosen.item,"target":target,"cash":next.cash(),"fixture":fixture,"before":before,"after":after,
 		"build_sha256":pin}
+
+
+# Materialize the next real game from the installed, independently replayed
+# progression receipt. Transfer no earlier "played" state into the lab.
+static func prepare_round_two(head: Dictionary) -> Dictionary:
+	if not head.has("development") or not head.has("shop") or not head.has("settlement") or not head.has("reports"):
+		return {}
+	var exact:=_project_paid_opening(head.offer,head.picks,head.human,head.reports)
+	if exact.is_empty() or Transition._slot_text(exact.receipt)!=Transition._slot_text(head.settlement): return {}
+	var choices: Array=[]
+	for row: Dictionary in head.shop.items: choices.append(row.choice)
+	var shop:=project_opening_shop(exact,choices)
+	if shop.is_empty() or Transition._slot_text(shop)!=Transition._slot_text(head.shop): return {}
+	var season: SeasonState=exact.season
+	var use:=apply_opening_held(season,shop,head.development.choice)
+	if use.is_empty() or Transition._slot_text(use)!=Transition._slot_text(head.development): return {}
+	return _materialize_round_two(season,use)
+
+
+static func _materialize_round_two(season: SeasonState,use: Dictionary) -> Dictionary:
+	var fixture:=season.pending_fixture()
+	var id: int=int(fixture.get("id",-1))
+	if season.phase!=SeasonState.Phase.REGULAR or season.career.active_tier()!=2 or season.round_index!=1 \
+			or not StoreShape.same(fixture,use.fixture) or id<3 or id>5 or season.build.pack_pending(): return {}
+	var player_home: bool=fixture.home==0
+	var context:=_opening_venues(season)
+	if context==null or not StoreShape.same(SeasonVenues.fixture_for_id(context,id),fixture): return {}
+	var field:=SeasonVenues.field_for_fixture(context,fixture)
+	var stadium:=SeasonVenues.for_fixture(context,fixture)
+	var venue:=StadiumLayoutSnapshot.key(stadium) if not stadium.is_empty() else ""
+	if player_home:
+		if field!=ContentDB.get_field(&"field.starter_backyard") or not stadium.is_empty(): return {}
+	elif field!=ContentDB.get_field(&"field.npc_venue") or venue.is_empty(): return {}
+	var physical=preload("physical_fixtures.gd")
+	var state: MatchState=physical._match_materialized(season,fixture,stadium)
+	if state==null or not StoreShape.same(state.stadium,stadium) or not state.sure_shot.enable_current_evidence(): return {}
+	var development=preload("standard_d1_shop.gd")
+	var team: TeamMatchState=state.home_team if player_home else state.away_team
+	if not StoreShape.same(development._team_player(team,use.target.player),use.after): return {}
+	return {"kind":"standard_d2_round_two","season":season,"build":season.build,"state":state,
+		"context":null if player_home else context,"fixture":fixture.duplicate(true),"field":field,"venue":venue,
+		"player_home":player_home,"development":use.duplicate(true)}
