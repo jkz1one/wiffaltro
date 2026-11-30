@@ -185,6 +185,11 @@ static func prepare_opening_siblings(offer: Dictionary,picks: Array,report: Dict
 # A pure replay of the three already completed games. Only the installed
 # revision-bound writer can make the receipt durable or grant its cash.
 static func project_opening_payout(offer: Dictionary,picks: Array,report: Dictionary,reports: Array) -> Dictionary:
+	return _project_paid_opening(offer,picks,report,reports).get("receipt",{})
+
+
+# The caller receives a detached replay, never an installed app or writer.
+static func _project_paid_opening(offer: Dictionary,picks: Array,report: Dictionary,reports: Array) -> Dictionary:
 	if reports.size()!=2: return {}
 	var checked:=prepare_opening_siblings(offer,picks,report)
 	if checked.is_empty(): return {}
@@ -222,6 +227,97 @@ static func project_opening_payout(offer: Dictionary,picks: Array,report: Dictio
 	var scores: Array=[]
 	for result: Dictionary in season.results:
 		scores.append([int(result.id),int(result.away_runs),int(result.home_runs)])
-	return {"version":1,"kind":"standard-d2-opening-payout-v1","evidence_sha256":evidence_text.sha256_text(),
+	var receipt: Dictionary={"version":1,"kind":"standard-d2-opening-payout-v1","evidence_sha256":evidence_text.sha256_text(),
 		"projection_sha256":evolution.sha256_text(),"round_index":season.round_index,"cash":season.cash(),
 		"credits":int(offer.credits),"scores":scores,"rewards":rewards}
+	return {"season":season,"receipt":receipt}
+
+
+# The first D2 visit is a mixed market. Reuse SeasonBuild's native
+# purchase handlers, not a separately maintained wallet or pricing table.
+static func opening_market(projected: Dictionary) -> Dictionary:
+	if projected.is_empty(): return {}
+	var s: SeasonState=projected.season
+	var shop=preload("standard_d1_shop.gd")
+	if not shop._open(s): return {}
+	return _opening_market_quote(s)
+
+static func _opening_market_quote(season: SeasonState) -> Dictionary:
+	var build:=season.build
+	var shop=preload("standard_d1_shop.gd")
+	if season.round_index!=1 or not build._visit.open or build._visit.number!=1: return {}
+	var offers: Dictionary={}
+	for key: String in build._visit.offers:
+		var item: String=build._visit.offers[key]
+		var kind: String=shop.regular_offer_kind(item)
+		var priced: Dictionary=build.shop_item(item) if kind in ["development","lesson"] else SeasonRaincheck.quote(build,item)
+		if priced.is_empty() or kind.is_empty(): return {}
+		var replace: String=""
+		var refund: int=0
+		var available: bool=kind in ["development","gear","sponsor"]
+		var wallet: Dictionary=build._bank.view()
+		if kind=="gear":
+			var equipped: Dictionary=wallet.gear[priced.slot]
+			if not equipped.is_empty():
+				replace=equipped.id
+				refund=int(equipped.paid)/2
+		elif kind=="sponsor":
+			# The common opening terms do not nominate or replace sponsors.
+			available=available and item!="J10"
+		var price: int=int(priced.price)-refund
+		offers[key]={"item":item,"name":priced.name,"kind":kind,"price":price,"replace":replace,
+			"available":available and price>=0 and price<=build.cash()}
+	return {"cash":build.cash(),"offers":offers,"revision":build.revision()}
+
+static func _opening_shop_step(season: SeasonState,choice: String) -> Dictionary:
+	var quoted:=_opening_market_quote(season)
+	var build:=season.build
+	var key: String=""
+	for id: String in quoted.get("offers",{}):
+		if id.sha256_text()==choice:
+			if not key.is_empty(): return {}
+			key=id
+	if key.is_empty(): return {}
+	var row: Dictionary=quoted.offers[key]
+	if not row.available: return {}
+	var command: Dictionary={"id":"d2-opening-market:"+str(build.revision()),"rev":build.revision(),"offer":key}
+	match row.kind:
+		"development":
+			command.merge({"op":"buy","mode":"hold","player":"","pitch":"","replace":""})
+		"gear","sponsor":
+			command.merge({"op":"equip" if row.kind=="gear" else "sponsor_buy","replace":row.replace})
+		_: return {}
+	var next:=build.candidate(command)
+	var shop=preload("standard_d1_shop.gd")
+	if next==null or next.revision()!=build.revision()+1 or next.cash()!=build.cash()-row.price \
+			or next._visit.offers.has(key) or not next.d1_pricing_valid() \
+			or not StoreShape.same(next._bank.view().rewards,build._bank.view().rewards) \
+			or not shop._adopt_unchanged_roster(season,next): return {}
+	return {"choice":choice,"item":row.item,"kind":row.kind,"spent":row.price}
+
+
+static func _opening_shop_receipt(season: SeasonState,before: Dictionary,items: Array) -> Dictionary:
+	var shop=preload("standard_d1_shop.gd")
+	var pin: String=shop.regular_build_pin(season.build)
+	var post:=_opening_market_quote(season)
+	if pin.is_empty() or post.is_empty(): return {}
+	return {"version":1,"kind":"standard-d2-opening-shop-v1","settlement_sha256":Transition._slot_text(before).sha256_text(),
+		"items":items.duplicate(true),"cash":season.cash(),"build_sha256":pin,"market":post}
+
+static func project_opening_shop(projected: Dictionary,choices: Array,prior: Dictionary={}) -> Dictionary:
+	if projected.is_empty() or choices.is_empty() or choices.size()>16: return {}
+	var s: SeasonState=projected.season
+	var before: Dictionary=projected.receipt
+	var market:=opening_market(projected)
+	if market.is_empty() or market.cash!=before.cash: return {}
+	var fixture:=s.pending_fixture()
+	var items: Array=[]
+	for choice: Variant in choices:
+		if not Start.sha(choice): return {}
+		if not prior.is_empty() and items.size()==choices.size()-1:
+			var actual:=_opening_shop_receipt(s,before,items)
+			if actual.is_empty() or Transition._slot_text(actual)!=Transition._slot_text(prior): return {}
+		var row:=_opening_shop_step(s,choice)
+		if row.is_empty(): return {}
+		items.append(row)
+	return _opening_shop_receipt(s,before,items) if StoreShape.same(fixture,s.pending_fixture()) else {}
