@@ -476,6 +476,19 @@ static func _settle_qualified_managed_final(paid: Dictionary,regular: Array,sibl
 	var local:=paid.duplicate()
 	local.season=detached
 	var opening:=_project_qualified_managed_final(local,regular,sibling)
+	return _settle_materialized_managed_final(detached,opening,report,1)
+
+static func settle_d2_managed_final(opening: Dictionary,report: Dictionary) -> Dictionary:
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	if opening.get("kind")!="standard_d2_final" or not api.report_valid(report,opening): return {}
+	var source: SeasonState=opening.season
+	if not source is QualifiedSemifinalFork or source.career==null or source.career.active_tier()!=2 \
+			or not api.offer_shape(source.career.start_basis): return {}
+	var detached:=_detach_projection(source,QualifiedSemifinalFork.new())
+	if detached==null: return {}
+	return _settle_materialized_managed_final(detached,opening,report,2)
+
+static func _settle_materialized_managed_final(detached: SeasonState,opening: Dictionary,report: Dictionary,tier: int) -> Dictionary:
 	if opening.is_empty() or not Pending._valid_human(report,opening,32) or report.human[1]==report.human[2]: return {}
 	var fixture: Dictionary=opening.fixture
 	var prior_results:=detached.results.duplicate(true)
@@ -514,18 +527,20 @@ static func _settle_qualified_managed_final(paid: Dictionary,regular: Array,sibl
 	var native: Dictionary=detached.career.runs[-1]
 	var title: bool=detached.champion==0
 	var finish: String="champion" if title else "runner_up"
-	if rewards.size()!=2 or not Contract.valid(carried) or native.get("status")!="active" \
-			or native.get("tier")!=1 or native.get("league")!="standard" or not Codec.same(native.proof,proof) \
+	if rewards.size()!=2 or (tier==1 and not Contract.valid(carried)) or native.get("status")!="active" \
+			or native.get("tier")!=tier or native.get("league")!="standard" or not Codec.same(native.proof,proof) \
 			or not native.get("receipt",{}).is_empty(): return {}
-	var receipt:=ClubSeasonRecord.receipt(proof,true,1)
+	var receipt:=ClubSeasonRecord.receipt(proof,true,tier)
 	if receipt.get("finish")!=finish: return {}
-	var titles: Dictionary={carried.entitlement.title_key:true}
+	var predecessor: String=String(carried.entitlement.title_key) if tier==1 else String(carried.title)
+	if predecessor!=LeagueCareer.title_key("standard",tier-1): return {}
+	var titles: Dictionary={predecessor:true}
 	var record: Dictionary=native.duplicate(true)
 	record.id=int(carried.basis.ordinal)
 	record.status="completed"
 	record.receipt=receipt.duplicate(true)
 	if ClubCareer._progression_record(record,titles).get("finish")!=finish \
-			or titles.get(LeagueCareer.title_key("standard",1),false)!=title: return {}
+			or titles.get(LeagueCareer.title_key("standard",tier),false)!=title: return {}
 	return {"season":detached,"proof":proof,"run":record,"receipt":receipt,"awards":rewards}
 
 static func _prepare_grand_i_job(season: SeasonState,resolver: SeasonPhysicalFixtures,pin: String,qualified: bool=false) -> Dictionary:

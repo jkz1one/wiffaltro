@@ -6958,7 +6958,7 @@ static func _standard_d2_regular_rows_valid(head: Dictionary) -> bool:
 		var visit: int=3+i
 		if not row is Dictionary or not Codec.whole(row.get("visit"),visit,visit): return false
 		var keys: Array=["visit"]
-		for field: String in ["shop","human_page","cpu_pages","settlement","managed_semifinal_page","cpu_semifinal_page","semifinal_settlement","managed_final_page"]:
+		for field: String in ["shop","human_page","cpu_pages","settlement","managed_semifinal_page","cpu_semifinal_page","semifinal_settlement","managed_final_page","final_close"]:
 			if row.has(field): keys.append(field)
 		if not Codec.keys(row,keys) or keys.size()==1 or not previous.has("settlement"): return false
 		var cash: int=int(previous.settlement.cash)
@@ -6994,6 +6994,7 @@ static func _standard_d2_regular_rows_valid(head: Dictionary) -> bool:
 			var final: Dictionary=row.semifinal_settlement.final_fixture
 			if 0 not in [int(final.away),int(final.home)]: return false
 			seen[ref.source_sha256]=true
+		if row.has("final_close") and not _standard_d2_final_close_bound(row,head.offer): return false
 		previous=row
 	return true
 
@@ -7563,6 +7564,7 @@ static func _standard_d2_managed_semifinal_page(head: Dictionary,opening: Dictio
 	date.erase("cpu_semifinal_page")
 	date.erase("semifinal_settlement")
 	date.erase("managed_final_page")
+	date.erase("final_close")
 	rows[-1]=date
 	var prior:=head.duplicate()
 	prior.erase("stamp")
@@ -8110,6 +8112,14 @@ static func _standard_d2_replay_regular_rows(head: Dictionary,session: SeasonSta
 						var final_report:=_read_standard_d2_managed_final(head,final_opening)
 						if final_report.is_empty(): return {}
 						if not view.is_empty(): _standard_d2_managed_final_view(view,final_report)
+						current.final_opening=final_opening
+						current.managed_final=final_report
+						if row.has("final_close"):
+							var closed:=_project_standard_d2_final_close(row,head.offer,final_opening,final_report)
+							if closed.is_empty() or not Codec.same(closed.receipt,row.final_close): return {}
+							session=closed.season
+							current.closed_final=closed
+							if not view.is_empty(): _standard_d2_final_closed_view(view,closed.receipt)
 				else:
 					current={"managed_semifinal":report,"cpu_semifinal":sibling}
 	if not view.is_empty() and session.phase==SeasonState.Phase.REGULAR: view.regular_shop_visit=session.round_index
@@ -8290,6 +8300,109 @@ static func settle_installed_standard_d2_semifinals(expected: PackedByteArray,vi
 		var saved:=view.duplicate(true)
 		saved.bytes=bytes.duplicate()
 		_standard_d2_semifinal_paid_view(saved,receipt)
+		return {"outcome":outcome,"view":saved}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
+static func standard_d2_final_close_valid(value: Variant) -> bool:
+	if not Codec.keys(value,["version","kind","tier","ordinal","final_sha256","semifinals_sha256","season_sha256","run_sha256","awards_sha256",
+			"champion","final_score","opening_cash","cash","opening_credits","closing_credits","award","title","unlocked_tier"]) \
+			or not Codec.whole(value.version,1,1) or value.kind!="common-standard-d2-managed-final-close-v1" \
+			or not Codec.whole(value.tier,2,2) or not Codec.whole(value.ordinal,3,ClubCareer.MAX_RUNS) \
+			or not Codec.whole(value.champion,0,5) or not value.title is bool or value.title!=(int(value.champion)==0) \
+			or not Codec.whole(value.unlocked_tier,3 if value.title else 2,3 if value.title else 2) \
+			or not Codec.whole(value.opening_cash,0,100000) or not Codec.whole(value.cash,int(value.opening_cash),100000) \
+			or not Codec.whole(value.opening_credits,214,2147483647) or not Codec.whole(value.closing_credits,214,2147483647) \
+			or not value.final_score is Array or value.final_score.size()!=3 or not Codec.whole(value.final_score[0],32,32) \
+			or not Codec.whole(value.final_score[1],0,100000) or not Codec.whole(value.final_score[2],0,100000) \
+			or value.final_score[1]==value.final_score[2]: return false
+	for key: String in ["final_sha256","semifinals_sha256","season_sha256","run_sha256","awards_sha256"]:
+		if not BaseArchive._digest(value[key]): return false
+	var a: Variant=value.award
+	var finish: String="champion" if value.title else "runner_up"
+	var award: int=198 if value.title else 104
+	var bonus: int=25 if value.title else 0
+	return Codec.keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
+		and Codec.whole(a.version,3,3) and a.finish==finish and Codec.whole(a.wins,0,10) \
+		and a.finish_award==award and a.record_bonus==int(15*int(a.wins)/10.0) and a.first_bonus==bonus \
+		and a.total==award+int(a.record_bonus)+bonus and value.closing_credits==int(value.opening_credits)+int(a.total)
+
+static func _standard_d2_final_close_bound(date: Dictionary,offer: Dictionary) -> bool:
+	if not date.has("managed_final_page") or not _standard_d2_semifinal_settlement_bound(date,offer): return false
+	var receipt: Variant=date.get("final_close")
+	if not standard_d2_final_close_valid(receipt): return false
+	var paid: Dictionary=date.semifinal_settlement
+	var scores: Array=receipt.final_score
+	var winner: int=int(paid.final_fixture.away if scores[1]>scores[2] else paid.final_fixture.home)
+	var contract=preload("standard_d1_transition.gd")
+	return receipt.champion==winner and receipt.final_sha256==date.managed_final_page.source_sha256 \
+		and receipt.semifinals_sha256==contract._slot_text(paid).sha256_text() and receipt.ordinal==offer.basis.ordinal \
+		and receipt.opening_credits==paid.credits and receipt.opening_cash==paid.cash
+
+static func _project_standard_d2_final_close(date: Dictionary,offer: Dictionary,opening: Dictionary,report: Dictionary) -> Dictionary:
+	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
+	var closed: Dictionary=api.settle_d2_managed_final(opening,report)
+	if closed.is_empty(): return {}
+	var season: SeasonState=closed.season
+	var contract=preload("standard_d1_transition.gd")
+	var summary: Dictionary=closed.receipt
+	var title: bool=season.champion==0
+	var score: Dictionary=season.results[-1]
+	var receipt: Dictionary={"version":1,"kind":"common-standard-d2-managed-final-close-v1","tier":2,
+		"ordinal":int(closed.run.id),"final_sha256":date.managed_final_page.source_sha256,
+		"semifinals_sha256":contract._slot_text(date.semifinal_settlement).sha256_text(),
+		"season_sha256":contract._slot_text(closed.proof).sha256_text(),"run_sha256":contract._slot_text(closed.run).sha256_text(),
+		"awards_sha256":contract._slot_text(closed.awards).sha256_text(),"champion":season.champion,"title":title,
+		"final_score":[32,int(score.away_runs),int(score.home_runs)],"opening_cash":int(date.semifinal_settlement.cash),"cash":season.cash(),
+		"opening_credits":int(offer.credits),"closing_credits":int(offer.credits)+int(summary.total),"award":summary,
+		"unlocked_tier":3 if title else 2}
+	var row:=date.duplicate()
+	row.final_close=receipt
+	if not _standard_d2_final_close_bound(row,offer): return {}
+	closed.award=summary
+	closed.receipt=receipt
+	return closed
+
+static func _standard_d2_final_closed_view(view: Dictionary,receipt: Dictionary) -> void:
+	view.state="standard_d2_postseason_closed"
+	view.final_close=receipt.duplicate(true)
+	view.cash=int(receipt.cash)
+	view.credits=int(receipt.closing_credits)
+
+static func worker_standard_d2_final_close(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
+	var head: Dictionary=source.value
+	if head.version!=14 or _standard_d2_archived_source(head).is_empty(): return {}
+	var row:=_standard_d2_latest_regular_row(head)
+	if not row.has("managed_final_page") or row.has("final_close"): return {}
+	var replay:=_standard_d2_restore_regular_rows(head)
+	if replay.is_empty() or not replay.current.has("managed_final"): return {}
+	return _project_standard_d2_final_close(row,head.offer,replay.current.final_opening,replay.current.managed_final).get("receipt",{})
+
+static func close_installed_standard_d2_final(expected: PackedByteArray,view: Dictionary,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d2_bound or not _matches(expected) \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER) \
+			or view.get("bytes")!=expected or view.get("state")!="standard_d2_managed_final_held": return {}
+	var source:=_installed_standard_d2_source()
+	if source.is_empty() or source.bytes!=expected or source.value.version!=14 or _standard_d2_archived_source(source.value).is_empty(): return {}
+	var old: Dictionary=source.value
+	var row:=_standard_d2_latest_regular_row(old).duplicate(true)
+	if not row.has("managed_final_page") or row.has("final_close"): return {}
+	var receipt: Dictionary=reader.take_standard_d2_final_close(expected)
+	row.final_close=receipt
+	if not _standard_d2_final_close_bound(row,old.offer) or not Codec.same(receipt.final_score,view.get("managed_final_score")) \
+			or receipt.opening_cash!=view.get("cash") or receipt.opening_credits!=view.get("credits"): return {}
+	var staged:=_stage_standard_d2_regular_row(old,row)
+	if staged.is_empty() or not _matches(expected): return {}
+	var bytes: PackedByteArray=staged.bytes
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d2_bound=bytes.duplicate()
+		var saved:=view.duplicate(true)
+		saved.bytes=bytes.duplicate()
+		_standard_d2_final_closed_view(saved,receipt)
 		return {"outcome":outcome,"view":saved}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
@@ -8548,7 +8661,8 @@ static func open_installed_standard_d2_draft(expected: PackedByteArray,reader: N
 	view.bytes=expected.duplicate()
 	var date:=_standard_d2_latest_regular_row(head)
 	view.state=("standard_d2_regular_paid" if not date.has("human_page") or date.has("settlement") else "standard_d2_regular_held") if head.has("regular_date") else "standard_d2_round_two_paid" if head.has("round_two_settlement") else "standard_d2_round_two_held" if head.has("round_two_human") else ("standard_d2_paid" if head.has("settlement") else ("standard_d2_held" if head.has("human") else "standard_d2_draft"))
-	if view.has("managed_final_score"): view.state="standard_d2_managed_final_held"
+	if view.has("final_close"): view.state="standard_d2_postseason_closed"
+	elif view.has("managed_final_score"): view.state="standard_d2_managed_final_held"
 	elif view.has("playoff_seeds"): view.state="standard_d2_semifinals_paid" if view.has("postseason_final_fixture") else ("standard_d2_semifinal_held" if view.has("managed_semifinal_score") else "standard_d2_final_regular_seeded")
 	return view
 
