@@ -703,13 +703,24 @@ static func prepare_regular_siblings(opening: Dictionary,report: Dictionary,page
 # Reuse the full checked D1 regular-date resolver with the D2 career
 # tier and exact native prior receipt chain. The mutable SeasonState is
 # detached and never gets write admission through this pure helper.
+# The D2 digest is byte-for-byte unchanged. D3 separates its namespace
+# so that the same evidence tuple cannot authorize a different tier.
+static func regular_payout_evidence(visit: int,receipts: Array,history: Array,tier: int) -> String:
+	var material: Dictionary={"visit":visit,"pages":receipts,"prior":history}
+	if tier==3: material.kind="standard-d3-regular-payout-v1"
+	var evidence: String=Transition._slot_text(material)
+	return evidence.sha256_text() if not evidence.is_empty() else ""
+
+
 static func project_regular_payout(base: Dictionary,opening: Dictionary,report: Dictionary,
-		jobs: Array,reports: Array,receipts: Array,credits: int) -> Dictionary:
-	if base.is_empty() or opening.is_empty() or opening.get("kind")!="standard_d2_regular" \
+		jobs: Array,reports: Array,receipts: Array,credits: int,tier: int=2) -> Dictionary:
+	if tier not in [2,3] or base.is_empty() or opening.is_empty() \
+			or opening.get("kind")!=("standard_d3_regular" if tier==3 else "standard_d2_regular") \
 			or base.season!=opening.season or jobs.size()!=2 or reports.size()!=2 or receipts.size()!=3: return {}
 	var season: SeasonState=base.season
 	var visit: int=season.round_index
-	if visit<2 or visit>9 or base.history.size()!=visit or credits<214: return {}
+	if visit<2 or visit>(8 if tier==3 else 9) or base.history.size()!=visit or credits<214 \
+			or season.career==null or season.career.active_tier()!=tier: return {}
 	for pin: Variant in receipts:
 		if not Start.sha(pin): return {}
 	var history: Array[Dictionary]=[]
@@ -720,18 +731,25 @@ static func project_regular_payout(base: Dictionary,opening: Dictionary,report: 
 	var terminal: bool=visit==9
 	var seeded: Dictionary={}
 	var ordinary: Dictionary=core._project_regular({"human":opening,"report":report,"jobs":jobs,"reports":reports},
-		history,terminal,seeded,2)
+		history,terminal,seeded,tier)
 	if ordinary.is_empty(): return {}
 	var encoded: String=Transition._slot_text(ordinary)
-	var evidence: String=Transition._slot_text({"visit":visit,"pages":receipts,"prior":base.history})
+	var evidence:=regular_payout_evidence(visit,receipts,base.history,tier)
 	if encoded.is_empty() or evidence.is_empty(): return {}
 	var scores: Array=[]
 	for index: int in range(visit*3,visit*3+3):
 		var row: Dictionary=ordinary.results[index]
 		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
-	var receipt: Dictionary={"version":1,"kind":"standard-d2-regular-payout-v1",
-		"evidence_sha256":evidence.sha256_text(),"projection_sha256":encoded.sha256_text(),"round_index":visit+1,
+	var receipt: Dictionary={"version":1,"kind":"standard-d3-regular-payout-v1" if tier==3 else "standard-d2-regular-payout-v1",
+		"evidence_sha256":evidence,"projection_sha256":encoded.sha256_text(),"round_index":visit+1,
 		"cash":int(ordinary.rewards["0"].closing_cash),"credits":credits,"scores":scores,"rewards":ordinary.rewards}
+	if tier==3:
+		if not season.build.d3_sponsors_valid() or season.build.cash()!=receipt.cash: return {}
+		var roster: Array=season.build.roster()
+		if roster.is_empty(): return {}
+		var player:=season.build.definition(roster[0])
+		if player==null: return {}
+		receipt.local_legends_stamps=int(player.season_sponsors.get("E05",-1))
 	if terminal:
 		receipt.kind="standard-d2-final-regular-seeded-v1"
 		receipt.playoff_seeds=ordinary.playoff_seeds
