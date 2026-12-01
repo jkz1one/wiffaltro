@@ -6802,6 +6802,84 @@ static func _project_standard_d2_offer(old: Dictionary, budget: int=1) -> Dictio
 
 # Detached proof of the next D1 birth; never publishes an installed slot.
 # A native retry writer must separately retain/verify the closed source page.
+# A read-only entitlement derived from both completed, exact careers.
+# It cannot mount a D3 draft or write a replacement checkpoint.
+static func standard_d3_offer_valid(value: Variant) -> bool:
+	var contract=preload("standard_d1_transition.gd")
+	var replay:=preload("res://src/gameplay/season/dynasty_standard_replay.gd")
+	if not Codec.keys(value,["kind","version","source_slot_sha256","source_run_sha256","source_close","credits","title","profile","basis"]) \
+			or value.kind!="earned-standard-d3-offer-v1" or not Codec.whole(value.version,1,1) or value.title!="2" \
+			or not Codec.same(value.profile,replay.profile(3)) or not Codec.whole(value.credits,214,2147483647) \
+			or not contract.Start.valid(value.basis) or not BaseArchive._digest(value.source_slot_sha256) \
+			or not BaseArchive._digest(value.source_run_sha256): return false
+	var base: Dictionary=value.basis
+	var ordinal: int=int(base.ordinal)
+	return ordinal>=4 and int(base.common_sequence)>=3 and not base.has("archive_origin") \
+		and value.source_close=="%s:%d:close"%[base.lineage,ordinal-1] and base.seed==contract.retry_seed(base.lineage,ordinal)
+
+static func _standard_d3_offer_bound(offer: Dictionary,head: Dictionary) -> bool:
+	if not standard_d3_offer_valid(offer): return false
+	var last:=_standard_d2_latest_regular_row(head)
+	if not _standard_d2_final_close_bound(last,head.offer) or not last.final_close.title: return false
+	var contract=preload("standard_d1_transition.gd")
+	var start: Dictionary=head.offer.basis
+	return offer.credits==last.final_close.closing_credits and offer.source_run_sha256==last.final_close.run_sha256 \
+		and offer.source_slot_sha256==contract._slot_text(head).sha256_text() \
+		and offer.basis.ordinal==int(start.ordinal)+1 and offer.basis.common_sequence==int(start.common_sequence)+1 \
+		and offer.basis.lineage==start.lineage
+
+static func _project_standard_d3_offer(head: Dictionary) -> Dictionary:
+	if head.get("version")!=14 or not head.get("offer") is Dictionary: return {}
+	var last:=_standard_d2_latest_regular_row(head)
+	if not _standard_d2_final_close_bound(last,head.offer) or not last.final_close.title: return {}
+	var archive:=_standard_d2_archived_source(head)
+	if archive.is_empty(): return {}
+	var d1:=_project_standard_d1_common_carry(archive.value,1)
+	if d1.is_empty(): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var prior: Dictionary=archive.value.get("draft",{}).get("career",{}).get("start_basis",{})
+	var d1_close: Dictionary=archive.value.regular_dates[-1].postseason_close
+	var verified_offer:=_standard_d2_offer_from_verified(prior,d1_close,d1,contract._slot_text(archive.value).sha256_text())
+	if not Codec.same(verified_offer,head.offer): return {}
+	var replay:=_standard_d2_restore_regular_rows(head)
+	if replay.is_empty() or not replay.current.has("closed_final"): return {}
+	var closed: Dictionary=replay.current.closed_final
+	if not Codec.same(closed.receipt,last.final_close): return {}
+	var start: Dictionary=head.offer.basis
+	var ordinal: int=int(start.ordinal)
+	if ordinal>=ClubCareer.MAX_RUNS: return {}
+	var life:=preload("lifecycle.gd")
+	var common:=preload("common_lifecycle.gd")
+	var progress:=preload("common_progress.gd")
+	var before: Dictionary=d1.aggregate
+	var sequence: int=int(start.common_sequence)+1
+	var close_id: String="%s:%d:close"%[start.lineage,ordinal]
+	var folded: Dictionary=progress.fold_installed_standard_d2_champion(before,closed.season,close_id,sequence)
+	if folded.is_empty() or not Codec.same(folded.receipt,closed.receipt.award) \
+			or contract._slot_text(folded.proof).sha256_text()!=closed.receipt.season_sha256: return {}
+	var after: Dictionary=folded.aggregate
+	var titles: Dictionary=before.titles.duplicate()
+	titles["2"]=true
+	if after.closed!=sequence or after.currency!=closed.receipt.closing_credits or not Codec.same(titles,after.titles): return {}
+	var basis: Dictionary=contract.Start.make(contract.retry_seed(start.lineage,ordinal+1),start.lineage,ordinal+1,
+		sequence,life.digest(after),common.projection_from(after,start))
+	var profile:=preload("res://src/gameplay/season/dynasty_standard_replay.gd")
+	var offer: Dictionary={"kind":"earned-standard-d3-offer-v1","version":1,"source_slot_sha256":contract._slot_text(head).sha256_text(),
+		"source_run_sha256":closed.receipt.run_sha256,"source_close":close_id,"credits":int(after.currency),
+		"title":"2","profile":profile.profile(3),"basis":basis}
+	return offer if _standard_d3_offer_bound(offer,head) else {}
+
+static func worker_standard_d3_offer(source: Dictionary) -> Dictionary:
+	return _project_standard_d3_offer(source.value) if _installed_dugout_d1_read_worker() and not source.is_empty() else {}
+
+static func checked_installed_standard_d3_offer(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d2_bound or not _matches(expected) \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
+	var source:=_installed_standard_d2_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var offer: Dictionary=reader.take_standard_d3_offer(expected)
+	return offer if _standard_d3_offer_bound(offer,source.value) else {}
+
 static func _project_standard_d1_retry(old: Dictionary, budget: int=1) -> Dictionary:
 	if budget<0 or budget>=2: return {}
 	var prior: Variant=old.get("draft",{}).get("career",{}).get("start_basis",{})
