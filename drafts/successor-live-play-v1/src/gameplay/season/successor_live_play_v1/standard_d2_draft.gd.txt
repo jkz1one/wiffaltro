@@ -20,15 +20,31 @@ static func offer_shape(value: Variant) -> bool:
 		and value.source_close=="%s:%d:close"%[basis.lineage,ordinal-1] \
 		and basis.seed==Transition.retry_seed(basis.lineage,ordinal)
 
-static func _draft_build(build: SeasonBuild) -> bool:
-	return build!=null and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid() \
+static func d3_offer_shape(value: Variant) -> bool:
+	if not StoreShape.keys(value,["kind","version","source_slot_sha256","source_run_sha256","source_close","credits","title","profile","basis"]) \
+			or value.kind!="earned-standard-d3-offer-v1" or not StoreShape.whole(value.version,1,1) or value.title!="2" \
+			or not StoreShape.same(value.profile,StandardReplay.profile(3)) or not StoreShape.whole(value.credits,214,2147483647) \
+			or not Start.valid(value.basis) or not Start.sha(value.source_slot_sha256) or not Start.sha(value.source_run_sha256): return false
+	var basis: Dictionary=value.basis
+	var ordinal: int=int(basis.ordinal)
+	return ordinal>=4 and int(basis.common_sequence)>=3 and not basis.has("archive_origin") \
+		and value.source_close=="%s:%d:close"%[basis.lineage,ordinal-1] and basis.seed==Transition.retry_seed(basis.lineage,ordinal)
+
+static func _draft_build(build: SeasonBuild,tier: int) -> bool:
+	return build!=null and build.d1_pricing_valid() and build.d3_sponsors_valid()==(tier==3) and not build.d4_sponsors_valid() \
 		and build._bank!=null and build._events.is_empty() and build._bank._events.is_empty()
 
 static func scope(s: SeasonState) -> bool:
-	if s==null or s.career==null or not offer_shape(s.career.start_basis) or s.career.current!=1 \
-			or s.career.active_tier()!=2 or not s.league_rules.is_empty() or s.league_live or not s.league_career \
+	return _draft_scope(s,2)
+
+static func d3_scope(s: SeasonState) -> bool:
+	return _draft_scope(s,3)
+
+static func _draft_scope(s: SeasonState,tier: int) -> bool:
+	if s==null or s.career==null or not (d3_offer_shape(s.career.start_basis) if tier==3 else offer_shape(s.career.start_basis)) or s.career.current!=1 \
+			or s.career.active_tier()!=tier or not s.league_rules.is_empty() or s.league_live or not s.league_career \
 			or s.opponents==null or s.opponents._format!=13 or s.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE \
-			or s.physical==null or s.ownership==null or not s.ownership._events.is_empty() or not _draft_build(s.build) \
+			or s.physical==null or s.ownership==null or not s.ownership._events.is_empty() or not _draft_build(s.build,tier) \
 			or s.build._market!=0 or s.cash()!=0 or s.round_index!=0 or not s.results.is_empty() or not s.player_results.is_empty() \
 			or s.season_seed!=s.career.start_basis.basis.seed or not s.semifinals.is_empty() or not s.playoff_seeds.is_empty() \
 			or not s.final_fixture.is_empty() or s.champion!=-1 or not s.physical.pending.is_empty() \
@@ -37,35 +53,44 @@ static func scope(s: SeasonState) -> bool:
 		return s.picks.size()<4 and s.opponents.clubs.is_empty()
 	if s.phase!=SeasonState.Phase.REGULAR or s.picks.size()!=4 or s.opponents.clubs.size()!=5: return false
 	for row: Variant in s.opponents.clubs.values():
-		if not row is Dictionary or not _draft_build(row.get("build")) or row.build._market!=12: return false
+		if not row is Dictionary or not _draft_build(row.get("build"),tier) or row.build._market!=12: return false
 	return true
 
 static func restore_detached(offer: Dictionary, picks: Array) -> SeasonState:
-	if not offer_shape(offer) or picks.size()>4: return null
+	return _restore_draft(offer,picks,2)
+
+static func _restore_draft(offer: Dictionary,picks: Array,tier: int) -> SeasonState:
+	if not (d3_offer_shape(offer) if tier==3 else offer_shape(offer)) or picks.size()>4: return null
 	var runtime: Script=load("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
 	var s: SeasonState=runtime.create_common(offer.basis,"standard")
-	if s==null or not s.build.enable_d1_pricing(): return null
+	if s==null or not (s.build.enable_d3_sponsors() if tier==3 else s.build.enable_d1_pricing()): return null
 	s.opponents.draft_rule=SeasonOpponentDraft.D2_RULE
 	s.career.start_basis=offer.duplicate(true)
-	if not s.career.sync(s) or not scope(s): return null
+	if not s.career.sync(s) or not _draft_scope(s,tier): return null
 	for id: Variant in picks:
 		if not id is String or not s.choose_player(String(id)): return null
-	return s if scope(s) and StoreShape.same(s.picks,picks) else null
+	return s if _draft_scope(s,tier) and StoreShape.same(s.picks,picks) else null
 
 static func draft_view(offer: Dictionary, picks: Array) -> Dictionary:
-	var s:=restore_detached(offer,picks)
+	return _draft_view(offer,picks,2)
+
+static func d3_draft_view(offer: Dictionary,picks: Array) -> Dictionary:
+	return _draft_view(offer,picks,3)
+
+static func _draft_view(offer: Dictionary,picks: Array,tier: int) -> Dictionary:
+	var s:=_restore_draft(offer,picks,tier)
 	if s==null: return {}
 	# Retain exactly the real lineage ordinal, not the detached one-row
 	# LiveCareer index. Use authored neutral Grand II, not D1's Grand I.
 	var seed: int=s.season_seed
 	var ordinal: int=int(offer.basis.ordinal)
-	var venues:=SeasonVenues.capture_five(seed,ordinal,2)
+	var venues:=SeasonVenues.capture_five(seed,ordinal,tier)
 	var final:=SeasonFinalVenue.capture_grand_ii(seed,ordinal)
 	if venues.is_empty() or final.is_empty(): return {}
-	final.selection=SeasonFinalVenue.STANDARD_D2_SELECTION
+	final.selection=SeasonFinalVenue.STANDARD_D3_SELECTION if tier==3 else SeasonFinalVenue.STANDARD_D2_SELECTION
 	final=SeasonFinalVenue.normalized(final,seed,ordinal)
 	if final.is_empty(): return {}
-	return {"kind":FORMAT,"picks":s.picks.duplicate(),"offers":s.offers(),"draft_rule":s.opponents.draft_rule,
+	return {"kind":"wiffaltro-common-standard-d3-draft-v1" if tier==3 else FORMAT,"picks":s.picks.duplicate(),"offers":s.offers(),"draft_rule":s.opponents.draft_rule,
 		"phase":s.phase,"cash":s.cash(),"credits":int(offer.credits),"seed":seed,"ordinal":ordinal,
 		"npc_venues":venues,"final_venue":final}
 
