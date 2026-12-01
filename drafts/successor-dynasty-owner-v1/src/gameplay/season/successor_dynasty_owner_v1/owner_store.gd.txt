@@ -6958,7 +6958,7 @@ static func _standard_d2_regular_rows_valid(head: Dictionary) -> bool:
 		var visit: int=3+i
 		if not row is Dictionary or not Codec.whole(row.get("visit"),visit,visit): return false
 		var keys: Array=["visit"]
-		for field: String in ["shop","human_page","cpu_pages","settlement"]:
+		for field: String in ["shop","human_page","cpu_pages","settlement","managed_semifinal_page"]:
 			if row.has(field): keys.append(field)
 		if not Codec.keys(row,keys) or keys.size()==1 or not previous.has("settlement"): return false
 		var cash: int=int(previous.settlement.cash)
@@ -6978,6 +6978,11 @@ static func _standard_d2_regular_rows_valid(head: Dictionary) -> bool:
 			if not row.has("cpu_pages") or row.cpu_pages.size()!=2 or not standard_d2_regular_payout_valid(receipt) \
 					or receipt.round_index!=visit+1 or receipt.credits!=head.offer.credits \
 					or receipt.rewards["0"].opening_cash!=cash: return false
+		if row.has("managed_semifinal_page"):
+			var ref: Variant=row.managed_semifinal_page
+			if visit!=9 or not row.has("settlement") or not contract.valid_retry_page(ref) \
+					or seen.has(ref.source_sha256) or not row.settlement.playoff_seeds.any(func(k: Variant) -> bool: return int(k)==0): return false
+			seen[ref.source_sha256]=true
 		previous=row
 	return true
 
@@ -7536,6 +7541,102 @@ static func save_installed_standard_d2_regular_game(app: Variant) -> Dictionary:
 		return {"bytes":bytes,"state":"standard_d2_recheck"}
 	return {}
 
+const STANDARD_D2_MANAGED_SEMIFINAL_PAGE: String="WIFFALTRO-STANDARD-D2-MANAGED-SEMIFINAL/1\n"
+
+static func _standard_d2_managed_semifinal_page(head: Dictionary,opening: Dictionary,report: Dictionary) -> PackedByteArray:
+	if opening.get("kind")!="standard_d2_semifinal" or report.is_empty() or not Codec.primitive(report): return PackedByteArray()
+	var rows: Array=head.get("regular_rows",[]).duplicate()
+	var date:=_standard_d2_latest_regular_row(head).duplicate()
+	if rows.size()!=7 or int(date.get("visit",-1))!=9 or not date.has("settlement"): return PackedByteArray()
+	date.erase("managed_semifinal_page")
+	rows[-1]=date
+	var prior:=head.duplicate()
+	prior.erase("stamp")
+	prior.regular_rows=rows
+	var contract=preload("standard_d1_transition.gd")
+	var anchor: String=contract._slot_text(prior)
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	var build: String=shop.regular_build_pin(opening.build)
+	if anchor.is_empty() or not BaseArchive._digest(build): return PackedByteArray()
+	var text: String=contract._slot_text({"version":1,"anchor":anchor.sha256_text(),"build":build,"report":report})
+	return PackedByteArray() if text.is_empty() else (STANDARD_D2_MANAGED_SEMIFINAL_PAGE+text).to_utf8_buffer()
+
+static func _read_standard_d2_managed_semifinal(head: Dictionary,opening: Dictionary) -> Dictionary:
+	if opening.is_empty(): return {}
+	var date:=_standard_d2_latest_regular_row(head)
+	if not date.has("managed_semifinal_page"): return {}
+	var page:=_read_installed_standard_d1_retry_page(date.managed_semifinal_page)
+	var text:=page.get_string_from_utf8()
+	if not text.begins_with(STANDARD_D2_MANAGED_SEMIFINAL_PAGE): return {}
+	var row: Variant=JSON.parse_string(text.trim_prefix(STANDARD_D2_MANAGED_SEMIFINAL_PAGE))
+	if not row is Dictionary or not row.get("report") is Dictionary: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	return row.report if _standard_d2_managed_semifinal_page(head,opening,row.report)==page and api.report_valid(row.report,opening) else {}
+
+static func _standard_d2_managed_semifinal_view(view: Dictionary,report: Dictionary) -> void:
+	view.state="standard_d2_semifinal_held"
+	view.managed_semifinal_score=[int(report.fixture.id),int(report.human[1]),int(report.human[2])]
+
+static func open_installed_standard_d2_managed_semifinal(app: Variant) -> bool:
+	var expected: PackedByteArray=app.saved_bytes
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d2_bound \
+			or not _installed_standard_d2_play.is_empty() or not _matches(expected): return false
+	var source:=_installed_standard_d2_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=14 \
+			or _standard_d2_archived_source(source.value).is_empty(): return false
+	var date:=_standard_d2_latest_regular_row(source.value)
+	if int(date.get("visit",-1))!=9 or not date.has("settlement") or date.has("managed_semifinal_page"): return false
+	var replay:=_standard_d2_restore_regular_rows(source.value)
+	if replay.is_empty(): return false
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var opening: Dictionary=api.prepare_seeded_semifinal(replay.session)
+	if opening.is_empty() or not _matches(expected) or not app._mount_installed_standard_d1_match(opening): return false
+	_installed_standard_d2_play={"app":weakref(app),"lab":weakref(app.lab),"bytes":expected.duplicate(),"opening":opening}
+	return true
+
+static func save_installed_standard_d2_managed_semifinal(app: Variant) -> Dictionary:
+	var expected: PackedByteArray=app.saved_bytes
+	var bind:=_installed_standard_d2_play
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d2_bound \
+			or bind.is_empty() or bind.app.get_ref()!=app or bind.lab.get_ref()!=app.lab \
+			or bind.bytes!=expected or bind.opening.kind!="standard_d2_semifinal" or not _matches(expected): return {}
+	var source:=_installed_standard_d2_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=14 \
+			or _standard_d2_archived_source(source.value).is_empty(): return {}
+	var prior: Dictionary=source.value
+	var row:=_standard_d2_latest_regular_row(prior).duplicate(true)
+	if int(row.get("visit",-1))!=9 or not row.has("settlement") or row.has("managed_semifinal_page"): return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var report: Dictionary=api.capture_opening(app,bind.opening)
+	var page:=_standard_d2_managed_semifinal_page(prior,bind.opening,report)
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(page)
+	if ref.is_empty(): return {}
+	row.managed_semifinal_page=ref
+	var staged:=_stage_standard_d2_regular_row(prior,row)
+	if staged.is_empty(): return {}
+	var bytes: PackedByteArray=staged.bytes
+	var view: Dictionary=app.installed_dugout_d1_draft.duplicate(true)
+	if view.get("state")!="standard_d2_final_regular_seeded" or view.get("bytes")!=expected \
+			or not api.bound(app,bind.opening) or not _matches(expected): return {}
+	saving=true
+	var checked: Dictionary={}
+	if _keep_installed_dugout_d1_page(page): checked=_read_standard_d2_managed_semifinal(staged.head,bind.opening)
+	var outcome: String=""
+	if not checked.is_empty() and contract._slot_text(checked)==contract._slot_text(report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d2_bound=bytes.duplicate()
+		retire_installed_standard_d1_match(app)
+		view.bytes=bytes.duplicate()
+		_standard_d2_managed_semifinal_view(view,checked)
+		return view
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"bytes":bytes,"state":"standard_d2_recheck"}
+	return {}
+
 static func open_installed_standard_d2_round_two(app: Variant) -> bool:
 	var expected: PackedByteArray=app.saved_bytes
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d2_bound \
@@ -7811,6 +7912,11 @@ static func _standard_d2_replay_regular_rows(head: Dictionary,session: SeasonSta
 		# Last-date settlement returns a detached seeded season; ordinary dates reuse session.
 		session=paid.season
 		if not view.is_empty(): _standard_d2_regular_paid_view(view,paid.receipt)
+		if row.has("managed_semifinal_page"):
+			var managed: Dictionary=api.prepare_seeded_semifinal(session)
+			var report:=_read_standard_d2_managed_semifinal(head,managed)
+			if report.is_empty(): return {}
+			if not view.is_empty(): _standard_d2_managed_semifinal_view(view,report)
 	if not view.is_empty() and session.phase==SeasonState.Phase.REGULAR: view.regular_shop_visit=session.round_index
 	return {"session":session,"current":current}
 
@@ -8130,7 +8236,7 @@ static func open_installed_standard_d2_draft(expected: PackedByteArray,reader: N
 	view.bytes=expected.duplicate()
 	var date:=_standard_d2_latest_regular_row(head)
 	view.state=("standard_d2_regular_paid" if not date.has("human_page") or date.has("settlement") else "standard_d2_regular_held") if head.has("regular_date") else "standard_d2_round_two_paid" if head.has("round_two_settlement") else "standard_d2_round_two_held" if head.has("round_two_human") else ("standard_d2_paid" if head.has("settlement") else ("standard_d2_held" if head.has("human") else "standard_d2_draft"))
-	if view.has("playoff_seeds"): view.state="standard_d2_final_regular_seeded"
+	if view.has("playoff_seeds"): view.state="standard_d2_semifinal_held" if view.has("managed_semifinal_score") else "standard_d2_final_regular_seeded"
 	return view
 
 static func pick_installed_standard_d2(expected: PackedByteArray,id: String) -> Dictionary:

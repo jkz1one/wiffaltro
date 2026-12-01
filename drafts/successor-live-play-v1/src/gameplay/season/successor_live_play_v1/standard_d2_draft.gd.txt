@@ -113,7 +113,7 @@ static func prepare_opening(offer: Dictionary, picks: Array) -> Dictionary:
 # Admission/ownership remain at the installed Store. These operate on its
 # exact materialized match and share the live game's physical capture path.
 static func lab_for(opening: Dictionary) -> PitchBatLab:
-	if opening.get("kind") not in ["standard_d2_opening","standard_d2_round_two","standard_d2_regular"]: return null
+	if opening.get("kind") not in ["standard_d2_opening","standard_d2_round_two","standard_d2_regular","standard_d2_semifinal"]: return null
 	var lab:=PitchBatLab.new()
 	lab._configured_match=opening.state
 	lab._npc_season=opening.context
@@ -124,7 +124,7 @@ static func lab_for(opening: Dictionary) -> PitchBatLab:
 
 static func bound(app: SeasonApp, opening: Dictionary) -> bool:
 	var second: bool=opening.get("kind")=="standard_d2_round_two"
-	if opening.get("kind") not in ["standard_d2_opening","standard_d2_round_two","standard_d2_regular"] or app==null \
+	if opening.get("kind") not in ["standard_d2_opening","standard_d2_round_two","standard_d2_regular","standard_d2_semifinal"] or app==null \
 			or app.season==null or app.season!=opening.season or not is_instance_valid(app.lab) \
 			or app._fixture_id!=int(opening.fixture.id) or not StoreShape.same(app.season.pending_fixture(),opening.fixture): return false
 	if second:
@@ -132,6 +132,9 @@ static func bound(app: SeasonApp, opening: Dictionary) -> bool:
 	elif opening.kind=="standard_d2_regular":
 		if app.season.round_index<2 or app.season.round_index>9 or app._fixture_id!=3*app.season.round_index \
 				or app.season.build!=opening.build: return false
+	elif opening.kind=="standard_d2_semifinal":
+		if app.season.phase!=SeasonState.Phase.SEMIFINAL or app.season.round_index!=10 \
+				or app.season.build!=opening.build or app._fixture_id not in [30,31]: return false
 	else:
 		if not scope(app.season) or app._fixture_id!=0: return false
 	var lab: PitchBatLab=app.lab
@@ -161,7 +164,7 @@ static func capture_opening(app: SeasonApp, opening: Dictionary) -> Dictionary:
 	return report if report_valid(report,opening) else {}
 
 static func report_valid(report: Variant, opening: Dictionary) -> bool:
-	if opening.get("kind") not in ["standard_d2_opening","standard_d2_round_two","standard_d2_regular"]: return false
+	if opening.get("kind") not in ["standard_d2_opening","standard_d2_round_two","standard_d2_regular","standard_d2_semifinal"]: return false
 	var pending: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d1_pending.gd")
 	return pending._valid_human(report,opening,int(opening.fixture.id)) and report.human[1]!=report.human[2]
 
@@ -522,9 +525,26 @@ static func prepare_regular_match(season: SeasonState) -> Dictionary:
 	var id: int=int(fixture.get("id",-1))
 	if id!=3*season.round_index or fixture.get("round")!=season.round_index or fixture.get("neutral",false) \
 			or (fixture.get("away")==0)==(fixture.get("home")==0): return {}
+	return _prepare_managed_date(season,fixture,"standard_d2_regular")
+
+static func prepare_seeded_semifinal(season: SeasonState) -> Dictionary:
+	if season==null or season.career==null or season.career.active_tier()!=2 or season.build==null \
+			or season.phase!=SeasonState.Phase.SEMIFINAL or season.round_index!=10 \
+			or season.results.size()!=30 or season.player_results.size()!=10 \
+			or not season.final_fixture.is_empty() or season.champion!=-1 \
+			or not season.build.d1_pricing_valid() or season.build.pack_pending() \
+			or season.physical==null or not season.physical.pending.is_empty(): return {}
+	var opening=preload("standard_d1_opening.gd")
+	var bracket: Dictionary=opening.seeded_bracket(season.playoff_seeds,season.semifinals)
+	if bracket.is_empty() or bracket.club.is_empty() or not StoreShape.same(season.pending_fixture(),bracket.club): return {}
+	return _prepare_managed_date(season,bracket.club,"standard_d2_semifinal")
+
+static func _prepare_managed_date(season: SeasonState,fixture: Dictionary,kind: String) -> Dictionary:
 	var home: bool=fixture.home==0
 	var context:=_opening_venues(season)
-	if context==null or not StoreShape.same(SeasonVenues.fixture_for_id(context,id),fixture): return {}
+	if context!=null and kind=="standard_d2_semifinal":
+		context.semifinals.assign(season.semifinals.duplicate(true))
+	if context==null or not StoreShape.same(SeasonVenues.fixture_for_id(context,int(fixture.id)),fixture): return {}
 	var field:=SeasonVenues.field_for_fixture(context,fixture)
 	var stadium:=SeasonVenues.for_fixture(context,fixture)
 	var venue:=StadiumLayoutSnapshot.key(stadium) if not stadium.is_empty() else ""
@@ -534,7 +554,7 @@ static func prepare_regular_match(season: SeasonState) -> Dictionary:
 	var physical=preload("physical_fixtures.gd")
 	var state: MatchState=physical._match_materialized(season,fixture,stadium)
 	if state==null or not StoreShape.same(state.stadium,stadium) or not state.sure_shot.enable_current_evidence(): return {}
-	return {"kind":"standard_d2_regular","season":season,"build":season.build,"state":state,
+	return {"kind":kind,"season":season,"build":season.build,"state":state,
 		"context":null if home else context,"fixture":fixture.duplicate(true),"field":field,"venue":venue,"player_home":home}
 
 
