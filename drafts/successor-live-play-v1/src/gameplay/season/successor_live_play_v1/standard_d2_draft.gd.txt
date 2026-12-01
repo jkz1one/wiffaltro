@@ -496,9 +496,13 @@ static func prepare_round_two_siblings(head: Dictionary,opening: Dictionary={}) 
 	return {"opening":exact,"jobs":[first,second],"round_two_sha256":pin} if seen.size()==6 else {}
 
 
-static func round_two_evidence_sha256(head: Dictionary) -> String:
-	var text: String=Transition._slot_text({"prior":head.settlement,"market":head.shop,"development":head.development,
-		"human":head.round_two_human,"reports":head.round_two_reports})
+static func round_two_evidence_sha256(head: Dictionary,tier: int=2) -> String:
+	var material: Dictionary={"prior":head.settlement,"market":head.get("shop",{}),"human":head.round_two_human,"reports":head.round_two_reports}
+	if tier==3:
+		material.kind="standard-d3-round-two-payout-v1"
+	else:
+		material.development=head.development
+	var text: String=Transition._slot_text(material)
 	return text.sha256_text() if not text.is_empty() else ""
 
 
@@ -510,7 +514,8 @@ static func _project_round_two_paid(head: Dictionary,prepared: Dictionary={}) ->
 	var reports: Array=head.get("round_two_reports",[])
 	if reports.size()!=2: return {}
 	var checked:=prepare_round_two_siblings(head) if prepared.is_empty() else prepared
-	if checked.is_empty(): return {}
+	if checked.is_empty() or checked.opening.kind not in ["standard_d2_round_two","standard_d3_round_two"]: return {}
+	var tier: int=3 if checked.opening.kind=="standard_d3_round_two" else 2
 	var before: SeasonState=checked.opening.season
 	var prior: Dictionary=head.settlement.duplicate(true)
 	# These rows already came from the independently checked first payout;
@@ -519,9 +524,9 @@ static func _project_round_two_paid(head: Dictionary,prepared: Dictionary={}) ->
 	prior.player_results=before.player_results.duplicate(true)
 	var core=preload("standard_d1_settlement.gd")
 	var ordinary: Dictionary=core._project_regular({"human":checked.opening,"report":head.round_two_human,
-		"jobs":checked.jobs,"reports":reports},[prior],false,{},2)
+		"jobs":checked.jobs,"reports":reports},[prior],false,{},tier)
 	if ordinary.is_empty(): return {}
-	var history:=round_two_evidence_sha256(head)
+	var history:=round_two_evidence_sha256(head,tier)
 	var projection: String=Transition._slot_text(ordinary)
 	if history.is_empty() or projection.is_empty(): return {}
 	var scores: Array=[]
@@ -529,9 +534,16 @@ static func _project_round_two_paid(head: Dictionary,prepared: Dictionary={}) ->
 		var row: Dictionary=ordinary.results[index]
 		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
 	var closing: Dictionary=ordinary.rewards["0"]
-	var receipt: Dictionary={"version":1,"kind":"standard-d2-round-two-payout-v1","evidence_sha256":history,
+	var receipt: Dictionary={"version":1,"kind":"standard-d3-round-two-payout-v1" if tier==3 else "standard-d2-round-two-payout-v1","evidence_sha256":history,
 		"projection_sha256":projection.sha256_text(),"round_index":2,"cash":int(closing.closing_cash),
 		"credits":int(head.offer.credits),"scores":scores,"rewards":ordinary.rewards}
+	if tier==3:
+		if not before.build.d3_sponsors_valid() or before.build.cash()!=receipt.cash: return {}
+		var roster: Array=before.build.roster()
+		if roster.is_empty(): return {}
+		var player:=before.build.definition(roster[0])
+		if player==null: return {}
+		receipt.local_legends_stamps=int(player.season_sponsors.get("E05",-1))
 	return {"season":before,"receipt":receipt}
 
 
