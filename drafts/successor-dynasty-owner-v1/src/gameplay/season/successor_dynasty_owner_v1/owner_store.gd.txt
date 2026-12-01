@@ -6910,7 +6910,9 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if regular_cpu: keys.append("regular_reports")
 	var regular_paid: bool=value is Dictionary and value.has("regular_settlement")
 	if regular_paid: keys.append("regular_settlement")
-	var version: int=11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
+	var paged: bool=value is Dictionary and value.has("regular_rows")
+	if paged: keys.append("regular_rows")
+	var version: int=12 if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
 	if (version<10 and bytes.size()>INSTALLED_STANDARD_D2_LIMIT) or not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d3_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
@@ -6927,6 +6929,11 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if regular_cpu and (not regular or not value.regular_reports is Array or value.regular_reports.size() not in [1,2] or not Codec.primitive(value.regular_reports)): return {}
 	if regular_paid and (not regular_cpu or value.regular_reports.size()!=2 or not standard_d3_regular_payout_valid(value.regular_settlement)
 			or not Codec.whole(value.regular_settlement.round_index,3,3)): return {}
+	if paged:
+		if not regular_paid or not value.regular_rows is Array or value.regular_rows.size()!=1: return {}
+		var row: Variant=value.regular_rows[0]
+		if not Codec.keys(row,["visit","human_page"]) or not Codec.whole(row.visit,3,3) \
+				or not contract.valid_retry_page(row.human_page): return {}
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -7021,6 +7028,11 @@ static func _standard_d3_draft_view(head: Dictionary) -> Dictionary:
 							var settled:=_project_standard_d3_inline_regular(head,jobs)
 							if settled.is_empty() or not Codec.same(settled.receipt,head.regular_settlement): return {}
 							_standard_d3_regular_paid_view(view,settled.receipt)
+							if head.has("regular_rows"):
+								var paged_opening:=_standard_d3_first_paged_opening(head,settled)
+								var paged_human:=_read_standard_d3_paged_regular_human(head,paged_opening)
+								if paged_human.is_empty(): return {}
+								_standard_d3_paged_regular_held_view(view,paged_human)
 			_standard_d2_round_two_cpu_view(view,siblings)
 	elif _checked_standard_d2_siblings(head,3).is_empty(): return {}
 	view.cpu_scores=[]
@@ -7044,6 +7056,9 @@ static func worker_standard_d3_cold(source: Dictionary) -> Dictionary:
 static func _bind_standard_d3_draft(bytes: PackedByteArray,view: Dictionary) -> Dictionary:
 	_installed_standard_d3_bound=bytes.duplicate()
 	view.bytes=bytes.duplicate()
+	if view.get("d3_paged_regular",false):
+		view.state="standard_d3_paged_regular_held"
+		return view
 	view.state="standard_d3_regular_paid" if view.has("regular_paid_scores") else ("standard_d3_regular_held" if view.has("regular_score") else ("standard_d3_round_two_paid" if view.has("round_two_scores") else ("standard_d3_round_two_held" if view.has("round_two_score") else ("standard_d3_paid" if view.has("round_index") else ("standard_d3_held" if view.has("opening_score") else "standard_d3_draft")))))
 	return view
 
@@ -7148,12 +7163,16 @@ static func open_installed_standard_d3_regular_game(app: Variant) -> bool:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound \
 			or not _installed_standard_d2_play.is_empty() or not _matches(expected): return false
 	var source:=_installed_standard_d3_source()
-	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=8 \
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [8,11] \
 			or _standard_d3_archive(source.value).is_empty(): return false
-	var exact:=_project_standard_d3_regular_base(source.value)
-	if exact.is_empty(): return false
-	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
-	var opening: Dictionary=api.prepare_regular_match(exact.season,3)
+	var opening: Dictionary={}
+	if int(source.value.version)==11:
+		opening=_standard_d3_first_paged_opening(source.value)
+	else:
+		var exact:=_project_standard_d3_regular_base(source.value)
+		if exact.is_empty(): return false
+		var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+		opening=api.prepare_regular_match(exact.season,3)
 	if opening.is_empty() or not _matches(expected) or not app._mount_installed_standard_d1_match(opening): return false
 	_installed_standard_d2_play={"app":weakref(app),"lab":weakref(app.lab),"bytes":expected.duplicate(),"opening":opening}
 	return true
@@ -7217,6 +7236,102 @@ static func save_installed_standard_d3_round_two(app: Variant) -> Dictionary:
 		return {"bytes":bytes,"state":"standard_d3_recheck"}
 	return {}
 
+# The new report page follows the already proven D2 page-before-head
+# protocol. D3 inline reports and payouts remain exactly as recorded.
+const STANDARD_D3_REGULAR_HUMAN_PAGE: String="WIFFALTRO-STANDARD-D3-REGULAR-HUMAN/1\n"
+
+static func _standard_d3_first_paged_opening(head: Dictionary,derived: Dictionary={}) -> Dictionary:
+	if not head.has("regular_settlement"): return {}
+	var paid:=_project_standard_d3_inline_regular(head) if derived.is_empty() else derived
+	if paid.is_empty() or not Codec.same(paid.receipt,head.regular_settlement): return {}
+	var season: SeasonState=paid.season
+	if season.round_index!=3 or season.pending_fixture().get("id")!=9: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	return api.prepare_regular_match(season,3)
+
+static func _standard_d3_paged_regular_human_page(head: Dictionary,opening: Dictionary,report: Dictionary) -> PackedByteArray:
+	if opening.get("kind")!="standard_d3_regular" or not head.has("regular_settlement") \
+			or opening.fixture.get("round")!=3 or opening.fixture.get("id")!=9 \
+			or report.is_empty() or not Codec.primitive(report): return PackedByteArray()
+	var contract=preload("standard_d1_transition.gd")
+	var prior:=head.duplicate()
+	for key: String in ["version","stamp","regular_rows"]: prior.erase(key)
+	var anchor: String=contract._slot_text(prior)
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	var build: String=shop.regular_build_pin(opening.build)
+	if anchor.is_empty() or not BaseArchive._digest(build): return PackedByteArray()
+	var text: String=contract._slot_text({"version":1,"visit":int(opening.fixture.round),"anchor":anchor.sha256_text(),
+		"build":build,"report":report})
+	return PackedByteArray() if text.is_empty() else (STANDARD_D3_REGULAR_HUMAN_PAGE+text).to_utf8_buffer()
+
+static func _read_standard_d3_paged_regular_human(head: Dictionary,opening: Dictionary) -> Dictionary:
+	if opening.is_empty() or not head.has("regular_rows") or head.regular_rows.size()!=1: return {}
+	var dated: Dictionary=head.regular_rows[0]
+	if dated.visit!=opening.fixture.round or not dated.has("human_page"): return {}
+	var page:=_read_installed_standard_d1_retry_page(dated.human_page)
+	var text:=page.get_string_from_utf8()
+	if not text.begins_with(STANDARD_D3_REGULAR_HUMAN_PAGE): return {}
+	var row: Variant=JSON.parse_string(text.trim_prefix(STANDARD_D3_REGULAR_HUMAN_PAGE))
+	if not row is Dictionary or not row.get("report") is Dictionary: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	return row.report if _standard_d3_paged_regular_human_page(head,opening,row.report)==page and api.report_valid(row.report,opening) else {}
+
+static func _stage_standard_d3_first_paged_human(head: Dictionary,ref: Dictionary) -> Dictionary:
+	var contract=preload("standard_d1_transition.gd")
+	if int(head.get("version",0))!=11 or not contract.valid_retry_page(ref) or head.has("regular_rows"): return {}
+	var staged:=head.duplicate()
+	staged.version=12
+	staged.erase("stamp")
+	staged.regular_rows=[{"visit":3,"human_page":ref}]
+	var body: String=contract._slot_text(staged)
+	if body.is_empty(): return {}
+	staged.stamp=body.sha256_text()
+	var exact: PackedByteArray=(INSTALLED_STANDARD_D3_DRAFT+contract._slot_text(staged)).to_utf8_buffer()
+	var checked:=_standard_d3_head(exact)
+	if checked.is_empty() or not Codec.same(checked.regular_rows,staged.regular_rows): return {}
+	for field: String in head:
+		if field not in ["version","stamp"] and not Codec.same(checked.get(field),head[field]): return {}
+	return {"bytes":exact,"head":checked}
+
+static func _standard_d3_paged_regular_held_view(view: Dictionary,report: Dictionary) -> void:
+	view.state="standard_d3_paged_regular_held"
+	view.d3_paged_regular=true
+	_standard_d2_regular_held_view(view,report)
+	_standard_d2_regular_cpu_view(view,[])
+
+static func _save_standard_d3_paged_human(app: Variant,bind: Dictionary,head: Dictionary,expected: PackedByteArray) -> Dictionary:
+	var view: Dictionary=app.installed_dugout_d1_draft.duplicate(true)
+	if view.get("bytes")!=expected or view.get("state")!="standard_d3_regular_paid": return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var report: Dictionary=api.capture_opening(app,bind.opening)
+	var page:=_standard_d3_paged_regular_human_page(head,bind.opening,report)
+	var contract=preload("standard_d1_transition.gd")
+	var staged:=_stage_standard_d3_first_paged_human(head,contract.retry_page(page))
+	if staged.is_empty() or not api.bound(app,bind.opening) or not _matches(expected): return {}
+	var bytes: PackedByteArray=staged.bytes
+	# A stop here can leave only an orphan page. No head references it until
+	# the exact readback, field/lineup check and current revision all pass.
+	saving=true
+	var captured: Dictionary={}
+	if _keep_installed_dugout_d1_page(page):
+		captured=_read_standard_d3_paged_regular_human(staged.head,bind.opening)
+	var outcome: String="not_renamed"
+	# Compare the canonical wire, as in D2: the live report contains typed
+	# numbers and names that JSON hydrates as different Variant types.
+	if not captured.is_empty() and contract._slot_text(captured)==contract._slot_text(report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		retire_installed_standard_d1_match(app)
+		view.bytes=bytes.duplicate()
+		_standard_d3_paged_regular_held_view(view,captured)
+		return view
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"bytes":bytes,"state":"standard_d3_recheck"}
+	return {}
+
 static func save_installed_standard_d3_regular_game(app: Variant) -> Dictionary:
 	var bind:=_installed_standard_d2_play
 	var expected: PackedByteArray=app.saved_bytes
@@ -7224,9 +7339,10 @@ static func save_installed_standard_d3_regular_game(app: Variant) -> Dictionary:
 			or bind.is_empty() or bind.app.get_ref()!=app or bind.lab.get_ref()!=app.lab \
 			or bind.bytes!=expected or bind.opening.kind!="standard_d3_regular" or not _matches(expected): return {}
 	var source:=_installed_standard_d3_source()
-	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=8 \
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [8,11] \
 			or _standard_d3_archive(source.value).is_empty(): return {}
 	var head: Dictionary=source.value
+	if int(head.version)==11: return _save_standard_d3_paged_human(app,bind,head,expected)
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
 	var captured: Dictionary=api.capture_opening(app,bind.opening)
 	if captured.is_empty() or not Codec.primitive(captured): return {}
@@ -7802,7 +7918,7 @@ static func _standard_d2_round_two_cpu_view(view: Dictionary,reports: Array) -> 
 # report, but not the sibling progress or enclosing sequence number.
 static func _standard_d3_regular_human_pin(head: Dictionary) -> String:
 	var core:=head.duplicate()
-	for key: String in ["version","stamp","regular_reports","regular_settlement"]: core.erase(key)
+	for key: String in ["version","stamp","regular_reports","regular_settlement","regular_rows"]: core.erase(key)
 	core.kind="standard-d3-regular-human-v1"
 	var contract=preload("standard_d1_transition.gd")
 	var text: String=contract._slot_text(core)
@@ -9278,7 +9394,7 @@ static func _standard_d2_shop_view(view: Dictionary,receipt: Dictionary) -> void
 	view.shop_items=receipt.items.duplicate(true)
 
 static func _project_checked_standard_d3_paid(head: Dictionary) -> Dictionary:
-	if not int(head.get("version",0)) in [4,5,6,7,8,9,10,11]: return {}
+	if not int(head.get("version",0)) in [4,5,6,7,8,9,10,11,12]: return {}
 	var draft: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
 	var projection: Dictionary=draft._project_paid_opening(head.offer,head.picks,head.human,head.reports,3)
 	return projection if not projection.is_empty() and Codec.same(projection.receipt,head.settlement) \
