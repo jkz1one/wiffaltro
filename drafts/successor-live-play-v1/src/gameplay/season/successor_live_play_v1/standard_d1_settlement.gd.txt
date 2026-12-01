@@ -88,13 +88,14 @@ class QualifiedSemifinalFork extends "res://src/gameplay/season/successor_live_p
 
 # Detached only. A separate native caller must supply an independently
 # replayed and pinned Round 10 seed; this helper never accesses a save.
-static func _qualified_semifinal_fork(source: SeasonState) -> SeasonState:
+static func _qualified_semifinal_fork(source: SeasonState,tier: int=1) -> SeasonState:
 	if source==null or source.get_script()!=FinalRegularSeedFork or source.phase!=SeasonState.Phase.SEMIFINAL \
 			or source.round_index!=10 or source.results.size()!=30 or source.player_results.size()!=10 \
 			or source.champion!=-1 or not source.final_fixture.is_empty() or source.ownership==null \
 			or source.build==null or not source.build.d1_pricing_valid() or source.build.pack_pending() \
-			or source.career==null or source.career.active_tier()!=1 or source.opponents==null \
+			or source.career==null or source.career.active_tier()!=tier or source.opponents==null \
 			or not source.league_rules.is_empty() or source.opponents.clubs.size()!=5: return null
+	if tier==2 and (source.opponents._format!=13 or source.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE): return null
 	var bracket:=Npc.Opening.seeded_bracket(source.playoff_seeds,source.semifinals)
 	if bracket.is_empty() or bracket.club.is_empty() or not Codec.same(source.pending_fixture(),bracket.club): return null
 	var fresh:=QualifiedSemifinalFork.new()
@@ -286,6 +287,26 @@ static func _project_qualified_semifinals(source: SeasonState, seed: Dictionary,
 	if opening.is_empty(): return {}
 	var receipt_pin:=Contract._slot_text(seed).sha256_text()
 	var job: Dictionary=Npc._prepare_qualified_sibling(opening,managed,receipt_pin)
+	var result:=_apply_qualified_semifinals(season,opening,job,managed,sibling,1)
+	if not result.is_empty(): result.seed_sha256=receipt_pin
+	return result
+
+# Reuse the admitted native settlement without accepting a D1 history or
+# legacy stadium as proof of the carried D2 visit.
+static func project_d2_qualified_semifinals(source: SeasonState, managed: Dictionary, sibling: Dictionary, managed_pin: String) -> Dictionary:
+	var season:=_qualified_semifinal_fork(source,2)
+	if season==null: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	# The replayed source holds the verified regular resolver. The new
+	# settlement fork intentionally has no resolver until applying the pair.
+	# Construct disposable MatchStates from the unmodified checked source.
+	var opening: Dictionary=api.prepare_seeded_semifinal(source)
+	var job: Dictionary=api.prepare_semifinal_sibling(opening,managed,managed_pin)
+	return _apply_qualified_semifinals(season,opening,job,managed,sibling,2)
+
+static func _apply_qualified_semifinals(season: SeasonState,opening: Dictionary,job: Dictionary,managed: Dictionary,sibling: Dictionary,tier: int) -> Dictionary:
+	var regular := season.results.duplicate(true)
+	var regular_managed := season.player_results.duplicate(true)
 	if job.is_empty() or not Npc.valid(sibling,job): return {}
 	var cpu:=_npc_result(sibling,job)
 	var h: Array=managed.human
@@ -310,12 +331,12 @@ static func _project_qualified_semifinals(source: SeasonState, seed: Dictionary,
 	resolver._owner=null;resolver.projecting=false
 	if not ok or resolver.cursor!=1 or season.round_index!=10 or season.phase!=SeasonState.Phase.FINAL \
 			or season.champion!=-1 or season.results.size()!=32 or season.player_results.size()!=11 \
-			or not Codec.same(season.results.slice(0,30),seed.results) or not Codec.same(season.player_results.slice(0,10),seed.player_results) \
-			or not Codec.same(season.results[31],cpu) or not season.career.sync(season) or season.career.active_tier()!=1: return {}
+			or not Codec.same(season.results.slice(0,30),regular) or not Codec.same(season.player_results.slice(0,10),regular_managed) \
+			or not Codec.same(season.results[31],cpu) or not season.career.sync(season) or season.career.active_tier()!=tier: return {}
 	var rounds: Array=season.results.slice(30)
 	var rewards:=_qualified_semifinal_rewards(season,before,rounds)
 	if rewards.is_empty(): return {}
-	return {"season":season,"seed_sha256":receipt_pin,"semifinals":rounds.duplicate(true),
+	return {"season":season,"semifinals":rounds.duplicate(true),
 		"final_fixture":season.final_fixture.duplicate(true),"rewards":rewards}
 
 static func _qualified_semifinal_rewards(season: SeasonState,before: Dictionary,games: Array) -> Dictionary:

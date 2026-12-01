@@ -6958,7 +6958,7 @@ static func _standard_d2_regular_rows_valid(head: Dictionary) -> bool:
 		var visit: int=3+i
 		if not row is Dictionary or not Codec.whole(row.get("visit"),visit,visit): return false
 		var keys: Array=["visit"]
-		for field: String in ["shop","human_page","cpu_pages","settlement","managed_semifinal_page","cpu_semifinal_page"]:
+		for field: String in ["shop","human_page","cpu_pages","settlement","managed_semifinal_page","cpu_semifinal_page","semifinal_settlement"]:
 			if row.has(field): keys.append(field)
 		if not Codec.keys(row,keys) or keys.size()==1 or not previous.has("settlement"): return false
 		var cash: int=int(previous.settlement.cash)
@@ -6987,6 +6987,7 @@ static func _standard_d2_regular_rows_valid(head: Dictionary) -> bool:
 			var ref: Variant=row.cpu_semifinal_page
 			if not row.has("managed_semifinal_page") or not contract.valid_retry_page(ref) or seen.has(ref.source_sha256): return false
 			seen[ref.source_sha256]=true
+		if row.has("semifinal_settlement") and not _standard_d2_semifinal_settlement_bound(row,head.offer): return false
 		previous=row
 	return true
 
@@ -7554,6 +7555,7 @@ static func _standard_d2_managed_semifinal_page(head: Dictionary,opening: Dictio
 	if rows.size()!=7 or int(date.get("visit",-1))!=9 or not date.has("settlement"): return PackedByteArray()
 	date.erase("managed_semifinal_page")
 	date.erase("cpu_semifinal_page")
+	date.erase("semifinal_settlement")
 	rows[-1]=date
 	var prior:=head.duplicate()
 	prior.erase("stamp")
@@ -7995,6 +7997,13 @@ static func _standard_d2_replay_regular_rows(head: Dictionary,session: SeasonSta
 				var sibling:=_read_standard_d2_regular_cpu(row.cpu_semifinal_page,pin,job)
 				if sibling.is_empty(): return {}
 				if not view.is_empty(): _standard_d2_semifinal_cpu_view(view,sibling)
+				if row.has("semifinal_settlement"):
+					var paid_semi:=_project_standard_d2_semifinal_settlement(row,head.offer,session,report,sibling)
+					if paid_semi.is_empty() or not Codec.same(paid_semi.receipt,row.semifinal_settlement): return {}
+					session=paid_semi.season
+					if not view.is_empty(): _standard_d2_semifinal_paid_view(view,paid_semi.receipt)
+				else:
+					current={"managed_semifinal":report,"cpu_semifinal":sibling}
 	if not view.is_empty() and session.phase==SeasonState.Phase.REGULAR: view.regular_shop_visit=session.round_index
 	return {"session":session,"current":current}
 
@@ -8056,6 +8065,123 @@ static func settle_installed_standard_d2_regular(expected: PackedByteArray,view:
 		saved.state="standard_d2_final_regular_seeded" if seeded else "standard_d2_regular_paid"
 		_standard_d2_regular_paid_view(saved,receipt)
 		if not seeded: saved.regular_shop_visit=int(receipt.round_index)
+		return {"outcome":outcome,"view":saved}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
+static func standard_d2_semifinal_settlement_valid(value: Variant) -> bool:
+	if not Codec.keys(value,["version","kind","evidence_sha256","projection_sha256","cash","credits","scores","rewards","final_fixture"]) \
+			or not Codec.whole(value.version,1,1) or value.kind!="standard-d2-qualified-semifinals-paid-v1" \
+			or not BaseArchive._digest(value.evidence_sha256) or not BaseArchive._digest(value.projection_sha256) \
+			or not Codec.whole(value.cash,0,100000) or not Codec.whole(value.credits,214,2147483647) \
+			or not value.scores is Array or value.scores.size()!=2 or not value.rewards is Dictionary or value.rewards.size()!=4 \
+			or not value.rewards.has("0"): return false
+	for i: int in range(2):
+		var score: Variant=value.scores[i]
+		if not score is Array or score.size()!=3 or not Codec.whole(score[0],30+i,30+i) \
+				or not Codec.whole(score[1],0,100000) or not Codec.whole(score[2],0,100000) or score[1]==score[2]: return false
+	for club: Variant in value.rewards:
+		if club not in ["0","1","2","3","4","5"]: return false
+		var row: Variant=value.rewards[club]
+		if not Codec.keys(row,["fixture","win","opening_cash","closing_cash","reward_event"]) \
+				or not Codec.whole(row.fixture,30,31) or not row.win is bool or not Codec.whole(row.opening_cash,0,100000) \
+				or not Codec.whole(row.closing_cash,0,100000) or not row.reward_event is Dictionary \
+				or row.reward_event.get("op")!="reward" or row.reward_event.get("game")!=row.fixture \
+				or row.reward_event.get("win")!=row.win: return false
+	var final: Variant=value.final_fixture
+	return value.rewards["0"].closing_cash==value.cash and Codec.keys(final,["id","round","home","away","neutral"]) \
+		and Codec.whole(final.id,32,32) and Codec.whole(final.round,11,11) and final.neutral==true \
+		and Codec.whole(final.home,0,5) and Codec.whole(final.away,0,5) and final.home!=final.away
+
+static func _standard_d2_semifinal_pin(date: Dictionary) -> String:
+	var contract=preload("standard_d1_transition.gd")
+	return contract._slot_text({"seed":date.settlement,"managed":date.managed_semifinal_page,"cpu":date.cpu_semifinal_page}).sha256_text()
+
+static func _standard_d2_semifinal_settlement_bound(date: Dictionary,offer: Dictionary) -> bool:
+	if not date.has("managed_semifinal_page") or not date.has("cpu_semifinal_page") or not date.has("settlement"): return false
+	var receipt: Variant=date.get("semifinal_settlement")
+	if not standard_d2_semifinal_settlement_valid(receipt) or receipt.credits!=offer.credits or receipt.evidence_sha256!=_standard_d2_semifinal_pin(date): return false
+	var seed: Dictionary=date.settlement
+	var api: Script=load(STANDARD_D1_OPENING_PATH)
+	var bracket: Dictionary=api.seeded_bracket(seed.playoff_seeds,seed.semifinals)
+	if bracket.is_empty() or bracket.club.is_empty(): return false
+	var winners: Array[int]=[]
+	for game: Dictionary in bracket.games:
+		var score: Array=receipt.scores[int(game.id)-30]
+		var winner: int=int(game.away if score[1]>score[2] else game.home)
+		winners.append(winner)
+		for club: int in [int(game.away),int(game.home)]:
+			var reward: Dictionary=receipt.rewards.get(str(club),{})
+			if reward.get("fixture")!=game.id or reward.get("win")!=(club==winner) \
+					or reward.get("opening_cash")!=seed.rewards[str(club)].closing_cash: return false
+	var seed_order: Array[int]=[]
+	for club: Variant in seed.playoff_seeds: seed_order.append(int(club))
+	winners.sort_custom(func(a: int,b: int) -> bool: return seed_order.find(a)<seed_order.find(b))
+	return Codec.same(receipt.final_fixture,{"id":32,"round":11,"home":winners[0],"away":winners[1],"neutral":true})
+
+static func _project_standard_d2_semifinal_settlement(date: Dictionary,offer: Dictionary,session: SeasonState,managed: Dictionary,sibling: Dictionary) -> Dictionary:
+	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
+	var result: Dictionary=api.project_d2_qualified_semifinals(session,managed,sibling,date.managed_semifinal_page.source_sha256)
+	if result.is_empty(): return {}
+	var settled: SeasonState=result.season
+	var contract=preload("standard_d1_transition.gd")
+	var scores: Array=[]
+	for row: Dictionary in result.semifinals:
+		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	scores.sort_custom(func(a: Array,b: Array) -> bool: return a[0]<b[0])
+	var projection: String=contract._slot_text({"results":settled.results,"player_results":settled.player_results,"build":settled.build.to_data(),
+		"opponents":settled.opponents.to_data(),"career":settled.career.runs[-1],"final":settled.final_fixture})
+	if projection.is_empty(): return {}
+	var receipt: Dictionary={"version":1,"kind":"standard-d2-qualified-semifinals-paid-v1","evidence_sha256":_standard_d2_semifinal_pin(date),
+		"projection_sha256":projection.sha256_text(),"cash":settled.cash(),"credits":int(offer.credits),
+		"scores":scores,"rewards":result.rewards,"final_fixture":result.final_fixture}
+	var checked:=date.duplicate()
+	checked.semifinal_settlement=receipt
+	return {"receipt":receipt,"season":settled} if _standard_d2_semifinal_settlement_bound(checked,offer) else {}
+
+static func _standard_d2_semifinal_paid_view(view: Dictionary,receipt: Dictionary) -> void:
+	view.state="standard_d2_semifinals_paid"
+	view.cash=int(receipt.cash)
+	view.postseason_final_fixture=receipt.final_fixture.duplicate(true)
+
+static func worker_standard_d2_semifinal_payout(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
+	var head: Dictionary=source.value
+	if head.version!=14 or _standard_d2_archived_source(head).is_empty(): return {}
+	var date:=_standard_d2_latest_regular_row(head)
+	if not date.has("cpu_semifinal_page") or date.has("semifinal_settlement"): return {}
+	var replay:=_standard_d2_restore_regular_rows(head)
+	if replay.is_empty() or not replay.current.has("cpu_semifinal"): return {}
+	return _project_standard_d2_semifinal_settlement(date,head.offer,replay.session,replay.current.managed_semifinal,replay.current.cpu_semifinal).get("receipt",{})
+
+static func settle_installed_standard_d2_semifinals(expected: PackedByteArray,view: Dictionary,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d2_bound or not _matches(expected) \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER) or view.get("bytes")!=expected \
+			or view.get("state")!="standard_d2_semifinal_held": return {}
+	var source:=_installed_standard_d2_source()
+	if source.is_empty() or source.bytes!=expected or source.value.version!=14 or _standard_d2_archived_source(source.value).is_empty(): return {}
+	var old: Dictionary=source.value
+	var date:=_standard_d2_latest_regular_row(old).duplicate(true)
+	if not date.has("cpu_semifinal_page") or date.has("semifinal_settlement"): return {}
+	var receipt: Dictionary=reader.take_standard_d2_semifinal_payout(expected)
+	date.semifinal_settlement=receipt
+	if not _standard_d2_semifinal_settlement_bound(date,old.offer) or receipt.rewards["0"].opening_cash!=view.get("cash") \
+			or receipt.credits!=view.get("credits"): return {}
+	var human: Array=view.get("managed_semifinal_score",[])
+	var cpu: Array=view.get("cpu_semifinal_score",[])
+	if human.size()!=3 or cpu.size()!=3 or int(human[0]) not in [30,31] or int(cpu[0]) not in [30,31] or human[0]==cpu[0] \
+			or not Codec.same(receipt.scores[int(human[0])-30],human) or not Codec.same(receipt.scores[int(cpu[0])-30],cpu): return {}
+	var staged:=_stage_standard_d2_regular_row(old,date)
+	if staged.is_empty() or not _matches(expected): return {}
+	var bytes: PackedByteArray=staged.bytes
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d2_bound=bytes.duplicate()
+		var saved:=view.duplicate(true)
+		saved.bytes=bytes.duplicate()
+		_standard_d2_semifinal_paid_view(saved,receipt)
 		return {"outcome":outcome,"view":saved}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
@@ -8314,7 +8440,7 @@ static func open_installed_standard_d2_draft(expected: PackedByteArray,reader: N
 	view.bytes=expected.duplicate()
 	var date:=_standard_d2_latest_regular_row(head)
 	view.state=("standard_d2_regular_paid" if not date.has("human_page") or date.has("settlement") else "standard_d2_regular_held") if head.has("regular_date") else "standard_d2_round_two_paid" if head.has("round_two_settlement") else "standard_d2_round_two_held" if head.has("round_two_human") else ("standard_d2_paid" if head.has("settlement") else ("standard_d2_held" if head.has("human") else "standard_d2_draft"))
-	if view.has("playoff_seeds"): view.state="standard_d2_semifinal_held" if view.has("managed_semifinal_score") else "standard_d2_final_regular_seeded"
+	if view.has("playoff_seeds"): view.state="standard_d2_semifinals_paid" if view.has("postseason_final_fixture") else ("standard_d2_semifinal_held" if view.has("managed_semifinal_score") else "standard_d2_final_regular_seeded")
 	return view
 
 static func pick_installed_standard_d2(expected: PackedByteArray,id: String) -> Dictionary:
