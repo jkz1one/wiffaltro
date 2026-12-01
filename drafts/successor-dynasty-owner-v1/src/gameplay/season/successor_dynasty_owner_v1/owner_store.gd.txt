@@ -81,6 +81,7 @@ static var _installed_standard_d1_play: Dictionary={}
 static var _installed_standard_d2_play: Dictionary={}
 static var _installed_standard_regular_shop: Dictionary={}
 static var _installed_standard_d2_regular_shop: Dictionary={}
+static var _installed_standard_d3_regular_shop: Dictionary={}
 const INSTALLED_STANDARD_D1_HELD: String="WIFFALTRO-COMMON-STANDARD-D1-OPENING/1\n"
 const INSTALLED_STANDARD_D1_ORDERED_VERSION: int=22
 const INSTALLED_STANDARD_D1_JOURNAL_VERSION: int=23
@@ -670,6 +671,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 	return same
 
 static func _invalidate() -> void:
+	_installed_standard_d3_regular_shop={}
 	_installed_standard_d2_play={}
 	_installed_standard_regular_shop={}
 	_installed_standard_d2_regular_shop={}
@@ -6912,7 +6914,8 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if regular_paid: keys.append("regular_settlement")
 	var paged: bool=value is Dictionary and value.has("regular_rows")
 	if paged: keys.append("regular_rows")
-	var version: int=12 if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
+	var next_market: bool=paged and value.regular_rows is Array and value.regular_rows.size()==2
+	var version: int=(13 if next_market else 12) if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
 	if (version<10 and bytes.size()>INSTALLED_STANDARD_D2_LIMIT) or not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d3_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
@@ -6930,7 +6933,7 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if regular_paid and (not regular_cpu or value.regular_reports.size()!=2 or not standard_d3_regular_payout_valid(value.regular_settlement)
 			or not Codec.whole(value.regular_settlement.round_index,3,3)): return {}
 	if paged:
-		if not regular_paid or not value.regular_rows is Array or value.regular_rows.size()!=1: return {}
+		if not regular_paid or not value.regular_rows is Array or value.regular_rows.size() not in [1,2]: return {}
 		var row: Variant=value.regular_rows[0]
 		var row_keys: Array=["visit","human_page"]
 		var with_cpu: bool=row is Dictionary and row.has("cpu_pages")
@@ -6947,6 +6950,10 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 			for ref: Variant in row.cpu_pages:
 				if not contract.valid_retry_page(ref) or used.has(ref.source_sha256): return {}
 				used[ref.source_sha256]=true
+		if next_market:
+			var forthcoming: Variant=value.regular_rows[1]
+			if not with_settlement or not Codec.keys(forthcoming,["visit","shop"]) or not Codec.whole(forthcoming.visit,4,4) \
+					or not _installed_standard_regular_shop_shape(forthcoming.shop,4): return {}
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -7054,6 +7061,9 @@ static func _standard_d3_draft_view(head: Dictionary) -> Dictionary:
 										var paid_paged:=_project_standard_d3_paged_payout(head,paged_opening,paged_human,checked_cpu)
 										if paid_paged.is_empty() or not Codec.same(paid_paged.receipt,head.regular_rows[0].settlement): return {}
 										_standard_d3_paged_regular_paid_view(view,paid_paged.receipt)
+										var session: SeasonState=paid_paged.season
+										if not _standard_d3_replay_paged_market(head,session): return {}
+										view.cash=session.cash()
 			_standard_d2_round_two_cpu_view(view,siblings)
 	elif _checked_standard_d2_siblings(head,3).is_empty(): return {}
 	view.cpu_scores=[]
@@ -7286,7 +7296,7 @@ static func _standard_d3_paged_regular_human_page(head: Dictionary,opening: Dict
 	return PackedByteArray() if text.is_empty() else (STANDARD_D3_REGULAR_HUMAN_PAGE+text).to_utf8_buffer()
 
 static func _read_standard_d3_paged_regular_human(head: Dictionary,opening: Dictionary) -> Dictionary:
-	if opening.is_empty() or not head.has("regular_rows") or head.regular_rows.size()!=1: return {}
+	if opening.is_empty() or head.get("regular_rows",[]).is_empty(): return {}
 	var dated: Dictionary=head.regular_rows[0]
 	if dated.visit!=opening.fixture.round or not dated.has("human_page"): return {}
 	var page:=_read_installed_standard_d1_retry_page(dated.human_page)
@@ -9031,7 +9041,7 @@ static func _standard_d3_regular_paid_view(view: Dictionary,receipt: Dictionary)
 	view.local_legends_stamps=int(receipt.local_legends_stamps)
 
 static func _standard_d3_paged_payout_binding(head: Dictionary) -> Dictionary:
-	if not head.has("regular_settlement") or head.get("regular_rows",[]).size()!=1: return {}
+	if not head.has("regular_settlement") or head.get("regular_rows",[]).is_empty(): return {}
 	var row: Dictionary=head.regular_rows[0]
 	if row.get("visit")!=3 or row.get("cpu_pages",[]).size()!=2: return {}
 	return {"history":[head.settlement,head.round_two_settlement,head.regular_settlement],
@@ -9054,6 +9064,7 @@ static func _standard_d3_paged_regular_paid_view(view: Dictionary,receipt: Dicti
 	_standard_d3_regular_paid_view(view,receipt)
 	view.state="standard_d3_paged_regular_paid"
 	view.d3_paged_paid=true
+	view.regular_shop_visit=int(receipt.round_index)
 
 static func _settle_standard_d3_paged_regular(expected: PackedByteArray,head: Dictionary,view: Dictionary,reader: Node) -> Dictionary:
 	var proof:=_standard_d3_paged_payout_binding(head)
@@ -9565,7 +9576,12 @@ static func _standard_d2_shop_view(view: Dictionary,receipt: Dictionary) -> void
 	view.shop_items=receipt.items.duplicate(true)
 
 static func _project_checked_standard_d3_paid(head: Dictionary) -> Dictionary:
-	if not int(head.get("version",0)) in [4,5,6,7,8,9,10,11,12]: return {}
+	# Entry already parsed the exact D3 head dialect. Later dates still use
+	# this same opening receipt; prove its inputs instead of enumerating
+	# every later head version again here.
+	if not head.get("offer") is Dictionary or not head.get("picks") is Array \
+			or not head.get("human") is Dictionary or not head.get("reports") is Array \
+			or head.reports.size()!=2 or not standard_d3_opening_payout_valid(head.get("settlement")): return {}
 	var draft: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
 	var projection: Dictionary=draft._project_paid_opening(head.offer,head.picks,head.human,head.reports,3)
 	return projection if not projection.is_empty() and Codec.same(projection.receipt,head.settlement) \
@@ -13038,10 +13054,84 @@ static func _write_installed_standard_d2_regular_shop(expected: PackedByteArray,
 	if outcome=="renamed_unverified": _invalidate()
 	return {}
 
+# This is the market before the next game, not another payout or a mutation
+# of the exact preceding human and CPU pages.
+static func _standard_d3_replay_paged_market(head: Dictionary,session: SeasonState) -> bool:
+	if session==null or session.round_index!=4 or session.pending_fixture().get("id")!=12 			or session.career==null or session.career.active_tier()!=3 or not session.build.d3_sponsors_valid(): return false
+	var rows: Array=head.regular_rows
+	if rows.size()==1: return true
+	if rows.size()!=2 or not rows[1].has("shop"): return false
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	return shop.replay_regular_shop(session,rows[1].shop) and session.build.d3_sponsors_valid()
+
+static func _installed_standard_d3_paged_shop_source(expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected): return {}
+	var source:=_installed_standard_d3_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [12,13] 			or _standard_d3_archive(source.value).is_empty(): return {}
+	var head: Dictionary=source.value
+	if not head.regular_rows[0].has("settlement"): return {}
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	var session: SeasonState
+	if _installed_standard_d3_regular_shop.get("bytes")==expected:
+		session=_installed_standard_d3_regular_shop.session
+		if shop.regular_build_pin(session.build)!=_installed_standard_d3_regular_shop.pin: return {}
+	else:
+		var settled:=_project_standard_d3_paged_payout(head)
+		if settled.is_empty() or not Codec.same(settled.receipt,head.regular_rows[0].settlement): return {}
+		session=settled.season
+		if not _standard_d3_replay_paged_market(head,session): return {}
+	if session.round_index!=4 or not session.build.d3_sponsors_valid() 			or (not session.build._visit.open and not shop._open(session,session.round_index)): return {}
+	var pin: String=shop.regular_build_pin(session.build)
+	if pin.is_empty() or not _matches(expected): return {}
+	_installed_standard_d3_regular_shop={"bytes":expected.duplicate(),"session":session,"pin":pin}
+	return {"source":source,"session":session}
+
+static func _write_installed_standard_d3_paged_shop(expected: PackedByteArray,app: Variant,window: Node,ticket: RefCounted) -> Dictionary:
+	if _installed_standard_d3_regular_shop.get("bytes")!=expected or app.season!=_installed_standard_d3_regular_shop.session: return {}
+	var entry:=_installed_standard_d3_paged_shop_source(expected)
+	if entry.is_empty() or app.season!=entry.session: return {}
+	var command: Dictionary=window.take_base_archive_shop(ticket)
+	if command.is_empty(): return {}
+	var old: Dictionary=entry.source.value
+	var season: SeasonState=entry.session
+	var rows: Array=old.regular_rows
+	var commands: Array=rows[1].shop.commands.duplicate(true) if rows.size()==2 else []
+	if commands.size()>=128: return {}
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	var next: SeasonBuild=shop.regular_shop_candidate(season,command)
+	if next==null or not next.d3_sponsors_valid(): return {}
+	commands.append(command.duplicate(true))
+	var journal: Dictionary={"visit":4,"cash":next.cash(),"commands":commands,"build_sha256":shop.regular_build_pin(next)}
+	if not _installed_standard_regular_shop_shape(journal,4): return {}
+	var stage:=old.duplicate(true)
+	stage.version=13
+	stage.regular_rows=[rows[0],{"visit":4,"shop":journal}]
+	stage.erase("stamp")
+	var contract=preload("standard_d1_transition.gd")
+	var tail: String=contract._slot_text(stage)
+	if tail.is_empty(): return {}
+	stage.stamp=tail.sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D3_DRAFT+contract._slot_text(stage)).to_utf8_buffer()
+	var checked:=_standard_d3_head(bytes)
+	if checked.is_empty() or contract._slot_text(checked)!=contract._slot_text(stage) or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		shop.NativeSeason._source_public_adopt_build(season,next)
+		_installed_standard_d3_bound=bytes.duplicate()
+		_installed_standard_d3_regular_shop={"bytes":bytes.duplicate(),"session":season,"pin":journal.build_sha256}
+		var view: Dictionary=app.installed_dugout_d1_draft.duplicate(true)
+		view.bytes=bytes.duplicate()
+		view.cash=next.cash()
+		return {"view":view,"session":season}
+	if outcome=="renamed_unverified": _invalidate()
+	return {}
+
 static func _installed_dugout_d1_shop_app(app: Variant) -> bool:
 	return _installed_dugout_d1_entry_app(app) \
 		and app.installed_dugout_d1_draft.get("state") in ["paid","dynasty_paid","dynasty_postseason_ready","equipment_paid","earnings_paid","scramble_paid","doubleheader_paid",
-			"standard_d1_round_three_paid","standard_d1_regular_shop","standard_d1_regular_paid","standard_d2_round_two_paid","standard_d2_regular_paid"]
+			"standard_d1_round_three_paid","standard_d1_regular_shop","standard_d1_regular_paid","standard_d2_round_two_paid","standard_d2_regular_paid","standard_d3_paged_regular_paid"]
 
 static func _installed_dugout_d1_shop_view(view: Dictionary) -> Dictionary:
 	if view.is_empty(): return {}
@@ -13053,6 +13143,9 @@ static func _installed_dugout_d1_shop_view(view: Dictionary) -> Dictionary:
 static func open_installed_dugout_d1_shop(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_shop_app(app) or app.season!=null: return {}
 	var expected: PackedByteArray=app.saved_bytes
+	if app.installed_dugout_d1_draft.get("state")=="standard_d3_paged_regular_paid":
+		var d3:=_installed_standard_d3_paged_shop_source(expected)
+		return {} if d3.is_empty() else {"view":app.installed_dugout_d1_draft,"session":d3.session}
 	if app.installed_dugout_d1_draft.get("state") in ["standard_d2_round_two_paid","standard_d2_regular_paid"]:
 		var entry:=_installed_standard_d2_regular_shop_source(expected)
 		return {} if entry.is_empty() else {"view":app.installed_dugout_d1_draft,"session":entry.session}
@@ -13074,6 +13167,8 @@ static func write_installed_dugout_d1_shop(app: Variant,window: Variant,ticket: 
 			or window.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/shop_window.gd") \
 			or not app.installed_dugout_d1_shop_window(window) or not window.visible or not window._origin_matches(): return {}
 	var expected: PackedByteArray=app.saved_bytes
+	if app.installed_dugout_d1_draft.get("state")=="standard_d3_paged_regular_paid":
+		return _write_installed_standard_d3_paged_shop(expected,app,window,ticket)
 	if app.installed_dugout_d1_draft.get("state") in ["standard_d2_round_two_paid","standard_d2_regular_paid"]:
 		return _write_installed_standard_d2_regular_shop(expected,app,window,ticket)
 	var shop_source:=_installed_dugout_d1_shop_source(expected)
