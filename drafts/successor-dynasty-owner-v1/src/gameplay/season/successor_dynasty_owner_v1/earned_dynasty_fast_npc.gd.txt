@@ -14,6 +14,7 @@ const MAX_MS: int=240000
 const MAX_STANDARD_MS: int=540000
 const STANDARD_OPENING: String="standard_d1_opening"
 const STANDARD_D2_OPENING: String="standard_d2_opening"
+const STANDARD_D3_OPENING: String="standard_d3_opening"
 const STANDARD_D2_ROUND_TWO: String="standard_d2_round_two"
 const STANDARD_D2_SEMIFINAL: String="standard_d2_semifinal"
 const STANDARD_D2_REGULAR: String="standard_d2_regular"
@@ -45,7 +46,7 @@ static func _wire(data: Dictionary) -> String:
 	return JSON.stringify(data,"",true,true)
 
 static func _standard(job: Dictionary) -> bool:
-	return job.get("lane") in [STANDARD_OPENING,STANDARD_D2_OPENING,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL,STANDARD_ROUND_TWO,STANDARD_ROUND_THREE,STANDARD_REGULAR,STANDARD_SEMIFINAL,STANDARD_FINAL]
+	return job.get("lane") in [STANDARD_OPENING,STANDARD_D2_OPENING,STANDARD_D3_OPENING,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL,STANDARD_ROUND_TWO,STANDARD_ROUND_THREE,STANDARD_REGULAR,STANDARD_SEMIFINAL,STANDARD_FINAL]
 
 static func _standard_lane(round_number: int) -> String:
 	match round_number:
@@ -68,7 +69,7 @@ static func _valid(job: Variant) -> bool:
 	var expected: Array=[1,2,4,5]
 	if standard:
 		match job.lane:
-			STANDARD_OPENING,STANDARD_D2_OPENING: expected=[1,2]
+			STANDARD_OPENING,STANDARD_D2_OPENING,STANDARD_D3_OPENING: expected=[1,2]
 			STANDARD_ROUND_TWO,STANDARD_D2_ROUND_TWO: expected=[4,5]
 			STANDARD_ROUND_THREE: expected=[7,8]
 			STANDARD_SEMIFINAL,STANDARD_D2_SEMIFINAL: expected=[30,31]
@@ -120,22 +121,23 @@ func start(expected: PackedByteArray,round_plan: Dictionary) -> bool:
 		"nonce":Crypto.new().generate_random_bytes(32).hex_encode()}
 	return _launch(job,expected)
 
-func start_standard_opening(expected: PackedByteArray,d2: bool=false,d2_round_two: bool=false,d2_regular: bool=false,d2_semifinal: bool=false) -> bool:
+func start_standard_opening(expected: PackedByteArray,d2: bool=false,d2_round_two: bool=false,d2_regular: bool=false,d2_semifinal: bool=false,d3: bool=false) -> bool:
 	var exe: String=OS.get_executable_path()
 	if _pid>0 or not is_inside_tree() or not _parent() or expected.is_empty() \
 			or not exe.is_absolute_path() or not FileAccess.file_exists(exe.get_basename()+".pck"): return false
 	var plan: Dictionary={}
-	if d2_semifinal: plan=Store.installed_standard_d2_semifinal_cpu_plan(expected)
+	if d3: plan=Store.installed_standard_d3_cpu_plan(expected)
+	elif d2_semifinal: plan=Store.installed_standard_d2_semifinal_cpu_plan(expected)
 	elif d2_regular: plan=Store.installed_standard_d2_regular_cpu_plan(expected)
 	elif d2: plan=Store.installed_standard_d2_cpu_plan(expected,false,d2_round_two)
 	else: plan=Store.installed_standard_d1_cpu_plan(expected)
 	if plan.is_empty(): return false
-	var job: Dictionary={"lane":STANDARD_D2_SEMIFINAL if d2_semifinal else STANDARD_D2_REGULAR if d2_regular else ((STANDARD_D2_ROUND_TWO if d2_round_two else STANDARD_D2_OPENING) if d2 else _standard_lane(int(plan.get("round",-1)))),"fixture":str(int(plan.next.fixture.id)), \
+	var job: Dictionary={"lane":STANDARD_D3_OPENING if d3 else STANDARD_D2_SEMIFINAL if d2_semifinal else STANDARD_D2_REGULAR if d2_regular else ((STANDARD_D2_ROUND_TWO if d2_round_two else STANDARD_D2_OPENING) if d2 else _standard_lane(int(plan.get("round",-1)))),"fixture":str(int(plan.next.fixture.id)), \
 		"revision":Store.BaseArchive._hash(expected),"request":plan.request,"nonce":Crypto.new().generate_random_bytes(32).hex_encode()}
 	if not _launch(job,expected): return false
 	# Keep the detached, already qualified plan under this exact child lease.
 	# A canceled result may not return or reuse it.
-	if job.lane in [STANDARD_REGULAR,STANDARD_SEMIFINAL,STANDARD_FINAL,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL]: _standard_launch_plan=plan
+	if job.lane in [STANDARD_D3_OPENING,STANDARD_REGULAR,STANDARD_SEMIFINAL,STANDARD_FINAL,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL]: _standard_launch_plan=plan
 	return true
 
 func _launch(job: Dictionary,expected: PackedByteArray) -> bool:
@@ -226,7 +228,7 @@ func _process(_delta: float) -> void:
 	else:
 		if _standard(job):
 			_standard_result={"bytes":expected,"request":job.request,"report":report,"lane":job.lane,"fixture":job.fixture}
-			if job.lane in [STANDARD_REGULAR,STANDARD_SEMIFINAL,STANDARD_FINAL,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL]: _standard_result.prepared=launch_plan
+			if job.lane in [STANDARD_D3_OPENING,STANDARD_REGULAR,STANDARD_SEMIFINAL,STANDARD_FINAL,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL]: _standard_result.prepared=launch_plan
 		finished.emit(report)
 
 func consume_standard_opening(expected: PackedByteArray) -> Dictionary:
@@ -326,15 +328,25 @@ func _emit_frame(report: Dictionary,job: Dictionary) -> void:
 	get_tree().quit()
 
 
+static func _standard_worker_source(lane: String) -> Dictionary:
+	# Admission and end-of-game revision checks must read the same save dialect.
+	match lane:
+		STANDARD_D3_OPENING: return Store._installed_standard_d3_source(true)
+		STANDARD_D2_OPENING,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL:
+			return Store._installed_standard_d2_source(true)
+	return Store._installed_standard_d1_source(true)
+
+
 func _standard_opening_worker(job: Dictionary) -> void:
 	# The verified launcher supplies the same fixed 60 Hz child cadence.
 	# This child cannot acquire the parent's write lock or change saves.
-	var d2: bool=job.lane in [STANDARD_D2_OPENING,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL]
-	var source:=Store._installed_standard_d2_source(true) if d2 else Store._installed_standard_d1_source(true)
+	var d2: bool=job.lane in [STANDARD_D2_OPENING,STANDARD_D3_OPENING,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL]
+	var source:=_standard_worker_source(job.lane)
 	if source.is_empty() or Store.BaseArchive._hash(source.bytes)!=job.revision:
 		get_tree().quit(8);return
 	var plan: Dictionary={}
-	if job.lane==STANDARD_D2_SEMIFINAL: plan=Store.installed_standard_d2_semifinal_cpu_plan(source.bytes,true)
+	if job.lane==STANDARD_D3_OPENING: plan=Store.installed_standard_d3_cpu_plan(source.bytes,true)
+	elif job.lane==STANDARD_D2_SEMIFINAL: plan=Store.installed_standard_d2_semifinal_cpu_plan(source.bytes,true)
 	elif job.lane==STANDARD_D2_REGULAR: plan=Store.installed_standard_d2_regular_cpu_plan(source.bytes,true)
 	elif d2: plan=Store.installed_standard_d2_cpu_plan(source.bytes,true,job.lane==STANDARD_D2_ROUND_TWO)
 	else: plan=Store.installed_standard_d1_cpu_plan(source.bytes,true)
@@ -368,7 +380,7 @@ func _standard_opening_worker(job: Dictionary) -> void:
 	lab.queue_free()
 	await get_tree().process_frame
 	await get_tree().process_frame
-	var again:=Store._installed_standard_d2_source(true) if d2 else Store._installed_standard_d1_source(true)
+	var again:=_standard_worker_source(job.lane)
 	if report.is_empty() or again.is_empty() or again.bytes!=source.bytes or not _worker():
 		get_tree().quit(8);return
 	_emit_frame(report,job)
