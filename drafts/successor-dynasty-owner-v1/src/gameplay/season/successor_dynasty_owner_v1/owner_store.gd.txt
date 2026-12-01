@@ -6932,8 +6932,17 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if paged:
 		if not regular_paid or not value.regular_rows is Array or value.regular_rows.size()!=1: return {}
 		var row: Variant=value.regular_rows[0]
-		if not Codec.keys(row,["visit","human_page"]) or not Codec.whole(row.visit,3,3) \
+		var row_keys: Array=["visit","human_page"]
+		var with_cpu: bool=row is Dictionary and row.has("cpu_pages")
+		if with_cpu: row_keys.append("cpu_pages")
+		if not Codec.keys(row,row_keys) or not Codec.whole(row.visit,3,3) \
 				or not contract.valid_retry_page(row.human_page): return {}
+		if with_cpu:
+			if not row.cpu_pages is Array or row.cpu_pages.size() not in [1,2]: return {}
+			var used: Dictionary={row.human_page.source_sha256:true}
+			for ref: Variant in row.cpu_pages:
+				if not contract.valid_retry_page(ref) or used.has(ref.source_sha256): return {}
+				used[ref.source_sha256]=true
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -7033,6 +7042,10 @@ static func _standard_d3_draft_view(head: Dictionary) -> Dictionary:
 								var paged_human:=_read_standard_d3_paged_regular_human(head,paged_opening)
 								if paged_human.is_empty(): return {}
 								_standard_d3_paged_regular_held_view(view,paged_human)
+								if head.regular_rows[0].has("cpu_pages"):
+									var checked_cpu:=_checked_standard_d3_paged_regular_jobs(head,paged_opening,paged_human)
+									if checked_cpu.is_empty(): return {}
+									_standard_d2_regular_cpu_view(view,checked_cpu.reports)
 			_standard_d2_round_two_cpu_view(view,siblings)
 	elif _checked_standard_d2_siblings(head,3).is_empty(): return {}
 	view.cpu_scores=[]
@@ -7946,8 +7959,9 @@ static func _checked_standard_d3_regular_siblings(head: Dictionary,opening: Dict
 static func installed_standard_d3_regular_cpu_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
 	if expected.is_empty() or (not worker and (expected!=_installed_standard_d3_bound or not _matches(expected))): return {}
 	var source:=_installed_standard_d3_source(worker)
-	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [9,10] \
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [9,10,12] \
 			or _standard_d3_archive(source.value).is_empty(): return {}
+	if source.value.version==12: return _plan_standard_d3_paged_regular_cpu(source)
 	var count: int=source.value.get("regular_reports",[]).size()
 	if count>=2: return {}
 	var checked:=_checked_standard_d3_regular_siblings(source.value)
@@ -7959,7 +7973,7 @@ static func installed_standard_d3_regular_cpu_plan(expected: PackedByteArray,wor
 static func write_installed_standard_d3_regular_cpu(expected: PackedByteArray,runner: Node,view: Dictionary) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected) \
 			or not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD) \
-			or view.get("state")!="standard_d3_regular_held" or view.get("bytes")!=expected: return {}
+			or view.get("state") not in ["standard_d3_regular_held","standard_d3_paged_regular_held"] or view.get("bytes")!=expected: return {}
 	var certified: Dictionary=runner.consume_standard_opening(expected)
 	if certified.is_empty() or certified.get("lane")!=runner.get_script().STANDARD_D3_REGULAR: return {}
 	# As in the existing regular-date path, this plan was verified under
@@ -7969,6 +7983,9 @@ static func write_installed_standard_d3_regular_cpu(expected: PackedByteArray,ru
 	if plan.is_empty() or plan.source.bytes!=expected or plan.request!=certified.get("request") \
 			or not npc.valid(certified.get("report"),plan.next): return {}
 	var prior: Dictionary=plan.source.value
+	if prior.version==12 and view.get("state")=="standard_d3_paged_regular_held":
+		return _write_standard_d3_paged_regular_cpu(expected,plan,certified.report,view)
+	if view.get("state")!="standard_d3_regular_held": return {}
 	if int(prior.version) not in [9,10] or _standard_d3_archive(prior).is_empty(): return {}
 	var reports: Array=prior.get("regular_reports",[]).duplicate()
 	if reports.size()>=2 or int(plan.next.fixture.id)!=int(prior.regular_human.fixture.id)+1+reports.size(): return {}
@@ -8154,21 +8171,101 @@ static func _standard_d2_regular_held_view(view: Dictionary,report: Dictionary) 
 	view.regular_fixture=report.fixture.duplicate(true)
 
 const STANDARD_D2_REGULAR_CPU_PAGE: String="WIFFALTRO-STANDARD-D2-REGULAR-CPU/1\n"
+const STANDARD_D3_REGULAR_CPU_PAGE: String="WIFFALTRO-STANDARD-D3-REGULAR-CPU/1\n"
 
 static func _standard_d2_regular_cpu_page(human_pin: String,report: Dictionary) -> PackedByteArray:
+	return _standard_paged_cpu_page(STANDARD_D2_REGULAR_CPU_PAGE,human_pin,report)
+
+static func _standard_paged_cpu_page(prefix: String,human_pin: String,report: Dictionary) -> PackedByteArray:
 	var contract=preload("standard_d1_transition.gd")
 	if not BaseArchive._digest(human_pin) or report.is_empty() or not Codec.primitive(report): return PackedByteArray()
 	var text: String=contract._slot_text({"version":1,"human_page":human_pin,"report":report})
-	return PackedByteArray() if text.is_empty() else (STANDARD_D2_REGULAR_CPU_PAGE+text).to_utf8_buffer()
+	return PackedByteArray() if text.is_empty() else (prefix+text).to_utf8_buffer()
 
 static func _read_standard_d2_regular_cpu(reference: Dictionary,human_pin: String,job: Dictionary) -> Dictionary:
+	return _read_standard_paged_cpu(STANDARD_D2_REGULAR_CPU_PAGE,reference,human_pin,job)
+
+static func _read_standard_paged_cpu(prefix: String,reference: Dictionary,human_pin: String,job: Dictionary) -> Dictionary:
 	var bytes:=_read_installed_standard_d1_retry_page(reference)
 	var text:=bytes.get_string_from_utf8()
-	if not text.begins_with(STANDARD_D2_REGULAR_CPU_PAGE): return {}
-	var row: Variant=JSON.parse_string(text.trim_prefix(STANDARD_D2_REGULAR_CPU_PAGE))
+	if not text.begins_with(prefix): return {}
+	var row: Variant=JSON.parse_string(text.trim_prefix(prefix))
 	if not row is Dictionary or not row.get("report") is Dictionary: return {}
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
-	return row.report if _standard_d2_regular_cpu_page(human_pin,row.report)==bytes and npc.valid(row.report,job) else {}
+	return row.report if _standard_paged_cpu_page(prefix,human_pin,row.report)==bytes and npc.valid(row.report,job) else {}
+
+static func _checked_standard_d3_paged_regular_jobs(head: Dictionary,opening: Dictionary,human: Dictionary) -> Dictionary:
+	if opening.is_empty() or human.is_empty() or not head.has("regular_rows"): return {}
+	var row: Dictionary=head.regular_rows[0]
+	var pin: String=row.human_page.source_sha256
+	var driver: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var jobs: Array=driver.prepare_regular_siblings(opening,human,pin)
+	if jobs.size()!=2: return {}
+	var refs: Array=row.get("cpu_pages",[])
+	var reports: Array=[]
+	for i: int in range(refs.size()):
+		var cpu:=_read_standard_paged_cpu(STANDARD_D3_REGULAR_CPU_PAGE,refs[i],pin,jobs[i])
+		if cpu.is_empty(): return {}
+		reports.append(cpu)
+	return {"jobs":jobs,"reports":reports}
+
+static func _plan_standard_d3_paged_regular_cpu(source: Dictionary) -> Dictionary:
+	var head: Dictionary=source.value
+	var row: Dictionary=head.regular_rows[0]
+	var count: int=row.get("cpu_pages",[]).size()
+	if count>=2: return {}
+	var opening:=_standard_d3_first_paged_opening(head)
+	var human:=_read_standard_d3_paged_regular_human(head,opening)
+	var checked:=_checked_standard_d3_paged_regular_jobs(head,opening,human)
+	if checked.is_empty(): return {}
+	var next: Dictionary=checked.jobs[count]
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	return {"source":source,"reports":checked.reports,"next":next,
+		"request":npc.canonical(next.binding).sha256_text()}
+
+static func _write_standard_d3_paged_regular_cpu(expected: PackedByteArray,prepared: Dictionary,report: Dictionary,view: Dictionary) -> Dictionary:
+	var source:=_installed_standard_d3_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=12 \
+			or _standard_d3_archive(source.value).is_empty(): return {}
+	var head: Dictionary=source.value
+	var row: Dictionary=head.regular_rows[0].duplicate(true)
+	var refs: Array=row.get("cpu_pages",[])
+	if refs.size()>=2 or prepared.reports.size()!=refs.size() or prepared.next.fixture.id!=3*int(row.visit)+1+refs.size(): return {}
+	var pin: String=row.human_page.source_sha256
+	var contract=preload("standard_d1_transition.gd")
+	var page:=_standard_paged_cpu_page(STANDARD_D3_REGULAR_CPU_PAGE,pin,report)
+	var ref:=contract.retry_page(page)
+	if ref.is_empty(): return {}
+	refs.append(ref)
+	row.cpu_pages=refs
+	var stage:=head.duplicate()
+	stage.regular_rows=[row]
+	stage.erase("stamp")
+	var encoded: String=contract._slot_text(stage)
+	if encoded.is_empty(): return {}
+	stage.stamp=encoded.sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D3_DRAFT+contract._slot_text(stage)).to_utf8_buffer()
+	var checked_head:=_standard_d3_head(bytes)
+	if checked_head.is_empty() or not Codec.same(checked_head,stage) or not _matches(expected): return {}
+	saving=true
+	var checked: Dictionary={}
+	if _keep_installed_dugout_d1_page(page):
+		checked=_read_standard_paged_cpu(STANDARD_D3_REGULAR_CPU_PAGE,ref,pin,prepared.next)
+	var outcome: String="not_renamed"
+	# Match canonical bytes after JSON hydration, not live Variant types.
+	if not checked.is_empty() and contract._slot_text(checked)==contract._slot_text(report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		var saved:=view.duplicate(true)
+		saved.bytes=bytes.duplicate()
+		var reports: Array=prepared.reports.duplicate()
+		reports.append(checked)
+		_standard_d2_regular_cpu_view(saved,reports)
+		return {"outcome":outcome,"view":saved}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
 
 static func _checked_standard_d2_regular_jobs(head: Dictionary,opening: Dictionary,human: Dictionary) -> Dictionary:
 	if opening.is_empty() or human.is_empty(): return {}
