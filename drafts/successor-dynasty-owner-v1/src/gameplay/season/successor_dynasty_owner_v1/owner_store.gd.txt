@@ -6935,8 +6935,12 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 		var row_keys: Array=["visit","human_page"]
 		var with_cpu: bool=row is Dictionary and row.has("cpu_pages")
 		if with_cpu: row_keys.append("cpu_pages")
+		var with_settlement: bool=row is Dictionary and row.has("settlement")
+		if with_settlement: row_keys.append("settlement")
 		if not Codec.keys(row,row_keys) or not Codec.whole(row.visit,3,3) \
 				or not contract.valid_retry_page(row.human_page): return {}
+		if with_settlement and (not with_cpu or not row.cpu_pages is Array or row.cpu_pages.size()!=2 \
+				or not standard_d3_regular_payout_valid(row.settlement) or not Codec.whole(row.settlement.round_index,4,4)): return {}
 		if with_cpu:
 			if not row.cpu_pages is Array or row.cpu_pages.size() not in [1,2]: return {}
 			var used: Dictionary={row.human_page.source_sha256:true}
@@ -7046,6 +7050,10 @@ static func _standard_d3_draft_view(head: Dictionary) -> Dictionary:
 									var checked_cpu:=_checked_standard_d3_paged_regular_jobs(head,paged_opening,paged_human)
 									if checked_cpu.is_empty(): return {}
 									_standard_d2_regular_cpu_view(view,checked_cpu.reports)
+									if head.regular_rows[0].has("settlement"):
+										var paid_paged:=_project_standard_d3_paged_payout(head,paged_opening,paged_human,checked_cpu)
+										if paid_paged.is_empty() or not Codec.same(paid_paged.receipt,head.regular_rows[0].settlement): return {}
+										_standard_d3_paged_regular_paid_view(view,paid_paged.receipt)
 			_standard_d2_round_two_cpu_view(view,siblings)
 	elif _checked_standard_d2_siblings(head,3).is_empty(): return {}
 	view.cpu_scores=[]
@@ -7070,7 +7078,7 @@ static func _bind_standard_d3_draft(bytes: PackedByteArray,view: Dictionary) -> 
 	_installed_standard_d3_bound=bytes.duplicate()
 	view.bytes=bytes.duplicate()
 	if view.get("d3_paged_regular",false):
-		view.state="standard_d3_paged_regular_held"
+		view.state="standard_d3_paged_regular_paid" if view.get("d3_paged_paid",false) else "standard_d3_paged_regular_held"
 		return view
 	view.state="standard_d3_regular_paid" if view.has("regular_paid_scores") else ("standard_d3_regular_held" if view.has("regular_score") else ("standard_d3_round_two_paid" if view.has("round_two_scores") else ("standard_d3_round_two_held" if view.has("round_two_score") else ("standard_d3_paid" if view.has("round_index") else ("standard_d3_held" if view.has("opening_score") else "standard_d3_draft")))))
 	return view
@@ -9022,20 +9030,86 @@ static func _standard_d3_regular_paid_view(view: Dictionary,receipt: Dictionary)
 	_standard_d2_regular_paid_view(view,receipt)
 	view.local_legends_stamps=int(receipt.local_legends_stamps)
 
+static func _standard_d3_paged_payout_binding(head: Dictionary) -> Dictionary:
+	if not head.has("regular_settlement") or head.get("regular_rows",[]).size()!=1: return {}
+	var row: Dictionary=head.regular_rows[0]
+	if row.get("visit")!=3 or row.get("cpu_pages",[]).size()!=2: return {}
+	return {"history":[head.settlement,head.round_two_settlement,head.regular_settlement],
+		"pins":[row.human_page.source_sha256,row.cpu_pages[0].source_sha256,row.cpu_pages[1].source_sha256]}
+
+static func _project_standard_d3_paged_payout(head: Dictionary,opening: Dictionary={},human: Dictionary={},cpu: Dictionary={}) -> Dictionary:
+	var proof:=_standard_d3_paged_payout_binding(head)
+	if proof.is_empty(): return {}
+	var ready:=_standard_d3_first_paged_opening(head) if opening.is_empty() else opening
+	if ready.is_empty() or ready.season.round_index!=3: return {}
+	var report:=_read_standard_d3_paged_regular_human(head,ready) if human.is_empty() else human
+	var pair:=_checked_standard_d3_paged_regular_jobs(head,ready,report) if cpu.is_empty() else cpu
+	if pair.is_empty() or pair.reports.size()!=2: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var result: Dictionary=api.project_regular_payout({"season":ready.season,"history":proof.history},ready,
+		report,pair.jobs,pair.reports,proof.pins,int(head.offer.credits),3)
+	return result if not result.is_empty() and standard_d3_regular_payout_valid(result.receipt) else {}
+
+static func _standard_d3_paged_regular_paid_view(view: Dictionary,receipt: Dictionary) -> void:
+	_standard_d3_regular_paid_view(view,receipt)
+	view.state="standard_d3_paged_regular_paid"
+	view.d3_paged_paid=true
+
+static func _settle_standard_d3_paged_regular(expected: PackedByteArray,head: Dictionary,view: Dictionary,reader: Node) -> Dictionary:
+	var proof:=_standard_d3_paged_payout_binding(head)
+	if proof.is_empty() or head.regular_rows[0].has("settlement"): return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var receipt: Dictionary=reader.take_standard_d3_regular_payout(expected)
+	if not standard_d3_regular_payout_valid(receipt) or receipt.round_index!=4 \
+			or receipt.evidence_sha256!=api.regular_payout_evidence(3,proof.pins,proof.history,3) \
+			or receipt.credits!=head.offer.credits or receipt.rewards["0"].opening_cash!=head.regular_settlement.cash \
+			or receipt.rewards["0"].fixture!=9 or view.get("regular_fixture",{}).get("id")!=9 \
+			or not Codec.same(receipt.scores[0].slice(1,3),view.get("regular_score")) \
+			or not Codec.same(receipt.scores.slice(1,3),view.get("regular_cpu_scores")): return {}
+	var stage:=head.duplicate(true)
+	stage.regular_rows[0].settlement=receipt
+	stage.erase("stamp")
+	var contract=preload("standard_d1_transition.gd")
+	var body: String=contract._slot_text(stage)
+	if body.is_empty(): return {}
+	stage.stamp=body.sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D3_DRAFT+contract._slot_text(stage)).to_utf8_buffer()
+	var checked:=_standard_d3_head(bytes)
+	if checked.is_empty() or contract._slot_text(checked)!=contract._slot_text(stage) or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		var saved:=view.duplicate(true)
+		saved.bytes=bytes.duplicate()
+		_standard_d3_paged_regular_paid_view(saved,receipt)
+		return {"outcome":outcome,"view":saved}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
 static func worker_standard_d3_regular_payout(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
 	var head: Dictionary=source.value
-	if head.version!=10 or _standard_d3_archive(head).is_empty(): return {}
+	# The validated head came from JSON; membership in an int Array is type-strict.
+	if int(head.version) not in [10,12] or _standard_d3_archive(head).is_empty(): return {}
+	if head.version==12:
+		if head.regular_rows[0].has("settlement"): return {}
+		return _project_standard_d3_paged_payout(head).get("receipt",{})
 	return _project_standard_d3_inline_regular(head).get("receipt",{})
 
 static func settle_installed_standard_d3_regular(expected: PackedByteArray,view: Dictionary,reader: Node) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected) \
 			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER) \
-			or view.get("state")!="standard_d3_regular_held" or view.get("bytes")!=expected: return {}
+			or view.get("state") not in ["standard_d3_regular_held","standard_d3_paged_regular_held"] or view.get("bytes")!=expected: return {}
 	var source:=_installed_standard_d3_source()
 	if source.is_empty() or source.bytes!=expected: return {}
 	var head: Dictionary=source.value
-	if head.version!=10 or _standard_d3_archive(head).is_empty(): return {}
+	# The validated head came from JSON; membership in an int Array is type-strict.
+	if int(head.version) not in [10,12] or _standard_d3_archive(head).is_empty(): return {}
+	if head.version==12:
+		return _settle_standard_d3_paged_regular(expected,head,view,reader) if view.state=="standard_d3_paged_regular_held" else {}
+	if view.state!="standard_d3_regular_held": return {}
 	var proof:=_standard_d3_inline_regular_binding(head)
 	if proof.is_empty(): return {}
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
