@@ -6877,11 +6877,15 @@ static func checked_installed_standard_d3_offer(expected: PackedByteArray,reader
 const INSTALLED_STANDARD_D3_FAMILY: String="WIFFALTRO-COMMON-STANDARD-D3-HEAD/"
 const INSTALLED_STANDARD_D3_DRAFT: String=INSTALLED_STANDARD_D3_FAMILY+"1\n"
 
+# A v10 head adds two physical reports to a full v9 history. Allow this
+# bounded dialect its own envelope; unchanged D1/D2 and older D3 retain 1 MiB.
+const INSTALLED_STANDARD_D3_REGULAR_LIMIT: int=4*1024*1024
+
 static func installed_standard_d3_header(bytes: PackedByteArray) -> bool:
 	return bytes.slice(0,INSTALLED_STANDARD_D3_FAMILY.length()).get_string_from_ascii()==INSTALLED_STANDARD_D3_FAMILY
 
 static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
-	if bytes.size()>INSTALLED_STANDARD_D2_LIMIT or bytes.slice(0,INSTALLED_STANDARD_D3_DRAFT.length()).get_string_from_ascii()!=INSTALLED_STANDARD_D3_DRAFT: return {}
+	if bytes.size()>INSTALLED_STANDARD_D3_REGULAR_LIMIT or bytes.slice(0,INSTALLED_STANDARD_D3_DRAFT.length()).get_string_from_ascii()!=INSTALLED_STANDARD_D3_DRAFT: return {}
 	var contract=preload("standard_d1_transition.gd")
 	var text:=bytes.slice(INSTALLED_STANDARD_D3_DRAFT.length()).get_string_from_utf8()
 	var value: Variant=JSON.parse_string(text)
@@ -6902,8 +6906,10 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if round_two_paid: keys.append("round_two_settlement")
 	var regular: bool=value is Dictionary and value.has("regular_human")
 	if regular: keys.append("regular_human")
-	var version: int=9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1)))))))
-	if not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
+	var regular_cpu: bool=value is Dictionary and value.has("regular_reports")
+	if regular_cpu: keys.append("regular_reports")
+	var version: int=10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
+	if (version<10 and bytes.size()>INSTALLED_STANDARD_D2_LIMIT) or not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d3_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
 			or contract._slot_text(value)!=text: return {}
@@ -6916,6 +6922,7 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if round_two_paid and (not round_two_cpu or value.round_two_reports.size()!=2 or not standard_d3_round_two_payout_valid(value.round_two_settlement)): return {}
 	if regular and (not round_two_paid or not Codec.keys(value.regular_human,["version","fixture","field","venue","pitch_catalog","human"])
 			or not Codec.primitive(value.regular_human)): return {}
+	if regular_cpu and (not regular or not value.regular_reports is Array or value.regular_reports.size() not in [1,2] or not Codec.primitive(value.regular_reports)): return {}
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -6924,9 +6931,9 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	core.erase("stamp")
 	return value if contract._slot_text(core).sha256_text()==value.stamp else {}
 
-static func _make_standard_d3_head(offer: Dictionary,archive: Dictionary,picks: Array,human: Dictionary={},reports: Array=[],settlement: Dictionary={},shop: Dictionary={},round_two: Dictionary={},round_two_cpu: Array=[],round_two_paid: Dictionary={},regular: Dictionary={}) -> PackedByteArray:
+static func _make_standard_d3_head(offer: Dictionary,archive: Dictionary,picks: Array,human: Dictionary={},reports: Array=[],settlement: Dictionary={},shop: Dictionary={},round_two: Dictionary={},round_two_cpu: Array=[],round_two_paid: Dictionary={},regular: Dictionary={},regular_cpu: Array=[]) -> PackedByteArray:
 	var contract=preload("standard_d1_transition.gd")
-	var head: Dictionary={"version":9 if not regular.is_empty() else (8 if not round_two_paid.is_empty() else (7 if not round_two_cpu.is_empty() else (6 if not round_two.is_empty() else (5 if not shop.is_empty() else (4 if not settlement.is_empty() else (3 if not reports.is_empty() else (1 if human.is_empty() else 2))))))),"offer":offer,"archive":archive,"picks":picks}
+	var head: Dictionary={"version":10 if not regular_cpu.is_empty() else (9 if not regular.is_empty() else (8 if not round_two_paid.is_empty() else (7 if not round_two_cpu.is_empty() else (6 if not round_two.is_empty() else (5 if not shop.is_empty() else (4 if not settlement.is_empty() else (3 if not reports.is_empty() else (1 if human.is_empty() else 2)))))))),"offer":offer,"archive":archive,"picks":picks}
 	if not human.is_empty(): head.human=human
 	if not reports.is_empty(): head.reports=reports
 	if not settlement.is_empty(): head.settlement=settlement
@@ -6935,6 +6942,7 @@ static func _make_standard_d3_head(offer: Dictionary,archive: Dictionary,picks: 
 	if not round_two_cpu.is_empty(): head.round_two_reports=round_two_cpu
 	if not round_two_paid.is_empty(): head.round_two_settlement=round_two_paid
 	if not regular.is_empty(): head.regular_human=regular
+	if not regular_cpu.is_empty(): head.regular_reports=regular_cpu
 	var text: String=contract._slot_text(head)
 	if text.is_empty(): return PackedByteArray()
 	head.stamp=text.sha256_text()
@@ -6998,6 +7006,9 @@ static func _standard_d3_draft_view(head: Dictionary) -> Dictionary:
 						var regular: Dictionary=draft.prepare_regular_match(final.season,3)
 						if regular.is_empty() or not draft.report_valid(head.regular_human,regular): return {}
 						_standard_d2_regular_held_view(view,head.regular_human)
+						var reports_regular: Array=head.get("regular_reports",[])
+						if not reports_regular.is_empty() and _checked_standard_d3_regular_siblings(head,regular).is_empty(): return {}
+						_standard_d2_regular_cpu_view(view,reports_regular)
 			_standard_d2_round_two_cpu_view(view,siblings)
 	elif _checked_standard_d2_siblings(head,3).is_empty(): return {}
 	view.cpu_scores=[]
@@ -7219,6 +7230,7 @@ static func save_installed_standard_d3_regular_game(app: Variant) -> Dictionary:
 	var view: Dictionary=app.installed_dugout_d1_draft.duplicate(true)
 	if view.get("bytes")!=expected or view.get("state")!="standard_d3_round_two_paid" or not api.bound(app,bind.opening) or not _matches(expected): return {}
 	_standard_d2_regular_held_view(view,stage.regular_human)
+	_standard_d2_regular_cpu_view(view,[])
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
 	saving=false
@@ -7773,6 +7785,85 @@ static func _standard_d2_round_two_cpu_view(view: Dictionary,reports: Array) -> 
 	view.round_two_cpu_scores=[]
 	for row: Dictionary in reports:
 		view.round_two_cpu_scores.append([int(row.binding.fixture.id),int(row.physical.away_runs),int(row.physical.home_runs)])
+
+# A regular CPU request binds all prior authored state and the one human
+# report, but not the sibling progress or enclosing sequence number.
+static func _standard_d3_regular_human_pin(head: Dictionary) -> String:
+	var core:=head.duplicate()
+	for key: String in ["version","stamp","regular_reports"]: core.erase(key)
+	core.kind="standard-d3-regular-human-v1"
+	var contract=preload("standard_d1_transition.gd")
+	var text: String=contract._slot_text(core)
+	return "" if text.is_empty() else text.sha256_text()
+
+static func _checked_standard_d3_regular_siblings(head: Dictionary,opening: Dictionary={}) -> Dictionary:
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	if not head.has("regular_human"): return {}
+	if opening.is_empty():
+		var exact:=_project_standard_d3_regular_base(head)
+		if exact.is_empty(): return {}
+		opening=api.prepare_regular_match(exact.season,3)
+	if opening.is_empty() or opening.kind!="standard_d3_regular": return {}
+	var pin:=_standard_d3_regular_human_pin(head)
+	if pin.is_empty(): return {}
+	var jobs: Array=api.prepare_regular_siblings(opening,head.regular_human,pin)
+	if jobs.size()!=2: return {}
+	var prior: Array=head.get("regular_reports",[])
+	if prior.size()>jobs.size(): return {}
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	for n: int in range(prior.size()):
+		if not npc.valid(prior[n],jobs[n]): return {}
+	return {"opening":opening,"jobs":jobs,"human_pin":pin}
+
+static func installed_standard_d3_regular_cpu_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
+	if expected.is_empty() or (not worker and (expected!=_installed_standard_d3_bound or not _matches(expected))): return {}
+	var source:=_installed_standard_d3_source(worker)
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [9,10] \
+			or _standard_d3_archive(source.value).is_empty(): return {}
+	var count: int=source.value.get("regular_reports",[]).size()
+	if count>=2: return {}
+	var checked:=_checked_standard_d3_regular_siblings(source.value)
+	if checked.is_empty() or count>=checked.jobs.size(): return {}
+	var next: Dictionary=checked.jobs[count]
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	return {"source":source,"next":next,"request":npc.canonical(next.binding).sha256_text()}
+
+static func write_installed_standard_d3_regular_cpu(expected: PackedByteArray,runner: Node,view: Dictionary) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected) \
+			or not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD) \
+			or view.get("state")!="standard_d3_regular_held" or view.get("bytes")!=expected: return {}
+	var certified: Dictionary=runner.consume_standard_opening(expected)
+	if certified.is_empty() or certified.get("lane")!=runner.get_script().STANDARD_D3_REGULAR: return {}
+	# As in the existing regular-date path, this plan was verified under
+	# the same exact launch lease. No second historical replay on the UI.
+	var plan: Dictionary=certified.get("prepared",{})
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if plan.is_empty() or plan.source.bytes!=expected or plan.request!=certified.get("request") \
+			or not npc.valid(certified.get("report"),plan.next): return {}
+	var prior: Dictionary=plan.source.value
+	if int(prior.version) not in [9,10] or _standard_d3_archive(prior).is_empty(): return {}
+	var reports: Array=prior.get("regular_reports",[]).duplicate()
+	if reports.size()>=2 or int(plan.next.fixture.id)!=int(prior.regular_human.fixture.id)+1+reports.size(): return {}
+	reports.append(certified.report)
+	var bytes:=_make_standard_d3_head(prior.offer,prior.archive,prior.picks,prior.human,prior.reports,
+		prior.settlement,prior.get("shop",{}),prior.round_two_human,prior.round_two_reports,prior.round_two_settlement,prior.regular_human,reports)
+	var stage:=_standard_d3_head(bytes)
+	var contract=preload("standard_d1_transition.gd")
+	if stage.is_empty() or contract._slot_text(stage.regular_reports)!=contract._slot_text(reports): return {}
+	for key: String in ["offer","archive","picks","human","reports","settlement","shop","round_two_human","round_two_reports","round_two_settlement","regular_human"]:
+		if contract._slot_text(stage.get(key))!=contract._slot_text(prior.get(key)): return {}
+	if not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		var saved:=view.duplicate(true)
+		saved.bytes=bytes.duplicate()
+		_standard_d2_regular_cpu_view(saved,stage.regular_reports)
+		return {"outcome":outcome,"view":saved}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
 
 static func _checked_standard_d3_round_two_siblings(head: Dictionary,opening: Dictionary={}) -> Dictionary:
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
@@ -9097,7 +9188,7 @@ static func _standard_d2_shop_view(view: Dictionary,receipt: Dictionary) -> void
 	view.shop_items=receipt.items.duplicate(true)
 
 static func _project_checked_standard_d3_paid(head: Dictionary) -> Dictionary:
-	if not int(head.get("version",0)) in [4,5,6,7,8,9]: return {}
+	if not int(head.get("version",0)) in [4,5,6,7,8,9,10]: return {}
 	var draft: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
 	var projection: Dictionary=draft._project_paid_opening(head.offer,head.picks,head.human,head.reports,3)
 	return projection if not projection.is_empty() and Codec.same(projection.receipt,head.settlement) \
