@@ -385,6 +385,44 @@ static func _qualified_semifinal_rewards(season: SeasonState,before: Dictionary,
 		if not rows.has(key) and not Codec.same(_club_build(season,club).to_data(),before[key].build): return {}
 	return rows if rows.size()==4 else {}
 
+# The missed D3 route derives both authored CPU semifinals from the
+# independently replayed final regular receipt. No lease or writes here.
+static func prepare_d3_missed_semifinals(source: SeasonState, receipt: Dictionary) -> Array[Dictionary]:
+	if source==null or source.get_script()!=FinalRegularSeedFork or source.phase!=SeasonState.Phase.SEMIFINAL \
+			or source.round_index!=10 or source.results.size()!=30 or source.player_results.size()!=10 \
+			or source.champion!=-1 or not source.final_fixture.is_empty() or source.ownership==null \
+			or source.playoff_seeds.has(0) or source.build==null or not source.build.d1_pricing_valid() \
+			or not source.build.d3_sponsors_valid() or source.build.pack_pending() or source.career==null \
+			or source.career.active_tier()!=3 or source.opponents==null or not source.league_rules.is_empty() \
+			or source.opponents._format!=13 or source.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE \
+			or source.opponents.clubs.size()!=5: return []
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	if not api.d3_offer_shape(source.career.start_basis) or source.season_seed!=source.career.start_basis.basis.seed: return []
+	for club: Dictionary in source.opponents.clubs.values():
+		if not club.build is SeasonBuild or not club.build.d3_sponsors_valid(): return []
+	var bracket:=Npc.Opening.seeded_bracket(source.playoff_seeds,source.semifinals)
+	if bracket.is_empty() or not bracket.club.is_empty() or receipt.get("kind")!="standard-d3-final-regular-seeded-v1" \
+			or receipt.get("round_index")!=10 or receipt.get("cash")!=source.build.cash() \
+			or receipt.get("credits")!=source.career.start_basis.credits \
+			or not Codec.same(receipt.get("playoff_seeds"),source.playoff_seeds) \
+			or not Codec.same(receipt.get("semifinals"),bracket.games): return []
+	var scores: Array=[]
+	for row: Dictionary in source.results.slice(27,30):
+		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	if not Codec.same(receipt.get("scores"),scores): return []
+	var body: String=Contract._slot_text({"lane":"standard-d3-missed-semifinals-v1",
+		"offer":source.career.start_basis,"seeded":receipt})
+	if body.is_empty(): return []
+	var context: SeasonState=api._opening_venues(source,3)
+	if context==null: return []
+	context.semifinals.assign(bracket.games.duplicate(true))
+	var jobs: Array[Dictionary]=[]
+	for id: int in [30,31]:
+		var job:=Npc._prepare_seeded_semifinal(source,context,id,body.sha256_text())
+		if job.is_empty(): return []
+		jobs.append(job)
+	return jobs
+
 # Already-verified reports retain physical identity; the ordinary native venue
 # check consumes only their score headers and still demands the whole prefix.
 # This detached path never writes or qualifies a full Common or public owner.
