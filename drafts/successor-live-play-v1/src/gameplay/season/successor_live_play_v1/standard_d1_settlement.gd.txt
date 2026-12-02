@@ -423,6 +423,44 @@ static func prepare_d3_missed_semifinals(source: SeasonState, receipt: Dictionar
 		jobs.append(job)
 	return jobs
 
+# Project native AI rewards and neutral seeding without changing the
+# source, replaying a game, or paying the managed club on a missed berth.
+static func project_d3_missed_semifinals(source: SeasonState, regular_receipt: Dictionary, reports: Array) -> Dictionary:
+	if reports.size()!=2: return {}
+	var jobs:=prepare_d3_missed_semifinals(source,regular_receipt)
+	if jobs.size()!=2: return {}
+	var rows: Array[Dictionary]=[]
+	for i in range(2):
+		if not reports[i] is Dictionary: return {}
+		var row:=_npc_result(reports[i],jobs[i])
+		if row.is_empty() or int(row.id)!=30+i or row.round!=10 or row.away_runs==row.home_runs: return {}
+		rows.append(row)
+	var season:=_detach_projection(source,FinalRegularSeedFork.new())
+	if season==null: return {}
+	var before: Dictionary={}
+	for club in range(6):
+		var build:=_club_build(season,club)
+		var events:=_reward_events(build)
+		if not build.d1_pricing_valid() or not build.d3_sponsors_valid() or events.size()!=10: return {}
+		var budget: bool=club!=0 and season.opponents._format>=12 and not SeasonSchoolSponsors.active(build,"E08").is_empty()
+		before[str(club)]={"build":build.to_data(),"cash":build.cash(),"events":events.duplicate(true),
+			"wallet":build._bank.view().rewards.duplicate(true),"revision":build.revision(),
+			"budget":budget,"pregames":build._pregames.keys()}
+	season.results.append_array(rows)
+	var playoffs:=preload("playoffs.gd")
+	playoffs.settle_semifinals(season)
+	var rewards:=_qualified_semifinal_rewards(season,before,rows)
+	if rewards.size()!=4 or rewards.has("0") or not playoffs.seed_final(season) or not season.career.sync(season) \
+			or season.career.active_tier()!=3 or season.phase!=SeasonState.Phase.FINAL or season.champion!=-1 \
+			or season.player_results.size()!=10 or season.results.size()!=32 \
+			or not Codec.same(season.player_results,source.player_results) or not Codec.same(season.results.slice(0,30),source.results): return {}
+	var scores: Array=[]
+	for row: Dictionary in rows:
+		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	var seed:=season.final_fixture
+	if seed.get("id")!=32 or seed.get("round")!=11 or seed.get("neutral")!=true or 0 in [seed.get("away"),seed.get("home")]: return {}
+	return {"season":season,"scores":scores,"final_fixture":seed.duplicate(true),"rewards":rewards}
+
 # Already-verified reports retain physical identity; the ordinary native venue
 # check consumes only their score headers and still demands the whole prefix.
 # This detached path never writes or qualifies a full Common or public owner.
