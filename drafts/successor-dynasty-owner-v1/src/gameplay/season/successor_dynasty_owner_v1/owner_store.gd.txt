@@ -6824,6 +6824,9 @@ static func _standard_d3_offer_bound(offer: Dictionary,head: Dictionary) -> bool
 		and offer.basis.lineage==start.lineage
 
 static func _project_standard_d3_offer(head: Dictionary) -> Dictionary:
+	return _project_standard_d3_carry(head).get("offer",{})
+
+static func _project_standard_d3_carry(head: Dictionary) -> Dictionary:
 	if head.get("version")!=14 or not head.get("offer") is Dictionary: return {}
 	var last:=_standard_d2_latest_regular_row(head)
 	if not _standard_d2_final_close_bound(last,head.offer) or not last.final_close.title: return {}
@@ -6862,7 +6865,7 @@ static func _project_standard_d3_offer(head: Dictionary) -> Dictionary:
 	var offer: Dictionary={"kind":"earned-standard-d3-offer-v1","version":1,"source_slot_sha256":contract._slot_text(head).sha256_text(),
 		"source_run_sha256":closed.receipt.run_sha256,"source_close":close_id,"credits":int(after.currency),
 		"title":"2","profile":profile.profile(3),"basis":basis}
-	return offer if _standard_d3_offer_bound(offer,head) else {}
+	return {"offer":offer,"aggregate":after} if _standard_d3_offer_bound(offer,head) else {}
 
 static func worker_standard_d3_offer(source: Dictionary) -> Dictionary:
 	return _project_standard_d3_offer(source.value) if _installed_dugout_d1_read_worker() and not source.is_empty() else {}
@@ -8504,6 +8507,43 @@ static func close_installed_standard_d3_missed(expected: PackedByteArray,view: D
 		return {"outcome":outcome,"view":saved}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
+
+# Detached same-tier rollover proof only; the installed head is never written here.
+static func _project_standard_d3_missed_rollover(head: Dictionary) -> Dictionary:
+	if not Codec.whole(head.get("version"),21,21): return {}
+	var prior:=_standard_d3_archive(head)
+	if prior.is_empty(): return {}
+	var carry:=_project_standard_d3_carry(prior)
+	if carry.is_empty() or not Codec.same(carry.offer,head.offer): return {}
+	var row:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	if not _standard_d3_missed_close_bound(row): return {}
+	var replay:=_standard_d3_restore_paged_rows(head)
+	if replay.is_empty(): return {}
+	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
+	var close: Dictionary=api.project_d3_missed_career_close(replay.session,row.settlement,
+		replay.missed_bracket.reports,replay.regular_cpu,replay.missed_final_report)
+	if close.is_empty(): return {}
+	var receipt: Dictionary=row.career_close
+	var start: Dictionary=head.offer.basis
+	var ordinal: int=int(start.ordinal)+1
+	var sequence: int=int(start.common_sequence)+1
+	if ordinal>ClubCareer.MAX_RUNS or receipt.ordinal!=int(start.ordinal): return {}
+	var life:=preload("lifecycle.gd")
+	var common:=preload("common_lifecycle.gd")
+	var progress:=preload("common_progress.gd")
+	var contract=preload("standard_d1_transition.gd")
+	var close_id: String="%s:%d:close"%[start.lineage,int(start.ordinal)]
+	var folded:=progress.fold_installed_standard_d3_missed(carry.aggregate,close.season,close_id,sequence)
+	if folded.is_empty() or not Codec.same(folded.receipt,receipt.award) \
+			or contract._slot_text(close.run).sha256_text()!=receipt.run_sha256: return {}
+	var after: Dictionary=folded.aggregate
+	if int(after.currency)!=int(receipt.closing_credits) or int(after.closed)!=sequence \
+			or not Codec.same(after.titles,carry.aggregate.titles): return {}
+	var basis: Dictionary=contract.Start.make(contract.retry_seed(start.lineage,ordinal),
+		start.lineage,ordinal,sequence,life.digest(after),common.projection_from(after,start))
+	if basis.is_empty(): return {}
+	return {"basis":basis,"aggregate":after,"source_close":close_id,"source_run_sha256":receipt.run_sha256,
+		"source_slot_sha256":contract._slot_text(head).sha256_text()}
 
 static func _checked_standard_d3_paged_regular_jobs(head: Dictionary,opening: Dictionary,human: Dictionary) -> Dictionary:
 	if opening.is_empty() or human.is_empty() or not head.has("regular_rows"): return {}
