@@ -461,6 +461,62 @@ static func project_d3_missed_semifinals(source: SeasonState, regular_receipt: D
 	if seed.get("id")!=32 or seed.get("round")!=11 or seed.get("neutral")!=true or 0 in [seed.get("away"),seed.get("home")]: return {}
 	return {"season":season,"scores":scores,"final_fixture":seed.duplicate(true),"rewards":rewards}
 
+# A missed D3 berth still finishes at the authored neutral Grand II.
+# The physical replay must cover every opponent game and both semifinals.
+static func prepare_d3_missed_grand_ii(source: SeasonState, receipt: Dictionary, semis: Array, regular: Array) -> Dictionary:
+	if regular.size()!=20: return {}
+	var projected:=project_d3_missed_semifinals(source,receipt,semis)
+	if projected.is_empty(): return {}
+	var season: SeasonState=projected.season
+	var resolver:=SeasonPhysicalFixtures.new()
+	var reports:=regular+semis
+	var used: Dictionary={}
+	for i in range(reports.size()):
+		if not reports[i] is Dictionary or not reports[i].get("binding") is Dictionary \
+				or not reports[i].binding.get("fixture") is Dictionary \
+				or not reports[i].get("physical") is Dictionary: return {}
+		var id: int=1+3*floori(float(i)*0.5)+(i%2) if i<20 else 30+i-20
+		var f: Dictionary=reports[i].binding.fixture
+		var score: Dictionary=reports[i].physical
+		var native:=season.results[id]
+		if f.get("id")!=id or used.has(id) or not Codec.same(
+				[f.get("id"),f.get("round"),f.get("away"),f.get("home"),score.get("away_runs"),score.get("home_runs")],
+				[native.id,native.round,native.away,native.home,native.away_runs,native.home_runs]): return {}
+		used[id]=true
+		resolver.reports.append({"fixture":id,"report":{"away_runs":int(score.away_runs),"home_runs":int(score.home_runs)}})
+	resolver.cursor=used.size()
+	if resolver.cursor!=22: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var context: SeasonState=api._opening_venues(season,3)
+	if context==null: return {}
+	var authored:=SeasonFinalVenue.capture_grand_ii(context.season_seed,context._npc_replay_run)
+	if authored.is_empty(): return {}
+	authored.selection=SeasonFinalVenue.STANDARD_D3_SELECTION
+	context.final_venue=SeasonFinalVenue.normalized(authored,context.season_seed,context._npc_replay_run)
+	if context.final_venue.is_empty(): return {}
+	context.round_index=season.round_index
+	context.phase=season.phase
+	context.picks.assign(season.picks)
+	context.teams.assign(season.teams)
+	context.results.assign(season.results)
+	context.player_results.assign(season.player_results)
+	context.playoff_seeds.assign(season.playoff_seeds)
+	context.semifinals.assign(season.semifinals)
+	context.final_fixture=season.final_fixture.duplicate(true)
+	context.build=season.build
+	context.opponents=season.opponents
+	context.physical=resolver
+	var fixture:=context.final_fixture
+	if not SeasonFinalVenue.standard_base_final_ready(context,fixture): return {}
+	var pin: String=Contract._slot_text({"lane":"standard-d3-missed-grand-ii-v1","offer":source.career.start_basis,
+		"regular":receipt,"semis":semis,"rewards":projected.rewards,"fixture":fixture})
+	if pin.is_empty(): return {}
+	var job:=Npc._prepare_match(season,context,fixture,pin.sha256_text())
+	if job.is_empty() or job.state.stadium.get("version")!=StadiumNpcSnapshot.GRAND_II_FINAL_FIXTURE_VERSION \
+			or job.state.stadium.binding.selection!=SeasonFinalVenue.STANDARD_D3_SELECTION \
+			or job.state.stadium.binding.career_run!=int(source.career.start_basis.basis.ordinal): return {}
+	return {"job":job,"season":season,"semifinal_rewards":projected.rewards}
+
 # Already-verified reports retain physical identity; the ordinary native venue
 # check consumes only their score headers and still demands the whole prefix.
 # This detached path never writes or qualifies a full Common or public owner.
