@@ -7163,13 +7163,21 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	var held: bool=value is Dictionary and value.has("human_page")
 	var keys: Array=["version","offer","archive","picks","stamp"]
 	if held: keys.append("human_page")
-	var version: int=2 if held else 1
+	var cpu: bool=value is Dictionary and value.has("cpu_pages")
+	if cpu: keys.append("cpu_pages")
+	var version: int=3 if cpu else (2 if held else 1)
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d4_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
 			or contract._slot_text(value)!=text: return {}
 	if held and (value.picks.size()!=4 or not contract.valid_retry_page(value.human_page) \
 			or value.human_page.source_sha256==value.archive.source_sha256): return {}
+	if cpu:
+		if not held or not value.cpu_pages is Array or value.cpu_pages.size() not in [1,2]: return {}
+		var refs: Array=[value.archive.source_sha256,value.human_page.source_sha256]
+		for ref: Variant in value.cpu_pages:
+			if not contract.valid_retry_page(ref) or ref.source_sha256 in refs: return {}
+			refs.append(ref.source_sha256)
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -7178,10 +7186,11 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	core.erase("stamp")
 	return value if contract._slot_text(core).sha256_text()==value.stamp else {}
 
-static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: Array,human_page: Dictionary={}) -> PackedByteArray:
+static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: Array,human_page: Dictionary={},cpu_pages: Array=[]) -> PackedByteArray:
 	var contract=preload("standard_d1_transition.gd")
-	var head: Dictionary={"version":1 if human_page.is_empty() else 2,"offer":offer,"archive":archive,"picks":picks}
+	var head: Dictionary={"version":3 if not cpu_pages.is_empty() else (1 if human_page.is_empty() else 2),"offer":offer,"archive":archive,"picks":picks}
 	if not human_page.is_empty(): head.human_page=human_page
+	if not cpu_pages.is_empty(): head.cpu_pages=cpu_pages
 	head.stamp=contract._slot_text(head).sha256_text()
 	var bytes: PackedByteArray=(INSTALLED_STANDARD_D4_DRAFT+contract._slot_text(head)).to_utf8_buffer()
 	return bytes if Codec.same(_standard_d4_head(bytes),head) else PackedByteArray()
@@ -7199,6 +7208,10 @@ static func _standard_d4_draft_view(head: Dictionary) -> Dictionary:
 	var report:=_read_standard_d4_opening(head,opening)
 	if report.is_empty(): return {}
 	view.opening_score=[0,int(report.human[1]),int(report.human[2])]
+	if head.has("cpu_pages"):
+		var checked:=_standard_d4_checked_cpu(head,opening,report)
+		if checked.is_empty(): return {}
+		_standard_d4_cpu_scores(view,checked.reports)
 	return view
 
 static func _bind_standard_d4_draft(bytes: PackedByteArray,view: Dictionary) -> Dictionary:
@@ -7353,6 +7366,78 @@ static func save_installed_standard_d4_opening(app: Variant) -> Dictionary:
 		_invalidate()
 		return {"bytes":bytes,"state":"standard_d4_recheck"}
 	return {}
+
+const STANDARD_D4_OPENING_CPU_PAGE: String="WIFFALTRO-STANDARD-D4-OPENING-CPU/1\n"
+
+static func _standard_d4_checked_cpu(head: Dictionary,opening: Dictionary,human: Dictionary) -> Dictionary:
+	if opening.is_empty() or human.is_empty() or not head.has("human_page"): return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var checked: Dictionary=api.prepare_opening_siblings(head.offer,head.picks,human,4)
+	if checked.is_empty(): return {}
+	var reports: Array=[]
+	var pin: String=head.human_page.source_sha256
+	for ref: Dictionary in head.get("cpu_pages",[]):
+		var report:=_read_standard_paged_cpu(STANDARD_D4_OPENING_CPU_PAGE,ref,pin,checked.jobs[reports.size()])
+		if report.is_empty(): return {}
+		reports.append(report)
+	checked.reports=reports
+	return checked
+
+static func _standard_d4_cpu_scores(view: Dictionary,reports: Array) -> void:
+	view.cpu_scores=[]
+	for report: Dictionary in reports:
+		view.cpu_scores.append([int(report.binding.fixture.id),int(report.physical.away_runs),int(report.physical.home_runs)])
+
+static func installed_standard_d4_cpu_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
+	if expected.is_empty() or (not worker and (expected!=_installed_standard_d4_bound or not _matches(expected))): return {}
+	var source:=_installed_standard_d4_source(worker)
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [2,3] \
+			or _standard_d4_archive(source.value).is_empty(): return {}
+	var head: Dictionary=source.value
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var opening: Dictionary=api.prepare_d4_opening(head.offer,head.picks)
+	var checked:=_standard_d4_checked_cpu(head,opening,_read_standard_d4_opening(head,opening))
+	if checked.is_empty() or checked.reports.size()>=2: return {}
+	var selected: Dictionary=checked.jobs[checked.reports.size()]
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	return {"source":source,"next":selected,"request":npc.canonical(selected.binding).sha256_text(),"reports":checked.reports}
+
+static func write_installed_standard_d4_cpu(expected: PackedByteArray,runner: Node,view: Dictionary) -> Dictionary:
+	if saving or _ticket!=null or expected!=_installed_standard_d4_bound or not _matches(expected) \
+			or not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD) \
+			or view.get("state")!="standard_d4_held" or view.get("bytes")!=expected: return {}
+	var verified: Dictionary=runner.consume_standard_opening(expected)
+	if verified.is_empty() or verified.get("lane")!=runner.get_script().STANDARD_D4_OPENING: return {}
+	var plan: Dictionary=verified.get("prepared",{})
+	var source:=_installed_standard_d4_source()
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if source.is_empty() or source.bytes!=expected or plan.is_empty() or plan.source.bytes!=expected \
+			or plan.request!=verified.get("request") or not npc.valid(verified.get("report"),plan.next): return {}
+	var prior: Dictionary=source.value
+	var refs: Array=prior.get("cpu_pages",[]).duplicate()
+	if refs.size()>=2 or int(plan.next.fixture.id)!=refs.size()+1 or refs.size()!=plan.reports.size(): return {}
+	var prefix:=STANDARD_D4_OPENING_CPU_PAGE
+	var human: String=prior.human_page.source_sha256
+	var page:=_standard_paged_cpu_page(prefix,human,verified.report)
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(page)
+	if ref.is_empty(): return {}
+	refs.append(ref)
+	var bytes:=_make_standard_d4_head(prior.offer,prior.archive,prior.picks,prior.human_page,refs)
+	if bytes.is_empty() or not _matches(expected): return {}
+	saving=true
+	var report: Dictionary={}
+	if _keep_installed_dugout_d1_page(page): report=_read_standard_paged_cpu(prefix,ref,human,plan.next)
+	var outcome: String=""
+	if not report.is_empty() and contract._slot_text(report)==contract._slot_text(verified.report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		var saved:=view.duplicate(true)
+		_standard_d4_cpu_scores(saved,plan.reports+[report])
+		return {"outcome":outcome,"view":_bind_standard_d4_draft(bytes,saved)}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
 
 static func _standard_d3_draft_view(head: Dictionary) -> Dictionary:
 	var draft: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
