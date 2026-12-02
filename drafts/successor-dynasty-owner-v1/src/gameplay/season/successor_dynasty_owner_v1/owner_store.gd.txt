@@ -6920,7 +6920,8 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if paged and (not regular_paid or count<1 or count>STANDARD_D3_PAGED_LAST_VISIT-STANDARD_D3_PAGED_FIRST_VISIT+1): return {}
 	var semis: bool=count>0 and value.regular_rows[-1] is Dictionary and value.regular_rows[-1].has("cpu_semifinal_pages")
 	var final: bool=semis and value.regular_rows[-1].has("cpu_grand_ii_page")
-	var version: int=11+count+(2 if final else 1 if semis else 0) if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
+	var closed: bool=final and value.regular_rows[-1].has("career_close")
+	var version: int=11+count+(3 if closed else 2 if final else 1 if semis else 0) if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
 	if (version<10 and bytes.size()>INSTALLED_STANDARD_D2_LIMIT) or not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d3_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
@@ -6954,7 +6955,7 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 		var row: Variant=rows[i]
 		if not row is Dictionary: return false
 		var keys: Array=["visit"]
-		for key: String in ["shop","human_page","cpu_pages","settlement","cpu_semifinal_pages","cpu_grand_ii_page"]:
+		for key: String in ["shop","human_page","cpu_pages","settlement","cpu_semifinal_pages","cpu_grand_ii_page","career_close"]:
 			if row.has(key): keys.append(key)
 		if keys.size()<2 or not Codec.keys(row,keys) or not Codec.whole(row.visit,visit,visit): return false
 		if row.has("shop") and (i==0 or not _installed_standard_regular_shop_shape(row.shop,visit)): return false
@@ -6975,6 +6976,7 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 		if row.has("cpu_grand_ii_page"):
 			if not row.has("cpu_semifinal_pages") or row.cpu_semifinal_pages.size()!=2: return false
 			refs.append(row.cpu_grand_ii_page)
+		if row.has("career_close") and not _standard_d3_missed_close_bound(row): return false
 		for ref: Variant in refs:
 			if not contract.valid_retry_page(ref) or pins.has(ref.source_sha256): return false
 			pins[ref.source_sha256]=true
@@ -7091,6 +7093,7 @@ static func worker_standard_d3_cold(source: Dictionary) -> Dictionary:
 static func _bind_standard_d3_draft(bytes: PackedByteArray,view: Dictionary) -> Dictionary:
 	_installed_standard_d3_bound=bytes.duplicate()
 	view.bytes=bytes.duplicate()
+	if view.has("d3_missed_career_close"): return view
 	if view.get("d3_paged_regular",false):
 		view.state="standard_d3_paged_regular_paid" if view.get("d3_paged_paid",false) else "standard_d3_paged_regular_held"
 		return view
@@ -8417,6 +8420,90 @@ static func write_installed_standard_d3_missed_final(expected: PackedByteArray,r
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
+
+static func standard_d3_missed_close_valid(value: Variant) -> bool:
+	if not Codec.keys(value,["version","kind","ordinal","champion","final_score","final_sha256","run_sha256","cash","opening_credits","closing_credits","award"]) \
+			or not Codec.whole(value.version,1,1) or value.kind!="standard-d3-missed-career-close-v1" \
+			or not Codec.whole(value.ordinal,4,ClubCareer.MAX_RUNS) or not Codec.whole(value.champion,1,5) \
+			or not BaseArchive._digest(value.final_sha256) or not BaseArchive._digest(value.run_sha256) \
+			or not Codec.whole(value.cash,0,100000) or not Codec.whole(value.opening_credits,214,2147483647) \
+			or not Codec.whole(value.closing_credits,214,2147483647) \
+			or not value.final_score is Array or value.final_score.size()!=3 or not Codec.whole(value.final_score[0],32,32) \
+			or not Codec.whole(value.final_score[1],0,100000) or not Codec.whole(value.final_score[2],0,100000) \
+			or value.final_score[1]==value.final_score[2]: return false
+	var a: Variant=value.award
+	return Codec.keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
+		and Codec.whole(a.version,4,4) and a.finish=="missed" and Codec.whole(a.wins,0,10) \
+		and a.finish_award==40 and a.record_bonus==int(15*int(a.wins)/10.0) and a.first_bonus==0 \
+		and a.total==40+int(a.record_bonus) and value.closing_credits==int(value.opening_credits)+int(a.total)
+
+static func _standard_d3_missed_close_bound(row: Dictionary) -> bool:
+	if not row.has("cpu_grand_ii_page") or not standard_d3_missed_close_valid(row.get("career_close")): return false
+	var receipt: Dictionary=row.career_close
+	var ref: Variant=row.cpu_grand_ii_page
+	return ref is Dictionary and receipt.final_sha256==ref.get("source_sha256") \
+		and receipt.cash==row.settlement.cash and receipt.opening_credits==row.settlement.credits
+
+static func _standard_d3_missed_close_projection(head: Dictionary,session: SeasonState,semis: Array,regular: Array,report: Dictionary) -> Dictionary:
+	var row:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
+	var close: Dictionary=api.project_d3_missed_career_close(session,row.settlement,semis,regular,report)
+	if close.is_empty(): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var season: SeasonState=close.season
+	var receipt: Dictionary={"version":1,"kind":"standard-d3-missed-career-close-v1","ordinal":int(close.run.id),
+		"champion":season.champion,"final_score":[32,int(report.physical.away_runs),int(report.physical.home_runs)],
+		"final_sha256":row.cpu_grand_ii_page.source_sha256,"run_sha256":contract._slot_text(close.run).sha256_text(),
+		"cash":season.cash(),"opening_credits":int(head.offer.credits),
+		"closing_credits":int(head.offer.credits)+int(close.receipt.total),"award":close.receipt}
+	var bound:=row.duplicate()
+	bound.career_close=receipt
+	return receipt if _standard_d3_missed_close_bound(bound) else {}
+
+static func _standard_d3_missed_closed_view(view: Dictionary,receipt: Dictionary) -> void:
+	view.state="standard_d3_missed_closed"
+	view.d3_missed_career_close=receipt.duplicate(true)
+	view.credits=int(receipt.closing_credits)
+	view.cash=int(receipt.cash)
+
+static func worker_standard_d3_missed_close(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
+	var head: Dictionary=source.value
+	if int(head.version)!=20 or _standard_d3_archive(head).is_empty(): return {}
+	var replay:=_standard_d3_restore_paged_rows(head)
+	if replay.is_empty() or not replay.has("missed_final_report"): return {}
+	return _standard_d3_missed_close_projection(head,replay.session,replay.missed_bracket.reports,replay.regular_cpu,replay.missed_final_report)
+
+static func close_installed_standard_d3_missed(expected: PackedByteArray,view: Dictionary,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected) \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER) \
+			or view.get("bytes")!=expected or view.get("state")!="standard_d3_paged_regular_paid" \
+			or not view.has("d3_missed_final_score"): return {}
+	var source:=_installed_standard_d3_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=20: return {}
+	var stage: Dictionary=source.value.duplicate(true)
+	var row: Dictionary=stage.regular_rows[-1]
+	var receipt: Dictionary=reader.take_standard_d3_missed_close(expected)
+	row.career_close=receipt
+	if not _standard_d3_missed_close_bound(row) or not Codec.same(receipt.final_score,view.d3_missed_final_score) \
+			or receipt.cash!=view.get("cash") or receipt.opening_credits!=view.get("credits"): return {}
+	var contract=preload("standard_d1_transition.gd")
+	stage.version=21
+	stage.erase("stamp")
+	stage.stamp=contract._slot_text(stage).sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D3_DRAFT+contract._slot_text(stage)).to_utf8_buffer()
+	if not Codec.same(_standard_d3_head(bytes),stage) or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		var saved:=view.duplicate(true)
+		saved.bytes=bytes.duplicate()
+		_standard_d3_missed_closed_view(saved,receipt)
+		return {"outcome":outcome,"view":saved}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
 
 static func _checked_standard_d3_paged_regular_jobs(head: Dictionary,opening: Dictionary,human: Dictionary) -> Dictionary:
 	if opening.is_empty() or human.is_empty() or not head.has("regular_rows"): return {}
@@ -13347,16 +13434,22 @@ static func _standard_d3_replay_paged_rows(head: Dictionary,session: SeasonState
 			view.d3_missed_semifinal_scores=[]
 			for report: Dictionary in checked.reports:
 				view.d3_missed_semifinal_scores.append([int(report.binding.fixture.id),int(report.physical.away_runs),int(report.physical.home_runs)])
+	var final_report: Dictionary={}
 	if terminal.has("cpu_grand_ii_page"):
 		var job:=_standard_d3_missed_final_job(head,session,checked,regular_cpu)
 		if job.is_empty(): return {}
 		var report:=_read_standard_paged_cpu(STANDARD_D3_MISSED_FINAL_CPU_PAGE,terminal.cpu_grand_ii_page,job.binding.draft_sha256,job)
 		if report.is_empty(): return {}
 		if not view.is_empty(): view.d3_missed_final_score=[32,int(report.physical.away_runs),int(report.physical.home_runs)]
+		final_report=report
+		if terminal.has("career_close"):
+			var receipt:=_standard_d3_missed_close_projection(head,session,checked.reports,regular_cpu,report)
+			if receipt.is_empty() or not Codec.same(receipt,terminal.career_close): return {}
+			if not view.is_empty(): _standard_d3_missed_closed_view(view,receipt)
 	if not view.is_empty() and view.get("state")=="standard_d3_paged_regular_paid":
 		var next:=_standard_d3_next_market_visit(head)
 		view.regular_shop_visit=next
-	return {"session":session,"current":current,"regular_cpu":regular_cpu,"missed_bracket":checked}
+	return {"session":session,"current":current,"regular_cpu":regular_cpu,"missed_bracket":checked,"missed_final_report":final_report}
 
 static func _standard_d3_next_market_session(head: Dictionary) -> SeasonState:
 	var visit:=_standard_d3_next_market_visit(head)
