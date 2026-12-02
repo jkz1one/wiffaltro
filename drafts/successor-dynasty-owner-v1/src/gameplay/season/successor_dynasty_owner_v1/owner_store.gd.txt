@@ -7160,10 +7160,16 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	var contract=preload("standard_d1_transition.gd")
 	var text:=bytes.slice(INSTALLED_STANDARD_D4_DRAFT.length()).get_string_from_utf8()
 	var value: Variant=JSON.parse_string(text)
-	if not Codec.keys(value,["version","offer","archive","picks","stamp"]) or not Codec.whole(value.version,1,1) \
+	var held: bool=value is Dictionary and value.has("human_page")
+	var keys: Array=["version","offer","archive","picks","stamp"]
+	if held: keys.append("human_page")
+	var version: int=2 if held else 1
+	if not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d4_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
 			or contract._slot_text(value)!=text: return {}
+	if held and (value.picks.size()!=4 or not contract.valid_retry_page(value.human_page) \
+			or value.human_page.source_sha256==value.archive.source_sha256): return {}
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -7172,9 +7178,10 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	core.erase("stamp")
 	return value if contract._slot_text(core).sha256_text()==value.stamp else {}
 
-static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: Array) -> PackedByteArray:
+static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: Array,human_page: Dictionary={}) -> PackedByteArray:
 	var contract=preload("standard_d1_transition.gd")
-	var head: Dictionary={"version":1,"offer":offer,"archive":archive,"picks":picks}
+	var head: Dictionary={"version":1 if human_page.is_empty() else 2,"offer":offer,"archive":archive,"picks":picks}
+	if not human_page.is_empty(): head.human_page=human_page
 	head.stamp=contract._slot_text(head).sha256_text()
 	var bytes: PackedByteArray=(INSTALLED_STANDARD_D4_DRAFT+contract._slot_text(head)).to_utf8_buffer()
 	return bytes if Codec.same(_standard_d4_head(bytes),head) else PackedByteArray()
@@ -7186,12 +7193,18 @@ static func _standard_d4_archive(head: Dictionary) -> Dictionary:
 
 static func _standard_d4_draft_view(head: Dictionary) -> Dictionary:
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
-	return api.d4_draft_view(head.offer,head.picks)
+	var view: Dictionary=api.d4_draft_view(head.offer,head.picks)
+	if view.is_empty() or not head.has("human_page"): return view
+	var opening: Dictionary=api.prepare_d4_opening(head.offer,head.picks)
+	var report:=_read_standard_d4_opening(head,opening)
+	if report.is_empty(): return {}
+	view.opening_score=[0,int(report.human[1]),int(report.human[2])]
+	return view
 
 static func _bind_standard_d4_draft(bytes: PackedByteArray,view: Dictionary) -> Dictionary:
 	_installed_standard_d4_bound=bytes.duplicate()
 	view.bytes=bytes.duplicate()
-	view.state="standard_d4_draft"
+	view.state="standard_d4_held" if view.has("opening_score") else "standard_d4_draft"
 	return view
 
 static func _installed_standard_d4_source(worker: bool=false) -> Dictionary:
@@ -7254,7 +7267,7 @@ static func write_installed_standard_d4_birth(expected: PackedByteArray,reader: 
 static func pick_installed_standard_d4(expected: PackedByteArray,id: String) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound or not _matches(expected): return {}
 	var source:=_installed_standard_d4_source()
-	if source.is_empty() or source.bytes!=expected or _standard_d4_archive(source.value).is_empty(): return {}
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=1 or _standard_d4_archive(source.value).is_empty(): return {}
 	var head: Dictionary=source.value
 	var picks: Array=head.picks.duplicate()
 	if picks.size()>=4 or id.is_empty() or id in picks: return {}
@@ -7271,6 +7284,75 @@ static func pick_installed_standard_d4(expected: PackedByteArray,id: String) -> 
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
+
+const STANDARD_D4_OPENING_HUMAN_PAGE: String="WIFFALTRO-STANDARD-D4-OPENING-HUMAN/1\n"
+
+static func _standard_d4_opening_page(head: Dictionary,report: Dictionary) -> PackedByteArray:
+	if report.is_empty() or not Codec.primitive(report) or head.picks.size()!=4: return PackedByteArray()
+	var prior:=_make_standard_d4_head(head.offer,head.archive,head.picks)
+	if prior.is_empty(): return PackedByteArray()
+	var contract=preload("standard_d1_transition.gd")
+	var text: String=contract._slot_text({"version":1,"draft_sha256":BaseArchive._hash(prior),"report":report})
+	return PackedByteArray() if text.is_empty() else (STANDARD_D4_OPENING_HUMAN_PAGE+text).to_utf8_buffer()
+
+static func _read_standard_d4_opening(head: Dictionary,opening: Dictionary) -> Dictionary:
+	if opening.is_empty() or opening.get("kind")!="standard_d4_opening" or not head.has("human_page"): return {}
+	var page:=_read_installed_standard_d1_retry_page(head.human_page)
+	var text:=page.get_string_from_utf8()
+	if not text.begins_with(STANDARD_D4_OPENING_HUMAN_PAGE): return {}
+	var body: Variant=JSON.parse_string(text.trim_prefix(STANDARD_D4_OPENING_HUMAN_PAGE))
+	if not body is Dictionary or not body.get("report") is Dictionary: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	return body.report if _standard_d4_opening_page(head,body.report)==page and api.report_valid(body.report,opening) else {}
+
+static func open_installed_standard_d4_match(app: Variant) -> bool:
+	var expected: PackedByteArray=app.saved_bytes
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound \
+			or not _installed_standard_d2_play.is_empty() or not _matches(expected): return false
+	var source:=_installed_standard_d4_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=1 \
+			or _standard_d4_archive(source.value).is_empty(): return false
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var opening: Dictionary=api.prepare_d4_opening(source.value.offer,source.value.picks)
+	if opening.is_empty() or not _matches(expected) or not app._mount_installed_standard_d1_match(opening): return false
+	_installed_standard_d2_play={"app":weakref(app),"lab":weakref(app.lab),"bytes":expected.duplicate(),"opening":opening}
+	return true
+
+static func save_installed_standard_d4_opening(app: Variant) -> Dictionary:
+	var lease:=_installed_standard_d2_play
+	var expected: PackedByteArray=app.saved_bytes
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound or not _matches(expected) \
+			or lease.is_empty() or lease.app.get_ref()!=app or lease.lab.get_ref()!=app.lab \
+			or lease.bytes!=expected or lease.opening.kind!="standard_d4_opening": return {}
+	var source:=_installed_standard_d4_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=1 \
+			or _standard_d4_archive(source.value).is_empty(): return {}
+	var head: Dictionary=source.value
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var report: Dictionary=api.capture_opening(app,lease.opening)
+	var page:=_standard_d4_opening_page(head,report)
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(page)
+	if ref.is_empty(): return {}
+	var bytes:=_make_standard_d4_head(head.offer,head.archive,head.picks,ref)
+	var staged:=_standard_d4_head(bytes)
+	if staged.is_empty() or not api.bound(app,lease.opening) or not _matches(expected): return {}
+	saving=true
+	var checked: Dictionary={}
+	if _keep_installed_dugout_d1_page(page): checked=_read_standard_d4_opening(staged,lease.opening)
+	var outcome: String=""
+	if not checked.is_empty() and contract._slot_text(checked)==contract._slot_text(report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		var view: Dictionary=app.installed_dugout_d1_draft.duplicate(true)
+		view.opening_score=[0,int(checked.human[1]),int(checked.human[2])]
+		retire_installed_standard_d1_match(app)
+		return _bind_standard_d4_draft(bytes,view)
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"bytes":bytes,"state":"standard_d4_recheck"}
+	return {}
 
 static func _standard_d3_draft_view(head: Dictionary) -> Dictionary:
 	var draft: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
