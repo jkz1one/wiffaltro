@@ -419,6 +419,45 @@ static func project_opening_shop(projected: Dictionary,choices: Array,prior: Dic
 	return _opening_shop_receipt(s,before,items) if StoreShape.same(fixture,s.pending_fixture()) else {}
 
 
+# Read-only replay of actual gear checkouts on the already-open D4
+# market. The installed writer owns the revision and receipt; no other
+# purchase type is admitted until its real effects are wired.
+static func project_d4_opening_gear(projected: Dictionary,choices: Array) -> Dictionary:
+	if projected.is_empty() or choices.is_empty() or choices.size()>16: return {}
+	var s: SeasonState=projected.season
+	var before: Dictionary=projected.receipt
+	var shop=preload("standard_d1_shop.gd")
+	if s==null or s.career.active_tier()!=4 or not StoreShape.same(_opening_market_quote(s),before.market): return {}
+	var fixture:=s.pending_fixture()
+	var items: Array=[]
+	for choice: Variant in choices:
+		if not Start.sha(choice): return {}
+		var market:=_opening_market_quote(s)
+		var key: String=""
+		for id: String in market.get("offers",{}):
+			if id.sha256_text()==choice:
+				if not key.is_empty(): return {}
+				key=id
+		if key.is_empty(): return {}
+		var row: Dictionary=market.offers[key]
+		if not row.available or row.kind!="gear": return {}
+		var slot: String=SeasonGearCatalog.item(row.item).get("slot","")
+		var build:=s.build
+		var revision:=build.revision()
+		var changed:=build.candidate({"id":"d4-opening-gear:%d"%revision,"rev":revision,"op":"equip","offer":key,"replace":row.replace})
+		if slot.is_empty() or changed==null or changed.revision()!=revision+1 or changed.cash()!=build.cash()-int(row.price) \
+				or changed._visit.offers.has(key) or not changed.d4_sponsors_valid() or not changed._bank.completion_closed() \
+				or not StoreShape.same(changed._bank.view().rewards,build._bank.view().rewards): return {}
+		var owned: Dictionary=changed._bank.view().gear[slot]
+		if owned.get("id")!="purchase:%d"%revision or owned.get("kind")!="gear" or owned.get("item")!=row.item \
+				or not shop._adopt_unchanged_roster(s,changed): return {}
+		items.append({"choice":choice,"item":row.item,"kind":"gear","spent":int(row.price),"gear":owned.duplicate(true)})
+	var post:=_opening_market_quote(s)
+	var pin: String=shop.regular_build_pin(s.build)
+	if post.is_empty() or pin.is_empty() or not StoreShape.same(fixture,s.pending_fixture()): return {}
+	return {"version":1,"kind":"standard-d4-opening-gear-shop-v1","settlement_sha256":Transition._slot_text(before).sha256_text(),
+		"items":items,"cash":s.cash(),"market":post,"build_sha256":pin}
+
 static func opening_use_choices(season: SeasonState) -> Array[Dictionary]:
 	var rows: Array[Dictionary]=[]
 	if season==null or season.round_index!=1 or not season.build._visit.open: return rows
