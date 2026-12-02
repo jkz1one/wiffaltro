@@ -6919,7 +6919,8 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	var count: int=value.regular_rows.size() if paged and value.regular_rows is Array else 0
 	if paged and (not regular_paid or count<1 or count>STANDARD_D3_PAGED_LAST_VISIT-STANDARD_D3_PAGED_FIRST_VISIT+1): return {}
 	var semis: bool=count>0 and value.regular_rows[-1] is Dictionary and value.regular_rows[-1].has("cpu_semifinal_pages")
-	var version: int=11+count+(1 if semis else 0) if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
+	var final: bool=semis and value.regular_rows[-1].has("cpu_grand_ii_page")
+	var version: int=11+count+(2 if final else 1 if semis else 0) if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
 	if (version<10 and bytes.size()>INSTALLED_STANDARD_D2_LIMIT) or not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d3_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
@@ -6953,7 +6954,7 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 		var row: Variant=rows[i]
 		if not row is Dictionary: return false
 		var keys: Array=["visit"]
-		for key: String in ["shop","human_page","cpu_pages","settlement","cpu_semifinal_pages"]:
+		for key: String in ["shop","human_page","cpu_pages","settlement","cpu_semifinal_pages","cpu_grand_ii_page"]:
 			if row.has(key): keys.append(key)
 		if keys.size()<2 or not Codec.keys(row,keys) or not Codec.whole(row.visit,visit,visit): return false
 		if row.has("shop") and (i==0 or not _installed_standard_regular_shop_shape(row.shop,visit)): return false
@@ -6971,6 +6972,9 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 					or row.settlement.kind!="standard-d3-final-regular-seeded-v1" or row.settlement.playoff_seeds.any(func(seed: Variant) -> bool: return int(seed)==0) \
 					or not row.cpu_semifinal_pages is Array or row.cpu_semifinal_pages.size() not in [1,2]: return false
 			refs.append_array(row.cpu_semifinal_pages)
+		if row.has("cpu_grand_ii_page"):
+			if not row.has("cpu_semifinal_pages") or row.cpu_semifinal_pages.size()!=2: return false
+			refs.append(row.cpu_grand_ii_page)
 		for ref: Variant in refs:
 			if not contract.valid_retry_page(ref) or pins.has(ref.source_sha256): return false
 			pins[ref.source_sha256]=true
@@ -8340,6 +8344,75 @@ static func write_installed_standard_d3_missed_semifinal(expected: PackedByteArr
 		var saved:=view.duplicate(true)
 		saved.bytes=bytes.duplicate()
 		saved.d3_missed_semifinal_scores.append([int(checked.binding.fixture.id),int(checked.physical.away_runs),int(checked.physical.home_runs)])
+		return {"outcome":outcome,"view":saved}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
+
+const STANDARD_D3_MISSED_FINAL_CPU_PAGE: String="WIFFALTRO-STANDARD-D3-MISSED-GRAND-II-CPU/1\n"
+
+static func _standard_d3_missed_final_job(head: Dictionary, session: SeasonState, bracket: Dictionary, regular: Array) -> Dictionary:
+	var terminal:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	if not terminal.has("settlement") or bracket.get("reports",[]).size()!=2 or regular.size()!=20: return {}
+	var settlement: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d1_settlement.gd")
+	var projected: Dictionary=settlement.prepare_d3_missed_grand_ii(session,terminal.settlement,bracket.reports,regular)
+	return projected.get("job",{})
+
+static func installed_standard_d3_missed_final_cpu_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
+	if expected.is_empty() or (not worker and (expected!=_installed_standard_d3_bound or not _matches(expected))): return {}
+	var source:=_installed_standard_d3_source(worker)
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=19 \
+			or _standard_d3_archive(source.value).is_empty(): return {}
+	var replay:=_standard_d3_restore_paged_rows(source.value)
+	if replay.is_empty(): return {}
+	var next:=_standard_d3_missed_final_job(source.value,replay.session,replay.get("missed_bracket",{}),replay.regular_cpu)
+	if next.is_empty(): return {}
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	return {"source":source,"next":next,"anchor":next.binding.draft_sha256,"request":npc.canonical(next.binding).sha256_text()}
+
+static func write_installed_standard_d3_missed_final(expected: PackedByteArray,runner: Node,view: Dictionary) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected) \
+			or not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD) \
+			or view.get("state")!="standard_d3_paged_regular_paid" or view.get("bytes")!=expected \
+			or view.get("d3_missed_semifinal_scores",[]).size()!=2 or view.has("d3_missed_final_score"): return {}
+	var certified: Dictionary=runner.consume_standard_opening(expected)
+	if certified.is_empty() or certified.get("lane")!=runner.get_script().STANDARD_D3_MISSED_FINAL: return {}
+	var plan: Dictionary=certified.get("prepared",{})
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if plan.is_empty() or plan.source.bytes!=expected or plan.request!=certified.get("request") \
+			or plan.next.fixture.id!=32 or plan.next.fixture.get("neutral")!=true \
+			or plan.next.binding.draft_sha256!=plan.anchor or not npc.valid(certified.get("report"),plan.next): return {}
+	var source:=_installed_standard_d3_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=19: return {}
+	var stage: Dictionary=source.value.duplicate(true)
+	var terminal:=_standard_d3_paged_row(stage,STANDARD_D3_PAGED_LAST_VISIT).duplicate(true)
+	if terminal.get("cpu_semifinal_pages",[]).size()!=2 or terminal.has("cpu_grand_ii_page"): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var page:=_standard_paged_cpu_page(STANDARD_D3_MISSED_FINAL_CPU_PAGE,plan.anchor,certified.report)
+	var ref: Dictionary=contract.retry_page(page)
+	if ref.is_empty(): return {}
+	terminal.cpu_grand_ii_page=ref
+	stage.version=20
+	stage.regular_rows[-1]=terminal
+	stage.erase("stamp")
+	var body: String=contract._slot_text(stage)
+	if body.is_empty(): return {}
+	stage.stamp=body.sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D3_DRAFT+contract._slot_text(stage)).to_utf8_buffer()
+	if not Codec.same(_standard_d3_head(bytes),stage) or not _matches(expected): return {}
+	saving=true
+	var checked: Dictionary={}
+	if _keep_installed_dugout_d1_page(page):
+		checked=_read_standard_paged_cpu(STANDARD_D3_MISSED_FINAL_CPU_PAGE,ref,plan.anchor,plan.next)
+	var outcome: String="not_renamed"
+	if not checked.is_empty() and contract._slot_text(checked)==contract._slot_text(certified.report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		var saved:=view.duplicate(true)
+		saved.bytes=bytes.duplicate()
+		saved.d3_missed_final_score=[32,int(checked.physical.away_runs),int(checked.physical.home_runs)]
 		return {"outcome":outcome,"view":saved}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
@@ -13266,17 +13339,24 @@ static func _standard_d3_replay_paged_rows(head: Dictionary,session: SeasonState
 		session=paid.season
 		if not view.is_empty(): _standard_d3_paged_regular_paid_view(view,paid.receipt)
 	var terminal:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	var checked: Dictionary={}
 	if terminal.has("cpu_semifinal_pages"):
-		var checked:=_checked_standard_d3_missed_semifinal_jobs(head,session)
+		checked=_checked_standard_d3_missed_semifinal_jobs(head,session)
 		if checked.is_empty() or checked.reports.size()!=terminal.cpu_semifinal_pages.size(): return {}
 		if not view.is_empty():
 			view.d3_missed_semifinal_scores=[]
 			for report: Dictionary in checked.reports:
 				view.d3_missed_semifinal_scores.append([int(report.binding.fixture.id),int(report.physical.away_runs),int(report.physical.home_runs)])
+	if terminal.has("cpu_grand_ii_page"):
+		var job:=_standard_d3_missed_final_job(head,session,checked,regular_cpu)
+		if job.is_empty(): return {}
+		var report:=_read_standard_paged_cpu(STANDARD_D3_MISSED_FINAL_CPU_PAGE,terminal.cpu_grand_ii_page,job.binding.draft_sha256,job)
+		if report.is_empty(): return {}
+		if not view.is_empty(): view.d3_missed_final_score=[32,int(report.physical.away_runs),int(report.physical.home_runs)]
 	if not view.is_empty() and view.get("state")=="standard_d3_paged_regular_paid":
 		var next:=_standard_d3_next_market_visit(head)
 		view.regular_shop_visit=next
-	return {"session":session,"current":current,"regular_cpu":regular_cpu}
+	return {"session":session,"current":current,"regular_cpu":regular_cpu,"missed_bracket":checked}
 
 static func _standard_d3_next_market_session(head: Dictionary) -> SeasonState:
 	var visit:=_standard_d3_next_market_visit(head)
