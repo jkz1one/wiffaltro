@@ -6959,7 +6959,7 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 		var row: Variant=rows[i]
 		if not row is Dictionary: return false
 		var keys: Array=["visit"]
-		for key: String in ["shop","human_page","cpu_pages","settlement","cpu_semifinal_pages","cpu_grand_ii_page","career_close","managed_semifinal_page"]:
+		for key: String in ["shop","human_page","cpu_pages","settlement","cpu_semifinal_pages","cpu_grand_ii_page","career_close","managed_semifinal_page","qualified_cpu_semifinal_page"]:
 			if row.has(key): keys.append(key)
 		if keys.size()<2 or not Codec.keys(row,keys) or not Codec.whole(row.visit,visit,visit): return false
 		if row.has("shop") and (i==0 or not _installed_standard_regular_shop_shape(row.shop,visit)): return false
@@ -6981,6 +6981,9 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 			if visit!=STANDARD_D3_PAGED_LAST_VISIT or not _standard_d3_qualified_seeded(row) \
 					or row.has("cpu_semifinal_pages") or row.has("cpu_grand_ii_page") or row.has("career_close"): return false
 			refs.append(row.managed_semifinal_page)
+		if row.has("qualified_cpu_semifinal_page"):
+			if not row.has("managed_semifinal_page") or not _standard_d3_qualified_seeded(row): return false
+			refs.append(row.qualified_cpu_semifinal_page)
 		if row.has("cpu_grand_ii_page"):
 			if not row.has("cpu_semifinal_pages") or row.cpu_semifinal_pages.size()!=2: return false
 			refs.append(row.cpu_grand_ii_page)
@@ -9075,6 +9078,7 @@ static func _standard_d3_managed_semifinal_page(head: Dictionary,opening: Dictio
 	var date:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT).duplicate()
 	if rows.size()!=7 or int(date.get("visit",-1))!=9 or not _standard_d3_qualified_seeded(date): return PackedByteArray()
 	date.erase("managed_semifinal_page")
+	date.erase("qualified_cpu_semifinal_page")
 	rows[-1]=date
 	# The proof is bound to the paid regular-season predecessor, not the
 	# wrapper revision after the semifinal reference is added.
@@ -9107,6 +9111,85 @@ static func _read_standard_d3_managed_semifinal(head: Dictionary,opening: Dictio
 static func _standard_d3_managed_semifinal_view(view: Dictionary,report: Dictionary) -> void:
 	view.state="standard_d3_semifinal_held"
 	view.d3_managed_semifinal_score=[int(report.fixture.id),int(report.human[1]),int(report.human[2])]
+
+const STANDARD_D3_QUALIFIED_SEMIFINAL_CPU_PAGE: String="WIFFALTRO-STANDARD-D3-QUALIFIED-SEMIFINAL-CPU/1\n"
+
+# Derive the sibling from the earned bracket, the replayed D3 tier and the
+# original managed report digest. Never accept a fresh menu-supplied fixture.
+static func _standard_d3_qualified_semifinal_job(head: Dictionary,session: SeasonState,opening: Dictionary,report: Dictionary) -> Dictionary:
+	var date:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	if session==null or not _standard_d3_qualified_seeded(date) or not date.has("managed_semifinal_page") or report.is_empty(): return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var pin: String=date.managed_semifinal_page.source_sha256
+	var job: Dictionary=api.prepare_semifinal_sibling(opening,report,pin)
+	if job.is_empty() or job.binding.draft_sha256!=pin or job.fixture.get("id") not in [30,31] \
+			or int(job.fixture.id)==int(opening.fixture.id) or int(job.fixture.away)==0 or int(job.fixture.home)==0: return {}
+	return job
+
+static func installed_standard_d3_qualified_semifinal_cpu_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
+	if expected.is_empty() or (not worker and (expected!=_installed_standard_d3_bound or not _matches(expected))): return {}
+	var source:=_installed_standard_d3_source(worker)
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=19 \
+			or _standard_d3_archive(source.value).is_empty(): return {}
+	var head: Dictionary=source.value
+	var date:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	if not date.has("managed_semifinal_page") or date.has("qualified_cpu_semifinal_page"): return {}
+	var replay:=_standard_d3_restore_paged_rows(head)
+	if replay.is_empty(): return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var opening: Dictionary=api.prepare_d3_seeded_semifinal(replay.session)
+	var report:=_read_standard_d3_managed_semifinal(head,opening)
+	var next:=_standard_d3_qualified_semifinal_job(head,replay.session,opening,report)
+	if next.is_empty(): return {}
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	return {"source":source,"next":next,"request":npc.canonical(next.binding).sha256_text()}
+
+static func _standard_d3_qualified_cpu_view(view: Dictionary,report: Dictionary) -> void:
+	view.d3_qualified_semifinal_cpu_score=[int(report.binding.fixture.id),int(report.physical.away_runs),int(report.physical.home_runs)]
+
+static func write_installed_standard_d3_qualified_semifinal_cpu(expected: PackedByteArray,runner: Node,view: Dictionary) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected) \
+			or not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD) \
+			or view.get("state")!="standard_d3_semifinal_held" or view.get("bytes")!=expected or view.has("d3_qualified_semifinal_cpu_score"): return {}
+	var certified: Dictionary=runner.consume_standard_opening(expected)
+	if certified.is_empty() or certified.get("lane")!=runner.get_script().STANDARD_D3_QUALIFIED_SEMIFINAL: return {}
+	var plan: Dictionary=certified.get("prepared",{})
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if plan.is_empty() or plan.source.bytes!=expected or plan.request!=certified.get("request") \
+			or not npc.valid(certified.get("report"),plan.next): return {}
+	var source:=_installed_standard_d3_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=19 \
+			or _standard_d3_archive(source.value).is_empty(): return {}
+	var prior: Dictionary=source.value
+	var date:=_standard_d3_paged_row(prior,STANDARD_D3_PAGED_LAST_VISIT).duplicate(true)
+	if not _standard_d3_qualified_seeded(date) or not date.has("managed_semifinal_page") or date.has("qualified_cpu_semifinal_page"): return {}
+	var pin: String=date.managed_semifinal_page.source_sha256
+	if plan.next.binding.draft_sha256!=pin: return {}
+	var page:=_standard_paged_cpu_page(STANDARD_D3_QUALIFIED_SEMIFINAL_CPU_PAGE,pin,certified.report)
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(page)
+	if ref.is_empty(): return {}
+	date.qualified_cpu_semifinal_page=ref
+	var staged:=_stage_standard_d3_paged_row(prior,STANDARD_D3_PAGED_LAST_VISIT,date)
+	if staged.is_empty() or not _matches(expected): return {}
+	var bytes: PackedByteArray=staged.bytes
+	saving=true
+	var checked: Dictionary={}
+	if _keep_installed_dugout_d1_page(page):
+		checked=_read_standard_paged_cpu(STANDARD_D3_QUALIFIED_SEMIFINAL_CPU_PAGE,ref,pin,plan.next)
+	var outcome: String="not_renamed"
+	if not checked.is_empty() and contract._slot_text(checked)==contract._slot_text(certified.report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		var saved:=view.duplicate(true)
+		saved.bytes=bytes.duplicate()
+		_standard_d3_qualified_cpu_view(saved,checked)
+		return {"outcome":outcome,"view":saved}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
+
 
 static func open_installed_standard_d3_managed_semifinal(app: Variant) -> bool:
 	var expected: PackedByteArray=app.saved_bytes
@@ -13670,6 +13753,13 @@ static func _standard_d3_replay_paged_rows(head: Dictionary,session: SeasonState
 		var human:=_read_standard_d3_managed_semifinal(head,opening)
 		if human.is_empty(): return {}
 		if not view.is_empty(): _standard_d3_managed_semifinal_view(view,human)
+		if terminal.has("qualified_cpu_semifinal_page"):
+			var job:=_standard_d3_qualified_semifinal_job(head,session,opening,human)
+			if job.is_empty(): return {}
+			var pin: String=terminal.managed_semifinal_page.source_sha256
+			var other:=_read_standard_paged_cpu(STANDARD_D3_QUALIFIED_SEMIFINAL_CPU_PAGE,terminal.qualified_cpu_semifinal_page,pin,job)
+			if other.is_empty(): return {}
+			if not view.is_empty(): _standard_d3_qualified_cpu_view(view,other)
 	var checked: Dictionary={}
 	if terminal.has("cpu_semifinal_pages"):
 		checked=_checked_standard_d3_missed_semifinal_jobs(head,session)
