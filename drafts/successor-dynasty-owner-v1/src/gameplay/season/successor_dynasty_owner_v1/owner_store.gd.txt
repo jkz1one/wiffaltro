@@ -6923,7 +6923,7 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if paged and (not regular_paid or count<1 or count>STANDARD_D3_PAGED_LAST_VISIT-STANDARD_D3_PAGED_FIRST_VISIT+1): return {}
 	var semis: bool=count>0 and value.regular_rows[-1] is Dictionary \
 		and (value.regular_rows[-1].has("cpu_semifinal_pages") or value.regular_rows[-1].has("managed_semifinal_page"))
-	var final: bool=semis and value.regular_rows[-1].has("cpu_grand_ii_page")
+	var final: bool=semis and (value.regular_rows[-1].has("cpu_grand_ii_page") or value.regular_rows[-1].has("qualified_managed_final_page"))
 	var closed: bool=final and value.regular_rows[-1].has("career_close")
 	var version: int=11+count+(3 if closed else 2 if final else 1 if semis else 0) if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
 	if (version<10 and bytes.size()>INSTALLED_STANDARD_D2_LIMIT) or not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
@@ -6959,7 +6959,7 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 		var row: Variant=rows[i]
 		if not row is Dictionary: return false
 		var keys: Array=["visit"]
-		for key: String in ["shop","human_page","cpu_pages","settlement","cpu_semifinal_pages","cpu_grand_ii_page","career_close","managed_semifinal_page","qualified_cpu_semifinal_page","qualified_semifinal_settlement"]:
+		for key: String in ["shop","human_page","cpu_pages","settlement","cpu_semifinal_pages","cpu_grand_ii_page","career_close","managed_semifinal_page","qualified_cpu_semifinal_page","qualified_semifinal_settlement","qualified_managed_final_page"]:
 			if row.has(key): keys.append(key)
 		if keys.size()<2 or not Codec.keys(row,keys) or not Codec.whole(row.visit,visit,visit): return false
 		if row.has("shop") and (i==0 or not _installed_standard_regular_shop_shape(row.shop,visit)): return false
@@ -6985,6 +6985,9 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 			if not row.has("managed_semifinal_page") or not _standard_d3_qualified_seeded(row): return false
 			refs.append(row.qualified_cpu_semifinal_page)
 		if row.has("qualified_semifinal_settlement") and (not row.has("qualified_cpu_semifinal_page") or not standard_d3_qualified_semifinal_settlement_valid(row.qualified_semifinal_settlement)): return false
+		if row.has("qualified_managed_final_page"):
+			if not row.has("qualified_semifinal_settlement") or not (0 in [int(row.qualified_semifinal_settlement.final_fixture.home),int(row.qualified_semifinal_settlement.final_fixture.away)]): return false
+			refs.append(row.qualified_managed_final_page)
 		if row.has("cpu_grand_ii_page"):
 			if not row.has("cpu_semifinal_pages") or row.cpu_semifinal_pages.size()!=2: return false
 			refs.append(row.cpu_grand_ii_page)
@@ -7429,7 +7432,7 @@ static func _stage_standard_d3_paged_row(head: Dictionary,visit: int,row: Dictio
 	if index<0 or index>stage.regular_rows.size(): return {}
 	if index==stage.regular_rows.size(): stage.regular_rows.append(row)
 	else: stage.regular_rows[index]=row
-	stage.version=11+stage.regular_rows.size()+int(row.has("managed_semifinal_page"))
+	stage.version=11+stage.regular_rows.size()+int(row.has("managed_semifinal_page"))+int(row.has("qualified_managed_final_page"))
 	stage.erase("stamp")
 	var contract=preload("standard_d1_transition.gd")
 	var text: String=contract._slot_text(stage)
@@ -9081,11 +9084,12 @@ static func _standard_d3_managed_semifinal_page(head: Dictionary,opening: Dictio
 	date.erase("managed_semifinal_page")
 	date.erase("qualified_cpu_semifinal_page")
 	date.erase("qualified_semifinal_settlement")
+	var final_ref: bool=date.erase("qualified_managed_final_page")
 	rows[-1]=date
 	# The proof is bound to the paid regular-season predecessor, not the
 	# wrapper revision after the semifinal reference is added.
 	var paid_version:=11+rows.size()
-	if int(head.get("version",-1)) not in [paid_version,paid_version+1]: return PackedByteArray()
+	if int(head.get("version",-1)) not in ([paid_version+2] if final_ref else [paid_version,paid_version+1]): return PackedByteArray()
 	var prior:=head.duplicate()
 	prior.version=paid_version
 	prior.erase("stamp")
@@ -9343,6 +9347,96 @@ static func save_installed_standard_d2_managed_final(app: Variant) -> Dictionary
 	if outcome=="renamed_unverified":
 		_invalidate()
 		return {"bytes":bytes,"state":"standard_d2_recheck"}
+	return {}
+
+const STANDARD_D3_QUALIFIED_MANAGED_FINAL_PAGE: String="WIFFALTRO-STANDARD-D3-QUALIFIED-MANAGED-FINAL/1\n"
+
+static func _standard_d3_managed_final_page(head: Dictionary,opening: Dictionary,report: Dictionary) -> PackedByteArray:
+	if opening.get("kind")!="standard_d3_final" or report.is_empty() or not Codec.primitive(report): return PackedByteArray()
+	var date:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	if not _standard_d3_qualified_semifinal_settlement_bound(date,head.offer): return PackedByteArray()
+	var contract=preload("standard_d1_transition.gd")
+	var anchor: String=contract._slot_text(date.qualified_semifinal_settlement)
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	var build: String=shop.regular_build_pin(opening.build)
+	if anchor.is_empty() or not BaseArchive._digest(build): return PackedByteArray()
+	var text: String=contract._slot_text({"version":1,"semifinals":anchor.sha256_text(),"build":build,"report":report})
+	return PackedByteArray() if text.is_empty() else (STANDARD_D3_QUALIFIED_MANAGED_FINAL_PAGE+text).to_utf8_buffer()
+
+static func _read_standard_d3_managed_final(head: Dictionary,opening: Dictionary) -> Dictionary:
+	if opening.is_empty(): return {}
+	var date:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	if not date.has("qualified_managed_final_page"): return {}
+	var page:=_read_installed_standard_d1_retry_page(date.qualified_managed_final_page)
+	var text:=page.get_string_from_utf8()
+	if not text.begins_with(STANDARD_D3_QUALIFIED_MANAGED_FINAL_PAGE): return {}
+	var row: Variant=JSON.parse_string(text.trim_prefix(STANDARD_D3_QUALIFIED_MANAGED_FINAL_PAGE))
+	if not row is Dictionary or not row.get("report") is Dictionary: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	return row.report if _standard_d3_managed_final_page(head,opening,row.report)==page and api.report_valid(row.report,opening) else {}
+
+static func _standard_d3_managed_final_view(view: Dictionary,report: Dictionary) -> void:
+	view.state="standard_d3_managed_final_held"
+	view.d3_managed_final_score=[int(report.fixture.id),int(report.human[1]),int(report.human[2])]
+
+static func open_installed_standard_d3_managed_final(app: Variant) -> bool:
+	var expected: PackedByteArray=app.saved_bytes
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound \
+			or not _installed_standard_d2_play.is_empty() or not _matches(expected): return false
+	var source:=_installed_standard_d3_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=19 \
+			or _standard_d3_archive(source.value).is_empty(): return false
+	var date:=_standard_d3_paged_row(source.value,STANDARD_D3_PAGED_LAST_VISIT)
+	if int(date.get("visit",-1))!=9 or not date.has("qualified_semifinal_settlement") or date.has("qualified_managed_final_page"): return false
+	var replay:=_standard_d3_restore_paged_rows(source.value)
+	if replay.is_empty() or not replay.current.has("paid_semifinals"): return false
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var opening: Dictionary=api.prepare_managed_final(replay.current.paid_semifinals,replay.regular_cpu,replay.current.cpu_semifinal,3)
+	if opening.is_empty() or not _matches(expected) or not app._mount_installed_standard_d1_match(opening): return false
+	_installed_standard_d2_play={"app":weakref(app),"lab":weakref(app.lab),"bytes":expected.duplicate(),"opening":opening}
+	return true
+
+static func save_installed_standard_d3_managed_final(app: Variant) -> Dictionary:
+	var expected: PackedByteArray=app.saved_bytes
+	var bind:=_installed_standard_d2_play
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d3_bound \
+			or bind.is_empty() or bind.app.get_ref()!=app or bind.lab.get_ref()!=app.lab \
+			or bind.bytes!=expected or bind.opening.kind!="standard_d3_final" or not _matches(expected): return {}
+	var source:=_installed_standard_d3_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=19 \
+			or _standard_d3_archive(source.value).is_empty(): return {}
+	var prior: Dictionary=source.value
+	var row:=_standard_d3_paged_row(prior,STANDARD_D3_PAGED_LAST_VISIT).duplicate(true)
+	if int(row.get("visit",-1))!=9 or not row.has("qualified_semifinal_settlement") or row.has("qualified_managed_final_page"): return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var report: Dictionary=api.capture_opening(app,bind.opening)
+	var page:=_standard_d3_managed_final_page(prior,bind.opening,report)
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(page)
+	if ref.is_empty(): return {}
+	row.qualified_managed_final_page=ref
+	var staged:=_stage_standard_d3_paged_row(prior,STANDARD_D3_PAGED_LAST_VISIT,row)
+	if staged.is_empty(): return {}
+	var bytes: PackedByteArray=staged.bytes
+	var view: Dictionary=app.installed_dugout_d1_draft.duplicate(true)
+	if view.get("state")!="standard_d3_qualified_semifinals_paid" or view.get("bytes")!=expected \
+			or not api.bound(app,bind.opening) or not _matches(expected): return {}
+	saving=true
+	var checked: Dictionary={}
+	if _keep_installed_dugout_d1_page(page): checked=_read_standard_d3_managed_final(staged.head,bind.opening)
+	var outcome: String=""
+	if not checked.is_empty() and contract._slot_text(checked)==contract._slot_text(report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		retire_installed_standard_d1_match(app)
+		view.bytes=bytes.duplicate()
+		_standard_d3_managed_final_view(view,checked)
+		return view
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"bytes":bytes,"state":"standard_d3_recheck"}
 	return {}
 
 static func open_installed_standard_d2_round_two(app: Variant) -> bool:
@@ -13868,7 +13962,14 @@ static func _standard_d3_replay_paged_rows(head: Dictionary,session: SeasonState
 				var paid_semi:=_project_standard_d3_qualified_semifinal_settlement(terminal,head.offer,session,human,other)
 				if paid_semi.is_empty() or not Codec.same(paid_semi.receipt,terminal.qualified_semifinal_settlement): return {}
 				session=paid_semi.season
+				current.paid_semifinals=paid_semi
 				if not view.is_empty(): _standard_d3_qualified_semifinal_paid_view(view,paid_semi.receipt)
+				if terminal.has("qualified_managed_final_page"):
+					var grand: Dictionary=api.prepare_managed_final(paid_semi,regular_cpu,other,3)
+					var saved_final:=_read_standard_d3_managed_final(head,grand)
+					if saved_final.is_empty(): return {}
+					current.managed_final=saved_final
+					if not view.is_empty(): _standard_d3_managed_final_view(view,saved_final)
 	var checked: Dictionary={}
 	if terminal.has("cpu_semifinal_pages"):
 		checked=_checked_standard_d3_missed_semifinal_jobs(head,session)
