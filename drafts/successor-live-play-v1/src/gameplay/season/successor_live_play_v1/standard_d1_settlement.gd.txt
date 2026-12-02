@@ -686,11 +686,16 @@ static func _prepare_grand_i_job(season: SeasonState,resolver: SeasonPhysicalFix
 
 # Final is an already validated physical report, never a statistical rerun.
 # Complete the detached game and project its carried career award separately.
-static func _close_cpu_final(terminal: Dictionary,report: Dictionary) -> Dictionary:
+static func project_d3_missed_career_close(source: SeasonState, regular_receipt: Dictionary, semis: Array, regular: Array, report: Dictionary) -> Dictionary:
+	var terminal:=prepare_d3_missed_grand_ii(source,regular_receipt,semis,regular)
+	return {} if terminal.is_empty() else _close_cpu_final(terminal,report,3)
+
+static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1) -> Dictionary:
 	var source: SeasonState=terminal.get("season")
 	var qualified: bool=terminal.get("qualified")==true
+	if tier not in [1,3] or (tier==3 and qualified): return {}
 	if source==null or source.phase!=SeasonState.Phase.FINAL or source.round_index!=10 or source.results.size()!=32 \
-			or source.career==null or source.career.active_tier()!=1 or source.career.runs.size()!=1 \
+			or source.career==null or source.career.active_tier()!=tier or source.career.runs.size()!=1 \
 			or source.champion!=-1 or not source.league_rules.is_empty() \
 			or source.career.runs[0].get("league")!="standard" or source.career.runs[0].get("status")!="active": return {}
 	if qualified:
@@ -699,7 +704,12 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary) -> Diction
 		if managed.get("id") not in [30,31] or 0 not in [managed.get("away"),managed.get("home")] \
 				or managed.get("away_runs")==managed.get("home_runs") or SeasonState._winner(managed)==0: return {}
 	elif source.get_script()!=FinalRegularSeedFork or source.player_results.size()!=10 or source.playoff_seeds.has(0): return {}
-	var job: Dictionary=terminal.job
+	var job: Dictionary=terminal.get("job",{})
+	if job.is_empty(): return {}
+	if tier==3:
+		var stadium: Dictionary=job.state.stadium
+		if not source.build.d3_sponsors_valid() or stadium.get("version")!=StadiumNpcSnapshot.GRAND_II_FINAL_FIXTURE_VERSION \
+				or stadium.binding.selection!=SeasonFinalVenue.STANDARD_D3_SELECTION or job.context.physical.cursor!=22: return {}
 	var result:=_npc_result(report,job)
 	if result.is_empty() or result.get("id")!=32 or result.get("round")!=11 or result.get("neutral")!=true \
 			or result.away_runs==result.home_runs or 0 in [result.away,result.home] \
@@ -709,6 +719,9 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary) -> Diction
 	var season: SeasonState=source
 	if qualified:
 		season=_detach_projection(source,QualifiedSemifinalFork.new())
+		if season==null: return {}
+	elif tier==3:
+		season=_detach_projection(source,FinalRegularSeedFork.new())
 		if season==null: return {}
 	var before_player:=season.build.to_data()
 	var prefix:=season.results.duplicate(true)
@@ -745,19 +758,23 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary) -> Diction
 	var native: Dictionary=season.career.runs[-1]
 	var carried: Dictionary=season.career.start_basis
 	var proof:=ClubSeasonRecord.capture(season)
-	if not Contract.valid(carried) or native.get("status")!="active" or native.get("tier")!=1 \
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd") if tier==3 else null
+	if not (api.d3_offer_shape(carried) if tier==3 else Contract.valid(carried)) \
+			or native.get("status")!="active" or native.get("tier")!=tier \
 			or native.get("league")!="standard" or not native.get("receipt",{}).is_empty() \
-			or not Codec.same(native.proof,proof) or season.career.cleared(1,"standard"): return {}
-	var receipt:=ClubSeasonRecord.receipt(proof,true,1)
+			or not Codec.same(native.proof,proof) or season.career.cleared(tier,"standard"): return {}
+	var receipt:=ClubSeasonRecord.receipt(proof,true,tier)
 	var finish: String="semifinal" if qualified else "missed"
 	if receipt.is_empty() or receipt.finish!=finish: return {}
-	var titles: Dictionary={carried.entitlement.title_key:true}
+	var predecessor: String=String(carried.title) if tier==3 else String(carried.entitlement.title_key)
+	if predecessor!=LeagueCareer.title_key("standard",tier-1): return {}
+	var titles: Dictionary={predecessor:true}
 	var record: Dictionary=native.duplicate(true)
 	record.id=int(carried.basis.ordinal)
 	record.status="completed"
 	record.receipt=receipt.duplicate(true)
 	var accepted:=ClubCareer._progression_record(record,titles)
-	if accepted.get("finish")!=finish or titles.has(LeagueCareer.title_key("standard",1)): return {}
+	if accepted.get("finish")!=finish or titles.has(LeagueCareer.title_key("standard",tier)): return {}
 	return {"season":season,"receipt":receipt,"awards":awards,"proof":proof,"run":record}
 
 static func _reward_events(build: SeasonBuild) -> Array:
