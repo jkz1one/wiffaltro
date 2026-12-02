@@ -270,7 +270,7 @@ static func project_opening_payout(offer: Dictionary,picks: Array,report: Dictio
 
 # The caller receives a detached replay, never an installed app or writer.
 static func _project_paid_opening(offer: Dictionary,picks: Array,report: Dictionary,reports: Array,tier: int=2) -> Dictionary:
-	if tier not in [2,3] or reports.size()!=2: return {}
+	if tier not in [2,3,4] or reports.size()!=2: return {}
 	var checked:=prepare_opening_siblings(offer,picks,report,tier)
 	if checked.is_empty(): return {}
 	var core=preload("standard_d1_settlement.gd")
@@ -301,15 +301,29 @@ static func _project_paid_opening(offer: Dictionary,picks: Array,report: Diction
 			or not season.career.sync(season) or season.career.active_tier()!=tier: return {}
 	var rewards: Dictionary=core._rewards(season,before)
 	if rewards.is_empty(): return {}
+	if tier==4:
+		for club: int in range(6):
+			var build: SeasonBuild=core._club_build(season,club)
+			var item: Dictionary=rewards[str(club)]
+			var closure: Array=build._bank._events.filter(func(e: Dictionary)->bool: return e.get("op")=="sponsor_game_end")
+			if not build.d4_sponsors_valid() or not build._bank.completion_closed() or closure.size()!=1 \
+					or int(closure[0].get("game",-1))!=int(item.fixture) or int(closure[0].rev)<=int(item.reward_event.rev): return {}
+			item.sponsor_close=closure[0].duplicate(true)
 	var evolution: String=Transition._slot_text({"build":season.build.to_data(),"opponents":season.opponents.to_data(),
 		"career":season.career.runs[0],"results":season.results,"player_results":season.player_results})
 	if evolution.is_empty(): return {}
 	var scores: Array=[]
 	for result: Dictionary in season.results:
 		scores.append([int(result.id),int(result.away_runs),int(result.home_runs)])
-	var receipt: Dictionary={"version":1,"kind":"standard-d3-opening-payout-v1" if tier==3 else "standard-d2-opening-payout-v1","evidence_sha256":evidence_text.sha256_text(),
+	var receipt: Dictionary={"version":1,"kind":"standard-d4-opening-payout-v1" if tier==4 else ("standard-d3-opening-payout-v1" if tier==3 else "standard-d2-opening-payout-v1"),"evidence_sha256":evidence_text.sha256_text(),
 		"projection_sha256":evolution.sha256_text(),"round_index":season.round_index,"cash":season.cash(),
 		"credits":int(offer.credits),"scores":scores,"rewards":rewards}
+	if tier==4:
+		# Read-only native market on the detached paid state; live disk contains
+		# the earned settlement and quote, not an extra market transaction.
+		var market:=opening_market({"season":season})
+		if market.is_empty() or market.cash!=receipt.cash or market.offers.is_empty(): return {}
+		receipt.market=market
 	return {"season":season,"receipt":receipt}
 
 
