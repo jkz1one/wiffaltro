@@ -6918,7 +6918,8 @@ static func _standard_d3_head(bytes: PackedByteArray) -> Dictionary:
 	if paged: keys.append("regular_rows")
 	var count: int=value.regular_rows.size() if paged and value.regular_rows is Array else 0
 	if paged and (not regular_paid or count<1 or count>STANDARD_D3_PAGED_LAST_VISIT-STANDARD_D3_PAGED_FIRST_VISIT+1): return {}
-	var version: int=11+count if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
+	var semis: bool=count>0 and value.regular_rows[-1] is Dictionary and value.regular_rows[-1].has("cpu_semifinal_pages")
+	var version: int=11+count+(1 if semis else 0) if paged else 11 if regular_paid else 10 if regular_cpu else (9 if regular else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if shopped else (4 if paid else (3 if cpu else (2 if held else 1))))))))
 	if (version<10 and bytes.size()>INSTALLED_STANDARD_D2_LIMIT) or not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d3_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
@@ -6952,7 +6953,7 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 		var row: Variant=rows[i]
 		if not row is Dictionary: return false
 		var keys: Array=["visit"]
-		for key: String in ["shop","human_page","cpu_pages","settlement"]:
+		for key: String in ["shop","human_page","cpu_pages","settlement","cpu_semifinal_pages"]:
 			if row.has(key): keys.append(key)
 		if keys.size()<2 or not Codec.keys(row,keys) or not Codec.whole(row.visit,visit,visit): return false
 		if row.has("shop") and (i==0 or not _installed_standard_regular_shop_shape(row.shop,visit)): return false
@@ -6965,6 +6966,11 @@ static func _standard_d3_paged_shape(rows: Array) -> bool:
 				or not Codec.whole(row.settlement.round_index,visit+1,visit+1)): return false
 		var refs: Array=[row.human_page] if row.has("human_page") else []
 		refs.append_array(row.get("cpu_pages",[]))
+		if row.has("cpu_semifinal_pages"):
+			if visit!=STANDARD_D3_PAGED_LAST_VISIT or not row.has("settlement") \
+					or row.settlement.kind!="standard-d3-final-regular-seeded-v1" or row.settlement.playoff_seeds.any(func(seed: Variant) -> bool: return int(seed)==0) \
+					or not row.cpu_semifinal_pages is Array or row.cpu_semifinal_pages.size() not in [1,2]: return false
+			refs.append_array(row.cpu_semifinal_pages)
 		for ref: Variant in refs:
 			if not contract.valid_retry_page(ref) or pins.has(ref.source_sha256): return false
 			pins[ref.source_sha256]=true
@@ -8250,6 +8256,42 @@ static func _read_standard_paged_cpu(prefix: String,reference: Dictionary,human_
 	if not row is Dictionary or not row.get("report") is Dictionary: return {}
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
 	return row.report if _standard_paged_cpu_page(prefix,human_pin,row.report)==bytes and npc.valid(row.report,job) else {}
+
+const STANDARD_D3_MISSED_SEMIFINAL_CPU_PAGE: String="WIFFALTRO-STANDARD-D3-MISSED-SEMIFINAL-CPU/1\n"
+
+# Seed and replay, not a menu value, select the next detached playoff match.
+static func _checked_standard_d3_missed_semifinal_jobs(head: Dictionary,session: SeasonState) -> Dictionary:
+	var terminal:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	var receipt: Dictionary=terminal.get("settlement",{})
+	if not standard_d3_regular_payout_valid(receipt) or receipt.kind!="standard-d3-final-regular-seeded-v1": return {}
+	var settlement: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d1_settlement.gd")
+	var jobs: Array=settlement.prepare_d3_missed_semifinals(session,receipt)
+	if jobs.size()!=2: return {}
+	var anchor: String=jobs[0].binding.draft_sha256
+	if not BaseArchive._digest(anchor) or jobs[1].binding.draft_sha256!=anchor: return {}
+	var reports: Array=[]
+	var refs: Array=terminal.get("cpu_semifinal_pages",[])
+	if refs.size()>2: return {}
+	for i in range(refs.size()):
+		var report:=_read_standard_paged_cpu(STANDARD_D3_MISSED_SEMIFINAL_CPU_PAGE,refs[i],anchor,jobs[i])
+		if report.is_empty(): return {}
+		reports.append(report)
+	return {"jobs":jobs,"reports":reports,"anchor":anchor}
+
+static func installed_standard_d3_missed_semifinal_cpu_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
+	if expected.is_empty() or (not worker and (expected!=_installed_standard_d3_bound or not _matches(expected))): return {}
+	var source:=_installed_standard_d3_source(worker)
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [18,19] \
+			or _standard_d3_archive(source.value).is_empty(): return {}
+	var replay:=_standard_d3_restore_paged_rows(source.value)
+	if replay.is_empty(): return {}
+	var checked:=_checked_standard_d3_missed_semifinal_jobs(source.value,replay.session)
+	if checked.is_empty() or checked.reports.size()>=checked.jobs.size(): return {}
+	var next: Dictionary=checked.jobs[checked.reports.size()]
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	return {"source":source,"reports":checked.reports,"next":next,"anchor":checked.anchor,
+		"request":npc.canonical(next.binding).sha256_text()}
+
 
 static func _checked_standard_d3_paged_regular_jobs(head: Dictionary,opening: Dictionary,human: Dictionary) -> Dictionary:
 	if opening.is_empty() or human.is_empty() or not head.has("regular_rows"): return {}
@@ -13167,6 +13209,14 @@ static func _standard_d3_replay_paged_rows(head: Dictionary,session: SeasonState
 		if paid.is_empty() or not Codec.same(paid.receipt,row.settlement): return {}
 		session=paid.season
 		if not view.is_empty(): _standard_d3_paged_regular_paid_view(view,paid.receipt)
+	var terminal:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
+	if terminal.has("cpu_semifinal_pages"):
+		var checked:=_checked_standard_d3_missed_semifinal_jobs(head,session)
+		if checked.is_empty() or checked.reports.size()!=terminal.cpu_semifinal_pages.size(): return {}
+		if not view.is_empty():
+			view.d3_missed_semifinal_scores=[]
+			for report: Dictionary in checked.reports:
+				view.d3_missed_semifinal_scores.append([int(report.binding.fixture.id),int(report.physical.away_runs),int(report.physical.home_runs)])
 	if not view.is_empty() and view.get("state")=="standard_d3_paged_regular_paid":
 		var next:=_standard_d3_next_market_visit(head)
 		view.regular_shop_visit=next
