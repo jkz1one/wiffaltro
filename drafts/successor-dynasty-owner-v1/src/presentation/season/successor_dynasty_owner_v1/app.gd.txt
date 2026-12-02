@@ -1625,6 +1625,7 @@ func _finish_installed_academy(outcome: String,reader: Node,epoch: int,expected:
 func _continue_installed_dugout_d1() -> bool:
 	if season!=null or not Store._installed_dugout_d1_lane(): return false
 	var expected:=Store.raw()
+	if Store.installed_standard_d4_header(expected): return _begin_installed_standard_d4(expected)
 	if Store.installed_standard_d3_header(expected): return _begin_installed_standard_d3(expected)
 	if Store.installed_standard_d2_header(expected): return _begin_installed_standard_d2(expected)
 	if Store.installed_standard_d1_header(expected): return _begin_installed_standard_d1(expected)
@@ -2268,7 +2269,36 @@ func _finish_standard_d3_preview(outcome: String,reader: Node,epoch: int,expecte
 		notice=""
 	show_season()
 
-func preview_installed_standard_d4(expected: PackedByteArray) -> void:
+func _begin_installed_standard_d4(expected: PackedByteArray) -> bool:
+	if expected.is_empty() or installed_dugout_d1_reading(): return false
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_installed_standard_d4.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking your Standard D4 draft and championship archive. Nothing is being written."
+	show_season()
+	if not reader.start_standard_d4_cold(expected):
+		_finish_installed_standard_d4("refused",reader,_installed_dugout_d1_epoch,expected)
+	return true
+
+func _finish_installed_standard_d4(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var view:=Store.open_installed_standard_d4_draft(expected,reader) if outcome=="verified" else {}
+	_drop_installed_dugout_d1()
+	if view.is_empty(): notice="The Standard D4 draft could not be verified. No files changed."
+	else: _open_installed_dugout_d1(view)
+	show_season()
+
+func pick_installed_standard_d4(id: String,expected: PackedByteArray) -> void:
+	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="standard_d4_draft" \
+			or saved_bytes!=expected or menu==null or not menu.visible or menu.page!="home": return
+	_busy=true
+	var result:=Store.pick_installed_standard_d4(expected,id)
+	_busy=false
+	_show_standard_d3_draft_write(result)
+
+func preview_installed_standard_d4(expected: PackedByteArray,start_draft: bool=false) -> void:
 	if _busy or is_instance_valid(ai_runner) or installed_dugout_d1_reading() or saved_bytes!=expected \
 			or installed_dugout_d1_draft.get("state")!="standard_d3_postseason_closed" \
 			or not installed_dugout_d1_draft.get("d3_final_close",{}).get("title",false) \
@@ -2277,15 +2307,20 @@ func preview_installed_standard_d4(expected: PackedByteArray) -> void:
 	var reader:=InstalledD1Reader.new()
 	_installed_dugout_d1_reader=reader
 	add_child(reader)
-	reader.completed.connect(_finish_standard_d4_preview.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	reader.completed.connect(_finish_standard_d4_preview.bind(reader,_installed_dugout_d1_epoch,expected,start_draft),CONNECT_ONE_SHOT)
 	notice="Checking the earned Difficulty 4 career start. Nothing is being written."
 	show_season()
 	if not reader.start_standard_d4_offer(expected):
-		_finish_standard_d4_preview("refused",reader,_installed_dugout_d1_epoch,expected)
+		_finish_standard_d4_preview("refused",reader,_installed_dugout_d1_epoch,expected,start_draft)
 
-func _finish_standard_d4_preview(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+func _finish_standard_d4_preview(outcome: String,reader: Node,epoch: int,expected: PackedByteArray,start_draft: bool) -> void:
 	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
 	var current: bool=outcome=="verified" and saved_bytes==expected and installed_dugout_d1_draft.get("state")=="standard_d3_postseason_closed"
+	if start_draft:
+		var result:=Store.write_installed_standard_d4_birth(expected,reader) if current else {}
+		_drop_installed_dugout_d1()
+		_show_standard_d3_draft_write(result)
+		return
 	var offer:=Store.checked_installed_standard_d4_offer(expected,reader) if current else {}
 	_drop_installed_dugout_d1()
 	if offer.is_empty():
