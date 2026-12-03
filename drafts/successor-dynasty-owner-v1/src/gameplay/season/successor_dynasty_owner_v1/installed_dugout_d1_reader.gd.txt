@@ -106,7 +106,7 @@ static func _valid(job: Variant) -> bool:
 		if not Store.Codec.keys(job,["revision","page","nonce","part","choice"]) or not Store.BaseArchive._digest(job.choice): return false
 	elif not Store.Codec.keys(job,["revision","page","nonce"]):
 		if not Store.Codec.keys(job,["revision","page","nonce","part"]) \
-				or not job.part is String or job.part not in ["dugout","dynasty","academy","standard_d1","standard_d1_shop",ROUND_ONE_PAYOUT,ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,REGULAR_PAYOUT,FINAL_REGULAR_PAYOUT,QUALIFIED_SEMIFINALS,POSTSEASON_CLOSE,STANDARD_D1_RETRY,STANDARD_D2_OFFER,STANDARD_D2_COLD,STANDARD_D3_OFFER,STANDARD_D4_OFFER,STANDARD_D4_COLD,STANDARD_D3_COLD,STANDARD_D4_PAYOUT,STANDARD_D4_ROUND_TWO_PAYOUT,STANDARD_D4_ROUND_THREE_PAYOUT,STANDARD_D4_ROUND_FOUR_PAYOUT,STANDARD_D4_ROUND_FIVE_PAYOUT,STANDARD_D4_ROUND_SIX_PAYOUT,STANDARD_D4_ROUND_SEVEN_PAYOUT,STANDARD_D4_ROUND_EIGHT_PAYOUT,STANDARD_D4_ROUND_NINE_PAYOUT,STANDARD_D4_ROUND_TEN_PAYOUT,STANDARD_D4_SEMIFINAL_PAYOUT,STANDARD_D4_FINAL_CLOSE,STANDARD_D3_PAYOUT,STANDARD_D3_ROUND_TWO_PAYOUT,STANDARD_D3_REGULAR_PAYOUT,STANDARD_D2_PAYOUT,STANDARD_D2_ROUND_TWO_PAYOUT,STANDARD_D2_REGULAR_PAYOUT,STANDARD_D2_SEMIFINAL_PAYOUT,STANDARD_D2_FINAL_CLOSE,STANDARD_D3_QUALIFIED_SEMIFINAL_PAYOUT,STANDARD_D3_MISSED_CLOSE,STANDARD_D3_FINAL_CLOSE,STANDARD_D3_RETRY,STANDARD_D4_SHOP,STANDARD_D3_SHOP,STANDARD_D2_SHOP,STANDARD_D2_USE,ROUND_TWO_MARKET,REGULAR_PLAN]: return false
+				or not job.part is String or job.part not in ["dugout","dynasty","scramble","academy","standard_d1","standard_d1_shop",ROUND_ONE_PAYOUT,ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,REGULAR_PAYOUT,FINAL_REGULAR_PAYOUT,QUALIFIED_SEMIFINALS,POSTSEASON_CLOSE,STANDARD_D1_RETRY,STANDARD_D2_OFFER,STANDARD_D2_COLD,STANDARD_D3_OFFER,STANDARD_D4_OFFER,STANDARD_D4_COLD,STANDARD_D3_COLD,STANDARD_D4_PAYOUT,STANDARD_D4_ROUND_TWO_PAYOUT,STANDARD_D4_ROUND_THREE_PAYOUT,STANDARD_D4_ROUND_FOUR_PAYOUT,STANDARD_D4_ROUND_FIVE_PAYOUT,STANDARD_D4_ROUND_SIX_PAYOUT,STANDARD_D4_ROUND_SEVEN_PAYOUT,STANDARD_D4_ROUND_EIGHT_PAYOUT,STANDARD_D4_ROUND_NINE_PAYOUT,STANDARD_D4_ROUND_TEN_PAYOUT,STANDARD_D4_SEMIFINAL_PAYOUT,STANDARD_D4_FINAL_CLOSE,STANDARD_D3_PAYOUT,STANDARD_D3_ROUND_TWO_PAYOUT,STANDARD_D3_REGULAR_PAYOUT,STANDARD_D2_PAYOUT,STANDARD_D2_ROUND_TWO_PAYOUT,STANDARD_D2_REGULAR_PAYOUT,STANDARD_D2_SEMIFINAL_PAYOUT,STANDARD_D2_FINAL_CLOSE,STANDARD_D3_QUALIFIED_SEMIFINAL_PAYOUT,STANDARD_D3_MISSED_CLOSE,STANDARD_D3_FINAL_CLOSE,STANDARD_D3_RETRY,STANDARD_D4_SHOP,STANDARD_D3_SHOP,STANDARD_D2_SHOP,STANDARD_D2_USE,ROUND_TWO_MARKET,REGULAR_PLAN]: return false
 	return Store.BaseArchive._digest(job.revision) and Store.BaseArchive._digest(job.page) \
 		and Store.BaseArchive._digest(job.nonce) and job.revision!=job.nonce and job.page!=job.nonce
 
@@ -330,7 +330,8 @@ func _start_read(expected: PackedByteArray,allow_split: bool) -> bool:
 	if allow_split and _split_shape(source) and _split_headroom():
 		if not _launch_part(job,"dugout") or not _launch_part(job,"dynasty"):
 			_stop_children()
-	if _children.is_empty() and not _launch_part(job,""): return false
+	var serial_part: String="scramble" if source.has("named_base") and Store.EarnedNamedBase.target(source.named_base)=="scramble" else ""
+	if _children.is_empty() and not _launch_part(job,serial_part): return false
 	_arm(expected)
 	return true
 
@@ -536,6 +537,10 @@ static func _decode(bytes: PackedByteArray, job: Dictionary, code: int) -> Dicti
 		var market: Variant=JSON.parse_string(encoded)
 		if not Store.installed_standard_d1_market_valid(market,2 if job.get("part")==ROUND_TWO_MARKET else 1) or encoded!=_wire(market): return {}
 		return {"wallet_types":"","market":market}
+	if job.get("part")=="scramble":
+		if lines[1]==prefix+" strict": return {"wallet_types":"","scramble_strict":true}
+		if lines[1]==prefix+" exact-repeat": return {"wallet_types":"","scramble_strict":false}
+		return {}
 	if lines[1]==prefix: return {"wallet_types":""}
 	if job.get("part") in ["academy","dynasty","standard_d1"] or not lines[1].begins_with(prefix+" "): return {}
 	var wallet: String=lines[1].trim_prefix(prefix+" ")
@@ -576,6 +581,8 @@ func _process(_delta: float) -> void:
 	for child: Dictionary in _children:
 		if not _matches(source,child.job): fresh=false
 	var witness: Dictionary=_children[0].job.duplicate() if fresh else {}
+	if not witness.is_empty() and witness.get("part")=="scramble":
+		witness.scramble_strict=_children[0].reply.get("scramble_strict",false)
 	var wallets: String=_children[0].reply.wallet_types if fresh else ""
 	var market: Dictionary=_children[0].reply.get("market",{}) if fresh else {}
 	var payout: Dictionary=_children[0].reply.get("payout",{}) if fresh else {}
@@ -602,6 +609,9 @@ func verified_revision(expected: PackedByteArray) -> bool:
 			or Store.BaseArchive._hash(expected)!=_verified.revision: return false
 	var source:=Store._installed_dugout_d1_source()
 	return _matches(source,_verified) and source.bytes==expected
+
+func scramble_strict_revision(expected: PackedByteArray) -> bool:
+	return _verified.get("part")=="scramble" and _verified.get("scramble_strict",false) and verified_revision(expected)
 
 func verified_academy_revision(expected: PackedByteArray) -> bool:
 	return _verified_archive_revision(expected,"academy")
@@ -890,7 +900,10 @@ func worker(job: Dictionary) -> void:
 		if ResourceLoader.exists(path):
 			var asset: Resource=ResourceLoader.load(path)
 			if asset!=null: assets.append(asset)
-	if not part.is_empty() and not history and not _split_shape(source):
+	if part=="scramble":
+		if not source.has("named_base") or Store.EarnedNamedBase.target(source.named_base)!="scramble":
+			get_tree().quit(8); return
+	elif not part.is_empty() and not history and not _split_shape(source):
 		get_tree().quit(8); return
 	var wallets: String=""
 	if part in [ROUND_ONE_PAYOUT,ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,REGULAR_PAYOUT,FINAL_REGULAR_PAYOUT,STANDARD_D4_PAYOUT,STANDARD_D4_ROUND_TWO_PAYOUT,STANDARD_D4_ROUND_THREE_PAYOUT,STANDARD_D4_ROUND_FOUR_PAYOUT,STANDARD_D4_ROUND_FIVE_PAYOUT,STANDARD_D4_ROUND_SIX_PAYOUT,STANDARD_D4_ROUND_SEVEN_PAYOUT,STANDARD_D4_ROUND_EIGHT_PAYOUT,STANDARD_D4_ROUND_NINE_PAYOUT,STANDARD_D4_ROUND_TEN_PAYOUT,STANDARD_D4_SEMIFINAL_PAYOUT,STANDARD_D4_FINAL_CLOSE,STANDARD_D3_PAYOUT,STANDARD_D3_ROUND_TWO_PAYOUT,STANDARD_D3_REGULAR_PAYOUT,STANDARD_D2_PAYOUT,STANDARD_D2_ROUND_TWO_PAYOUT,STANDARD_D2_REGULAR_PAYOUT,STANDARD_D2_SEMIFINAL_PAYOUT,STANDARD_D2_FINAL_CLOSE,STANDARD_D3_QUALIFIED_SEMIFINAL_PAYOUT,STANDARD_D3_MISSED_CLOSE,STANDARD_D3_FINAL_CLOSE,STANDARD_D3_RETRY,STANDARD_D4_SHOP,STANDARD_D3_SHOP,STANDARD_D2_SHOP,STANDARD_D2_USE]:
@@ -1013,6 +1026,13 @@ func worker(job: Dictionary) -> void:
 		var restored: RefCounted=Store.Owner.restore(source.value)
 		if restored==null or not Store.installed_owner_shape(restored) or not Store.Owner.Common.academy_chain_scope(restored):
 			get_tree().quit(8); return
+	elif part=="scramble":
+		if Store._scramble_snapshot_verified(source):
+			wallets="exact-repeat"
+		else:
+			if Store.EarnedNamedBase.replay(source.named_base,source.pages).is_empty():
+				get_tree().quit(8); return
+			wallets="strict"
 	elif source.has("named_base"):
 		if not part.is_empty():
 			get_tree().quit(8); return
