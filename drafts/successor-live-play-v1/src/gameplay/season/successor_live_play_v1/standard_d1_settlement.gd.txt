@@ -670,6 +670,23 @@ static func settle_d3_managed_final(opening: Dictionary,report: Dictionary) -> D
 	if detached==null: return {}
 	return _settle_materialized_managed_final(detached,opening,report,3)
 
+static func settle_d4_managed_final(opening: Dictionary,report: Dictionary) -> Dictionary:
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	if opening.get("kind")!="standard_d4_final" or not api.report_valid(report,opening): return {}
+	var source: SeasonState=opening.season
+	if not source is QualifiedSemifinalFork or source.career==null or source.career.active_tier()!=4 \
+			or not api.d4_offer_shape(source.career.start_basis): return {}
+	var context: SeasonState=opening.context
+	if context==null or not Codec.same(context.final_venue,source.final_venue) or context.final_venue.get("selection")!=SeasonFinalVenue.STANDARD_D4_SELECTION \
+			or not SeasonFinalVenue.standard_d4_context(context) \
+			or not SeasonFinalVenue.standard_base_final_ready(context,opening.fixture): return {}
+	# This carrier has the verified D3 title and may not re-award D4.
+	for prior: Dictionary in source.career.start_basis.basis.common_pennants.values():
+		if prior.record.difficulty_id=="standard.d4": return {}
+	var detached:=_detach_projection(source,QualifiedSemifinalFork.new())
+	if detached==null: return {}
+	return _settle_materialized_managed_final(detached,opening,report,4)
+
 static func _settle_materialized_managed_final(detached: SeasonState,opening: Dictionary,report: Dictionary,tier: int) -> Dictionary:
 	if opening.is_empty() or not Pending._valid_human(report,opening,32) or report.human[1]==report.human[2]: return {}
 	var fixture: Dictionary=opening.fixture
@@ -680,10 +697,12 @@ static func _settle_materialized_managed_final(detached: SeasonState,opening: Di
 		var build:=_club_build(detached,club)
 		var ledger: Dictionary=build._bank.view().rewards
 		if ledger.has("32"): return {}
-		prior[str(club)]={"cash":build.cash(),"wallet":ledger.duplicate(),"build":build.to_data()}
+		prior[str(club)]={"cash":build.cash(),"wallet":ledger.duplicate(),"build":build.to_data(),
+			"closes":_d4_semifinal_closes(build) if tier==4 else []}
 	detached.physical=opening.context.physical
 	detached.final_venue=opening.context.final_venue.duplicate(true)
 	detached._npc_replay_run=opening.context._npc_replay_run
+	if tier==4: detached.npc_venues=opening.context.npc_venues.duplicate(true)
 	var h: Array=report.human
 	var ok:=detached._validate_player_result(32,int(h[1]),int(h[2]),h[3],h[4],h[5],h[6],h[7],h[8],h[9],h[10],h[11],h[12], \
 		[],report.venue,null,null,null,null,{},null,null,fixture)
@@ -702,6 +721,13 @@ static func _settle_materialized_managed_final(detached: SeasonState,opening: Di
 			var events:=_reward_events(build)
 			if events.is_empty() or events[-1].get("game")!=32 or events[-1].get("win")!=won: return {}
 			rewards[key]=events[-1].duplicate(true)
+			if tier==4:
+				var closures:=_d4_semifinal_closes(build)
+				if not build.d4_sponsors_valid() or not build._bank.completion_closed() or closures.size()!=12 \
+						or not Codec.same(closures.slice(0,11),prior[key].closes) or int(closures[11].game)!=32 \
+						or int(closures[11].rev)<=int(events[-1].rev): return {}
+				rewards[key]={"reward_event":events[-1].duplicate(true),"sponsor_close":closures[11].duplicate(true),
+					"opening_cash":prior[key].cash,"cash":build.cash()}
 		elif not Codec.same(build.to_data(),prior[key].build): return {}
 		if not Codec.same(build._bank.view().rewards,expected): return {}
 	var proof:=ClubSeasonRecord.capture(detached)
