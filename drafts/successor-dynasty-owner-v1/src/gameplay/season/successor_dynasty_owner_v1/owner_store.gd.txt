@@ -7231,7 +7231,9 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	if sibling: keys.append("semifinal_cpu_page")
 	var semifinal_paid: bool=value is Dictionary and value.has("semifinal_settlement")
 	if semifinal_paid: keys.append("semifinal_settlement")
-	var version: int=36 if semifinal_paid else 35 if sibling else (34 if semifinal else (33 if tenth_paid else (32 if tenth_cpu else (31 if tenth else (30 if ninth_paid else (29 if ninth_cpu else (28 if ninth else (27 if eighth_paid else (26 if eighth_cpu else (25 if eighth else (24 if seventh_paid else (23 if seventh_cpu else (22 if seventh else (21 if sixth_paid else (20 if sixth_cpu else (19 if sixth else (18 if fifth_paid else (17 if fifth_cpu else (16 if fifth else (15 if fourth_paid else (14 if fourth_cpu else (13 if fourth else (12 if rerolled else (11 if third_paid else (10 if third_cpu else (9 if round_three else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if bought else (4 if paid else (3 if cpu else (2 if held else 1)))))))))))))))))))))))))))))))))
+	var final_held: bool=value is Dictionary and value.has("final_page")
+	if final_held: keys.append("final_page")
+	var version: int=37 if final_held else 36 if semifinal_paid else 35 if sibling else (34 if semifinal else (33 if tenth_paid else (32 if tenth_cpu else (31 if tenth else (30 if ninth_paid else (29 if ninth_cpu else (28 if ninth else (27 if eighth_paid else (26 if eighth_cpu else (25 if eighth else (24 if seventh_paid else (23 if seventh_cpu else (22 if seventh else (21 if sixth_paid else (20 if sixth_cpu else (19 if sixth else (18 if fifth_paid else (17 if fifth_cpu else (16 if fifth else (15 if fourth_paid else (14 if fourth_cpu else (13 if fourth else (12 if rerolled else (11 if third_paid else (10 if third_cpu else (9 if round_three else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if bought else (4 if paid else (3 if cpu else (2 if held else 1)))))))))))))))))))))))))))))))))
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d4_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
@@ -7412,6 +7414,13 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 			if not contract.valid_retry_page(value.semifinal_cpu_page) or value.semifinal_cpu_page.source_sha256 in refs: return {}
 	elif sibling: return {}
 	if semifinal_paid and (not sibling or not _d4_semifinal_settlement_bound(value)): return {}
+	if final_held:
+		if not semifinal_paid or not contract.valid_retry_page(value.final_page): return {}
+		var pins: Array=[value.archive.source_sha256,value.semifinal_page.source_sha256,value.semifinal_cpu_page.source_sha256]
+		for key: String in D4_CPU_HUMAN: pins.append(value[key].source_sha256)
+		for key: String in D4_CPU_REFS:
+			for ref: Dictionary in value[key]: pins.append(ref.source_sha256)
+		if value.final_page.source_sha256 in pins: return {}
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -7466,7 +7475,7 @@ static func _standard_d4_archive(head: Dictionary) -> Dictionary:
 	var closed:=_standard_d3_head(bytes)
 	return closed if not closed.is_empty() and _standard_d4_offer_bound(head.offer,closed) else {}
 
-static func _standard_d4_draft_view(head: Dictionary) -> Dictionary:
+static func _standard_d4_draft_view(head: Dictionary,final_out: Dictionary={}) -> Dictionary:
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
 	var view: Dictionary=api.d4_draft_view(head.offer,head.picks)
 	if view.is_empty() or not head.has("human_page"): return view
@@ -7615,10 +7624,10 @@ static func _standard_d4_draft_view(head: Dictionary) -> Dictionary:
 																													if tenth_cpu.is_empty(): return {}
 																													_standard_d4_regular_cpu_view(view,tenth_cpu.reports,9)
 																													if head.has("round_ten_settlement"):
-																														if not _finish_d4_regular_view(head,view,tenth_open,tenth_report,tenth_cpu): return {}
+																														if not _finish_d4_regular_view(head,view,tenth_open,tenth_report,tenth_cpu,[checked.reports,companions.reports,third_cpu.reports,fourth_cpu.reports,fifth_cpu.reports,sixth_cpu.reports,seventh_cpu.reports,eighth_cpu.reports,ninth_cpu.reports,tenth_cpu.reports],final_out): return {}
 	return view
 
-static func _finish_d4_regular_view(head: Dictionary,view: Dictionary,opening: Dictionary,human: Dictionary,cpu: Dictionary) -> bool:
+static func _finish_d4_regular_view(head: Dictionary,view: Dictionary,opening: Dictionary,human: Dictionary,cpu: Dictionary,regular: Array,final_out: Dictionary) -> bool:
 	var earned: Dictionary={}
 	var paid:=_project_d4_regular_settlement(head,opening,human,cpu,earned,9)
 	if paid.is_empty() or not Codec.same(paid,head.round_ten_settlement): return false
@@ -7633,16 +7642,40 @@ static func _finish_d4_regular_view(head: Dictionary,view: Dictionary,opening: D
 			var sibling:=_read_d4_semifinal_cpu(head,_d4_semifinal_cpu_job(head,semifinal,report))
 			if sibling.is_empty(): return false
 			_d4_semifinal_cpu_view(view,sibling)
-			if head.has("semifinal_settlement"):
-				var receipt:=_project_d4_semifinal_settlement(head,earned.season,report,sibling)
-				if receipt.is_empty() or not Codec.same(head.semifinal_settlement,receipt): return false
-				_d4_semifinal_paid_view(view,receipt)
+			if head.has("semifinal_settlement") and not _finish_d4_semifinal_view(head,view,earned.season,report,sibling,regular,final_out): return false
+	return true
+
+static func _finish_d4_semifinal_view(head: Dictionary,view: Dictionary,seeded: SeasonState,report: Dictionary,sibling: Dictionary,regular: Array,final_out: Dictionary) -> bool:
+	var landed: Dictionary={}
+	var receipt:=_project_d4_semifinal_settlement(head,seeded,report,sibling,landed)
+	if receipt.is_empty() or not Codec.same(head.semifinal_settlement,receipt): return false
+	_d4_semifinal_paid_view(view,receipt)
+	if not head.has("final_page") and not final_out.get("requested",false): return true
+	var reports: Array=[]
+	for day: Array in regular:
+		if day.size()!=2: return false
+		reports.append_array(day)
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	# The projected Standard draft has no live final-venue field. Its
+	# authored venue is derived from the bound draft's seed and ordinal.
+	var settled: SeasonState=landed.season
+	var authored: Dictionary=view.get("final_venue",{})
+	if authored.is_empty() or (not settled.final_venue.is_empty() and not Codec.same(settled.final_venue,authored)): return false
+	settled.final_venue=authored.duplicate(true)
+	var opening: Dictionary=api.prepare_managed_final(landed,reports,sibling,4)
+	if opening.is_empty(): return false
+	if head.has("final_page"):
+		var final:=_read_d4_managed_final(head,opening)
+		if final.is_empty(): return false
+		_d4_managed_final_view(view,final)
+	final_out.opening=opening
 	return true
 
 static func _bind_standard_d4_draft(bytes: PackedByteArray,view: Dictionary) -> Dictionary:
 	_installed_standard_d4_bound=bytes.duplicate()
 	view.bytes=bytes.duplicate()
-	if view.has("d4_semifinal_settlement"): view.state="standard_d4_semifinal_paid"
+	if view.has("d4_final_score"): view.state="standard_d4_final_held"
+	elif view.has("d4_semifinal_settlement"): view.state="standard_d4_semifinal_paid"
 	elif view.has("d4_semifinal_score"): view.state="standard_d4_semifinal_held"
 	elif view.has("d4_round_ten_settlement"): view.state="standard_d4_round_ten_paid"
 	elif view.has("round_ten_score"): view.state="standard_d4_round_ten_held"
@@ -8570,7 +8603,7 @@ static func _d4_semifinal_settlement_bound(head: Dictionary) -> bool:
 	winners.sort_custom(func(a: int,b: int) -> bool: return seed_order.find(a)<seed_order.find(b))
 	return Codec.same(receipt.final_fixture,{"id":32,"round":11,"home":winners[0],"away":winners[1],"neutral":true})
 
-static func _project_d4_semifinal_settlement(head: Dictionary,session: SeasonState,managed: Dictionary,sibling: Dictionary) -> Dictionary:
+static func _project_d4_semifinal_settlement(head: Dictionary,session: SeasonState,managed: Dictionary,sibling: Dictionary,landed: Dictionary={}) -> Dictionary:
 	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
 	var result: Dictionary=api.project_d4_qualified_semifinals(session,managed,sibling,head.semifinal_page.source_sha256)
 	if result.is_empty(): return {}
@@ -8588,7 +8621,10 @@ static func _project_d4_semifinal_settlement(head: Dictionary,session: SeasonSta
 		"scores":scores,"rewards":result.rewards,"final_fixture":result.final_fixture}
 	var checked:=head.duplicate()
 	checked.semifinal_settlement=receipt
-	return receipt if _d4_semifinal_settlement_bound(checked) else {}
+	if not _d4_semifinal_settlement_bound(checked): return {}
+	landed.season=settled
+	landed.receipt=receipt
+	return receipt
 
 static func _d4_semifinal_paid_view(view: Dictionary,receipt: Dictionary) -> void:
 	view.state="standard_d4_semifinal_paid"
@@ -8639,6 +8675,85 @@ static func settle_installed_standard_d4_semifinals(expected: PackedByteArray,vi
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
+
+const D4_MANAGED_FINAL_PAGE: String="WIFFALTRO-STANDARD-D4-GRAND-III/1\n"
+
+static func _d4_managed_final_page(head: Dictionary,opening: Dictionary,report: Dictionary) -> PackedByteArray:
+	if opening.get("kind")!="standard_d4_final" or report.is_empty() or not Codec.primitive(report) or not _d4_semifinal_settlement_bound(head): return PackedByteArray()
+	var contract=preload("standard_d1_transition.gd")
+	var anchor: String=contract._slot_text(head.semifinal_settlement)
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	var build: String=shop.regular_build_pin(opening.build)
+	if anchor.is_empty() or not BaseArchive._digest(build): return PackedByteArray()
+	var text: String=contract._slot_text({"version":1,"semifinals":anchor.sha256_text(),"build":build,"report":report})
+	return (D4_MANAGED_FINAL_PAGE+text).to_utf8_buffer() if not text.is_empty() else PackedByteArray()
+
+static func _read_d4_managed_final(head: Dictionary,opening: Dictionary) -> Dictionary:
+	if opening.is_empty() or not head.has("final_page"): return {}
+	var page:=_read_installed_standard_d1_retry_page(head.final_page)
+	var text:=page.get_string_from_utf8()
+	if not text.begins_with(D4_MANAGED_FINAL_PAGE): return {}
+	var row: Variant=JSON.parse_string(text.trim_prefix(D4_MANAGED_FINAL_PAGE))
+	if not row is Dictionary or not row.get("report") is Dictionary: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	return row.report if _d4_managed_final_page(head,opening,row.report)==page and api.report_valid(row.report,opening) else {}
+
+static func _d4_managed_final_view(view: Dictionary,report: Dictionary) -> void:
+	view.state="standard_d4_final_held"
+	view.d4_final_score=[int(report.fixture.id),int(report.human[1]),int(report.human[2])]
+
+static func open_installed_standard_d4_managed_final(app: Variant) -> bool:
+	var expected: PackedByteArray=app.saved_bytes
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound \
+			or not _installed_standard_d2_play.is_empty() or not _matches(expected): return false
+	var source:=_installed_standard_d4_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=36 or _standard_d4_archive(source.value).is_empty(): return false
+	var projected: Dictionary={"requested":true}
+	if _standard_d4_draft_view(source.value,projected).is_empty(): return false
+	var opening: Dictionary=projected.get("opening",{})
+	if opening.is_empty() or not _matches(expected) or not app._mount_installed_standard_d1_match(opening): return false
+	_installed_standard_d2_play={"app":weakref(app),"lab":weakref(app.lab),"bytes":expected.duplicate(),"opening":opening}
+	return true
+
+static func save_installed_standard_d4_managed_final(app: Variant) -> Dictionary:
+	var expected: PackedByteArray=app.saved_bytes
+	var bind:=_installed_standard_d2_play
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound \
+			or bind.is_empty() or bind.app.get_ref()!=app or bind.lab.get_ref()!=app.lab \
+			or bind.bytes!=expected or bind.opening.kind!="standard_d4_final" or not _matches(expected): return {}
+	var source:=_installed_standard_d4_source()
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=36 or _standard_d4_archive(source.value).is_empty(): return {}
+	var head: Dictionary=source.value.duplicate()
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var report: Dictionary=api.capture_opening(app,bind.opening)
+	var page:=_d4_managed_final_page(head,bind.opening,report)
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(page)
+	if ref.is_empty(): return {}
+	head.final_page=ref
+	head.version=37
+	head.erase("stamp")
+	head.stamp=contract._slot_text(head).sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D4_DRAFT+contract._slot_text(head)).to_utf8_buffer()
+	var staged:=_standard_d4_head(bytes)
+	var view: Dictionary=app.installed_dugout_d1_draft.duplicate(true)
+	if staged.is_empty() or view.get("state")!="standard_d4_semifinal_paid" or view.get("bytes")!=expected \
+			or not api.bound(app,bind.opening) or not _matches(expected): return {}
+	saving=true
+	var checked: Dictionary={}
+	if _keep_installed_dugout_d1_page(page): checked=_read_d4_managed_final(staged,bind.opening)
+	var outcome: String=""
+	if not checked.is_empty() and contract._slot_text(checked)==contract._slot_text(report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		_d4_managed_final_view(view,checked)
+		retire_installed_standard_d1_match(app)
+		return _bind_standard_d4_draft(bytes,view)
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"bytes":bytes,"state":"standard_d4_recheck"}
+	return {}
 
 const D4_SEMIFINAL_CPU_PREFIX: String="WIFFALTRO-STANDARD-D4-SEMIFINAL-CPU/1\n"
 
