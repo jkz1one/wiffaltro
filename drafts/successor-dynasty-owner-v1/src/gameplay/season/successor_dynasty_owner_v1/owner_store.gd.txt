@@ -676,6 +676,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 	return same
 
 static func _invalidate() -> void:
+	_installed_standard_scramble_bound=PackedByteArray()
 	_installed_standard_d3_regular_shop={}
 	_installed_standard_d2_play={}
 	_installed_standard_regular_shop={}
@@ -7013,7 +7014,11 @@ static func _stage_standard_d2_scramble_origin(ref: Dictionary) -> PackedByteArr
 	var archive:=_read_installed_standard_d1_retry_page(ref)
 	if archive.is_empty() or not Codec.same(contract.retry_page(archive),ref): return PackedByteArray()
 	var head:=_standard_d2_head(_installed_payload(archive))
+	return _encode_standard_d2_scramble_origin(ref,head)
+
+static func _encode_standard_d2_scramble_origin(ref: Dictionary,head: Dictionary) -> PackedByteArray:
 	if head.is_empty(): return PackedByteArray()
+	var contract=preload("standard_d1_transition.gd")
 	# Always rebuild the paid closure and Common aggregate from their pinned
 	# pages; an offer or the initial draft is never the source of authority.
 	var carry:=_project_standard_d3_carry(head)
@@ -7050,6 +7055,161 @@ static func _replay_standard_d2_scramble_origin(bytes: PackedByteArray) -> Dicti
 	# Return only fresh reconstruction, never a caller-supplied image.
 	var verified: Variant=JSON.parse_string(rebuilt.get_string_from_utf8())
 	return verified if verified is Dictionary else {}
+
+# Typed installed head for the Standard-origin Scramble draft. The original
+# Dugout named lane and its local proofs never parse this head.
+const INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND: String="installed-standard-d2-scramble-draft-v1"
+const INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX: int=STANDARD_D2_SCRAMBLE_ORIGIN_MAX+8192
+static var _installed_standard_scramble_bound: PackedByteArray
+
+static func _standard_scramble_origin_shape(value: Variant) -> bool:
+	var contract=preload("standard_d1_transition.gd")
+	return Codec.keys(value,["version","kind","source","preview","aggregate","initial"]) \
+		and Codec.whole(value.version,1,1) and value.kind==STANDARD_D2_SCRAMBLE_ORIGIN_KIND \
+		and contract.valid_retry_page(value.source) and standard_d2_scramble_preview_valid(value.preview) \
+		and value.aggregate is Dictionary and value.initial is Dictionary
+
+static func _standard_scramble_draft_shape(value: Variant) -> bool:
+	if not Codec.keys(value,["version","kind","origin","picks"]) or not Codec.whole(value.version,1,1) \
+		or value.kind!=INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND or not _standard_scramble_origin_shape(value.origin) \
+		or not value.picks is Array or value.picks.size()>4: return false
+	var seen: Dictionary={}
+	for pick: Variant in value.picks:
+		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
+		seen[pick]=true
+	return true
+
+static func _standard_scramble_draft_wire(value: Dictionary) -> PackedByteArray:
+	return preload("standard_d1_transition.gd")._slot_text(value).to_utf8_buffer()
+
+static func _installed_standard_scramble_draft_source(worker: bool=false) -> Dictionary:
+	if saving or _ticket!=null or not OS.has_feature("wiffaltro_catalog_forward_v1"): return {}
+	if worker:
+		if not _installed_dugout_d1_read_worker() or _installed_paths_blocked() \
+			or not _base_archive_absent(INSTALLED_PATH+".tmp") or not _base_archive_absent(INSTALLED_PATH+INSTALLED_BACKUP_STAGE): return {}
+	elif not _installed_dugout_d1_lane(): return {}
+	var member:=_base_archive_member(INSTALLED_PATH)
+	if member.is_empty() or not member.present: return {}
+	var bytes:=_installed_payload(member.bytes)
+	if bytes.is_empty() or bytes.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX: return {}
+	var value: Variant=Owner._bytes_value(bytes)
+	if not _standard_scramble_draft_shape(value) or _standard_scramble_draft_wire(value)!=bytes: return {}
+	return {"bytes":bytes,"pin":value.origin.source.source_sha256,"value":value}
+
+# From a verified origin only. Picks are a small ordered journal; player
+# availability, seeded stats and the resulting roster are never taken from disk.
+static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
+	var origin: Dictionary=value.origin
+	var basis: Dictionary=origin.preview.carrier.basis
+	var life:=preload("lifecycle.gd")
+	if life.digest(origin.aggregate)!=basis.common_sha256 or int(origin.aggregate.currency)!=int(origin.preview.carrier.credits) \
+		or int(origin.aggregate.closed)!=int(basis.common_sequence): return null
+	var draft: SeasonState=Adapter.OrdinaryRuntime.create_common(basis,"scramble")
+	if draft==null or not Codec.same(Adapter.capture("ordinary",draft),origin.initial): return null
+	for id: String in value.picks:
+		if not draft.choose_player(id): return null
+	return draft
+
+static func standard_scramble_draft_cold_valid(value: Variant) -> bool:
+	return Codec.keys(value,["draft_sha256"]) and BaseArchive._digest(value.draft_sha256)
+
+static func _standard_scramble_draft_fingerprint(draft: SeasonState) -> String:
+	if draft==null: return ""
+	var image:=Adapter.capture("ordinary",draft)
+	if image.is_empty(): return ""
+	return preload("standard_d1_transition.gd")._slot_text(image).sha256_text()
+
+static func worker_standard_scramble_draft_cold(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
+	var value: Dictionary=source.value
+	var contract=preload("standard_d1_transition.gd")
+	var verified:=_replay_standard_d2_scramble_origin(contract._slot_text(value.origin).to_utf8_buffer())
+	if verified.is_empty(): return {}
+	var digest:=_standard_scramble_draft_fingerprint(_standard_scramble_draft_local({"origin":verified,"picks":value.picks}))
+	return {"draft_sha256":digest} if not digest.is_empty() else {}
+
+static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
+	var view: Dictionary={"state":"scramble_draft","from_standard":true,"bytes":bytes.duplicate(),
+		"credits":int(value.origin.aggregate.currency),"cash":draft.cash(),"picks":draft.picks.duplicate(),
+		"offers":draft.offers(),"round":0,"stage":"","finish":"","can_play":false,"can_shop":false,"offer_ratings":{}}
+	for id: String in view.offers:
+		var profile: Dictionary=draft.build.player(id)
+		if not profile.get("stats") is Dictionary: continue
+		var details: PackedStringArray=[]
+		for stat: String in SeasonPlayerCatalog.STATS:
+			details.append("%s: %d"%[stat.capitalize(),int(profile.stats[stat])])
+		view.offer_ratings[id]=" · ".join(details)
+	return view
+
+static func worker_standard_scramble_draft_birth(source: Dictionary) -> Dictionary:
+	if not OS.has_feature("wiffaltro_catalog_forward_v1") or not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var archive:=_installed_wire(source.bytes)
+	var ref: Dictionary=contract.retry_page(archive)
+	if ref.is_empty(): return {}
+	var head: Dictionary=source.value
+	var bytes:=_encode_standard_d2_scramble_origin(ref,head)
+	var origin: Variant=JSON.parse_string(bytes.get_string_from_utf8()) if not bytes.is_empty() else null
+	return origin if _standard_scramble_origin_shape(origin) else {}
+
+static func open_installed_standard_scramble_draft(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or not _installed_dugout_d1_lane() or not _matches(expected) \
+		or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
+	var source:=_installed_standard_scramble_draft_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var plan: Dictionary=reader.take_standard_scramble_draft_cold(expected)
+	if not standard_scramble_draft_cold_valid(plan): return {}
+	var draft:=_standard_scramble_draft_local(source.value)
+	if _standard_scramble_draft_fingerprint(draft)!=plan.draft_sha256 or not _matches(expected): return {}
+	_invalidate()
+	_installed_standard_scramble_bound=expected.duplicate()
+	return _installed_standard_scramble_view(expected,source.value,draft)
+
+static func write_installed_standard_scramble_birth(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if not OS.has_feature("wiffaltro_catalog_forward_v1") or saving or _ticket!=null or not _installed_dugout_d1_lane() \
+		or expected.is_empty() or expected!=_installed_standard_d2_bound or not _matches(expected) \
+		or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
+	var source:=_installed_standard_d2_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var archive:=_installed_wire(expected)
+	var origin: Dictionary=reader.take_standard_scramble_draft_birth(expected)
+	var contract=preload("standard_d1_transition.gd")
+	if not _standard_scramble_origin_shape(origin) or archive.is_empty() \
+		or not Codec.same(contract.retry_page(archive),origin.source) \
+		or not _standard_d2_scramble_preview_bound(origin.preview,source.value): return {}
+	var value: Dictionary={"kind":INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND,"version":1,"origin":origin,"picks":[]}
+	var draft:=_standard_scramble_draft_local(value)
+	var body:=_standard_scramble_draft_wire(value)
+	if draft==null or body.is_empty() or body.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX or not _matches(expected): return {}
+	saving=true
+	var kept:=_keep_installed_dugout_d1_page(archive)
+	var result: String=_write_exact_result(body,expected,true) if kept and _matches(expected) else "not_renamed"
+	saving=false
+	if result in ["saved","renamed_unverified"]: _invalidate()
+	if result!="saved": return {"outcome":result}
+	_installed_standard_scramble_bound=body.duplicate()
+	return {"outcome":result,"view":_installed_standard_scramble_view(body,value,draft)}
+
+static func pick_installed_standard_scramble(expected: PackedByteArray,id: String) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
+		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var source:=_installed_standard_scramble_draft_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var draft:=_standard_scramble_draft_local(source.value)
+	if draft==null or draft.picks.size()>=4 or not draft.choose_player(id): return {}
+	var value: Dictionary=source.value.duplicate(true)
+	value.picks=draft.picks.duplicate()
+	if not _standard_scramble_draft_shape(value): return {}
+	var body:=_standard_scramble_draft_wire(value)
+	if body.is_empty() or body.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX \
+		or _read_installed_standard_d1_retry_page(value.origin.source).is_empty() or not _matches(expected): return {}
+	saving=true
+	var result:=_write_exact_result(body,expected,true)
+	saving=false
+	if result=="renamed_unverified": _invalidate()
+	if result!="saved": return {"outcome":result}
+	_installed_standard_scramble_bound=body.duplicate()
+	return {"outcome":result,"view":_installed_standard_scramble_view(body,value,draft)}
 
 static func checked_installed_standard_d2_scramble_preview(expected: PackedByteArray,reader: Node) -> Dictionary:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1") or not _installed_dugout_d1_lane() \

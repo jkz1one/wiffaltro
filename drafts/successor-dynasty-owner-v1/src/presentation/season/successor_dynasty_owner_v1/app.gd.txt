@@ -1076,6 +1076,76 @@ func _finish_installed_standard_d1(outcome: String,reader: Node,epoch: int,expec
 	else: _open_installed_dugout_d1(view)
 	show_season()
 
+func _standard_scramble_birth_ready(expected: PackedByteArray) -> bool:
+	return OS.has_feature("wiffaltro_catalog_forward_v1") and not _busy and not installed_dugout_d1_reading() \
+		and not is_instance_valid(ai_runner) and not is_instance_valid(lab) and not is_instance_valid(_installed_dugout_d1_shop) \
+		and _lifecycle_action.is_empty() and saved_bytes==expected \
+		and installed_dugout_d1_draft.get("state")=="standard_d2_postseason_closed" \
+		and installed_dugout_d1_draft.get("final_close",{}).get("title",false) \
+		and career_owner==null and season==null and menu!=null and menu.visible and menu.page=="home"
+
+func request_standard_scramble_birth(expected: PackedByteArray) -> void:
+	if not _standard_scramble_birth_ready(expected): return
+	_lifecycle_action="installed_standard_scramble_birth"
+	_lifecycle_bytes=expected.duplicate()
+	_lifecycle_dialog.title="Start Scramble Base?"
+	_lifecycle_dialog.dialog_text="Keep your Standard titles and Club Credits. Draft four players for a new Scramble season with fresh Season Cash."
+	_lifecycle_dialog.popup_centered(Vector2i(640,240))
+	_lifecycle_dialog.get_cancel_button().grab_focus()
+
+func _begin_standard_scramble_birth(expected: PackedByteArray) -> void:
+	if not _standard_scramble_birth_ready(expected): return
+	_start_standard_scramble_job(expected,true)
+
+func _begin_standard_scramble_draft_read(expected: PackedByteArray) -> bool:
+	if expected.is_empty() or installed_dugout_d1_reading(): return false
+	return _start_standard_scramble_job(expected,false)
+
+func _start_standard_scramble_job(expected: PackedByteArray,birth: bool) -> bool:
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_standard_scramble_job.bind(reader,_installed_dugout_d1_epoch,expected,birth),CONNECT_ONE_SHOT)
+	notice="Checking the banked Standard title for Scramble." if birth else "Verifying the Scramble draft and archived title. Nothing is being written."
+	show_season()
+	var started: bool=reader.start_standard_scramble_draft_birth(expected) if birth else reader.start_standard_scramble_draft_cold(expected)
+	if not started: _finish_standard_scramble_job("refused",reader,_installed_dugout_d1_epoch,expected,birth)
+	return true
+
+func _finish_standard_scramble_job(outcome: String,reader: Node,epoch: int,expected: PackedByteArray,birth: bool) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	if birth:
+		var result: Dictionary={}
+		if outcome=="verified" and saved_bytes==expected and installed_dugout_d1_draft.get("state")=="standard_d2_postseason_closed":
+			result=Store.write_installed_standard_scramble_birth(expected,reader)
+		_drop_installed_dugout_d1()
+		_show_standard_scramble_write(result)
+		return
+	var view:=Store.open_installed_standard_scramble_draft(expected,reader) if outcome=="verified" else {}
+	_drop_installed_dugout_d1()
+	if view.is_empty(): notice="The Scramble draft could not be verified. No files changed."
+	else: _open_installed_dugout_d1(view)
+	show_season()
+
+func _show_standard_scramble_write(result: Dictionary) -> void:
+	match result.get("outcome",""):
+		"saved": _open_installed_dugout_d1(result.view)
+		"renamed_unverified":
+			_open_installed_dugout_d1({})
+			notice="The Scramble draft checkpoint needs verification. Use Continue."
+		_: notice="The Scramble draft could not be saved. Use Continue before retrying."
+	show_season()
+
+func pick_standard_scramble_draft(id: String,expected: PackedByteArray) -> void:
+	if _busy or installed_dugout_d1_reading() or not installed_dugout_d1_draft.get("from_standard",false) \
+		or installed_dugout_d1_draft.get("state")!="scramble_draft" or saved_bytes!=expected \
+		or menu==null or not menu.visible or menu.page!="home": return
+	_busy=true
+	var result:=Store.pick_installed_standard_scramble(expected,id)
+	_busy=false
+	_show_standard_scramble_write(result)
+
 func _begin_installed_standard_d2(expected: PackedByteArray) -> bool:
 	if expected.is_empty() or not Store.installed_standard_d2_header(expected) or installed_dugout_d1_reading(): return false
 	_installed_dugout_d1_epoch+=1
@@ -1671,6 +1741,8 @@ func _continue_installed_dugout_d1() -> bool:
 	if Store.installed_standard_d2_header(expected): return _begin_installed_standard_d2(expected)
 	if Store.installed_standard_d1_header(expected): return _begin_installed_standard_d1(expected)
 	var value: Dictionary=Owner._bytes_value(expected)
+	if value.get("kind")==Store.INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND:
+		return _begin_standard_scramble_draft_read(expected)
 	if Store._installed_academy_history_shape(value): return _begin_installed_academy(expected)
 	var equipment: bool=value.get("kind")==Store.EquipmentBase.DRAFT_KIND
 	var named: bool=value.get("kind")==Store.EarnedNamedBase.KIND
@@ -4220,6 +4292,11 @@ func _confirm_lifecycle() -> void:
 		if view.is_empty(): notice="Doubleheader could not start. Your banked Dugout season is unchanged."
 		else: _open_installed_dugout_d1(view)
 		show_season()
+		return
+	if action=="installed_standard_scramble_birth":
+		var before:=_lifecycle_bytes.duplicate()
+		_cancel_lifecycle()
+		_begin_standard_scramble_birth(before)
 		return
 	if action=="installed_scramble":
 		var before:=_lifecycle_bytes.duplicate()
