@@ -7185,7 +7185,9 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	if rerolled: keys.append("visit_three_reroll")
 	var fourth: bool=value is Dictionary and value.has("round_four_page")
 	if fourth: keys.append("round_four_page")
-	var version: int=13 if fourth else (12 if rerolled else (11 if third_paid else (10 if third_cpu else (9 if round_three else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if bought else (4 if paid else (3 if cpu else (2 if held else 1)))))))))))
+	var fourth_cpu: bool=value is Dictionary and value.has("round_four_cpu_pages")
+	if fourth_cpu: keys.append("round_four_cpu_pages")
+	var version: int=14 if fourth_cpu else (13 if fourth else (12 if rerolled else (11 if third_paid else (10 if third_cpu else (9 if round_three else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if bought else (4 if paid else (3 if cpu else (2 if held else 1))))))))))))
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d4_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
@@ -7237,6 +7239,13 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 		if pin in [value.archive.source_sha256,value.human_page.source_sha256,value.round_two_page.source_sha256,value.round_three_page.source_sha256]: return {}
 		for ref: Dictionary in value.cpu_pages+value.round_two_cpu_pages+value.round_three_cpu_pages:
 			if ref.source_sha256==pin: return {}
+	if fourth_cpu:
+		if not fourth or not value.round_four_cpu_pages is Array or value.round_four_cpu_pages.size() not in [1,2]: return {}
+		var refs: Array=[value.archive.source_sha256,value.human_page.source_sha256,value.round_two_page.source_sha256,value.round_three_page.source_sha256,value.round_four_page.source_sha256]
+		for ref: Dictionary in value.cpu_pages+value.round_two_cpu_pages+value.round_three_cpu_pages: refs.append(ref.source_sha256)
+		for ref: Variant in value.round_four_cpu_pages:
+			if not contract.valid_retry_page(ref) or ref.source_sha256 in refs: return {}
+			refs.append(ref.source_sha256)
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -7245,9 +7254,9 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	core.erase("stamp")
 	return value if contract._slot_text(core).sha256_text()==value.stamp else {}
 
-static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: Array,human_page: Dictionary={},cpu_pages: Array=[],settlement: Dictionary={},shop: Dictionary={},round_two_page: Dictionary={},round_two_cpu_pages: Array=[],round_two_settlement: Dictionary={},round_three_page: Dictionary={},round_three_cpu_pages: Array=[],round_three_settlement: Dictionary={},visit_three_reroll: Dictionary={},round_four_page: Dictionary={}) -> PackedByteArray:
+static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: Array,human_page: Dictionary={},cpu_pages: Array=[],settlement: Dictionary={},shop: Dictionary={},round_two_page: Dictionary={},round_two_cpu_pages: Array=[],round_two_settlement: Dictionary={},round_three_page: Dictionary={},round_three_cpu_pages: Array=[],round_three_settlement: Dictionary={},visit_three_reroll: Dictionary={},round_four_page: Dictionary={},round_four_cpu_pages: Array=[]) -> PackedByteArray:
 	var contract=preload("standard_d1_transition.gd")
-	var head: Dictionary={"version":13 if not round_four_page.is_empty() else (12 if not visit_three_reroll.is_empty() else (11 if not round_three_settlement.is_empty() else (10 if not round_three_cpu_pages.is_empty() else (9 if not round_three_page.is_empty() else (8 if not round_two_settlement.is_empty() else (7 if not round_two_cpu_pages.is_empty() else (6 if not round_two_page.is_empty() else (5 if not shop.is_empty() else (4 if not settlement.is_empty() else (3 if not cpu_pages.is_empty() else (1 if human_page.is_empty() else 2))))))))))),"offer":offer,"archive":archive,"picks":picks}
+	var head: Dictionary={"version":14 if not round_four_cpu_pages.is_empty() else (13 if not round_four_page.is_empty() else (12 if not visit_three_reroll.is_empty() else (11 if not round_three_settlement.is_empty() else (10 if not round_three_cpu_pages.is_empty() else (9 if not round_three_page.is_empty() else (8 if not round_two_settlement.is_empty() else (7 if not round_two_cpu_pages.is_empty() else (6 if not round_two_page.is_empty() else (5 if not shop.is_empty() else (4 if not settlement.is_empty() else (3 if not cpu_pages.is_empty() else (1 if human_page.is_empty() else 2)))))))))))),"offer":offer,"archive":archive,"picks":picks}
 	if not human_page.is_empty(): head.human_page=human_page
 	if not cpu_pages.is_empty(): head.cpu_pages=cpu_pages
 	if not settlement.is_empty(): head.settlement=settlement
@@ -7260,6 +7269,7 @@ static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: 
 	if not round_three_settlement.is_empty(): head.round_three_settlement=round_three_settlement
 	if not visit_three_reroll.is_empty(): head.visit_three_reroll=visit_three_reroll
 	if not round_four_page.is_empty(): head.round_four_page=round_four_page
+	if not round_four_cpu_pages.is_empty(): head.round_four_cpu_pages=round_four_cpu_pages
 	head.stamp=contract._slot_text(head).sha256_text()
 	var bytes: PackedByteArray=(INSTALLED_STANDARD_D4_DRAFT+contract._slot_text(head)).to_utf8_buffer()
 	return bytes if Codec.same(_standard_d4_head(bytes),head) else PackedByteArray()
@@ -7329,6 +7339,10 @@ static func _standard_d4_draft_view(head: Dictionary) -> Dictionary:
 										var fourth_report:=_read_d4_round_three(head,fourth_open,true)
 										if fourth_report.is_empty(): return {}
 										_standard_d4_round_three_view(view,fourth_report,true)
+										if head.has("round_four_cpu_pages"):
+											var fourth_cpu:=_standard_d4_companions(head,fourth_open,fourth_report,3)
+											if fourth_cpu.is_empty(): return {}
+											_standard_d4_round_three_cpu_view(view,fourth_cpu.reports,true)
 	return view
 
 static func _bind_standard_d4_draft(bytes: PackedByteArray,view: Dictionary) -> Dictionary:
@@ -7526,30 +7540,30 @@ static func installed_standard_d4_cpu_plan(expected: PackedByteArray,worker: boo
 	return {"source":source,"next":selected,"request":npc.canonical(selected.binding).sha256_text(),"reports":checked.reports}
 
 static func write_installed_standard_d4_cpu(expected: PackedByteArray,runner: Node,view: Dictionary,date: int=0) -> Dictionary:
-	if date not in [0,1,2]: return {}
+	if date not in [0,1,2,3]: return {}
 	var third: bool=date==2
 	var round_two: bool=date==1
 	if saving or _ticket!=null or expected!=_installed_standard_d4_bound or not _matches(expected) \
 			or not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD) \
-			or view.get("state")!=("standard_d4_round_three_held" if third else ("standard_d4_round_two_held" if round_two else "standard_d4_held")) or view.get("bytes")!=expected: return {}
+			or view.get("state")!=D4_CPU_VIEW[date] or view.get("bytes")!=expected: return {}
 	var verified: Dictionary=runner.consume_standard_opening(expected)
-	if verified.is_empty() or verified.get("lane")!=(runner.get_script().STANDARD_D4_ROUND_THREE if third else (runner.get_script().STANDARD_D4_ROUND_TWO if round_two else runner.get_script().STANDARD_D4_OPENING)): return {}
+	if verified.is_empty() or verified.get("lane")!=D4_CPU_KIND[date]: return {}
 	var plan: Dictionary=verified.get("prepared",{})
 	var source:=_installed_standard_d4_source()
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
 	if source.is_empty() or source.bytes!=expected or plan.is_empty() or plan.source.bytes!=expected \
 			or plan.request!=verified.get("request") or not npc.valid(verified.get("report"),plan.next): return {}
 	var prior: Dictionary=source.value
-	var refs: Array=prior.get("round_three_cpu_pages" if third else ("round_two_cpu_pages" if round_two else "cpu_pages"),[]).duplicate()
+	var refs: Array=prior.get(D4_CPU_REFS[date],[]).duplicate()
 	if refs.size()>=2 or int(plan.next.fixture.id)!=refs.size()+3*date+1 or refs.size()!=plan.reports.size(): return {}
-	var prefix:=STANDARD_D4_ROUND_THREE_CPU_PAGE if third else (STANDARD_D4_ROUND_TWO_CPU_PAGE if round_two else STANDARD_D4_OPENING_CPU_PAGE)
-	var human: String=prior.round_three_page.source_sha256 if third else (prior.round_two_page.source_sha256 if round_two else prior.human_page.source_sha256)
+	var prefix: String=D4_CPU_PREFIX[date]
+	var human: String=prior[D4_CPU_HUMAN[date]].source_sha256
 	var page:=_standard_paged_cpu_page(prefix,human,verified.report)
 	var contract=preload("standard_d1_transition.gd")
 	var ref: Dictionary=contract.retry_page(page)
 	if ref.is_empty(): return {}
 	refs.append(ref)
-	var bytes:=_make_standard_d4_head(prior.offer,prior.archive,prior.picks,prior.human_page,prior.cpu_pages,
+	var bytes:=_d4_visit_three_head(prior,prior.get("visit_three_reroll",{}),prior.round_four_page,refs) if date==3 else _make_standard_d4_head(prior.offer,prior.archive,prior.picks,prior.human_page,prior.cpu_pages,
 		prior.settlement,prior.get("shop",{}),prior.round_two_page,prior.round_two_cpu_pages,prior.round_two_settlement,
 		prior.round_three_page,refs) if third else _make_standard_d4_head(prior.offer,prior.archive,prior.picks,prior.human_page,prior.cpu_pages,
 		prior.settlement,prior.get("shop",{}),prior.round_two_page,refs) if round_two \
@@ -7564,7 +7578,7 @@ static func write_installed_standard_d4_cpu(expected: PackedByteArray,runner: No
 	saving=false
 	if outcome=="saved":
 		var saved:=view.duplicate(true)
-		if third: _standard_d4_round_three_cpu_view(saved,plan.reports+[report])
+		if date>=2: _standard_d4_round_three_cpu_view(saved,plan.reports+[report],date==3)
 		elif round_two: _standard_d2_round_two_cpu_view(saved,plan.reports+[report])
 		else: _standard_d4_cpu_scores(saved,plan.reports+[report])
 		return {"outcome":outcome,"view":_bind_standard_d4_draft(bytes,saved)}
@@ -7750,10 +7764,20 @@ static func _read_d4_round_two(head: Dictionary,opening: Dictionary) -> Dictiona
 const STANDARD_D4_ROUND_TWO_CPU_PAGE: String="WIFFALTRO-STANDARD-D4-ROUND-TWO-CPU/1\n"
 const STANDARD_D4_ROUND_THREE_CPU_PAGE: String="WIFFALTRO-STANDARD-D4-ROUND-THREE-CPU/1\n"
 
+const STANDARD_D4_ROUND_FOUR_CPU_PAGE: String="WIFFALTRO-STANDARD-D4-ROUND-FOUR-CPU/1\n"
+const D4_CPU_VIEW: Array[String]=["standard_d4_held","standard_d4_round_two_held","standard_d4_round_three_held","standard_d4_round_four_held"]
+const D4_CPU_KIND: Array[String]=["standard_d4_opening","standard_d4_round_two","standard_d4_round_three","standard_d4_round_four"]
+const D4_CPU_HUMAN: Array[String]=["human_page","round_two_page","round_three_page","round_four_page"]
+const D4_CPU_REFS: Array[String]=["cpu_pages","round_two_cpu_pages","round_three_cpu_pages","round_four_cpu_pages"]
+const D4_CPU_PREFIX: Array[String]=[STANDARD_D4_OPENING_CPU_PAGE,STANDARD_D4_ROUND_TWO_CPU_PAGE,STANDARD_D4_ROUND_THREE_CPU_PAGE,STANDARD_D4_ROUND_FOUR_CPU_PAGE]
+
 static func _standard_d4_round_two_companions(head: Dictionary,opening: Dictionary,human: Dictionary,third: bool=false) -> Dictionary:
-	var anchor: String="round_three_page" if third else "round_two_page"
-	var game_index: int=2 if third else 1
-	if opening.is_empty() or opening.kind!=("standard_d4_round_three" if third else "standard_d4_round_two") \
+	return _standard_d4_companions(head,opening,human,2 if third else 1)
+
+static func _standard_d4_companions(head: Dictionary,opening: Dictionary,human: Dictionary,game_index: int) -> Dictionary:
+	if game_index not in [1,2,3]: return {}
+	var anchor: String=D4_CPU_HUMAN[game_index]
+	if opening.is_empty() or opening.kind!=D4_CPU_KIND[game_index] \
 			or int(opening.fixture.id)!=game_index*3 or human.is_empty() or not head.has(anchor): return {}
 	var season: SeasonState=opening.season
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
@@ -7773,29 +7797,35 @@ static func _standard_d4_round_two_companions(head: Dictionary,opening: Dictiona
 			seen[club]=true
 	if seen.size()!=6: return {}
 	var reports: Array=[]
-	for ref: Dictionary in head.get("round_three_cpu_pages" if third else "round_two_cpu_pages",[]):
-		var verified:=_read_standard_paged_cpu(STANDARD_D4_ROUND_THREE_CPU_PAGE if third else STANDARD_D4_ROUND_TWO_CPU_PAGE,ref,pin,jobs[reports.size()])
+	for ref: Dictionary in head.get(D4_CPU_REFS[game_index],[]):
+		var verified:=_read_standard_paged_cpu(D4_CPU_PREFIX[game_index],ref,pin,jobs[reports.size()])
 		if verified.is_empty(): return {}
 		reports.append(verified)
 	return {"jobs":jobs,"reports":reports}
 
 static func installed_standard_d4_round_two_cpu_plan(expected: PackedByteArray,worker: bool=false,third: bool=false) -> Dictionary:
-	if expected.is_empty() or (not worker and (expected!=_installed_standard_d4_bound or not _matches(expected))): return {}
+	return installed_standard_d4_companion_plan(expected,worker,2 if third else 1)
+
+static func installed_standard_d4_companion_plan(expected: PackedByteArray,worker: bool,date: int) -> Dictionary:
+	if date not in [1,2,3] or expected.is_empty() or (not worker and (expected!=_installed_standard_d4_bound or not _matches(expected))): return {}
 	var source:=_installed_standard_d4_source(worker)
-	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in ([9,10] if third else [6,7]) \
-			or source.value.get("round_three_cpu_pages" if third else "round_two_cpu_pages",[]).size()>=2 or _standard_d4_archive(source.value).is_empty(): return {}
+	var versions: Array=[13,14] if date==3 else ([9,10] if date==2 else [6,7])
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in versions \
+			or source.value.get(D4_CPU_REFS[date],[]).size()>=2 or _standard_d4_archive(source.value).is_empty(): return {}
 	var head: Dictionary=source.value
-	var opening:=_project_standard_d4_round_three(head) if third else _project_standard_d4_round_two(head)
-	var checked:=_standard_d4_round_two_companions(head,opening,_read_d4_round_three(head,opening) if third else _read_d4_round_two(head,opening),third)
+	var opening:=_project_standard_d4_round_four(head) if date==3 else (_project_standard_d4_round_three(head) if date==2 else _project_standard_d4_round_two(head))
+	var human:=_read_d4_round_three(head,opening,date==3) if date>=2 else _read_d4_round_two(head,opening)
+	var checked:=_standard_d4_companions(head,opening,human,date)
 	if checked.is_empty(): return {}
 	var selected: Dictionary=checked.jobs[checked.reports.size()]
 	var npc: Script=load(STANDARD_D1_NPC_PATH)
 	return {"source":source,"next":selected,"request":npc.canonical(selected.binding).sha256_text(),"reports":checked.reports}
 
-static func _standard_d4_round_three_cpu_view(view: Dictionary,reports: Array) -> void:
-	view.round_three_cpu_scores=[]
+static func _standard_d4_round_three_cpu_view(view: Dictionary,reports: Array,fourth: bool=false) -> void:
+	var key: String="round_four_cpu_scores" if fourth else "round_three_cpu_scores"
+	view[key]=[]
 	for row: Dictionary in reports:
-		view.round_three_cpu_scores.append([int(row.binding.fixture.id),int(row.physical.away_runs),int(row.physical.home_runs)])
+		view[key].append([int(row.binding.fixture.id),int(row.physical.away_runs),int(row.physical.home_runs)])
 
 static func _d4_round_two_evidence(head: Dictionary,third: bool=false) -> String:
 	var contract=preload("standard_d1_transition.gd")
@@ -7918,10 +7948,10 @@ static func _d4_visit_three_reroll_valid(value: Variant,prior: Dictionary) -> bo
 		if not offer.begins_with("visit:3:roll:1:") or prior.offers.has(offer): return false
 	return true
 
-static func _d4_visit_three_head(head: Dictionary,receipt: Dictionary={},fourth: Dictionary={}) -> PackedByteArray:
+static func _d4_visit_three_head(head: Dictionary,receipt: Dictionary={},fourth: Dictionary={},cpu: Array=[]) -> PackedByteArray:
 	return _make_standard_d4_head(head.offer,head.archive,head.picks,head.human_page,head.cpu_pages,
 		head.settlement,head.get("shop",{}),head.round_two_page,head.round_two_cpu_pages,head.round_two_settlement,
-		head.round_three_page,head.round_three_cpu_pages,head.round_three_settlement,receipt,fourth)
+		head.round_three_page,head.round_three_cpu_pages,head.round_three_settlement,receipt,fourth,cpu)
 
 static func _d4_visit_three_season(head: Dictionary) -> SeasonState:
 	var opening:=_project_standard_d4_round_three(head)
