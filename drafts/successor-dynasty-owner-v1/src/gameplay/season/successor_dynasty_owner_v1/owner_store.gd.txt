@@ -7175,7 +7175,9 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	if round_two_cpu: keys.append("round_two_cpu_pages")
 	var round_two_paid: bool=value is Dictionary and value.has("round_two_settlement")
 	if round_two_paid: keys.append("round_two_settlement")
-	var version: int=8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if bought else (4 if paid else (3 if cpu else (2 if held else 1))))))
+	var round_three: bool=value is Dictionary and value.has("round_three_page")
+	if round_three: keys.append("round_three_page")
+	var version: int=9 if round_three else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if bought else (4 if paid else (3 if cpu else (2 if held else 1)))))))
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d4_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
@@ -7204,6 +7206,12 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	if round_two_paid and (not round_two_cpu or value.round_two_cpu_pages.size()!=2 \
 			or not standard_d4_round_two_payout_valid(value.round_two_settlement) \
 			or value.round_two_settlement.evidence_sha256!=_d4_round_two_evidence(value)): return {}
+	if round_three:
+		if not round_two_paid or not contract.valid_retry_page(value.round_three_page): return {}
+		var pin: String=value.round_three_page.source_sha256
+		if pin in [value.archive.source_sha256,value.human_page.source_sha256,value.round_two_page.source_sha256]: return {}
+		for ref: Dictionary in value.cpu_pages+value.round_two_cpu_pages:
+			if ref.source_sha256==pin: return {}
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -7212,9 +7220,9 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	core.erase("stamp")
 	return value if contract._slot_text(core).sha256_text()==value.stamp else {}
 
-static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: Array,human_page: Dictionary={},cpu_pages: Array=[],settlement: Dictionary={},shop: Dictionary={},round_two_page: Dictionary={},round_two_cpu_pages: Array=[],round_two_settlement: Dictionary={}) -> PackedByteArray:
+static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: Array,human_page: Dictionary={},cpu_pages: Array=[],settlement: Dictionary={},shop: Dictionary={},round_two_page: Dictionary={},round_two_cpu_pages: Array=[],round_two_settlement: Dictionary={},round_three_page: Dictionary={}) -> PackedByteArray:
 	var contract=preload("standard_d1_transition.gd")
-	var head: Dictionary={"version":8 if not round_two_settlement.is_empty() else (7 if not round_two_cpu_pages.is_empty() else (6 if not round_two_page.is_empty() else (5 if not shop.is_empty() else (4 if not settlement.is_empty() else (3 if not cpu_pages.is_empty() else (1 if human_page.is_empty() else 2)))))),"offer":offer,"archive":archive,"picks":picks}
+	var head: Dictionary={"version":9 if not round_three_page.is_empty() else (8 if not round_two_settlement.is_empty() else (7 if not round_two_cpu_pages.is_empty() else (6 if not round_two_page.is_empty() else (5 if not shop.is_empty() else (4 if not settlement.is_empty() else (3 if not cpu_pages.is_empty() else (1 if human_page.is_empty() else 2))))))),"offer":offer,"archive":archive,"picks":picks}
 	if not human_page.is_empty(): head.human_page=human_page
 	if not cpu_pages.is_empty(): head.cpu_pages=cpu_pages
 	if not settlement.is_empty(): head.settlement=settlement
@@ -7222,6 +7230,7 @@ static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: 
 	if not round_two_page.is_empty(): head.round_two_page=round_two_page
 	if not round_two_cpu_pages.is_empty(): head.round_two_cpu_pages=round_two_cpu_pages
 	if not round_two_settlement.is_empty(): head.round_two_settlement=round_two_settlement
+	if not round_three_page.is_empty(): head.round_three_page=round_three_page
 	head.stamp=contract._slot_text(head).sha256_text()
 	var bytes: PackedByteArray=(INSTALLED_STANDARD_D4_DRAFT+contract._slot_text(head)).to_utf8_buffer()
 	return bytes if Codec.same(_standard_d4_head(bytes),head) else PackedByteArray()
@@ -7262,15 +7271,21 @@ static func _standard_d4_draft_view(head: Dictionary) -> Dictionary:
 					if companions.is_empty(): return {}
 					_standard_d2_round_two_cpu_view(view,companions.reports)
 					if head.has("round_two_settlement"):
-						var receipt:=_project_d4_round_two_settlement(head,next_opening,round_two,companions)
+						var replay: Dictionary={}
+						var receipt:=_project_d4_round_two_settlement(head,next_opening,round_two,companions,replay)
 						if receipt.is_empty() or not Codec.same(receipt,head.round_two_settlement): return {}
 						_standard_d4_round_two_paid_view(view,receipt)
+						if head.has("round_three_page"):
+							var third:=_read_d4_round_three(head,_prepare_d4_round_three(replay.season,receipt))
+							if third.is_empty(): return {}
+							_standard_d4_round_three_view(view,third)
 	return view
 
 static func _bind_standard_d4_draft(bytes: PackedByteArray,view: Dictionary) -> Dictionary:
 	_installed_standard_d4_bound=bytes.duplicate()
 	view.bytes=bytes.duplicate()
-	if view.has("d4_round_two_settlement"): view.state="standard_d4_round_two_paid"
+	if view.has("round_three_score"): view.state="standard_d4_round_three_held"
+	elif view.has("d4_round_two_settlement"): view.state="standard_d4_round_two_paid"
 	elif view.has("round_two_score"): view.state="standard_d4_round_two_held"
 	elif view.has("d4_settlement"): view.state="standard_d4_paid"
 	else: view.state="standard_d4_held" if view.has("opening_score") else "standard_d4_draft"
@@ -7719,7 +7734,7 @@ static func _d4_round_two_evidence(head: Dictionary) -> String:
 	var contract=preload("standard_d1_transition.gd")
 	return contract._slot_text({"kind":"standard-d4-round-two-payout-v1","managed":head.round_two_page,"cpu":head.round_two_cpu_pages}).sha256_text()
 
-static func _project_d4_round_two_settlement(head: Dictionary,opening: Dictionary,human: Dictionary,companions: Dictionary) -> Dictionary:
+static func _project_d4_round_two_settlement(head: Dictionary,opening: Dictionary,human: Dictionary,companions: Dictionary,replay: Dictionary={}) -> Dictionary:
 	if opening.is_empty() or human.is_empty() or companions.is_empty() or companions.reports.size()!=2: return {}
 	var season: SeasonState=opening.season
 	var prior: Dictionary=head.settlement.duplicate(true)
@@ -7752,7 +7767,9 @@ static func _project_d4_round_two_settlement(head: Dictionary,opening: Dictionar
 	var receipt: Dictionary={"version":1,"kind":"standard-d4-round-two-payout-v1","evidence_sha256":_d4_round_two_evidence(head),
 		"projection_sha256":text.sha256_text(),"round_index":2,"cash":season.cash(),"credits":int(head.offer.credits),
 		"scores":scores,"rewards":ordinary.rewards,"next_fixture":fixture.duplicate(true),"market":market}
-	return receipt if standard_d4_round_two_payout_valid(receipt) else {}
+	if not standard_d4_round_two_payout_valid(receipt): return {}
+	replay.season=season
+	return receipt
 
 static func standard_d4_round_two_payout_valid(value: Variant) -> bool:
 	if not Codec.keys(value,["version","kind","evidence_sha256","projection_sha256","round_index","cash","credits","scores","rewards","next_fixture","market"]) \
@@ -7830,48 +7847,97 @@ static func _project_standard_d4_round_two(head: Dictionary) -> Dictionary:
 		if proof.is_empty() or not Codec.same(proof,head.shop): return {}
 	return _prepare_d4_round_two(paid.season)
 
-static func open_installed_standard_d4_round_two(app: Variant) -> bool:
+const STANDARD_D4_ROUND_THREE_HUMAN_PAGE: String="WIFFALTRO-STANDARD-D4-ROUND-THREE-HUMAN/1\n"
+
+static func _prepare_d4_round_three(season: SeasonState,receipt: Dictionary) -> Dictionary:
+	if season==null or season.career==null or season.career.active_tier()!=4 or season.build==null \
+			or season.phase!=SeasonState.Phase.REGULAR or season.round_index!=2 or season.results.size()!=6 \
+			or not season.build.d4_sponsors_valid() or not season.build._bank.completion_closed() or season.build.pack_pending() \
+			or season.physical==null or not season.physical.pending.is_empty(): return {}
+	var fixture:=season.pending_fixture()
+	if not Codec.same(fixture,receipt.next_fixture) or fixture.get("id")!=6 or fixture.get("round")!=2 \
+			or (fixture.get("away")==0)==(fixture.get("home")==0): return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	return api._prepare_managed_date(season,fixture,"standard_d4_round_three")
+
+static func _project_standard_d4_round_three(head: Dictionary) -> Dictionary:
+	var opening:=_project_standard_d4_round_two(head)
+	var human:=_read_d4_round_two(head,opening)
+	var replay: Dictionary={}
+	var receipt:=_project_d4_round_two_settlement(head,opening,human,_standard_d4_round_two_companions(head,opening,human),replay)
+	if receipt.is_empty() or not Codec.same(receipt,head.round_two_settlement): return {}
+	return _prepare_d4_round_three(replay.season,receipt)
+
+static func _d4_round_three_page(head: Dictionary,opening: Dictionary,report: Dictionary) -> PackedByteArray:
+	if opening.is_empty() or opening.kind!="standard_d4_round_three" or report.is_empty() or not Codec.primitive(report): return PackedByteArray()
+	var prior:=_make_standard_d4_head(head.offer,head.archive,head.picks,head.human_page,head.cpu_pages,head.settlement,
+		head.get("shop",{}),head.round_two_page,head.round_two_cpu_pages,head.round_two_settlement)
+	var contract=preload("standard_d1_transition.gd")
+	var shop: Script=load(STANDARD_D1_SHOP_PATH)
+	var pin: String=shop.regular_build_pin(opening.build)
+	if prior.is_empty() or not BaseArchive._digest(pin): return PackedByteArray()
+	var text: String=contract._slot_text({"version":1,"source_sha256":BaseArchive._hash(prior),"build":pin,"report":report})
+	return (STANDARD_D4_ROUND_THREE_HUMAN_PAGE+text).to_utf8_buffer() if not text.is_empty() else PackedByteArray()
+
+static func _read_d4_round_three(head: Dictionary,opening: Dictionary) -> Dictionary:
+	if opening.is_empty() or not head.has("round_three_page"): return {}
+	var page:=_read_installed_standard_d1_retry_page(head.round_three_page)
+	var text:=page.get_string_from_utf8()
+	if not text.begins_with(STANDARD_D4_ROUND_THREE_HUMAN_PAGE): return {}
+	var row: Variant=JSON.parse_string(text.trim_prefix(STANDARD_D4_ROUND_THREE_HUMAN_PAGE))
+	if not row is Dictionary or not row.get("report") is Dictionary: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	return row.report if _d4_round_three_page(head,opening,row.report)==page and api.report_valid(row.report,opening) else {}
+
+static func _standard_d4_round_three_view(view: Dictionary,report: Dictionary) -> void:
+	view.round_three_score=[6,int(report.human[1]),int(report.human[2])]
+	view.state="standard_d4_round_three_held"
+
+static func open_installed_standard_d4_round_two(app: Variant,round_three: bool=false) -> bool:
 	var expected: PackedByteArray=app.saved_bytes
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound \
 			or not _installed_standard_d2_play.is_empty() or not _matches(expected): return false
 	var source:=_installed_standard_d4_source()
-	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [4,5] \
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in ([8] if round_three else [4,5]) \
 			or _standard_d4_archive(source.value).is_empty(): return false
 	var head: Dictionary=source.value
-	var opening:=_project_standard_d4_round_two(head)
+	var opening:=_project_standard_d4_round_three(head) if round_three else _project_standard_d4_round_two(head)
 	if opening.is_empty() or not _matches(expected) or not app._mount_installed_standard_d1_match(opening): return false
 	_installed_standard_d2_play={"app":weakref(app),"lab":weakref(app.lab),"bytes":expected.duplicate(),"opening":opening}
 	return true
 
-static func save_installed_standard_d4_round_two(app: Variant) -> Dictionary:
+static func save_installed_standard_d4_round_two(app: Variant,round_three: bool=false) -> Dictionary:
 	var lease:=_installed_standard_d2_play
 	var expected: PackedByteArray=app.saved_bytes
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound or not _matches(expected) \
 			or lease.is_empty() or lease.app.get_ref()!=app or lease.lab.get_ref()!=app.lab \
-			or lease.bytes!=expected or lease.opening.kind!="standard_d4_round_two": return {}
+			or lease.bytes!=expected or lease.opening.kind!=("standard_d4_round_three" if round_three else "standard_d4_round_two"): return {}
 	var source:=_installed_standard_d4_source()
-	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in [4,5] \
+	if source.is_empty() or source.bytes!=expected or int(source.value.version) not in ([8] if round_three else [4,5]) \
 			or _standard_d4_archive(source.value).is_empty(): return {}
 	var head: Dictionary=source.value
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
 	var report: Dictionary=api.capture_opening(app,lease.opening)
-	var page:=_d4_round_two_page(head,lease.opening,report)
+	var page:=_d4_round_three_page(head,lease.opening,report) if round_three else _d4_round_two_page(head,lease.opening,report)
 	var contract=preload("standard_d1_transition.gd")
 	var ref: Dictionary=contract.retry_page(page)
 	if ref.is_empty(): return {}
-	var bytes:=_make_standard_d4_head(head.offer,head.archive,head.picks,head.human_page,head.cpu_pages,head.settlement,head.get("shop",{}),ref)
+	var bytes:=_make_standard_d4_head(head.offer,head.archive,head.picks,head.human_page,head.cpu_pages,head.settlement,
+		head.get("shop",{}),head.round_two_page,head.round_two_cpu_pages,head.round_two_settlement,ref) if round_three \
+		else _make_standard_d4_head(head.offer,head.archive,head.picks,head.human_page,head.cpu_pages,head.settlement,head.get("shop",{}),ref)
 	var staged:=_standard_d4_head(bytes)
 	if staged.is_empty() or not api.bound(app,lease.opening) or not _matches(expected): return {}
 	saving=true
 	var checked: Dictionary={}
-	if _keep_installed_dugout_d1_page(page): checked=_read_d4_round_two(staged,lease.opening)
+	if _keep_installed_dugout_d1_page(page): checked=_read_d4_round_three(staged,lease.opening) if round_three else _read_d4_round_two(staged,lease.opening)
 	var outcome: String=""
 	if not checked.is_empty() and contract._slot_text(checked)==contract._slot_text(report) and _matches(expected):
 		outcome=_write_exact_result(bytes,expected,false)
 	saving=false
 	if outcome=="saved":
 		var view: Dictionary=app.installed_dugout_d1_draft.duplicate(true)
-		_standard_d4_round_two_view(view,checked)
+		if round_three: _standard_d4_round_three_view(view,checked)
+		else: _standard_d4_round_two_view(view,checked)
 		retire_installed_standard_d1_match(app)
 		return _bind_standard_d4_draft(bytes,view)
 	if outcome=="renamed_unverified":
