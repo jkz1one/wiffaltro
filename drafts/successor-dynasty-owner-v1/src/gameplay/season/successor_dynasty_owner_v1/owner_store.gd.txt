@@ -5311,6 +5311,11 @@ static func _earned_dynasty_opening_settled(season: SeasonState,witness: Diction
 	return true
 
 static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
+	if not expected.is_empty() and expected==_installed_standard_scramble_bound:
+		var standard:=_installed_standard_scramble_draft_source()
+		if standard.is_empty() or standard.bytes!=expected or not _matches(expected): return {}
+		var draft:=_standard_scramble_draft_local(standard.value)
+		return {} if draft==null else _installed_standard_scramble_view(expected,standard.value,draft)
 	if not expected.is_empty() and expected in [_installed_equipment_bound,_installed_named_base_bound]:
 		var named:=_bound_installed_named_game(expected)
 		if named.is_empty(): return {}
@@ -7070,9 +7075,16 @@ static func _standard_scramble_origin_shape(value: Variant) -> bool:
 		and value.aggregate is Dictionary and value.initial is Dictionary
 
 static func _standard_scramble_draft_shape(value: Variant) -> bool:
-	if not Codec.keys(value,["version","kind","origin","picks"]) or not Codec.whole(value.version,1,1) \
+	if not value is Dictionary: return false
+	var keys: Array=["version","kind","origin","picks"]
+	if value.has("held"): keys.append("held")
+	if not Codec.keys(value,keys) or not Codec.whole(value.version,1,1) \
 		or value.kind!=INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND or not _standard_scramble_origin_shape(value.origin) \
 		or not value.picks is Array or value.picks.size()>4: return false
+	if value.has("held"):
+		if value.picks.size()!=4 or not Codec.keys(value.held,["human","reports"]) \
+			or not value.held.human is Array or value.held.human.size()!=13 or value.held.human[0]!=0 \
+			or not value.held.reports is Array or not value.held.reports.is_empty(): return false
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
@@ -7108,7 +7120,19 @@ static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
 	if draft==null or not Codec.same(Adapter.capture("ordinary",draft),origin.initial): return null
 	for id: String in value.picks:
 		if not draft.choose_player(id): return null
+	if value.has("held"):
+		if not _standard_scramble_draft_shape(value): return null
+		draft.physical.pending=value.held.duplicate(true)
+		if not _standard_scramble_opening_human_proved(draft): return null
 	return draft
+
+# Only an already re-derived Standard-origin Scramble session can enter
+# the shared Opening Day hold projector, never a title badge or bare score.
+static func _standard_scramble_opening_human_proved(draft: SeasonState) -> bool:
+	if draft==null or draft.round_index!=0 or draft.phase!=SeasonState.Phase.REGULAR \
+		or not Codec.same(draft.league_rules,LeagueRules.capture("scramble",0,draft.season_seed)): return false
+	var result:=EquipmentBase._project_opening(draft)
+	return not result.is_empty() and result.get("fixture",{}).get("id")==1
 
 static func standard_scramble_draft_cold_valid(value: Variant) -> bool:
 	return Codec.keys(value,["draft_sha256"]) and BaseArchive._digest(value.draft_sha256)
@@ -7125,13 +7149,18 @@ static func worker_standard_scramble_draft_cold(source: Dictionary) -> Dictionar
 	var contract=preload("standard_d1_transition.gd")
 	var verified:=_replay_standard_d2_scramble_origin(contract._slot_text(value.origin).to_utf8_buffer())
 	if verified.is_empty(): return {}
-	var digest:=_standard_scramble_draft_fingerprint(_standard_scramble_draft_local({"origin":verified,"picks":value.picks}))
+	var replay_value:=value.duplicate()
+	replay_value.origin=verified
+	var digest:=_standard_scramble_draft_fingerprint(_standard_scramble_draft_local(replay_value))
 	return {"draft_sha256":digest} if not digest.is_empty() else {}
 
 static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
-	var view: Dictionary={"state":"scramble_draft","from_standard":true,"bytes":bytes.duplicate(),
+	var held: bool=value.has("held")
+	var ready: bool=not held and EquipmentBase.play_slot(draft)=="regular"
+	var view: Dictionary={"state":"scramble_held" if held else "scramble_draft","from_standard":true,"bytes":bytes.duplicate(),
 		"credits":int(value.origin.aggregate.currency),"cash":draft.cash(),"picks":draft.picks.duplicate(),
-		"offers":draft.offers(),"round":0,"stage":"","finish":"","can_play":false,"can_shop":false,"offer_ratings":{}}
+		"offers":draft.offers(),"round":0,"stage":"regular" if held or ready else "","finish":"",
+		"can_play":ready,"can_shop":false,"offer_ratings":{},"club_score":value.held.human.slice(1,3) if held else []}
 	for id: String in view.offers:
 		var profile: Dictionary=draft.build.player(id)
 		if not profile.get("stats") is Dictionary: continue
@@ -7194,7 +7223,7 @@ static func pick_installed_standard_scramble(expected: PackedByteArray,id: Strin
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
 		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
 	var source:=_installed_standard_scramble_draft_source()
-	if source.is_empty() or source.bytes!=expected: return {}
+	if source.is_empty() or source.bytes!=expected or source.value.has("held"): return {}
 	var draft:=_standard_scramble_draft_local(source.value)
 	if draft==null or draft.picks.size()>=4 or not draft.choose_player(id): return {}
 	var value: Dictionary=source.value.duplicate(true)
@@ -14650,9 +14679,26 @@ static func _installed_named_witness(value: Dictionary) -> Dictionary:
 	return rounds.back().pending if not rounds.is_empty() else value.get("opening_paid",{})
 
 static func _open_installed_equipment_match(app: Variant,expected: PackedByteArray) -> bool:
+	if app.installed_dugout_d1_draft.get("from_standard",false):
+		var standard:=_bound_installed_standard_scramble_opening(expected)
+		return not standard.is_empty() and _open_bound_installed_ordinary_match(app,expected,standard.draft,true)
 	var source:=_bound_installed_named_game(expected)
-	if source.is_empty(): return false
-	var bound: SeasonState=source.draft
+	return not source.is_empty() and _open_bound_installed_ordinary_match(app,expected,source.draft,false)
+
+static func _bound_installed_standard_scramble_opening(expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
+		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var source:=_installed_standard_scramble_draft_source()
+	if source.is_empty() or source.bytes!=expected or source.value.has("held") \
+		or source.value.picks.size()!=4 or _read_installed_standard_d1_retry_page(source.value.origin.source).is_empty(): return {}
+	var draft:=_standard_scramble_draft_local(source.value)
+	if draft==null or EquipmentBase.play_slot(draft)!="regular" or draft.round_index!=0 \
+		or draft.pending_fixture().get("id")!=0 or not _matches(expected): return {}
+	source.draft=draft
+	return source
+
+static func _open_bound_installed_ordinary_match(app: Variant,expected: PackedByteArray,bound: SeasonState,
+		standard_opening: bool) -> bool:
 	var slot:=EquipmentBase.play_slot(bound)
 	if slot.is_empty() or not bound.physical.pending.is_empty(): return false
 	var live: SeasonState=bound.fork_live()
@@ -14674,16 +14720,47 @@ static func _open_installed_equipment_match(app: Variant,expected: PackedByteArr
 	app._open_match(state,int(fixture.home)==0,true,field.id)
 	if not is_instance_valid(app.lab) or app.lab._match_state!=state or app.season!=live: return false
 	_installed_dugout_d1_play={"app":weakref(app),"bytes":expected.duplicate(),"season":live,"state":state,
-		"lab":weakref(app.lab),"field":field,"fixture":int(fixture.id),"named_game":true}
+		"lab":weakref(app.lab),"field":field,"fixture":int(fixture.id),"named_game":not standard_opening}
+	if standard_opening: _installed_dugout_d1_play.standard_scramble_opening=true
 	return installed_dugout_d1_match_bound(app)
+
+static func _capture_installed_opening_human(app: Variant,baseline: Dictionary) -> Array:
+	if baseline.is_empty() or not installed_dugout_d1_match_bound(app) \
+		or not Codec.same(Adapter.capture("ordinary",app.season),baseline): return []
+	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func(): return installed_dugout_d1_match_bound(app))
+	return human if human.size()==13 and installed_dugout_d1_match_bound(app) else []
+
+static func _save_installed_standard_scramble_managed(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_play.get("standard_scramble_opening",false) or not installed_dugout_d1_match_bound(app): return {}
+	var source:=_bound_installed_standard_scramble_opening(expected)
+	if source.is_empty(): return {}
+	var human:=_capture_installed_opening_human(app,Adapter.capture("ordinary",source.draft))
+	if human.size()!=13 or human[0]!=0: return {}
+	var value: Dictionary=source.value.duplicate(true)
+	value.held={"human":human.duplicate(true),"reports":[]}
+	if not _standard_scramble_draft_shape(value): return {}
+	var body:=_standard_scramble_draft_wire(value)
+	if body.is_empty() or body.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX: return {}
+	var materialized: Variant=Owner._bytes_value(body)
+	if not _standard_scramble_draft_shape(materialized): return {}
+	var proved:=_standard_scramble_draft_local(materialized)
+	if proved==null or not installed_dugout_d1_match_bound(app) or not _matches(expected): return {}
+	saving=true
+	var saved:=_write_exact_result(body,expected,true)
+	saving=false
+	if saved=="renamed_unverified":
+		_installed_standard_scramble_bound=PackedByteArray()
+		return {"state":"standard_scramble_recheck","bytes":body}
+	if saved!="saved": return {}
+	_installed_standard_scramble_bound=body.duplicate()
+	return _installed_standard_scramble_view(body,materialized,proved)
 
 static func _save_installed_equipment_managed(app: Variant,expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or not installed_dugout_d1_match_bound(app): return {}
 	var source:=_bound_installed_named_game(expected)
-	if source.is_empty() or not source.draft.physical.pending.is_empty() \
-			or not Codec.same(Adapter.capture("ordinary",app.season),_installed_named_snapshot(source).current): return {}
-	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func(): return installed_dugout_d1_match_bound(app))
-	if human.size()!=13 or not installed_dugout_d1_match_bound(app): return {}
+	if source.is_empty() or not source.draft.physical.pending.is_empty(): return {}
+	var human:=_capture_installed_opening_human(app,_installed_named_snapshot(source).current)
+	if human.size()!=13: return {}
 	var candidate: SeasonState=source.draft.fork_live()
 	if candidate==null: return {}
 	candidate.physical.pending={"human":human.duplicate(true),"reports":[]}
@@ -15008,6 +15085,7 @@ static func save_installed_dugout_d1_managed(app: Variant) -> Dictionary:
 	if not installed_dugout_d1_match_bound(app): return {}
 	var expected: PackedByteArray=app.saved_bytes
 	if _installed_dugout_d1_play.has("pair_binding"): return _save_installed_doubleheader_managed(app,expected)
+	if _installed_dugout_d1_play.get("standard_scramble_opening",false): return _save_installed_standard_scramble_managed(app,expected)
 	if _installed_dugout_d1_play.get("named_game",false): return _save_installed_equipment_managed(app,expected)
 	var source:=_bound_installed_dugout_d1(expected,true)
 	if source.is_empty(): return {}
