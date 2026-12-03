@@ -7065,6 +7065,8 @@ static func _replay_standard_d2_scramble_origin(bytes: PackedByteArray) -> Dicti
 # Dugout named lane and its local proofs never parse this head.
 const INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND: String="installed-standard-d2-scramble-draft-v1"
 const INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX: int=STANDARD_D2_SCRAMBLE_ORIGIN_MAX+8192
+const STANDARD_SCRAMBLE_SHOP_BYTES: int=64*1024
+const STANDARD_SCRAMBLE_SHOP_OPS: int=128
 static var _installed_standard_scramble_bound: PackedByteArray
 
 static func _standard_scramble_origin_shape(value: Variant) -> bool:
@@ -7079,6 +7081,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	var keys: Array=["version","kind","origin","picks"]
 	if value.has("held"): keys.append("held")
 	if value.has("paid"): keys.append("paid")
+	if value.has("shop"): keys.append("shop")
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,1,1) \
 		or value.kind!=INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND or not _standard_scramble_origin_shape(value.origin) \
 		or not value.picks is Array or value.picks.size()>4: return false
@@ -7094,6 +7097,15 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if value.has("paid") and (not value.has("held") or value.held.reports.size()!=2 \
 		or not Codec.keys(value.paid,["version","state_sha256"]) or not Codec.whole(value.paid.version,1,1) \
 		or not BaseArchive._digest(value.paid.state_sha256)): return false
+	if value.has("shop"):
+		if not value.has("paid") or not value.shop is Array or value.shop.size()<2 \
+			or value.shop.size()>STANDARD_SCRAMBLE_SHOP_OPS or not Codec.primitive(value.shop): return false
+		var text:=preload("standard_d1_transition.gd")._slot_text(value.shop)
+		if text.is_empty() or text.to_utf8_buffer().size()>STANDARD_SCRAMBLE_SHOP_BYTES: return false
+		for i: int in value.shop.size():
+			var event: Variant=value.shop[i]
+			if not event is Dictionary or not SeasonBuild.SHOP_OPS.has(str(event.get("op",""))) \
+				or (event.op=="open")!=(i==0): return false
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
@@ -7112,9 +7124,10 @@ static func _installed_standard_scramble_draft_source(worker: bool=false) -> Dic
 	var member:=_base_archive_member(INSTALLED_PATH)
 	if member.is_empty() or not member.present: return {}
 	var bytes:=_installed_payload(member.bytes)
-	if bytes.is_empty() or bytes.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX: return {}
+	if bytes.is_empty() or bytes.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+STANDARD_SCRAMBLE_SHOP_BYTES: return {}
 	var value: Variant=Owner._bytes_value(bytes)
-	if not _standard_scramble_draft_shape(value) or _standard_scramble_draft_wire(value)!=bytes: return {}
+	if not _standard_scramble_draft_shape(value) or (bytes.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX and not value.has("shop")) \
+		or _standard_scramble_draft_wire(value)!=bytes: return {}
 	return {"bytes":bytes,"pin":value.origin.source.source_sha256,"value":value}
 
 # From a verified origin only. Picks are a small ordered journal; player
@@ -7142,6 +7155,9 @@ static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
 		if value.has("paid"):
 			var settled: SeasonState=projection.get("candidate")
 			if projection.has("fixture") or not Codec.same(value.paid,_standard_scramble_opening_paid(draft,settled)): return null
+			for command: Dictionary in value.get("shop",[]):
+				settled=_standard_scramble_opening_shop_step(settled,draft.physical.pending,command)
+				if settled==null: return null
 			return settled
 	return draft
 
@@ -7192,6 +7208,14 @@ static func _standard_scramble_opening_paid(before: SeasonState,after: SeasonSta
 	var fingerprint:=_standard_scramble_draft_fingerprint(after)
 	return {"version":1,"state_sha256":fingerprint} if not fingerprint.is_empty() else {}
 
+static func _standard_scramble_opening_shop_window(season: SeasonState,witness: Dictionary) -> bool:
+	return season!=null and season.league_live and season.round_index==1 and season.shop_available() \
+		and season.build._visit.number==1 and Codec.same(season.league_rules,LeagueRules.capture("scramble",0,season.season_seed)) \
+		and EquipmentBase._paid_opening(season,witness)
+
+static func _standard_scramble_opening_shop_step(previous: SeasonState,witness: Dictionary,command: Dictionary) -> SeasonState:
+	return EquipmentBase._project_shop_step(previous,command,_standard_scramble_opening_shop_window.bind(witness))
+
 static func standard_scramble_draft_cold_valid(value: Variant) -> bool:
 	return Codec.keys(value,["draft_sha256"]) and BaseArchive._digest(value.draft_sha256)
 
@@ -7225,7 +7249,9 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		view.cpu_reports=value.held.reports.size()
 		view.cpu_total=2
 		view.more_cpu=view.cpu_reports<view.cpu_total
-	if paid: view.results=draft.results.duplicate(true)
+	if paid:
+		view.results=draft.results.duplicate(true)
+		view.can_shop=draft.shop_available()
 	for id: String in view.offers:
 		var profile: Dictionary=draft.build.player(id)
 		if not profile.get("stats") is Dictionary: continue
@@ -15898,7 +15924,30 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 
 # Shop belongs to the current settled regular round. Access stays inside
 # the same archived career and authored Build, never the generic Common owner.
+static func _installed_standard_scramble_shop_source(expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
+		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var source:=_installed_standard_scramble_draft_source()
+	if source.is_empty() or source.bytes!=expected or not source.value.has("paid") \
+		or _read_installed_standard_d1_retry_page(source.value.origin.source).is_empty(): return {}
+	var session:=_standard_scramble_draft_local(source.value)
+	if session==null: return {}
+	var witness: Array=session.physical.reports
+	var held: Dictionary={"human":source.value.held.human,"reports":witness}
+	if not _standard_scramble_opening_shop_window(session,held) or not _matches(expected): return {}
+	var log: Array=source.value.get("shop",[]).duplicate(true)
+	if not session.build._visit.open:
+		if not log.is_empty(): return {}
+		var rev:=session.build.revision()
+		var open: Dictionary={"id":"shop-open:%d"%rev,"rev":rev,"op":"open"}
+		session=_standard_scramble_opening_shop_step(session,held,open)
+		if session==null: return {}
+		log.append(open)
+	return {"source":source,"session":session,"witness":held,"log":log,"standard_scramble":true}
+
 static func _installed_dugout_d1_shop_source(expected: PackedByteArray) -> Dictionary:
+	if not expected.is_empty() and expected==_installed_standard_scramble_bound:
+		return _installed_standard_scramble_shop_source(expected)
 	if not expected.is_empty() and expected==_installed_standard_d1_bound:
 		return _installed_standard_regular_shop_source(expected)
 	if not expected.is_empty() and expected in [_installed_equipment_bound,_installed_named_base_bound]:
@@ -16756,6 +16805,9 @@ static func open_installed_dugout_d1_shop(app: Variant) -> Dictionary:
 	var shop_source:=_installed_dugout_d1_shop_source(expected)
 	if shop_source.is_empty(): return {}
 	var session: SeasonState=shop_source.session
+	if shop_source.get("standard_scramble",false):
+		var view:=_installed_standard_scramble_view(expected,shop_source.source.value,session)
+		return {"view":view,"session":session} if session.build._visit.open else {}
 	if shop_source.get("standard_regular",false):
 		# The visit is materialized in memory only. Cancel or Back cannot write.
 		var old: Dictionary=shop_source.source.value
@@ -16779,6 +16831,12 @@ static func write_installed_dugout_d1_shop(app: Variant,window: Variant,ticket: 
 	if shop_source.is_empty(): return {}
 	if shop_source.get("standard_regular",false):
 		return _write_installed_standard_regular_shop(shop_source,expected,app,window,ticket)
+	if shop_source.get("standard_scramble",false):
+		var prior:=Adapter.capture("ordinary",shop_source.session)
+		if prior.is_empty() or not Codec.same(Adapter.capture("ordinary",app.season),prior): return {}
+		var native: Dictionary=window.take_base_archive_shop(ticket)
+		if native.is_empty() or native.get("op")=="open": return {}
+		return _write_installed_standard_scramble_shop(shop_source,expected,native,prior)
 	if shop_source.get("dynasty",false):
 		var active:=_installed_active_dynasty_image(shop_source.source)
 		if not Codec.same(Adapter.capture("dynasty",app.season),active): return {}
@@ -16791,6 +16849,46 @@ static func write_installed_dugout_d1_shop(app: Variant,window: Variant,ticket: 
 	var command: Dictionary=window.take_base_archive_shop(ticket)
 	if command.is_empty() or command.get("op")=="open": return {}
 	return _write_installed_dugout_d1_shop(shop_source,expected,command)
+
+static func _write_installed_standard_scramble_shop(shop_source: Dictionary,expected: PackedByteArray,command: Dictionary,prior: Dictionary) -> Dictionary:
+	var journal: Array=shop_source.log.duplicate(true)
+	if journal.is_empty() or journal.size()>=STANDARD_SCRAMBLE_SHOP_OPS: return {}
+	var canonical:=_standard_scramble_draft_wire(command)
+	var native: Variant=Owner._bytes_value(canonical)
+	if not native is Dictionary or _standard_scramble_draft_wire(native)!=canonical: return {}
+	var candidate:=_standard_scramble_opening_shop_step(shop_source.session,shop_source.witness,native)
+	if candidate==null: return {}
+	var image:=Adapter.capture("ordinary",candidate)
+	if image.is_empty(): return {}
+	for name: String in ["opponents","ownership","physical"]:
+		if not Codec.same(image[name],prior[name]): return {}
+	# Native adopt_build synchronizes the active run's acquired-item collection.
+	# Seal the banked runs and active identity without rejecting that derived change.
+	var career: Dictionary=image.career
+	var old_career: Dictionary=prior.career
+	if career.current!=old_career.current or not Codec.same(career.start_basis,old_career.start_basis) \
+		or career.runs.size()!=old_career.runs.size() or career.runs.is_empty() \
+		or not Codec.same(career.runs.slice(0,-1),old_career.runs.slice(0,-1)): return {}
+	for name: String in ["id","seed","league","tier","status","proof","receipt","league_rules"]:
+		if not Codec.same(career.runs.back().get(name),old_career.runs.back().get(name)): return {}
+	for name: String in ["results","player_results","picks","round_index","schedule","league_rules"]:
+		if not Codec.same(image.state[name],prior.state[name]): return {}
+	var next: Dictionary=shop_source.source.value.duplicate(true)
+	journal.append(native)
+	next.shop=journal
+	var body:=_standard_scramble_draft_wire(next)
+	var decoded: Variant=Owner._bytes_value(body)
+	if body.is_empty() or body.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+STANDARD_SCRAMBLE_SHOP_BYTES \
+		or not _standard_scramble_draft_shape(decoded) or _standard_scramble_draft_wire(decoded)!=body \
+		or expected!=_installed_standard_scramble_bound or saving or _ticket!=null \
+		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	saving=true
+	var saved:=_write_exact_result(body,expected,true)
+	saving=false
+	if saved=="renamed_unverified": _installed_standard_scramble_bound=PackedByteArray()
+	if saved!="saved": return {}
+	_installed_standard_scramble_bound=body.duplicate()
+	return {"view":_installed_standard_scramble_view(body,decoded,candidate),"session":candidate}
 
 static func _write_installed_dugout_d1_shop(shop_source: Dictionary,expected: PackedByteArray,command: Dictionary) -> Dictionary:
 	if shop_source.get("paired_game",false):
