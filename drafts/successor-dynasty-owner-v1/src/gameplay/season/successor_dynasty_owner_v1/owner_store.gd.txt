@@ -7084,6 +7084,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if value.has("paid"): keys.append("paid")
 	if value.has("shop"): keys.append("shop")
 	if value.has("round_two_human"): keys.append("round_two_human")
+	if value.has("round_two_cpu"): keys.append("round_two_cpu")
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,1,1) \
 		or value.kind!=INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND or not _standard_scramble_origin_shape(value.origin) \
 		or not value.picks is Array or value.picks.size()>4: return false
@@ -7101,6 +7102,15 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 		or not BaseArchive._digest(value.paid.state_sha256)): return false
 	if value.has("round_two_human") and (not value.has("paid") \
 		or not preload("standard_d1_transition.gd").valid_retry_page(value.round_two_human)): return false
+	if value.has("round_two_cpu"):
+		if not value.has("round_two_human") or not value.round_two_cpu is Array \
+			or value.round_two_cpu.is_empty() or value.round_two_cpu.size()>2: return false
+		var contract=preload("standard_d1_transition.gd")
+		var used: Dictionary={value.round_two_human.source_sha256:true}
+		for old: Dictionary in value.held.reports: used[old.source_sha256]=true
+		for ref: Variant in value.round_two_cpu:
+			if not contract.valid_retry_page(ref) or used.has(ref.source_sha256): return false
+			used[ref.source_sha256]=true
 	if value.has("shop"):
 		if not value.has("paid") or not value.shop is Array or value.shop.size()<2 \
 			or value.shop.size()>STANDARD_SCRAMBLE_SHOP_OPS or not Codec.primitive(value.shop): return false
@@ -7165,13 +7175,18 @@ static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
 			if value.has("round_two_human"):
 				var body:=_read_installed_standard_d1_retry_page(value.round_two_human)
 				var human:=_standard_scramble_round_two_human(body)
-				if not _standard_scramble_apply_round_two_human(settled,human): return null
+				var peers: Array=[]
+				for ref: Dictionary in value.get("round_two_cpu",[]):
+					var row:=_standard_scramble_cpu_page(_read_installed_standard_d1_retry_page(ref),4+peers.size(),3)
+					if row.is_empty(): return null
+					peers.append(row)
+				if not _standard_scramble_apply_round_two_human(settled,human,peers): return null
 			return settled
 	return draft
 
 # A page contains the stock request-bound envelope, not an authority token.
-static func _standard_scramble_cpu_page(bytes: PackedByteArray,fixture: int) -> Dictionary:
-	if bytes.is_empty() or fixture<1 or fixture>2: return {}
+static func _standard_scramble_cpu_page(bytes: PackedByteArray,fixture: int,managed: int=0) -> Dictionary:
+	if bytes.is_empty() or managed not in [0,3] or fixture<managed+1 or fixture>managed+2: return {}
 	var row: Variant=Owner._bytes_value(bytes)
 	if not Codec.keys(row,["fixture","request","report"]) or not Codec.whole(row.fixture,fixture,fixture) \
 		or not BaseArchive._digest(row.request) or not row.report is Dictionary \
@@ -7241,15 +7256,31 @@ static func _standard_scramble_round_two_human(bytes: PackedByteArray) -> Array:
 
 # Validate the ordinary next fixture under the real committed build; never
 # infer or create either CPU report or grant cash at this held boundary.
-static func _standard_scramble_apply_round_two_human(season: SeasonState,human: Array) -> bool:
+static func _standard_scramble_apply_round_two_human(season: SeasonState,human: Array,peers: Array=[]) -> bool:
 	if human.size()!=13 or human[0]!=3 or not _standard_scramble_round_two_ready(season): return false
-	season.physical.pending={"human":human.duplicate(true),"reports":[]}
-	var result:=Adapter.OrdinaryPending.project(season)
-	if result.has("error") or not result.get("candidate") is SeasonState \
-		or not result.get("fixture") is Dictionary or result.fixture.get("id")!=4 or result.fixture.get("round")!=1:
+	season.physical.pending={"human":human.duplicate(true),"reports":peers.duplicate(true)}
+	if _standard_scramble_round_two_projection(season).is_empty():
 		season.physical.pending.clear()
 		return false
 	return true
+
+static func _standard_scramble_round_two_projection(season: SeasonState) -> Dictionary:
+	if not EquipmentBase._regular_boundary(season,1) or season.phase!=SeasonState.Phase.REGULAR \
+		or not Codec.same(season.league_rules,LeagueRules.capture("scramble",0,season.season_seed)): return {}
+	var pending: Dictionary=season.physical.pending
+	if not Codec.keys(pending,["human","reports"]) or not pending.human is Array or pending.human.size()!=13 \
+		or pending.human[0]!=3 or not pending.reports is Array or pending.reports.size()>2: return {}
+	var count: int=pending.reports.size()
+	for i: int in count:
+		if not pending.reports[i] is Dictionary or pending.reports[i].get("fixture")!=4+i: return {}
+	var result:=Adapter.OrdinaryPending.project(season)
+	var projected: SeasonState=result.get("candidate")
+	if result.has("error") or projected==null: return {}
+	if count<2:
+		if not result.get("fixture") is Dictionary or result.fixture.get("id")!=4+count or result.fixture.get("round")!=1: return {}
+	elif result.has("fixture") or not EquipmentBase._regular_boundary(projected,2) or not projected.physical.pending.is_empty():
+		return {}
+	return result
 
 static func standard_scramble_draft_cold_valid(value: Variant) -> bool:
 	return Codec.keys(value,["draft_sha256"]) and BaseArchive._digest(value.draft_sha256)
@@ -7282,9 +7313,9 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		"offers":draft.offers(),"round":draft.round_index,"stage":"regular" if held or ready or paid else "","finish":"",
 		"can_play":ready,"can_shop":false,"offer_ratings":{},"club_score":value.held.human.slice(1,3) if held else []}
 	if held:
-		view.cpu_reports=0 if later_held else value.held.reports.size()
+		view.cpu_reports=value.get("round_two_cpu",[]).size() if later_held else value.held.reports.size()
 		view.cpu_total=2
-		view.more_cpu=not later_held and view.cpu_reports<view.cpu_total
+		view.more_cpu=view.cpu_reports<view.cpu_total
 	if later_held:
 		view.round_two_held=true
 		view.club_score=draft.physical.pending.human.slice(1,3)
@@ -15374,14 +15405,16 @@ static func _installed_standard_scramble_pending(expected: PackedByteArray) -> D
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
 		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
 	var source:=_installed_standard_scramble_draft_source()
-	if source.is_empty() or source.bytes!=expected or not source.value.has("held") or source.value.has("paid") \
+	if source.is_empty() or source.bytes!=expected or not source.value.has("held") \
 		or _read_installed_standard_d1_retry_page(source.value.origin.source).is_empty(): return {}
+	var round_two: bool=source.value.has("round_two_human")
+	if not round_two and source.value.has("paid"): return {}
 	var draft:=_standard_scramble_draft_local(source.value)
 	if draft==null or not _matches(expected): return {}
-	var projection:=_standard_scramble_opening_projection(draft)
+	var projection:=_standard_scramble_round_two_projection(draft) if round_two else _standard_scramble_opening_projection(draft)
 	if projection.is_empty(): return {}
-	return {"source":source,"session":draft,"projection":projection,"round":0,"managed_id":0,
-		"count":source.value.held.reports.size(),"standard_scramble":true}
+	return {"source":source,"session":draft,"projection":projection,"round":int(round_two),"managed_id":3*int(round_two),
+		"count":draft.physical.pending.reports.size(),"standard_scramble":true}
 
 static func _installed_dugout_d1_pending(expected: PackedByteArray) -> Dictionary:
 	if not expected.is_empty() and expected==_installed_standard_scramble_bound:
@@ -15656,8 +15689,10 @@ static func _stage_installed_standard_scramble_cpu(plan: Dictionary,lease: Dicti
 	var count: int=int(lease.count)
 	if prior.is_empty() or witness.reports.size()!=count+1 or not Codec.same(witness.human,prior.physical.pending.human) \
 		or not Codec.same(witness.reports.slice(0,count),prior.physical.pending.reports): return {}
+	var round_two: bool=plan.round==1 and plan.managed_id==3 and plan.source.value.has("round_two_human")
+	if not round_two and (plan.round!=0 or plan.managed_id!=0 or plan.source.value.has("paid")): return {}
 	var page:=_standard_scramble_draft_wire(witness.reports[count])
-	var row:=_standard_scramble_cpu_page(page,int(lease.fixture))
+	var row:=_standard_scramble_cpu_page(page,int(lease.fixture),int(plan.managed_id))
 	var ref:=preload("standard_d1_transition.gd").retry_page(page)
 	# The stock report was already admitted above. Compare exact canonical
 	# wire bytes here, not live numbers to their JSON-hydrated representation.
@@ -15666,15 +15701,22 @@ static func _stage_installed_standard_scramble_cpu(plan: Dictionary,lease: Dicti
 	witness.reports[count]=row
 	candidate.physical.pending=witness
 	var image: Dictionary=Adapter.capture("ordinary",candidate)
-	if image.is_empty() or _standard_scramble_opening_projection(candidate).is_empty(): return {}
+	var projected:=_standard_scramble_round_two_projection(candidate) if round_two else _standard_scramble_opening_projection(candidate)
+	if image.is_empty() or projected.is_empty(): return {}
 	image.physical.pending=prior.physical.pending
 	if not Codec.same(image,prior): return {}
 	var value: Dictionary=plan.source.value.duplicate(true)
-	value.held.reports.append(ref)
+	if round_two:
+		var refs: Array=value.get("round_two_cpu",[])
+		if refs.size()!=count: return {}
+		refs.append(ref)
+		value.round_two_cpu=refs
+	else: value.held.reports.append(ref)
 	if not _standard_scramble_draft_shape(value): return {}
 	var body:=_standard_scramble_draft_wire(value)
 	var next: Variant=Owner._bytes_value(body)
-	if body.is_empty() or body.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX \
+	var limit: int=INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+(STANDARD_SCRAMBLE_SHOP_BYTES if round_two and value.has("shop") else 0)
+	if body.is_empty() or body.size()>limit \
 		or not _standard_scramble_draft_shape(next) or _standard_scramble_draft_wire(next)!=body \
 		or expected!=_installed_standard_scramble_bound or not _matches(expected): return {}
 	saving=true
