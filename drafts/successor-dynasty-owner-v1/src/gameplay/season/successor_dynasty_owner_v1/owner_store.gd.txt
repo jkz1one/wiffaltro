@@ -7084,7 +7084,12 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if value.has("held"):
 		if value.picks.size()!=4 or not Codec.keys(value.held,["human","reports"]) \
 			or not value.held.human is Array or value.held.human.size()!=13 or value.held.human[0]!=0 \
-			or not value.held.reports is Array or not value.held.reports.is_empty(): return false
+			or not value.held.reports is Array or value.held.reports.size()>2: return false
+		var contract=preload("standard_d1_transition.gd")
+		var pages: Dictionary={}
+		for ref: Variant in value.held.reports:
+			if not contract.valid_retry_page(ref) or pages.has(ref.source_sha256): return false
+			pages[ref.source_sha256]=true
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
@@ -7122,17 +7127,30 @@ static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
 		if not draft.choose_player(id): return null
 	if value.has("held"):
 		if not _standard_scramble_draft_shape(value): return null
-		draft.physical.pending=value.held.duplicate(true)
-		if not _standard_scramble_opening_human_proved(draft): return null
+		draft.physical.pending={"human":value.held.human.duplicate(true),"reports":[]}
+		for i: int in value.held.reports.size():
+			var bytes:=_read_installed_standard_d1_retry_page(value.held.reports[i])
+			var row:=_standard_scramble_cpu_page(bytes,i+1)
+			if row.is_empty(): return null
+			draft.physical.pending.reports.append(row)
+		if _standard_scramble_opening_projection(draft).is_empty(): return null
 	return draft
+
+# A page contains the stock request-bound envelope, not an authority token.
+static func _standard_scramble_cpu_page(bytes: PackedByteArray,fixture: int) -> Dictionary:
+	if bytes.is_empty() or fixture<1 or fixture>2: return {}
+	var row: Variant=Owner._bytes_value(bytes)
+	if not Codec.keys(row,["fixture","request","report"]) or not Codec.whole(row.fixture,fixture,fixture) \
+		or not BaseArchive._digest(row.request) or not row.report is Dictionary \
+		or _standard_scramble_draft_wire(row)!=bytes: return {}
+	return row
 
 # Only an already re-derived Standard-origin Scramble session can enter
 # the shared Opening Day hold projector, never a title badge or bare score.
-static func _standard_scramble_opening_human_proved(draft: SeasonState) -> bool:
+static func _standard_scramble_opening_projection(draft: SeasonState) -> Dictionary:
 	if draft==null or draft.round_index!=0 or draft.phase!=SeasonState.Phase.REGULAR \
-		or not Codec.same(draft.league_rules,LeagueRules.capture("scramble",0,draft.season_seed)): return false
-	var result:=EquipmentBase._project_opening(draft)
-	return not result.is_empty() and result.get("fixture",{}).get("id")==1
+		or not Codec.same(draft.league_rules,LeagueRules.capture("scramble",0,draft.season_seed)): return {}
+	return EquipmentBase._project_opening(draft)
 
 static func standard_scramble_draft_cold_valid(value: Variant) -> bool:
 	return Codec.keys(value,["draft_sha256"]) and BaseArchive._digest(value.draft_sha256)
@@ -7161,6 +7179,10 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		"credits":int(value.origin.aggregate.currency),"cash":draft.cash(),"picks":draft.picks.duplicate(),
 		"offers":draft.offers(),"round":0,"stage":"regular" if held or ready else "","finish":"",
 		"can_play":ready,"can_shop":false,"offer_ratings":{},"club_score":value.held.human.slice(1,3) if held else []}
+	if held:
+		view.cpu_reports=value.held.reports.size()
+		view.cpu_total=2
+		view.more_cpu=view.cpu_reports<view.cpu_total
 	for id: String in view.offers:
 		var profile: Dictionary=draft.build.player(id)
 		if not profile.get("stats") is Dictionary: continue
@@ -15195,7 +15217,22 @@ static func _prepare_installed_club_cpu_final(expected: PackedByteArray) -> Dict
 	return {"source":source,"session":source.draft,"projection":{"fixture":proposed.fixture},
 		"round":11,"managed_id":31,"count":0,"club_final":true,"bracket_job":proposed.job}
 
+static func _installed_standard_scramble_pending(expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
+		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var source:=_installed_standard_scramble_draft_source()
+	if source.is_empty() or source.bytes!=expected or not source.value.has("held") \
+		or _read_installed_standard_d1_retry_page(source.value.origin.source).is_empty(): return {}
+	var draft:=_standard_scramble_draft_local(source.value)
+	if draft==null or not _matches(expected): return {}
+	var projection:=_standard_scramble_opening_projection(draft)
+	if projection.is_empty(): return {}
+	return {"source":source,"session":draft,"projection":projection,"round":0,"managed_id":0,
+		"count":source.value.held.reports.size(),"standard_scramble":true}
+
 static func _installed_dugout_d1_pending(expected: PackedByteArray) -> Dictionary:
+	if not expected.is_empty() and expected==_installed_standard_scramble_bound:
+		return _installed_standard_scramble_pending(expected)
 	if not expected.is_empty() and expected in [_installed_equipment_bound,_installed_named_base_bound]:
 		var source_equipment:=_bound_installed_named_game(expected)
 		if source_equipment.is_empty(): return {}
@@ -15285,6 +15322,7 @@ static func start_installed_dugout_d1_cpu(app: Variant) -> bool:
 	_installed_dugout_d1_cpu={"app":weakref(app),"runner":weakref(runner),"bytes":expected.duplicate(),"fixture":int(fixture.id),
 		"count":round_plan.count,"dynasty":dynasty,"named_game":round_plan.get("named_game",false),"paired_game":paired,
 		"pair_request":pair_job.get("binding",{}).get("request",""),"cpu_playoff":bracket,"club_other":club_other,"club_final":club_final}
+	if round_plan.get("standard_scramble",false): _installed_dugout_d1_cpu.standard_scramble=true
 	app.ai_runner=runner
 	app.add_child(runner)
 	runner.finished.connect(_finish_installed_dugout_d1_cpu.bind(app,runner),CONNECT_ONE_SHOT)
@@ -15332,7 +15370,9 @@ static func _stage_installed_dugout_d1_cpu(lease: Dictionary,report: Dictionary)
 	var round_plan:=_installed_dugout_d1_pending(lease.bytes)
 	if round_plan.is_empty() or round_plan.count!=lease.count or not round_plan.projection.get("fixture") is Dictionary \
 			or round_plan.projection.fixture.id!=lease.fixture or lease.get("dynasty",false)!=round_plan.get("dynasty",false): return {}
-	if lease.get("named_game",false)!=round_plan.get("named_game",false) or lease.get("paired_game",false)!=round_plan.get("paired_game",false): return {}
+	if lease.get("named_game",false)!=round_plan.get("named_game",false) or lease.get("paired_game",false)!=round_plan.get("paired_game",false) \
+		or lease.get("standard_scramble",false)!=round_plan.get("standard_scramble",false): return {}
+	if round_plan.get("standard_scramble",false): return _stage_installed_standard_scramble_cpu(round_plan,lease,report)
 	if round_plan.get("paired_game",false): return _stage_installed_doubleheader_cpu(round_plan,lease,report)
 	if round_plan.get("named_game",false): return _stage_installed_equipment_cpu(round_plan,lease.bytes,report)
 	if round_plan.get("dynasty",false): return _stage_installed_earned_dynasty_cpu(round_plan,lease.bytes,report)
@@ -15453,6 +15493,47 @@ static func _stage_installed_doubleheader_cpu(plan: Dictionary,lease: Dictionary
 
 # CPU reports enter only through the exact native runner lease. Payment
 # is separate and replays the whole held opening with both saved reports.
+static func _stage_installed_standard_scramble_cpu(plan: Dictionary,lease: Dictionary,report: Dictionary) -> Dictionary:
+	var expected: PackedByteArray=lease.bytes
+	var admitted: Dictionary=Adapter.OrdinaryPending.stage_report(plan.session,report)
+	var candidate: SeasonState=admitted.get("candidate")
+	if candidate==null or admitted.has("error"): return {}
+	var prior: Dictionary=Adapter.capture("ordinary",plan.session)
+	var witness: Dictionary=candidate.physical.pending.duplicate(true)
+	var count: int=int(lease.count)
+	if prior.is_empty() or witness.reports.size()!=count+1 or not Codec.same(witness.human,prior.physical.pending.human) \
+		or not Codec.same(witness.reports.slice(0,count),prior.physical.pending.reports): return {}
+	var page:=_standard_scramble_draft_wire(witness.reports[count])
+	var row:=_standard_scramble_cpu_page(page,int(lease.fixture))
+	var ref:=preload("standard_d1_transition.gd").retry_page(page)
+	# The stock report was already admitted above. Compare exact canonical
+	# wire bytes here, not live numbers to their JSON-hydrated representation.
+	if row.is_empty() or ref.is_empty() or _standard_scramble_draft_wire(row)!=page: return {}
+	# Verify the serialized report itself before writing the immutable page.
+	witness.reports[count]=row
+	candidate.physical.pending=witness
+	var image: Dictionary=Adapter.capture("ordinary",candidate)
+	if image.is_empty() or _standard_scramble_opening_projection(candidate).is_empty(): return {}
+	image.physical.pending=prior.physical.pending
+	if not Codec.same(image,prior): return {}
+	var value: Dictionary=plan.source.value.duplicate(true)
+	value.held.reports.append(ref)
+	if not _standard_scramble_draft_shape(value): return {}
+	var body:=_standard_scramble_draft_wire(value)
+	var next: Variant=Owner._bytes_value(body)
+	if body.is_empty() or body.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX \
+		or not _standard_scramble_draft_shape(next) or _standard_scramble_draft_wire(next)!=body \
+		or expected!=_installed_standard_scramble_bound or not _matches(expected): return {}
+	saving=true
+	var saved: String=_write_exact_result(body,expected,true) if _keep_installed_dugout_d1_page(page) and _matches(expected) else "not_renamed"
+	saving=false
+	if saved=="renamed_unverified":
+		_installed_standard_scramble_bound=PackedByteArray()
+		return {"state":"standard_scramble_recheck","bytes":body}
+	if saved!="saved": return {}
+	_installed_standard_scramble_bound=body.duplicate()
+	return _installed_standard_scramble_view(body,next,candidate)
+
 static func _stage_installed_equipment_cpu(plan: Dictionary,expected: PackedByteArray,report: Dictionary) -> Dictionary:
 	var admitted: Dictionary=Adapter.OrdinaryPending.stage_report(plan.session,report)
 	var candidate: SeasonState=admitted.get("candidate")
@@ -15697,7 +15778,7 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_club_semifinals_held":
 		return _settle_installed_club_semifinals(expected)
 	var round_plan:=_installed_dugout_d1_pending(expected)
-	if round_plan.is_empty() or round_plan.projection.has("fixture"): return {}
+	if round_plan.is_empty() or round_plan.projection.has("fixture") or round_plan.get("standard_scramble",false): return {}
 	if round_plan.get("paired_game",false):
 		var source: SeasonState=round_plan.session
 		var settled: Array=round_plan.source.named_base.get("rounds",[]).duplicate(true)
