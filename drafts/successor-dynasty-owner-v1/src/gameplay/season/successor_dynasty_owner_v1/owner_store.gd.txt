@@ -7086,6 +7086,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if value.has("round_two_human"): keys.append("round_two_human")
 	if value.has("round_two_cpu"): keys.append("round_two_cpu")
 	if value.has("round_two_paid"): keys.append("round_two_paid")
+	if value.has("regular_shop"): keys.append("regular_shop")
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,1,1) \
 		or value.kind!=INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND or not _standard_scramble_origin_shape(value.origin) \
 		or not value.picks is Array or value.picks.size()>4: return false
@@ -7115,20 +7116,30 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if value.has("round_two_paid") and (not value.has("round_two_cpu") or value.round_two_cpu.size()!=2 \
 		or not Codec.keys(value.round_two_paid,["version","state_sha256"]) or not Codec.whole(value.round_two_paid.version,1,1) \
 		or not BaseArchive._digest(value.round_two_paid.state_sha256)): return false
-	if value.has("shop"):
-		if not value.has("paid") or not value.shop is Array or value.shop.size()<2 \
-			or value.shop.size()>STANDARD_SCRAMBLE_SHOP_OPS or not Codec.primitive(value.shop): return false
-		var text:=preload("standard_d1_transition.gd")._slot_text(value.shop)
-		if text.is_empty() or text.to_utf8_buffer().size()>STANDARD_SCRAMBLE_SHOP_BYTES: return false
-		for i: int in value.shop.size():
-			var event: Variant=value.shop[i]
-			if not event is Dictionary or not SeasonBuild.SHOP_OPS.has(str(event.get("op",""))) \
-				or (event.op=="open")!=(i==0): return false
+	if value.has("shop") and (not value.has("paid") or not _standard_scramble_shop_log_valid(value.shop)): return false
+	if value.has("regular_shop"):
+		if not value.has("round_two_paid") or not Codec.keys(value.regular_shop,["round","commands"]) \
+			or not Codec.whole(value.regular_shop.round,2,EquipmentBase.REGULAR_LIMIT-1) \
+			or not _standard_scramble_shop_log_valid(value.regular_shop.commands): return false
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
 		seen[pick]=true
 	return true
+
+static func _standard_scramble_shop_log_valid(commands: Variant) -> bool:
+	if not commands is Array or commands.size()<2 or commands.size()>STANDARD_SCRAMBLE_SHOP_OPS \
+		or not Codec.primitive(commands): return false
+	var text:=preload("standard_d1_transition.gd")._slot_text(commands)
+	if text.is_empty() or text.to_utf8_buffer().size()>STANDARD_SCRAMBLE_SHOP_BYTES: return false
+	for i: int in commands.size():
+		var event: Variant=commands[i]
+		if not event is Dictionary or not SeasonBuild.SHOP_OPS.has(str(event.get("op",""))) \
+			or (event.op=="open")!=(i==0): return false
+	return true
+
+static func _standard_scramble_draft_limit(value: Dictionary) -> int:
+	return INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+STANDARD_SCRAMBLE_SHOP_BYTES*(int(value.has("shop"))+int(value.has("regular_shop")))
 
 static func _standard_scramble_draft_wire(value: Dictionary) -> PackedByteArray:
 	return preload("standard_d1_transition.gd")._slot_text(value).to_utf8_buffer()
@@ -7142,9 +7153,9 @@ static func _installed_standard_scramble_draft_source(worker: bool=false) -> Dic
 	var member:=_base_archive_member(INSTALLED_PATH)
 	if member.is_empty() or not member.present: return {}
 	var bytes:=_installed_payload(member.bytes)
-	if bytes.is_empty() or bytes.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+STANDARD_SCRAMBLE_SHOP_BYTES: return {}
+	if bytes.is_empty() or bytes.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+2*STANDARD_SCRAMBLE_SHOP_BYTES: return {}
 	var value: Variant=Owner._bytes_value(bytes)
-	if not _standard_scramble_draft_shape(value) or (bytes.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX and not value.has("shop")) \
+	if not _standard_scramble_draft_shape(value) or bytes.size()>_standard_scramble_draft_limit(value) \
 		or _standard_scramble_draft_wire(value)!=bytes: return {}
 	return {"bytes":bytes,"pin":value.origin.source.source_sha256,"value":value}
 
@@ -7189,6 +7200,11 @@ static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
 					var complete:=_standard_scramble_round_two_projection(settled)
 					var paid: SeasonState=complete.get("candidate")
 					if complete.has("fixture") or not Codec.same(value.round_two_paid,_standard_scramble_round_two_receipt(settled,paid)): return null
+					if value.has("regular_shop"):
+						var visit: int=int(value.regular_shop.round)
+						for command: Dictionary in value.regular_shop.commands:
+							paid=EquipmentBase._project_shop_step(paid,command,_standard_scramble_regular_shop_window.bind(visit))
+							if paid==null: return null
 					return paid
 			return settled
 	return draft
@@ -7247,6 +7263,16 @@ static func _standard_scramble_opening_shop_window(season: SeasonState,witness: 
 
 static func _standard_scramble_opening_shop_step(previous: SeasonState,witness: Dictionary,command: Dictionary) -> SeasonState:
 	return EquipmentBase._project_shop_step(previous,command,_standard_scramble_opening_shop_window.bind(witness))
+
+# The date comes from an authenticated paid session, not a requested fixture.
+# Only the current regular visit is live; future dates need their own results.
+static func _standard_scramble_regular_shop_window(season: SeasonState,visit: int) -> bool:
+	if visit<2 or visit>=EquipmentBase.REGULAR_LIMIT or not EquipmentBase._regular_boundary(season,visit) \
+		or not season.league_live or not season.shop_available() or not season.physical.pending.is_empty() \
+		or season.build._visit.number!=visit or not Codec.same(season.league_rules,LeagueRules.capture("scramble",0,season.season_seed)):
+		return false
+	var fixture:=season.pending_fixture()
+	return fixture.get("id")==3*visit and fixture.get("round")==visit and (fixture.get("away")==0 or fixture.get("home")==0)
 
 static func _standard_scramble_round_two_ready(season: SeasonState) -> bool:
 	if not EquipmentBase._regular_boundary(season,1) or not season.physical.pending.is_empty() \
@@ -7386,7 +7412,7 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		view.club_score=draft.physical.pending.human.slice(1,3)
 	if paid:
 		view.results=draft.results.duplicate(true)
-		view.can_shop=not later_paid and draft.shop_available()
+		view.can_shop=_standard_scramble_regular_shop_window(draft,draft.round_index) if later_paid else draft.shop_available()
 	if later_paid:
 		view.next_fixture=draft.pending_fixture().duplicate(true)
 		view.used_gear=draft.build.view().used_gear.duplicate()
@@ -16127,22 +16153,26 @@ static func _installed_standard_scramble_shop_source(expected: PackedByteArray) 
 		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
 	var source:=_installed_standard_scramble_draft_source()
 	if source.is_empty() or source.bytes!=expected or not source.value.has("paid") \
-		or source.value.has("round_two_human") \
 		or _read_installed_standard_d1_retry_page(source.value.origin.source).is_empty(): return {}
+	var later: bool=source.value.has("round_two_paid")
+	if not later and source.value.has("round_two_human"): return {}
 	var session:=_standard_scramble_draft_local(source.value)
 	if session==null: return {}
-	var witness: Array=session.physical.reports
-	var held: Dictionary={"human":source.value.held.human,"reports":witness}
-	if not _standard_scramble_opening_shop_window(session,held) or not _matches(expected): return {}
-	var log: Array=source.value.get("shop",[]).duplicate(true)
+	var visit: int=session.round_index
+	var held: Dictionary={"human":source.value.held.human,"reports":session.physical.reports}
+	var window: Callable=_standard_scramble_regular_shop_window.bind(visit) if later else _standard_scramble_opening_shop_window.bind(held)
+	if not window.call(session) or not _matches(expected): return {}
+	var active: Dictionary=source.value.get("regular_shop",{})
+	if not active.is_empty() and active.get("round")!=visit: return {}
+	var log: Array=(active.get("commands",[]) if later else source.value.get("shop",[])).duplicate(true)
 	if not session.build._visit.open:
 		if not log.is_empty(): return {}
 		var rev:=session.build.revision()
 		var open: Dictionary={"id":"shop-open:%d"%rev,"rev":rev,"op":"open"}
-		session=_standard_scramble_opening_shop_step(session,held,open)
+		session=EquipmentBase._project_shop_step(session,open,window)
 		if session==null: return {}
 		log.append(open)
-	return {"source":source,"session":session,"witness":held,"log":log,"standard_scramble":true}
+	return {"source":source,"session":session,"shop_window":window,"log":log,"visit":visit,"later":later,"standard_scramble":true}
 
 static func _installed_dugout_d1_shop_source(expected: PackedByteArray) -> Dictionary:
 	if not expected.is_empty() and expected==_installed_standard_scramble_bound:
@@ -17055,7 +17085,8 @@ static func _write_installed_standard_scramble_shop(shop_source: Dictionary,expe
 	var canonical:=_standard_scramble_draft_wire(command)
 	var native: Variant=Owner._bytes_value(canonical)
 	if not native is Dictionary or _standard_scramble_draft_wire(native)!=canonical: return {}
-	var candidate:=_standard_scramble_opening_shop_step(shop_source.session,shop_source.witness,native)
+	var window: Callable=shop_source.shop_window
+	var candidate:=EquipmentBase._project_shop_step(shop_source.session,native,window)
 	if candidate==null: return {}
 	var image:=Adapter.capture("ordinary",candidate)
 	if image.is_empty(): return {}
@@ -17074,10 +17105,11 @@ static func _write_installed_standard_scramble_shop(shop_source: Dictionary,expe
 		if not Codec.same(image.state[name],prior.state[name]): return {}
 	var next: Dictionary=shop_source.source.value.duplicate(true)
 	journal.append(native)
-	next.shop=journal
+	if shop_source.later: next.regular_shop={"round":shop_source.visit,"commands":journal}
+	else: next.shop=journal
 	var body:=_standard_scramble_draft_wire(next)
 	var decoded: Variant=Owner._bytes_value(body)
-	if body.is_empty() or body.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+STANDARD_SCRAMBLE_SHOP_BYTES \
+	if body.is_empty() or body.size()>_standard_scramble_draft_limit(next) \
 		or not _standard_scramble_draft_shape(decoded) or _standard_scramble_draft_wire(decoded)!=body \
 		or expected!=_installed_standard_scramble_bound or saving or _ticket!=null \
 		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
