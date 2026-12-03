@@ -20,6 +20,8 @@ const DOUBLEHEADER_PROOF_KEY := "user://.wiffaltro-doubleheader-verified-v1.key"
 const DOUBLEHEADER_PROOF_TAG := "user://.wiffaltro-doubleheader-verified-v1.tag"
 const SCRAMBLE_PROOF_KEY := "user://.wiffaltro-scramble-verified-v1.key"
 const SCRAMBLE_PROOF_TAG := "user://.wiffaltro-scramble-verified-v1.tag"
+const SCRAMBLE_ORIGIN_RECORD := "user://.wiffaltro-scramble-origin-v1.local"
+const SCRAMBLE_ORIGIN_MAX := 262144
 const DOUBLEHEADER_PROOF_MODE := FileAccess.UNIX_READ_OWNER|FileAccess.UNIX_WRITE_OWNER
 const MAX_BYTES: int = 64 * 1024 * 1024
 const BASE_ARCHIVE_READER_FEATURE := "wiffaltro_base_archive_read_playtest"
@@ -3458,11 +3460,11 @@ static func _remember_verified_doubleheader(source: Dictionary) -> void:
 
 # Separate exact-revision local Continue proof. Never part of a saved game,
 # and never published merely because the materialized current state parses.
-static func _scramble_proof_input(source: Dictionary) -> PackedByteArray:
+static func _scramble_proof_parts(source: Dictionary) -> PackedStringArray:
 	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
 			or _installed_paths_blocked() or not source.has("named_base") \
 			or EarnedNamedBase.target(source.named_base)!="scramble" \
-			or source.named_base.get("rounds",[]).is_empty(): return PackedByteArray()
+			or source.named_base.get("rounds",[]).is_empty(): return PackedStringArray()
 	var executable:=OS.get_executable_path()
 	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
 	var game:=FileAccess.get_sha256(executable)
@@ -3471,10 +3473,63 @@ static func _scramble_proof_input(source: Dictionary) -> PackedByteArray:
 	var revision:=Owner._hash(source.bytes)
 	var pages: Array=EarnedNamedBase.page_ids(source.named_base)
 	if not BaseArchive._digest(pack) or not BaseArchive._digest(revision) or not BaseArchive._digest(game) or not BaseArchive._digest(launch) \
-			or pages.size()!=3 or source.pages.size()!=3: return PackedByteArray()
+			or pages.size()!=3 or source.pages.size()!=3: return PackedStringArray()
 	for i: int in range(3):
-		if not BaseArchive._digest(pages[i]) or BaseArchive._hash(source.pages[i])!=pages[i]: return PackedByteArray()
-	return ("wiffaltro:local-verified-scramble:v1\n%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s"%[pack,game,launch,local_root,revision,pages[0],pages[1],pages[2]]).to_utf8_buffer()
+		if not BaseArchive._digest(pages[i]) or BaseArchive._hash(source.pages[i])!=pages[i]: return PackedStringArray()
+	return PackedStringArray([pack,game,launch,local_root,revision,pages[0],pages[1],pages[2]])
+
+static func _scramble_proof_input(source: Dictionary) -> PackedByteArray:
+	var parts:=_scramble_proof_parts(source)
+	return ("wiffaltro:local-verified-scramble:v1\n"+"\n".join(parts)).to_utf8_buffer() if not parts.is_empty() else PackedByteArray()
+
+static func _scramble_origin_message(source: Dictionary, wire: String) -> PackedByteArray:
+	var parts:=_scramble_proof_parts(source)
+	if parts.size()!=8 or wire.is_empty() or wire.to_utf8_buffer().size()>SCRAMBLE_ORIGIN_MAX: return PackedByteArray()
+	parts.remove_at(4) # Only the current revision is absent from the origin proof.
+	var head: String=source.named_base.offer.get("head_sha256","")
+	if not BaseArchive._digest(head): return PackedByteArray()
+	return ("wiffaltro:local-verified-scramble-origin:v1\n"+"\n".join(parts)+"\n"+head+"\n"+wire.sha256_text()).to_utf8_buffer()
+
+static func _scramble_origin_record(source: Dictionary) -> Dictionary:
+	var path: String=SCRAMBLE_ORIGIN_RECORD
+	if not _installed_dugout_d1_read_worker() or not _doubleheader_private_file(path) or not FileAccess.file_exists(path) \
+			or FileAccess.get_unix_permissions(path)!=DOUBLEHEADER_PROOF_MODE: return {}
+	var f:=FileAccess.open(path,FileAccess.READ)
+	if f==null or f.get_length()<67 or f.get_length()>SCRAMBLE_ORIGIN_MAX+65: return {}
+	var tag: String=f.get_line()
+	var wire:=f.get_buffer(f.get_length()-f.get_position()).get_string_from_utf8()
+	var key:=_doubleheader_private_read(SCRAMBLE_PROOF_KEY)
+	var input:=_scramble_origin_message(source,wire)
+	if not BaseArchive._digest(tag) or key.size()!=32 or input.is_empty(): return {}
+	var crypto:=Crypto.new()
+	if not crypto.constant_time_compare(tag.hex_decode(),crypto.hmac_digest(HashingContext.HASH_SHA256,key,input)): return {}
+	var origin: Variant=JSON.parse_string(wire)
+	return origin if origin is Dictionary else {}
+
+# Parent owner, and only after exact successful strict read:
+# the child supplies the captured pre-pick origin, not any caller data.
+static func _remember_scramble_origin(source: Dictionary,wire: String) -> void:
+	if not _installed_dugout_d1_lane() or not _matches(source.bytes): return
+	var input:=_scramble_origin_message(source,wire)
+	var key:=_doubleheader_private_read(SCRAMBLE_PROOF_KEY)
+	if input.is_empty() or key.size()!=32: return
+	var crypto:=Crypto.new()
+	var path: String=SCRAMBLE_ORIGIN_RECORD
+	var suffix:=crypto.generate_random_bytes(12)
+	if not _doubleheader_private_file(path) or suffix.size()!=12: return
+	var tmp:=path+".stage-"+suffix.hex_encode()
+	if not _doubleheader_private_file(tmp) or FileAccess.file_exists(tmp): return
+	var f:=FileAccess.open(tmp,FileAccess.WRITE)
+	if f==null: return
+	var tag: String=crypto.hmac_digest(HashingContext.HASH_SHA256,key,input).hex_encode()
+	var ok: bool=tag.length()==64 and FileAccess.set_unix_permissions(tmp,DOUBLEHEADER_PROOF_MODE)==OK \
+		and f.store_string(tag+"\n"+wire)
+	if ok:
+		f.flush()
+		ok=f.get_error()==OK
+	f.close()
+	if ok and _doubleheader_private_file(path) and DirAccess.rename_absolute(tmp,path)==OK: return
+	DirAccess.remove_absolute(tmp)
 
 static func _scramble_snapshot_verified(source: Dictionary) -> bool:
 	var tag:=_doubleheader_private_read(SCRAMBLE_PROOF_TAG)
@@ -13625,6 +13680,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		if paired: _remember_verified_doubleheader(source)
 		elif EarnedNamedBase.target(source.named_base)=="scramble" and reader.scramble_strict_revision(expected):
 			_remember_verified_scramble(source)
+			_remember_scramble_origin(source,reader.scramble_origin_wire(expected))
 		return _installed_named_base_view(expected,source.named_base,named_draft)
 	if source.has("equipment"):
 		var equipment_draft:=EquipmentBase.local_draft(source.equipment,true)

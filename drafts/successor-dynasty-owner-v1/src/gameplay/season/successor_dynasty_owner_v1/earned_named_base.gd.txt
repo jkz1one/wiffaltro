@@ -583,7 +583,7 @@ static func _paired_replayed_paid_boundary(draft: SeasonState) -> SeasonState:
 
 # Re-derive both proven seasons and the exact close, then the draft and its
 # original picks. The supplied title, aggregate and page are never authority.
-static func replay(value: Variant, pages: Array) -> Dictionary:
+static func replay(value: Variant, pages: Array, origin_output: Variant=null) -> Dictionary:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1") or not _route_value(value): return {}
 	var goal:=target(value)
 	var paired: bool=goal=="doubleheader"
@@ -618,6 +618,8 @@ static func replay(value: Variant, pages: Array) -> Dictionary:
 		if proved==null: return {}
 		computed=stage_scramble(closing.image,proved,prefix)
 	if computed.is_empty() or computed.page!=pages.back(): return {}
+	if goal=="scramble" and origin_output is Dictionary:
+		origin_output.value=computed.value.duplicate(true)
 	var picks: Variant=value.current.get("state",{}).get("picks") if value.current.get("state") is Dictionary else null
 	if not picks is Array or picks.size()>4: return {}
 	var draft: SeasonState=computed.draft
@@ -686,6 +688,25 @@ static func replay(value: Variant, pages: Array) -> Dictionary:
 		var aggregate: Dictionary=computed.value.club_close.aggregate if value.has("club_close") else ( \
 			computed.value.cpu_close.aggregate if value.has("cpu_close") else computed.value.aggregate)
 		return {"draft":actual.draft,"aggregate":aggregate.duplicate(true)}
+	return _replay_nonpaired_tail(value,computed,draft,journal)
+
+# Only the installed native reader calls this for an authenticated strict
+# birth state. Saved current state is never used as the starting draft.
+static func replay_scramble_origin(value: Dictionary, origin: Dictionary) -> Dictionary:
+	if target(value)!="scramble" or not _route_value(value) or target(origin)!="scramble": return {}
+	var clean: Dictionary=origin.duplicate(true)
+	for key: String in ["kind","version","head","offer","aggregate","receipt"]:
+		if not Archive.C.same(clean.get(key),value.get(key)): return {}
+	var draft:=local_draft(clean)
+	if draft==null or not draft.picks.is_empty() or not draft.physical.pending.is_empty() or draft.round_index!=0 or draft.build.cash()!=0: return {}
+	var picks: Variant=value.current.get("state",{}).get("picks") if value.current.get("state") is Dictionary else null
+	if not picks is Array or picks.size()>4: return {}
+	for pick: Variant in picks:
+		if not pick is String or not draft.choose_player(pick): return {}
+	return _replay_nonpaired_tail(value,{"value":clean,"draft":draft},draft,value.get("rounds",[]))
+
+# This is the unchanged full current-season validation used by strict replay.
+static func _replay_nonpaired_tail(value: Dictionary,computed: Dictionary,draft: SeasonState,journal: Array) -> Dictionary:
 	for row: Variant in journal:
 		if not Archive.C.keys(row,["pending","shop"]) or not row.pending is Dictionary \
 				or not row.shop is Array or row.shop.size()>128: return {}
