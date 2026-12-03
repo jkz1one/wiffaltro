@@ -7078,6 +7078,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if not value is Dictionary: return false
 	var keys: Array=["version","kind","origin","picks"]
 	if value.has("held"): keys.append("held")
+	if value.has("paid"): keys.append("paid")
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,1,1) \
 		or value.kind!=INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND or not _standard_scramble_origin_shape(value.origin) \
 		or not value.picks is Array or value.picks.size()>4: return false
@@ -7090,6 +7091,9 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 		for ref: Variant in value.held.reports:
 			if not contract.valid_retry_page(ref) or pages.has(ref.source_sha256): return false
 			pages[ref.source_sha256]=true
+	if value.has("paid") and (not value.has("held") or value.held.reports.size()!=2 \
+		or not Codec.keys(value.paid,["version","state_sha256"]) or not Codec.whole(value.paid.version,1,1) \
+		or not BaseArchive._digest(value.paid.state_sha256)): return false
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
@@ -7133,7 +7137,12 @@ static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
 			var row:=_standard_scramble_cpu_page(bytes,i+1)
 			if row.is_empty(): return null
 			draft.physical.pending.reports.append(row)
-		if _standard_scramble_opening_projection(draft).is_empty(): return null
+		var projection:=_standard_scramble_opening_projection(draft)
+		if projection.is_empty(): return null
+		if value.has("paid"):
+			var settled: SeasonState=projection.get("candidate")
+			if projection.has("fixture") or not Codec.same(value.paid,_standard_scramble_opening_paid(draft,settled)): return null
+			return settled
 	return draft
 
 # A page contains the stock request-bound envelope, not an authority token.
@@ -7151,6 +7160,37 @@ static func _standard_scramble_opening_projection(draft: SeasonState) -> Diction
 	if draft==null or draft.round_index!=0 or draft.phase!=SeasonState.Phase.REGULAR \
 		or not Codec.same(draft.league_rules,LeagueRules.capture("scramble",0,draft.season_seed)): return {}
 	return EquipmentBase._project_opening(draft)
+
+# Derive the receipt from the full native settlement, not from caller-supplied
+# money or standings. Retain the exact human and both physical page witnesses.
+static func _standard_scramble_opening_paid(before: SeasonState,after: SeasonState) -> Dictionary:
+	if before==null or after==null or before.cash()!=0 or not before.results.is_empty() \
+		or not EquipmentBase._paid_opening(after,before.physical.pending) \
+		or not Codec.same(after.league_rules,before.league_rules) or not Codec.same(after.picks,before.picks): return {}
+	var witnessed: Dictionary=before.physical.pending
+	var clubs: Dictionary={}
+	for id: int in range(3):
+		var game: Dictionary=after.results[id]
+		var scores: Array=witnessed.human.slice(1,3)
+		if id>0:
+			var report: Dictionary=witnessed.reports[id-1].report.physical
+			scores=[report.away_runs,report.home_runs]
+		if game.get("id")!=id or game.get("round")!=0 or not Codec.same([game.away_runs,game.home_runs],scores): return {}
+		for club: int in [int(game.away),int(game.home)]:
+			if club<0 or club>5 or clubs.has(club): return {}
+			var key:=str(club)
+			var prior: SeasonBuild=before.build if club==0 else before.opponents.clubs[key].build
+			var current: SeasonBuild=after.build if club==0 else after.opponents.clubs[key].build
+			var won: bool=SeasonState._winner(game)==club
+			var rewards: Dictionary={str(id):won}
+			var rows: Array=current._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")
+			if not prior._bank.view().rewards.is_empty() or not Codec.same(current._bank.view().rewards,rewards) \
+				or rows.size()!=1 or rows[0].get("game")!=id or rows[0].get("win")!=won: return {}
+			clubs[club]=true
+			if club==0 and (id!=0 or after.cash()!=LeagueRules.game_income(before.league_rules,won)): return {}
+	if clubs.size()!=6: return {}
+	var fingerprint:=_standard_scramble_draft_fingerprint(after)
+	return {"version":1,"state_sha256":fingerprint} if not fingerprint.is_empty() else {}
 
 static func standard_scramble_draft_cold_valid(value: Variant) -> bool:
 	return Codec.keys(value,["draft_sha256"]) and BaseArchive._digest(value.draft_sha256)
@@ -7173,16 +7213,19 @@ static func worker_standard_scramble_draft_cold(source: Dictionary) -> Dictionar
 	return {"draft_sha256":digest} if not digest.is_empty() else {}
 
 static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
-	var held: bool=value.has("held")
-	var ready: bool=not held and EquipmentBase.play_slot(draft)=="regular"
-	var view: Dictionary={"state":"scramble_held" if held else "scramble_draft","from_standard":true,"bytes":bytes.duplicate(),
+	var paid: bool=value.has("paid")
+	var held: bool=value.has("held") and not paid
+	var ready: bool=not held and not paid and EquipmentBase.play_slot(draft)=="regular"
+	var view: Dictionary={"state":"scramble_paid" if paid else ("scramble_held" if held else "scramble_draft"),
+		"from_standard":true,"bytes":bytes.duplicate(),
 		"credits":int(value.origin.aggregate.currency),"cash":draft.cash(),"picks":draft.picks.duplicate(),
-		"offers":draft.offers(),"round":0,"stage":"regular" if held or ready else "","finish":"",
+		"offers":draft.offers(),"round":draft.round_index,"stage":"regular" if held or ready or paid else "","finish":"",
 		"can_play":ready,"can_shop":false,"offer_ratings":{},"club_score":value.held.human.slice(1,3) if held else []}
 	if held:
 		view.cpu_reports=value.held.reports.size()
 		view.cpu_total=2
 		view.more_cpu=view.cpu_reports<view.cpu_total
+	if paid: view.results=draft.results.duplicate(true)
 	for id: String in view.offers:
 		var profile: Dictionary=draft.build.player(id)
 		if not profile.get("stats") is Dictionary: continue
@@ -15221,7 +15264,7 @@ static func _installed_standard_scramble_pending(expected: PackedByteArray) -> D
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
 		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
 	var source:=_installed_standard_scramble_draft_source()
-	if source.is_empty() or source.bytes!=expected or not source.value.has("held") \
+	if source.is_empty() or source.bytes!=expected or not source.value.has("held") or source.value.has("paid") \
 		or _read_installed_standard_d1_retry_page(source.value.origin.source).is_empty(): return {}
 	var draft:=_standard_scramble_draft_local(source.value)
 	if draft==null or not _matches(expected): return {}
@@ -15769,6 +15812,32 @@ static func _settle_installed_club_managed_final(app: Variant,expected: PackedBy
 	_remember_verified_doubleheader({"bytes":staged.bytes,"named_base":staged.value})
 	return _installed_named_base_view(staged.bytes,staged.value,source.draft)
 
+static func _settle_installed_standard_scramble_round(plan: Dictionary,expected: PackedByteArray) -> Dictionary:
+	var before: SeasonState=plan.session
+	var after: SeasonState=plan.projection.get("candidate")
+	var value: Dictionary=plan.source.value
+	if plan.count!=2 or plan.round!=0 or plan.managed_id!=0 or value.has("paid") \
+		or plan.projection.has("fixture") or plan.source.bytes!=expected: return {}
+	var receipt:=_standard_scramble_opening_paid(before,after)
+	if receipt.is_empty(): return {}
+	var next:=value.duplicate(true)
+	next.paid=receipt
+	var body:=_standard_scramble_draft_wire(next)
+	var decoded: Variant=Owner._bytes_value(body)
+	if body.is_empty() or body.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX \
+		or not _standard_scramble_draft_shape(decoded) or _standard_scramble_draft_wire(decoded)!=body \
+		or not Codec.same(decoded.paid,receipt) or expected!=_installed_standard_scramble_bound \
+		or saving or _ticket!=null or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	saving=true
+	var saved:=_write_exact_result(body,expected,true)
+	saving=false
+	if saved=="renamed_unverified":
+		_installed_standard_scramble_bound=PackedByteArray()
+		return {"state":"standard_scramble_recheck","bytes":body}
+	if saved!="saved": return {}
+	_installed_standard_scramble_bound=body.duplicate()
+	return _installed_standard_scramble_view(body,decoded,after)
+
 static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	if is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 			and app.installed_dugout_d1_draft.get("state")=="doubleheader_club_managed_final_held":
@@ -15778,7 +15847,8 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_club_semifinals_held":
 		return _settle_installed_club_semifinals(expected)
 	var round_plan:=_installed_dugout_d1_pending(expected)
-	if round_plan.is_empty() or round_plan.projection.has("fixture") or round_plan.get("standard_scramble",false): return {}
+	if round_plan.is_empty() or round_plan.projection.has("fixture"): return {}
+	if round_plan.get("standard_scramble",false): return _settle_installed_standard_scramble_round(round_plan,expected)
 	if round_plan.get("paired_game",false):
 		var source: SeasonState=round_plan.session
 		var settled: Array=round_plan.source.named_base.get("rounds",[]).duplicate(true)
