@@ -323,6 +323,15 @@ static func project_d3_qualified_semifinals(source: SeasonState, managed: Dictio
 	return _apply_qualified_semifinals(season,opening,job,managed,sibling,3)
 
 
+static func project_d4_qualified_semifinals(source: SeasonState, managed: Dictionary, sibling: Dictionary, managed_pin: String) -> Dictionary:
+	var season:=_qualified_semifinal_fork(source,4)
+	if season==null: return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	var opening: Dictionary=api.prepare_d4_seeded_semifinal(source)
+	var job: Dictionary=api.prepare_semifinal_sibling(opening,managed,managed_pin)
+	return _apply_qualified_semifinals(season,opening,job,managed,sibling,4)
+
+
 static func _apply_qualified_semifinals(season: SeasonState,opening: Dictionary,job: Dictionary,managed: Dictionary,sibling: Dictionary,tier: int) -> Dictionary:
 	var regular := season.results.duplicate(true)
 	var regular_managed := season.player_results.duplicate(true)
@@ -334,12 +343,13 @@ static func _apply_qualified_semifinals(season: SeasonState,opening: Dictionary,
 	for club in range(6):
 		var build:=_club_build(season,club)
 		var events:=_reward_events(build)
-		if not build.d1_pricing_valid() or events.size()!=10: return {}
+		if not build.d1_pricing_valid() or events.size()!=10 or (tier==4 and not build.d4_sponsors_valid()): return {}
 		var budget: bool=club!=0 and season.opponents._format>=12 \
 			and not SeasonSchoolSponsors.active(build,"E08").is_empty()
 		before[str(club)]={"build":build.to_data(),"cash":build.cash(),"events":events.duplicate(true),
 			"wallet":build._bank.view().rewards.duplicate(true),"revision":build.revision(),
-			"budget":budget,"pregames":build._pregames.keys()}
+			"budget":budget,"pregames":build._pregames.keys(),
+			"sponsor_closes":_d4_semifinal_closes(build) if tier==4 else []}
 	var resolver:=OpeningResolver.new()
 	resolver._owner=season;resolver._first_id=int(cpu.id)
 	resolver._rows.assign([cpu]);resolver.projecting=true
@@ -353,12 +363,16 @@ static func _apply_qualified_semifinals(season: SeasonState,opening: Dictionary,
 			or not Codec.same(season.results.slice(0,30),regular) or not Codec.same(season.player_results.slice(0,10),regular_managed) \
 			or not Codec.same(season.results[31],cpu) or not season.career.sync(season) or season.career.active_tier()!=tier: return {}
 	var rounds: Array=season.results.slice(30)
-	var rewards:=_qualified_semifinal_rewards(season,before,rounds)
+	var rewards:=_qualified_semifinal_rewards(season,before,rounds,tier==4)
 	if rewards.is_empty(): return {}
 	return {"season":season,"semifinals":rounds.duplicate(true),
 		"final_fixture":season.final_fixture.duplicate(true),"rewards":rewards}
 
-static func _qualified_semifinal_rewards(season: SeasonState,before: Dictionary,games: Array) -> Dictionary:
+static func _d4_semifinal_closes(build: SeasonBuild) -> Array:
+	return build._bank._events.filter(func(e: Dictionary) -> bool: return e.get("op")=="sponsor_game_end")
+
+
+static func _qualified_semifinal_rewards(season: SeasonState,before: Dictionary,games: Array,d4: bool=false) -> Dictionary:
 	var rows: Dictionary={}
 	for game: Dictionary in games:
 		for club: int in [int(game.away),int(game.home)]:
@@ -395,6 +409,12 @@ static func _qualified_semifinal_rewards(season: SeasonState,before: Dictionary,
 				if not won and tail.size()!=offset+1: return {}
 			rows[key]={"fixture":int(game.id),"win":won,"opening_cash":prior.cash,
 				"closing_cash":build.cash(),"reward_event":events[10].duplicate(true)}
+			if d4:
+				var closes:=_d4_semifinal_closes(build)
+				if not build.d4_sponsors_valid() or not build._bank.completion_closed() or closes.size()!=11 \
+						or not Codec.same(closes.slice(0,10),prior.sponsor_closes) or int(closes[10].game)!=int(game.id) \
+						or int(closes[10].rev)<=int(events[10].rev): return {}
+				rows[key].sponsor_close=closes[10].duplicate(true)
 	for club in range(6):
 		var key:=str(club)
 		if not rows.has(key) and not Codec.same(_club_build(season,club).to_data(),before[key].build): return {}
