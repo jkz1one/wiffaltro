@@ -495,7 +495,46 @@ static func d4_opening_shop_session(plan: Dictionary,receipt: Dictionary,journal
 	if not journal.is_empty() and paid.cash()!=journal.cash: return {}
 	return {"session":paid,"commands":commands}
 
-static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={}) -> SeasonState:
+static func d4_round_two_state(plan: Dictionary,receipt: Dictionary,shop: Dictionary) -> SeasonState:
+	var replay:=d4_opening_shop_session(plan,receipt,shop,false)
+	if replay.is_empty(): return null
+	var s: SeasonState=replay.session
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	return s if not s.physical.projecting and fixtures.d4_round_two_start(s,s.pending_fixture()) else null
+
+static func d4_round_two_proof(paid: SeasonState,fixture: Dictionary) -> Dictionary:
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	if not fixtures.d4_round_two_start(paid,fixture): return {}
+	var field:=SeasonState.field_for_fixture(fixture,paid)
+	if field==null: return {}
+	var players: Array=[]
+	for id: String in paid.teams[0].roster:
+		var player: PlayerDefinition=paid.player_definition(id)
+		if player==null: return {}
+		players.append([id,player.contact])
+	return {"fixture":[int(fixture.id),int(fixture.round),int(fixture.away),int(fixture.home)],
+		"field":String(field.id),"players":players,"tier":4,"cash":paid.cash()}
+
+static func d4_round_two_human(paid: SeasonState,witness: Dictionary) -> bool:
+	if paid==null or not SeasonOwnership._keys(witness,["start","human"]): return false
+	var api:=Archive._owner()
+	var fixture:=paid.pending_fixture()
+	var start:=d4_round_two_proof(paid,fixture)
+	var evidence: Script=preload("res://src/gameplay/season/successor_live_play_v1/evidence_boundary.gd")
+	if start.is_empty() or not api.Codec.same(start,witness.start) \
+			or not evidence.codec_human_shape(witness.human,paid.league_rules,paid.build.pitch_catalog_signature()) \
+			or witness.human[0]!=3: return false
+	# Exercise the same native result rules on this disposable paid replay.
+	# CPU jobs and the second payout remain separate from the held human wire.
+	paid.physical.projecting=true
+	var finished: bool=paid.callv("record_player_result",witness.human)
+	return not finished and paid.physical.error.is_empty() and paid.physical.cursor==2 \
+		and paid.physical.needed.get("id")==4 and paid.physical.needed.get("round")==1 \
+		and paid.results.size()==4 and paid.player_results.size()==2 \
+		and api.Codec.same([paid.results.back().id,paid.results.back().away_runs,paid.results.back().home_runs],
+			witness.human.slice(0,3))
+
+static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={}) -> SeasonState:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null
 	var h: Dictionary=Archive._head(head_bytes)
 	if h.is_empty() or int(h.ordinal)!=5 or pages.size()!=4 \
@@ -531,6 +570,8 @@ static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 		var plan:=project_d4_opening(draft)
 		if plan.is_empty(): return null
 		if not paid.is_empty() and not api.Codec.same(d4_opening_receipt(plan),paid): return null
-		if not shop.is_empty() and d4_opening_shop_session(plan,paid,shop,false).is_empty(): return null
+		if not round_two.is_empty():
+			if not d4_round_two_human(d4_round_two_state(plan,paid,shop),round_two): return null
+		elif not shop.is_empty() and d4_opening_shop_session(plan,paid,shop,false).is_empty(): return null
 	expected.ordinary=api.Adapter.Ordinary.capture(draft)
 	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
