@@ -7193,6 +7193,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 		if active is Dictionary and active.has("round_two_human"): active_keys.append("round_two_human")
 		if active is Dictionary and active.has("round_two_cpu"): active_keys.append("round_two_cpu")
 		if active is Dictionary and active.has("round_two_paid"): active_keys.append("round_two_paid")
+		if active is Dictionary and active.has("regular_shop"): active_keys.append("regular_shop")
 		if not value.has("next_scramble") or not Codec.keys(active,active_keys) \
 			or not _standard_scramble_regular_refs_valid([active.source],pages_used,1,1) \
 			or not active.picks is Array or active.picks.size()>4: return false
@@ -7214,6 +7215,8 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 			var round_receipt: Variant=active.round_two_paid
 			if active.get("round_two_cpu",[]).size()!=2 or not Codec.keys(round_receipt,["version","state_sha256"]) \
 				or not Codec.whole(round_receipt.version,1,1) or not BaseArchive._digest(round_receipt.state_sha256): return false
+		if active.has("regular_shop") and (not active.has("round_two_paid") \
+			or not _standard_scramble_active_shop_shape(active.regular_shop,2)): return false
 	if value.has("next_started") and value.next_started.has("opening_paid"):
 		var p: Variant=value.next_started.opening_paid
 		if value.next_started.get("opening_cpu",[]).size()!=2 or not Codec.keys(p,["version","state_sha256"]) \
@@ -7232,6 +7235,10 @@ static func _standard_scramble_regular_refs_valid(refs: Variant,used: Dictionary
 		used[ref.source_sha256]=true
 	return true
 
+static func _standard_scramble_active_shop_shape(journal: Variant,date: int) -> bool:
+	return Codec.keys(journal,["round","commands"]) and Codec.whole(journal.round,date,date) \
+		and _standard_scramble_shop_log_valid(journal.commands)
+
 static func _standard_scramble_shop_log_valid(commands: Variant) -> bool:
 	if not commands is Array or commands.size()<2 or commands.size()>STANDARD_SCRAMBLE_SHOP_OPS \
 		or not Codec.primitive(commands): return false
@@ -7244,7 +7251,7 @@ static func _standard_scramble_shop_log_valid(commands: Variant) -> bool:
 	return true
 
 static func _standard_scramble_draft_limit(value: Dictionary) -> int:
-	var shops: int=int(value.has("shop"))+int(value.has("regular_shop"))+int(value.get("next_started",{}).has("opening_shop"))
+	var shops: int=int(value.has("shop"))+int(value.has("regular_shop"))+int(value.get("next_started",{}).has("opening_shop")) + int(value.get("next_started",{}).has("regular_shop"))
 	var dates: Array=value.get("regular_closed",[])
 	for row: Dictionary in dates: shops+=int(row.has("shop"))
 	return INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+STANDARD_SCRAMBLE_SHOP_BYTES*shops+STANDARD_SCRAMBLE_DATE_BYTES*dates.size()
@@ -8018,6 +8025,9 @@ static func _standard_scramble_active_next(value: Dictionary,projected: Dictiona
 					var paid_second: SeasonState=complete.get("candidate")
 					if complete.has("fixture") or not Codec.same(value.next_started.round_two_paid,_standard_scramble_round_two_receipt(paid,paid_second)):
 						return null
+					var regular_shop: Dictionary=value.next_started.get("regular_shop",{})
+					if not regular_shop.is_empty():
+						paid_second=_standard_scramble_replay_regular_shop(paid_second,int(regular_shop.round),regular_shop.commands)
 					return paid_second
 			return paid
 	return fresh
@@ -8053,7 +8063,8 @@ static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Di
 		"opening_cpu_scores":[]}
 	if paid:
 		view.opening_paid=value.next_started.opening_paid.duplicate(true)
-		view.can_shop=not played_second and fresh.shop_available() and fresh.build._visit.number==1
+		view.can_shop=_standard_scramble_regular_shop_window(fresh,fresh.round_index) if paid_second \
+			else (not played_second and fresh.shop_available() and fresh.build._visit.number==1)
 		view.can_play=not played_second and _standard_scramble_round_two_ready(fresh)
 		if played_second:
 			view.round_two_cpu_scores=[]
@@ -17556,12 +17567,22 @@ static func _installed_standard_scramble_next_shop_source(source: Dictionary,exp
 	var projected:=_project_standard_scramble_next(source.value,closed)
 	var session:=_standard_scramble_active_next(source.value,projected)
 	if session==null or not _matches(expected): return {}
-	var human: Variant=Owner._bytes_value(_read_installed_standard_d1_retry_page(active.opening))
-	if not human is Dictionary: return {}
-	var witness: Dictionary={"human":human.human,"reports":session.physical.reports}
-	var window: Callable=_standard_scramble_opening_shop_window.bind(witness)
+	var visit: int=session.round_index
+	var later:=active.has("round_two_paid")
+	var window: Callable
+	var log: Array
+	if later:
+		var journal: Dictionary=active.get("regular_shop",{})
+		if not journal.is_empty() and not _standard_scramble_active_shop_shape(journal,visit): return {}
+		window=_standard_scramble_regular_shop_window.bind(visit)
+		log=journal.get("commands",[]).duplicate(true)
+	else:
+		var human: Variant=Owner._bytes_value(_read_installed_standard_d1_retry_page(active.opening))
+		if not human is Dictionary: return {}
+		var witness: Dictionary={"human":human.human,"reports":session.physical.reports}
+		window=_standard_scramble_opening_shop_window.bind(witness)
+		log=active.get("opening_shop",[]).duplicate(true)
 	if not window.call(session): return {}
-	var log: Array=active.get("opening_shop",[]).duplicate(true)
 	if not session.build._visit.open:
 		if not log.is_empty(): return {}
 		var rev:=session.build.revision()
@@ -17569,7 +17590,7 @@ static func _installed_standard_scramble_next_shop_source(source: Dictionary,exp
 		session=EquipmentBase._project_shop_step(session,open,window)
 		if session==null: return {}
 		log.append(open)
-	return {"source":source,"session":session,"shop_window":window,"log":log,"visit":1,
+	return {"source":source,"session":session,"shop_window":window,"log":log,"visit":visit,"later":later,
 		"standard_scramble":true,"next_terminal":terminal}
 
 static func _installed_dugout_d1_shop_source(expected: PackedByteArray) -> Dictionary:
@@ -18410,7 +18431,7 @@ static func _write_installed_standard_d3_paged_shop(expected: PackedByteArray,ap
 
 static func _installed_dugout_d1_shop_app(app: Variant) -> bool:
 	return _installed_dugout_d1_entry_app(app) \
-		and app.installed_dugout_d1_draft.get("state") in ["paid","dynasty_paid","dynasty_postseason_ready","equipment_paid","earnings_paid","scramble_paid","doubleheader_paid","scramble_next_opening_paid",
+		and app.installed_dugout_d1_draft.get("state") in ["paid","dynasty_paid","dynasty_postseason_ready","equipment_paid","earnings_paid","scramble_paid","doubleheader_paid","scramble_next_opening_paid","scramble_next_round_two_paid",
 			"standard_d1_round_three_paid","standard_d1_regular_shop","standard_d1_regular_paid","standard_d2_round_two_paid","standard_d2_regular_paid","standard_d3_paged_regular_paid"]
 
 static func _installed_dugout_d1_shop_view(view: Dictionary) -> Dictionary:
@@ -18504,7 +18525,9 @@ static func _write_installed_standard_scramble_shop(shop_source: Dictionary,expe
 		if not Codec.same(image.state[name],prior.state[name]): return {}
 	var next: Dictionary=shop_source.source.value.duplicate(true)
 	journal.append(native)
-	if shop_source.has("next_terminal"): next.next_started.opening_shop=journal
+	if shop_source.has("next_terminal"):
+		if shop_source.later: next.next_started.regular_shop={"round":shop_source.visit,"commands":journal}
+		else: next.next_started.opening_shop=journal
 	elif shop_source.later: next.regular_shop={"round":shop_source.visit,"commands":journal}
 	else: next.shop=journal
 	var body:=_standard_scramble_draft_wire(next)
