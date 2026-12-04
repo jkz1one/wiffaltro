@@ -677,6 +677,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 
 static func _invalidate() -> void:
 	_installed_standard_scramble_bound=PackedByteArray()
+	_standard_scramble_snapshot_pages=PackedStringArray()
 	_installed_standard_d3_regular_shop={}
 	_installed_standard_d2_play={}
 	_installed_standard_regular_shop={}
@@ -7705,7 +7706,8 @@ static func _standard_scramble_regular_receipt(before: SeasonState,after: Season
 	return {"version":1,"state_sha256":fingerprint} if not fingerprint.is_empty() else {}
 
 static func standard_scramble_draft_cold_valid(value: Variant) -> bool:
-	return Codec.keys(value,["draft_sha256"]) and BaseArchive._digest(value.draft_sha256)
+	return Codec.keys(value,["draft_sha256","archive_sha256"]) and BaseArchive._digest(value.draft_sha256) \
+		and (value.archive_sha256=="" or BaseArchive._digest(value.archive_sha256))
 
 static func _standard_scramble_draft_fingerprint(draft: SeasonState) -> String:
 	if draft==null: return ""
@@ -7716,13 +7718,18 @@ static func _standard_scramble_draft_fingerprint(draft: SeasonState) -> String:
 static func worker_standard_scramble_draft_cold(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
 	var value: Dictionary=source.value
+	var archive: PackedStringArray=_standard_scramble_snapshot_inventory() if value.has("paid") else PackedStringArray()
 	var contract=preload("standard_d1_transition.gd")
 	var verified:=_replay_standard_d2_scramble_origin(contract._slot_text(value.origin).to_utf8_buffer())
 	if verified.is_empty(): return {}
 	var replay_value:=value.duplicate()
 	replay_value.origin=verified
 	var digest:=_standard_scramble_draft_fingerprint(_standard_scramble_draft_local(replay_value))
-	return {"draft_sha256":digest} if not digest.is_empty() else {}
+	if digest.is_empty(): return {}
+	var archive_sha: String=""
+	if not archive.is_empty() and _standard_scramble_snapshot_inventory()==archive:
+		archive_sha=_standard_scramble_snapshot_page_hash(archive)
+	return {"draft_sha256":digest,"archive_sha256":archive_sha}
 
 static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
 	var regular_held: bool=value.has("regular_human")
@@ -7804,6 +7811,140 @@ static func worker_standard_scramble_draft_birth(source: Dictionary) -> Dictiona
 	var origin: Variant=JSON.parse_string(bytes.get_string_from_utf8()) if not bytes.is_empty() else null
 	return origin if _standard_scramble_origin_shape(origin) else {}
 
+# Local performance cache for exactly one admitted Standard-origin revision.
+# Portable saves, authored replay, and their recovery paths do not depend on it.
+const STANDARD_SCRAMBLE_SNAPSHOT: String="user://.wiffaltro-standard-scramble-v1.local"
+const STANDARD_SCRAMBLE_SNAPSHOT_KEY: String="user://.wiffaltro-standard-scramble-v1.key"
+const STANDARD_SCRAMBLE_SNAPSHOT_LIMIT: int=24*1024*1024
+const STANDARD_SCRAMBLE_SNAPSHOT_PAGE_LIMIT: int=384
+const STANDARD_SCRAMBLE_SNAPSHOT_ARCHIVE_LIMIT: int=192*1024*1024
+static var _standard_scramble_snapshot_pages: PackedStringArray
+
+# Include every immutable installed page, including the Standard closure's
+# transitive dependencies. An interruption or incomplete archive is a miss.
+static func _standard_scramble_snapshot_inventory() -> PackedStringArray:
+	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+		or _installed_paths_blocked() or not _installed_dugout_d1_page_root(false): return PackedStringArray()
+	var dir:=DirAccess.open(INSTALLED_DUGOUT_D1_PAGES)
+	if dir==null: return PackedStringArray()
+	dir.include_hidden=true
+	if dir.list_dir_begin()!=OK: return PackedStringArray()
+	var files:=PackedStringArray()
+	var total: int=0
+	var name:=dir.get_next()
+	while not name.is_empty():
+		if files.size()>=STANDARD_SCRAMBLE_SNAPSHOT_PAGE_LIMIT or dir.current_is_dir() or dir.is_link(name) \
+			or not name.ends_with(".json") or not BaseArchive._digest(name.trim_suffix(".json")): return PackedStringArray()
+		var path:=INSTALLED_DUGOUT_D1_PAGES.path_join(name)
+		var file:=FileAccess.open(path,FileAccess.READ)
+		if file==null: return PackedStringArray()
+		var size:=file.get_length()
+		file.close()
+		total+=size
+		if size<=0 or size>BaseArchive.MAX_PAGE or total>STANDARD_SCRAMBLE_SNAPSHOT_ARCHIVE_LIMIT \
+			or FileAccess.get_sha256(path)!=name.trim_suffix(".json") or dir.is_link(name): return PackedStringArray()
+		files.append(name)
+		name=dir.get_next()
+	dir.list_dir_end()
+	files.sort()
+	return files
+
+static func _standard_scramble_snapshot_page_hash(files: PackedStringArray) -> String:
+	return "\n".join(files).sha256_text() if not files.is_empty() else ""
+
+static func _standard_scramble_snapshot_binding(body: PackedByteArray,files: PackedStringArray,image: PackedByteArray) -> PackedByteArray:
+	if body.is_empty() or files.is_empty() or image.is_empty(): return PackedByteArray()
+	var executable:=OS.get_executable_path()
+	var exe:=FileAccess.get_sha256(executable)
+	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
+	var launcher:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
+	if not BaseArchive._digest(exe) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
+	var pins:=PackedStringArray([exe,pack,launcher,OS.get_user_data_dir().sha256_text(),
+		Owner._hash(body),_standard_scramble_snapshot_page_hash(files),Owner._hash(image)])
+	return ("wiffaltro:standard-scramble-local-checkpoint:v1\n"+"\n".join(pins)).to_utf8_buffer()
+
+static func _read_standard_scramble_snapshot(body: PackedByteArray,files: PackedStringArray) -> SeasonState:
+	var path: String=STANDARD_SCRAMBLE_SNAPSHOT
+	if files.is_empty() or not _doubleheader_private_file(path) or not FileAccess.file_exists(path) \
+		or FileAccess.get_unix_permissions(path)!=DOUBLEHEADER_PROOF_MODE: return null
+	var file:=FileAccess.open(path,FileAccess.READ)
+	if file==null or file.get_length()<=65 or file.get_length()>STANDARD_SCRAMBLE_SNAPSHOT_LIMIT+65: return null
+	var size:=file.get_length()
+	var head:=file.get_buffer(65)
+	var image:=file.get_buffer(size-65)
+	if head.size()!=65 or head[64]!=10 or image.size()!=size-65 or size!=file.get_length(): return null
+	var tag:=head.slice(0,64).get_string_from_ascii()
+	var key:=_doubleheader_private_read(STANDARD_SCRAMBLE_SNAPSHOT_KEY)
+	var input:=_standard_scramble_snapshot_binding(body,files,image)
+	var crypto:=Crypto.new()
+	if not BaseArchive._digest(tag) or key.size()!=32 or input.is_empty() \
+		or not crypto.constant_time_compare(tag.hex_decode(),crypto.hmac_digest(HashingContext.HASH_SHA256,key,input)): return null
+	return Adapter.restore("ordinary",Owner._bytes_value(image))
+
+# Called after the authoritative head was written and read back, or after
+# strict owner/worker agreement. There is no API to bless an imported image.
+static func _publish_standard_scramble_snapshot(body: PackedByteArray,draft: SeasonState,files: PackedStringArray) -> void:
+	var path: String=STANDARD_SCRAMBLE_SNAPSHOT
+	if body.is_empty() or body!=_installed_standard_scramble_bound or draft==null or files.is_empty() \
+		or not _installed_dugout_d1_lane() or not _matches(body) or not _doubleheader_private_file(path): return
+	var capture:=Adapter.capture("ordinary",draft)
+	if capture.is_empty(): return
+	var image:=_standard_scramble_draft_wire(capture)
+	if image.is_empty() or image.size()>STANDARD_SCRAMBLE_SNAPSHOT_LIMIT: return
+	var input:=_standard_scramble_snapshot_binding(body,files,image)
+	if input.is_empty(): return
+	var crypto:=Crypto.new()
+	var key:=_doubleheader_private_read(STANDARD_SCRAMBLE_SNAPSHOT_KEY)
+	if key.is_empty():
+		var fresh:=crypto.generate_random_bytes(32)
+		if not _doubleheader_private_publish(STANDARD_SCRAMBLE_SNAPSHOT_KEY,fresh,false): return
+		key=_doubleheader_private_read(STANDARD_SCRAMBLE_SNAPSHOT_KEY)
+	if key.size()!=32: return
+	var nonce:=crypto.generate_random_bytes(12)
+	var tag:=crypto.hmac_digest(HashingContext.HASH_SHA256,key,input)
+	if nonce.size()!=12 or tag.size()!=32: return
+	var tmp:=path+".stage-"+nonce.hex_encode()
+	if not _doubleheader_private_file(tmp) or FileAccess.file_exists(tmp): return
+	var file:=FileAccess.open(tmp,FileAccess.WRITE)
+	if file==null: return
+	var ok: bool=FileAccess.set_unix_permissions(tmp,DOUBLEHEADER_PROOF_MODE)==OK \
+		and file.store_string(tag.hex_encode()+"\n") and file.store_buffer(image)
+	if ok:
+		file.flush()
+		ok=file.get_error()==OK
+	file.close()
+	if ok and _matches(body) and _doubleheader_private_file(path) \
+		and _standard_scramble_snapshot_inventory()==files and DirAccess.rename_absolute(tmp,path)==OK: return
+	DirAccess.remove_absolute(tmp)
+
+# Never certify a write when a page from the preceding admission is gone.
+# Successful native operations may add immutable evidence, not replace it.
+static func _refresh_standard_scramble_snapshot(body: PackedByteArray,draft: SeasonState) -> void:
+	var prior:=_standard_scramble_snapshot_pages
+	_standard_scramble_snapshot_pages=PackedStringArray()
+	if prior.is_empty(): return
+	var now:=_standard_scramble_snapshot_inventory()
+	if now.is_empty(): return
+	for name: String in prior:
+		if not now.has(name): return
+	_standard_scramble_snapshot_pages=now
+	_publish_standard_scramble_snapshot(body,draft,now)
+
+static func open_installed_standard_scramble_snapshot(expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or not _installed_dugout_d1_lane() \
+		or not _matches(expected) or not FileAccess.file_exists(STANDARD_SCRAMBLE_SNAPSHOT): return {}
+	var source:=_installed_standard_scramble_draft_source()
+	if source.is_empty() or source.bytes!=expected or not source.value.has("paid"): return {}
+	var files:=_standard_scramble_snapshot_inventory()
+	var draft:=_read_standard_scramble_snapshot(expected,files)
+	if draft==null or not _matches(expected) or _standard_scramble_snapshot_inventory()!=files: return {}
+	var view:=_installed_standard_scramble_view(expected,source.value,draft)
+	if view.is_empty(): return {}
+	_invalidate()
+	_installed_standard_scramble_bound=expected.duplicate()
+	_standard_scramble_snapshot_pages=files
+	return view
+
 static func open_installed_standard_scramble_draft(expected: PackedByteArray,reader: Node) -> Dictionary:
 	if saving or _ticket!=null or not _installed_dugout_d1_lane() or not _matches(expected) \
 		or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER): return {}
@@ -7815,6 +7956,11 @@ static func open_installed_standard_scramble_draft(expected: PackedByteArray,rea
 	if _standard_scramble_draft_fingerprint(draft)!=plan.draft_sha256 or not _matches(expected): return {}
 	_invalidate()
 	_installed_standard_scramble_bound=expected.duplicate()
+	if not plan.archive_sha256.is_empty():
+		var files:=_standard_scramble_snapshot_inventory()
+		if _standard_scramble_snapshot_page_hash(files)==plan.archive_sha256 and _matches(expected):
+			_standard_scramble_snapshot_pages=files
+			_publish_standard_scramble_snapshot(expected,draft,files)
 	return _installed_standard_scramble_view(expected,source.value,draft)
 
 static func write_installed_standard_scramble_birth(expected: PackedByteArray,reader: Node) -> Dictionary:
@@ -15440,6 +15586,7 @@ static func _save_installed_standard_scramble_managed(app: Variant,expected: Pac
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,proved)
 	return _installed_standard_scramble_view(body,materialized,proved)
 
 static func _save_installed_standard_scramble_round_two(app: Variant,expected: PackedByteArray) -> Dictionary:
@@ -15468,6 +15615,7 @@ static func _save_installed_standard_scramble_round_two(app: Variant,expected: P
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,candidate)
 	return _installed_standard_scramble_view(body,head,candidate)
 
 static func _save_installed_standard_scramble_regular(app: Variant,expected: PackedByteArray) -> Dictionary:
@@ -15499,6 +15647,7 @@ static func _save_installed_standard_scramble_regular(app: Variant,expected: Pac
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,candidate)
 	return _installed_standard_scramble_view(body,head,candidate)
 
 static func _save_installed_standard_scramble_semifinal(app: Variant,expected: PackedByteArray) -> Dictionary:
@@ -15530,6 +15679,7 @@ static func _save_installed_standard_scramble_semifinal(app: Variant,expected: P
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,candidate)
 	return _installed_standard_scramble_view(body,head,candidate)
 
 static func _save_installed_standard_scramble_final(app: Variant,expected: PackedByteArray) -> Dictionary:
@@ -15559,6 +15709,7 @@ static func _save_installed_standard_scramble_final(app: Variant,expected: Packe
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,candidate)
 	return _installed_standard_scramble_view(body,head,candidate)
 
 static func _save_installed_equipment_managed(app: Variant,expected: PackedByteArray) -> Dictionary:
@@ -16356,6 +16507,7 @@ static func _stage_installed_standard_scramble_cpu(plan: Dictionary,lease: Dicti
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,candidate)
 	return _installed_standard_scramble_view(body,next,candidate)
 
 static func _stage_installed_equipment_cpu(plan: Dictionary,expected: PackedByteArray,report: Dictionary) -> Dictionary:
@@ -16624,6 +16776,7 @@ static func _settle_installed_standard_scramble_round(plan: Dictionary,expected:
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,after)
 	return _installed_standard_scramble_view(body,decoded,after)
 
 static func _settle_installed_standard_scramble_regular(plan: Dictionary,expected: PackedByteArray) -> Dictionary:
@@ -16658,6 +16811,7 @@ static func _settle_installed_standard_scramble_regular(plan: Dictionary,expecte
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,after)
 	return _installed_standard_scramble_view(body,decoded,after)
 
 static func _settle_installed_standard_scramble_semifinal(plan: Dictionary,expected: PackedByteArray) -> Dictionary:
@@ -16683,6 +16837,7 @@ static func _settle_installed_standard_scramble_semifinal(plan: Dictionary,expec
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,after)
 	return _installed_standard_scramble_view(body,decoded,after)
 
 static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
@@ -17716,6 +17871,7 @@ static func _write_installed_standard_scramble_shop(shop_source: Dictionary,expe
 	if saved=="renamed_unverified": _installed_standard_scramble_bound=PackedByteArray()
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,candidate)
 	return {"view":_installed_standard_scramble_view(body,decoded,candidate),"session":candidate}
 
 static func _write_installed_dugout_d1_shop(shop_source: Dictionary,expected: PackedByteArray,command: Dictionary) -> Dictionary:
