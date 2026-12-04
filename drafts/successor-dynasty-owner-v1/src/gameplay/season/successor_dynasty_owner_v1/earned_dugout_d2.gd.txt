@@ -405,7 +405,47 @@ static func project_d4_opening(draft: SeasonState) -> Dictionary:
 	elif result.has("fixture") or result.candidate.round_index!=1: return {}
 	return {"projection":result,"session":draft,"count":count,"round":0,"managed_id":0}
 
-static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false) -> SeasonState:
+# The paid head keeps the exact unpaid physical witness. Its receipt is
+# reconstructed from that witness, not replayed as a second save operation.
+static func d4_opening_receipt(plan: Dictionary) -> Dictionary:
+	if plan.is_empty() or plan.get("count")!=2 or not plan.get("session") is SeasonState \
+			or not plan.get("projection") is Dictionary or plan.projection.has("fixture") \
+			or not plan.projection.get("candidate") is SeasonState: return {}
+	var before: SeasonState=plan.session
+	var after: SeasonState=plan.projection.candidate
+	if not d4_held_opening(before) or after.round_index!=1 or after.phase!=SeasonState.Phase.REGULAR \
+			or after.results.size()!=3 or after.player_results.size()!=1 or after.physical.projecting \
+			or not after.physical.pending.is_empty() or after.physical.cursor!=2 \
+			or not ClubCareer.same(after.physical.reports,before.physical.pending.reports) \
+			or not ClubCareer.same(after.picks,before.picks) or after.cash()<=0: return {}
+	var human: Array=before.physical.pending.human
+	if not ClubCareer.same([after.results[0].id,after.results[0].away_runs,after.results[0].home_runs],human.slice(0,3)) \
+			or not ClubCareer.same(after.player_results[0],after.results[0]): return {}
+	var wallets: Array=[]
+	for club: int in 6:
+		var fixture: Dictionary={}
+		for row: Dictionary in after.results:
+			if row.away==club or row.home==club:
+				if not fixture.is_empty(): return {}
+				fixture=row
+		if fixture.is_empty(): return {}
+		var bank: SeasonOwnership=after.build._bank if club==0 else after.opponents.clubs[str(club)].build._bank
+		var old: SeasonOwnership=before.build._bank if club==0 else before.opponents.clubs[str(club)].build._bank
+		var id: int=int(fixture.id)
+		var won: bool=SeasonState._winner(fixture)==club
+		if not ClubCareer.same(bank.view().rewards,{str(id):won}) or not bank.completion_closed() \
+				or not ClubCareer.same(bank._events.slice(0,old._events.size()),old._events): return {}
+		var rewards:=0
+		var closes:=0
+		for event: Dictionary in bank._events.slice(old._events.size()):
+			if event.get("op") in ["reward","sponsor_game_end"] and event.get("game")!=id: return {}
+			rewards+=int(event.get("op")=="reward")
+			closes+=int(event.get("op")=="sponsor_game_end")
+		if rewards!=1 or closes!=1: return {}
+		wallets.append([club,id,bank.cash(),won])
+	return {"round":1,"cash":after.cash(),"wallets":wallets}
+
+static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={}) -> SeasonState:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null
 	var h: Dictionary=Archive._head(head_bytes)
 	if h.is_empty() or int(h.ordinal)!=5 or pages.size()!=4 \
@@ -438,6 +478,8 @@ static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 	if held:
 		if not value.ordinary.get("physical") is Dictionary or not value.ordinary.physical.get("pending") is Dictionary: return null
 		draft.physical.pending=value.ordinary.physical.pending.duplicate(true)
-		if project_d4_opening(draft).is_empty(): return null
+		var plan:=project_d4_opening(draft)
+		if plan.is_empty(): return null
+		if not paid.is_empty() and not api.Codec.same(d4_opening_receipt(plan),paid): return null
 	expected.ordinary=api.Adapter.Ordinary.capture(draft)
 	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
