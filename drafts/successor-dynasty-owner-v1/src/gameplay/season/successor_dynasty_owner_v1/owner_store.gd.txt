@@ -9337,14 +9337,60 @@ static func _installed_standard_d4_source(worker: bool=false) -> Dictionary:
 	var head:=_standard_d4_head(bytes)
 	return {} if head.is_empty() else {"bytes":bytes,"pin":head.stamp,"value":head}
 
+# In-memory one-shot installed reader reply, never a save or import format.
+# A real closed D4 view measured 205,592 typed bytes. Keep a tight
+# expansion bound and the original 128 KiB transport bound independently.
+const STANDARD_D4_COLD_VIEW_MAX: int=256*1024
+const STANDARD_D4_COLD_VIEW_PACKED_MAX: int=128*1024
+
+static func standard_d4_cold_valid(plan: Variant) -> bool:
+	if standard_d3_cold_valid(plan): return true
+	return Codec.keys(plan,["head_pin","view_sha256","archive_sha256","closed_view","closed_view_bytes"]) \
+		and BaseArchive._digest(plan.head_pin) and BaseArchive._digest(plan.view_sha256) \
+		and BaseArchive._digest(plan.archive_sha256) and plan.closed_view is String \
+		and Codec.whole(plan.closed_view_bytes,1,STANDARD_D4_COLD_VIEW_MAX) \
+		and plan.closed_view.length()>0 and plan.closed_view.length()<=4*ceili(STANDARD_D4_COLD_VIEW_PACKED_MAX/3.0)
+
+static func _standard_d4_closed_worker_view(head: Dictionary,plan: Dictionary) -> Dictionary:
+	if not standard_d4_cold_valid(plan) or not plan.has("closed_view") or plan.head_pin!=head.stamp \
+			or not Codec.whole(head.get("version"),38,38) or not _d4_final_close_bound(head): return {}
+	var inventory:=_standard_scramble_snapshot_inventory()
+	if _standard_scramble_snapshot_page_hash(inventory)!=plan.archive_sha256: return {}
+	var packed:=Marshalls.base64_to_raw(plan.closed_view)
+	if packed.is_empty() or packed.size()>STANDARD_D4_COLD_VIEW_PACKED_MAX or Marshalls.raw_to_base64(packed)!=plan.closed_view: return {}
+	var raw:=packed.decompress(int(plan.closed_view_bytes),FileAccess.COMPRESSION_DEFLATE)
+	if raw.size()!=int(plan.closed_view_bytes) or raw.compress(FileAccess.COMPRESSION_DEFLATE)!=packed: return {}
+	# Without object decoding, preserve the engine's integers and arrays rather
+	# than silently changing their types via a JSON view round trip.
+	var view: Variant=bytes_to_var(raw)
+	if not view is Dictionary or view.has("bytes") or var_to_bytes(view)!=raw \
+			or view.get("state")!="standard_d4_postseason_closed" \
+			or not Codec.same(view.get("d4_final_close"),head.final_close) \
+			or not Codec.same(view.get("d4_final_score"),head.final_close.final_score) \
+			or view.get("cash")!=head.final_close.cash or view.get("credits")!=head.final_close.closing_credits: return {}
+	var contract=preload("standard_d1_transition.gd")
+	return view if contract._slot_text(view).sha256_text()==plan.view_sha256 else {}
+
 static func worker_standard_d4_cold(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
 	var head: Dictionary=source.value
+	var files:=_standard_scramble_snapshot_inventory() if Codec.whole(head.get("version"),38,38) else PackedStringArray()
 	var closed:=_standard_d4_archive(head)
 	if closed.is_empty() or not Codec.same(_project_standard_d4_offer(closed),head.offer): return {}
 	var view:=_standard_d4_draft_view(head)
+	if view.is_empty(): return {}
 	var contract=preload("standard_d1_transition.gd")
-	return {"head_pin":head.stamp,"view_sha256":contract._slot_text(view).sha256_text()} if not view.is_empty() else {}
+	var plan: Dictionary={"head_pin":head.stamp,"view_sha256":contract._slot_text(view).sha256_text()}
+	if not files.is_empty() and view.get("state")=="standard_d4_postseason_closed" \
+			and _standard_scramble_snapshot_inventory()==files:
+		var raw:=var_to_bytes(view)
+		if not raw.is_empty() and raw.size()<=STANDARD_D4_COLD_VIEW_MAX:
+			var packed:=raw.compress(FileAccess.COMPRESSION_DEFLATE)
+			if not packed.is_empty() and packed.size()<=STANDARD_D4_COLD_VIEW_PACKED_MAX:
+				plan.archive_sha256=_standard_scramble_snapshot_page_hash(files)
+				plan.closed_view=Marshalls.raw_to_base64(packed)
+				plan.closed_view_bytes=raw.size()
+	return plan
 
 static func open_installed_standard_d4_draft(expected: PackedByteArray,reader: Node) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or not is_instance_valid(reader) \
@@ -9353,10 +9399,17 @@ static func open_installed_standard_d4_draft(expected: PackedByteArray,reader: N
 	if source.is_empty() or source.bytes!=expected: return {}
 	var plan: Dictionary=reader.take_standard_d4_cold(expected)
 	var head: Dictionary=source.value
-	if not standard_d3_cold_valid(plan) or plan.head_pin!=head.stamp or _standard_d4_archive(head).is_empty(): return {}
-	var view:=_standard_d4_draft_view(head)
-	var contract=preload("standard_d1_transition.gd")
-	if view.is_empty() or contract._slot_text(view).sha256_text()!=plan.view_sha256 or not _matches(expected): return {}
+	if not standard_d4_cold_valid(plan) or plan.head_pin!=head.stamp or _standard_d4_archive(head).is_empty(): return {}
+	var view: Dictionary
+	if plan.has("closed_view"):
+		# The reader has consumed the live process reply for these exact head
+		# bytes. The owner independently checks the archive and view before bind.
+		view=_standard_d4_closed_worker_view(head,plan)
+	else:
+		view=_standard_d4_draft_view(head)
+		var contract=preload("standard_d1_transition.gd")
+		if not view.is_empty() and contract._slot_text(view).sha256_text()!=plan.view_sha256: return {}
+	if view.is_empty() or not _matches(expected): return {}
 	_invalidate()
 	return _bind_standard_d4_draft(expected,view)
 
