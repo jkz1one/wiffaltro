@@ -305,6 +305,12 @@ static func _restore_ordered_current(head_bytes: PackedByteArray,pages: Array[Pa
 # A D3 run proves the third sealed page by replaying its season and fold;
 # the installed head, seed, and treasury cannot grant their own admission.
 static func restore_d3_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,expect_closed: bool=false) -> SeasonState:
+	return _restore_d3_draft(head_bytes,pages,value,expect_closed,{},{})
+
+# A sealed continuation supplies exactly the predecessor image and close.
+# Rebuild its complete common account rather than trusting a carried total.
+static func _restore_d3_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,
+		expect_closed: bool,sealed_close: Dictionary,proved: Dictionary) -> SeasonState:
 	var h: Dictionary=Archive._head(head_bytes)
 	if h.is_empty() or h.ordinal!=4 or pages.size()!=3 or Archive._hash(pages[2])!=h.pages[2] \
 			or not value.get("ordinary") is Dictionary or not value.ordinary.get("state") is Dictionary: return null
@@ -362,5 +368,45 @@ static func restore_d3_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 	if expect_closed:
 		if boundary!="paid": return null
 		var folded:=D1.completed_current_for_tier(active,reopened,3)
-		return reopened if not folded.is_empty() and c.same(folded,value) else null
+		if folded.is_empty(): return null
+		if sealed_close.is_empty(): return reopened if c.same(folded,value) else null
+		if not c.same(folded.ordinary_state.last_close,sealed_close): return null
+		proved.current=folded
+		return reopened
 	return reopened if boundary in ["paid","unpaid","semifinal_unpaid","final_unpaid"] else null
+
+
+# Cold admission for the no-game D4 draft only. The ordered pages are
+# replayed through their native rules and the new head is rederived exactly.
+static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary) -> SeasonState:
+	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null
+	var h: Dictionary=Archive._head(head_bytes)
+	if h.is_empty() or int(h.ordinal)!=5 or pages.size()!=4 \
+			or not value.get("ordinary") is Dictionary or not value.ordinary.get("state") is Dictionary: return null
+	for i: int in pages.size():
+		if pages[i].is_empty() or pages[i].size()>Archive.MAX_PAGE or Archive._hash(pages[i])!=h.pages[i]: return null
+	var last: Dictionary=Archive._page(pages[3],h,4)
+	if last.is_empty() or last.close.get("tier")!=3 or last.close.get("league")!="dugout" \
+			or last.close.get("reason")!="complete" or not last.close.get("receipt") is Dictionary \
+			or last.close.receipt.get("finish")!="champion": return null
+	var picks: Variant=value.ordinary.state.get("picks")
+	if not picks is Array or picks.size()>4: return null
+	for id: Variant in picks:
+		if not id is String: return null
+	var old: Dictionary=h.duplicate(true)
+	old.ordinal=4
+	old.pages.pop_back()
+	var archived: Array[PackedByteArray]=[pages[0],pages[1],pages[2]]
+	var proved: Dictionary={}
+	var source:=_restore_d3_draft(Archive._wire(old),archived,{"ordinary":last.image},true,last.close,proved)
+	if source==null or not proved.has("current"): return null
+	var staged:=prepare_d4(proved.current,old,source)
+	if staged.is_empty() or staged.page!=pages[3] or Archive._wire(staged.head)!=head_bytes: return null
+	var draft: SeasonState=staged.season
+	for id: String in picks:
+		if not draft.choose_player(id): return null
+	if not draft_boundary_for_tier(draft,4): return null
+	var expected: Dictionary=staged.current
+	var api:=Archive._owner()
+	expected.ordinary=api.Adapter.Ordinary.capture(draft)
+	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
