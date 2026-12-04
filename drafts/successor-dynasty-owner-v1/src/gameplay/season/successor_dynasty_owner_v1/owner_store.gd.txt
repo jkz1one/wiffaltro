@@ -7067,6 +7067,7 @@ static func _replay_standard_d2_scramble_origin(bytes: PackedByteArray) -> Dicti
 # Typed installed head for the Standard-origin Scramble draft. The original
 # Dugout named lane and its local proofs never parse this head.
 const INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND: String="installed-standard-d2-scramble-draft-v1"
+const INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND: String="installed-standard-d4-scramble-draft-v1"
 const INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX: int=STANDARD_D2_SCRAMBLE_ORIGIN_MAX+8192
 const STANDARD_SCRAMBLE_SHOP_BYTES: int=64*1024
 const STANDARD_SCRAMBLE_SHOP_OPS: int=128
@@ -7084,6 +7085,9 @@ static func _standard_scramble_origin_shape(value: Variant) -> bool:
 		and Codec.whole(value.version,1,1) and value.kind==STANDARD_D2_SCRAMBLE_ORIGIN_KIND \
 		and contract.valid_retry_page(value.source) and standard_d2_scramble_preview_valid(value.preview) \
 		and value.aggregate is Dictionary and value.initial is Dictionary
+
+static func _standard_scramble_origin_basis(origin: Dictionary) -> Dictionary:
+	return origin.basis if origin.kind==STANDARD_D4_SCRAMBLE_ORIGIN_KIND else origin.preview.carrier.basis
 
 static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if not value is Dictionary: return false
@@ -7106,8 +7110,13 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if value.has("next_scramble"): keys.append("next_scramble")
 	if value.has("next_started"): keys.append("next_started")
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,1,1) \
-		or value.kind!=INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND or not _standard_scramble_origin_shape(value.origin) \
 		or not value.picks is Array or value.picks.size()>4: return false
+	match value.kind:
+		INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND:
+			if not _standard_scramble_origin_shape(value.origin): return false
+		INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND:
+			if not _standard_d4_scramble_origin_shape(value.origin): return false
+		_: return false
 	if value.has("held"):
 		if value.picks.size()!=4 or not Codec.keys(value.held,["human","reports"]) \
 			or not value.held.human is Array or value.held.human.size()!=13 or value.held.human[0]!=0 \
@@ -7292,10 +7301,10 @@ static func _installed_standard_scramble_draft_source(worker: bool=false) -> Dic
 # availability, seeded stats and the resulting roster are never taken from disk.
 static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
 	var origin: Dictionary=value.origin
-	var basis: Dictionary=origin.preview.carrier.basis
+	var basis:=_standard_scramble_origin_basis(origin)
 	var life:=preload("lifecycle.gd")
-	if life.digest(origin.aggregate)!=basis.common_sha256 or int(origin.aggregate.currency)!=int(origin.preview.carrier.credits) \
-		or int(origin.aggregate.closed)!=int(basis.common_sequence): return null
+	if life.digest(origin.aggregate)!=basis.common_sha256 or int(origin.aggregate.closed)!=int(basis.common_sequence): return null
+	if origin.kind==STANDARD_D2_SCRAMBLE_ORIGIN_KIND and int(origin.aggregate.currency)!=int(origin.preview.carrier.credits): return null
 	var draft: SeasonState=Adapter.OrdinaryRuntime.create_common(basis,"scramble")
 	if draft==null or not Codec.same(Adapter.capture("ordinary",draft),origin.initial): return null
 	for id: String in value.picks:
@@ -7828,7 +7837,9 @@ static func worker_standard_scramble_draft_cold(source: Dictionary) -> Dictionar
 	var value: Dictionary=source.value
 	var archive: PackedStringArray=_standard_scramble_snapshot_inventory() if value.has("paid") else PackedStringArray()
 	var contract=preload("standard_d1_transition.gd")
-	var verified:=_replay_standard_d2_scramble_origin(contract._slot_text(value.origin).to_utf8_buffer())
+	var origin_bytes: PackedByteArray=contract._slot_text(value.origin).to_utf8_buffer()
+	var verified:=replay_installed_standard_d4_scramble_origin(origin_bytes) \
+		if value.kind==INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND else _replay_standard_d2_scramble_origin(origin_bytes)
 	if verified.is_empty(): return {}
 	var replay_value:=value.duplicate()
 	replay_value.origin=verified
@@ -7855,7 +7866,7 @@ static func _standard_scramble_career_close_shape(value: Dictionary) -> bool:
 		or not Codec.whole(row.version,1,1) or not Codec.whole(origin.get("closed"),0,ClubCareer.MAX_RUNS-1) \
 		or not Codec.whole(origin.get("currency"),0,2147483647) \
 		or not BaseArchive._digest(row.proof_sha256) or not BaseArchive._digest(row.aggregate_sha256): return false
-	var basis: Dictionary=value.origin.preview.carrier.basis
+	var basis: Dictionary=_standard_scramble_origin_basis(value.origin)
 	var award: Variant=row.award
 	return row.id=="%s:%d:close"%[basis.lineage,int(basis.ordinal)] \
 		and Codec.whole(row.sequence,int(origin.closed)+1,int(origin.closed)+1) \
@@ -7875,7 +7886,7 @@ static func _project_standard_scramble_career_close(value: Dictionary,draft: Sea
 	var terminal:=EquipmentBase.DugoutTitle.managed_final_destination(draft)
 	if terminal not in ["final_champion","final_runner_up"]: return {}
 	var prior: Dictionary=value.origin.aggregate
-	var basis: Dictionary=value.origin.preview.carrier.basis
+	var basis: Dictionary=_standard_scramble_origin_basis(value.origin)
 	var life:=preload("lifecycle.gd")
 	var progress:=preload("common_progress.gd")
 	if not progress.valid(prior) or not Codec.same(draft.career.start_basis,basis) \
@@ -7901,7 +7912,7 @@ static func _project_standard_scramble_career_close(value: Dictionary,draft: Sea
 static func _standard_scramble_next_shape(value: Dictionary) -> bool:
 	var p: Variant=value.next_scramble
 	var close: Dictionary=value.career_close
-	var old: Dictionary=value.origin.preview.carrier.basis
+	var old: Dictionary=_standard_scramble_origin_basis(value.origin)
 	var ordinal: int=int(old.ordinal)+1
 	return ordinal<=ClubCareer.MAX_RUNS \
 		and Codec.keys(p,["version","id","league","tier","ordinal","sequence","seed","source_sha256","basis_sha256","draft_sha256"]) \
@@ -7915,7 +7926,7 @@ static func _standard_scramble_next_shape(value: Dictionary) -> bool:
 # Dynasty carry, or new difficulty rule is admitted by this proposal.
 static func _project_standard_scramble_next(value: Dictionary,closed: Dictionary) -> Dictionary:
 	if not value.has("career_close") or closed.is_empty() or not Codec.same(value.career_close,closed.close): return {}
-	var old: Dictionary=value.origin.preview.carrier.basis
+	var old: Dictionary=_standard_scramble_origin_basis(value.origin)
 	var ordinal: int=int(old.ordinal)+1
 	if ordinal>ClubCareer.MAX_RUNS: return {}
 	var life:=preload("lifecycle.gd")
@@ -8235,7 +8246,7 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 				if value.has("career_close"):
 					view.standard_scramble_close=value.career_close.duplicate(true)
 					view.credits=int(value.career_close.credits)
-					view.standard_scramble_next_available=not value.has("next_scramble") and int(value.origin.preview.carrier.basis.ordinal)<ClubCareer.MAX_RUNS
+					view.standard_scramble_next_available=not value.has("next_scramble") and int(_standard_scramble_origin_basis(value.origin).ordinal)<ClubCareer.MAX_RUNS
 					if value.has("next_scramble"):
 						view.standard_scramble_next=value.next_scramble.duplicate(true)
 						view.standard_scramble_start_available=true
@@ -8452,6 +8463,39 @@ static func write_installed_standard_scramble_birth(expected: PackedByteArray,re
 	if result!="saved": return {"outcome":result}
 	_installed_standard_scramble_bound=body.duplicate()
 	return {"outcome":result,"view":_installed_standard_scramble_view(body,value,draft)}
+
+static func write_installed_standard_d4_scramble_birth(expected: PackedByteArray) -> Dictionary:
+	var prepared:=prepared_installed_standard_d4_scramble_origin(expected)
+	if prepared.is_empty(): return {}
+	var source:=_installed_standard_d4_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var archive:=_installed_wire(expected)
+	var origin: Variant=Owner._bytes_value(prepared)
+	var contract=preload("standard_d1_transition.gd")
+	if not _standard_d4_scramble_origin_shape(origin) or not _standard_d4_scramble_origin_bound(origin,source.value) \
+			or archive.is_empty() or not Codec.same(contract.retry_page(archive),origin.source): return {}
+	var value: Dictionary={"kind":INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND,"version":1,"origin":origin,"picks":[]}
+	var draft:=_standard_scramble_draft_local(value)
+	var body:=_standard_scramble_draft_wire(value)
+	var inventory:=_standard_scramble_snapshot_inventory()
+	if draft==null or body.is_empty() or body.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX \
+			or not _standard_scramble_draft_shape(value) or not _matches(expected) \
+			or _standard_scramble_snapshot_page_hash(inventory)!=_installed_standard_d4_scramble_ready.archive_sha256: return {}
+	var member:=str(origin.source.source_sha256)+".json"
+	if not inventory.has(member):
+		inventory.append(member)
+		inventory.sort()
+	saving=true
+	var kept:=_keep_installed_dugout_d1_page(archive)
+	var outcome: String="not_renamed"
+	if kept and _read_installed_standard_d1_retry_page(origin.source)==archive \
+			and _standard_scramble_snapshot_inventory()==inventory and _matches(expected):
+		outcome=_write_exact_result(body,expected,true)
+	saving=false
+	if outcome in ["saved","renamed_unverified"]: _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	_installed_standard_scramble_bound=body.duplicate()
+	return {"outcome":outcome,"view":_installed_standard_scramble_view(body,value,draft)}
 
 static func pick_installed_standard_scramble(expected: PackedByteArray,id: String) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
@@ -9456,6 +9500,7 @@ static func open_installed_standard_d4_draft(expected: PackedByteArray,reader: N
 	_invalidate()
 	if not origin.is_empty():
 		_installed_standard_d4_scramble_ready={"bytes":origin,"archive_sha256":plan.archive_sha256,"revision":Owner._hash(expected)}
+		view.d4_scramble_ready=true
 	return _bind_standard_d4_draft(expected,view)
 
 static func write_installed_standard_d4_birth(expected: PackedByteArray,reader: Node) -> Dictionary:
