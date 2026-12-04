@@ -8718,6 +8718,9 @@ static func _standard_d4_offer_bound(offer: Dictionary,head: Dictionary) -> bool
 		and basis.common_sequence==int(start.common_sequence)+1
 
 static func _project_standard_d4_offer(head: Dictionary) -> Dictionary:
+	return _verified_standard_d4_admission(head).get("offer",{})
+
+static func _verified_standard_d4_admission(head: Dictionary) -> Dictionary:
 	if not Codec.whole(head.get("version"),21,21): return {}
 	var date:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
 	if not _standard_d3_final_close_bound(date) or not date.qualified_managed_final_close.title: return {}
@@ -8748,7 +8751,7 @@ static func _project_standard_d4_offer(head: Dictionary) -> Dictionary:
 	var offer: Dictionary={"kind":"earned-standard-d4-offer-v1","version":1,"source_slot_sha256":contract._slot_text(head).sha256_text(),
 		"source_run_sha256":closed.receipt.run_sha256,"source_close":close_id,"credits":int(after.currency),
 		"title":"3","profile":profile.profile(4),"basis":basis}
-	return offer if _standard_d4_offer_bound(offer,head) else {}
+	return {"offer":offer,"aggregate":after} if _standard_d4_offer_bound(offer,head) else {}
 
 static func worker_standard_d4_offer(source: Dictionary) -> Dictionary:
 	return _project_standard_d4_offer(source.value) if _installed_dugout_d1_read_worker() and not source.is_empty() else {}
@@ -9287,6 +9290,7 @@ static func _finish_d4_semifinal_view(head: Dictionary,view: Dictionary,seeded: 
 		if head.has("final_close"):
 			var closed:=_project_d4_final_close(head,opening,final)
 			if closed.is_empty() or not Codec.same(head.final_close,closed.receipt): return false
+			final_out.closed=closed
 			_d4_final_closed_view(view,closed.receipt)
 	final_out.opening=opening
 	return true
@@ -14025,6 +14029,52 @@ static func _project_d4_final_close(head: Dictionary,opening: Dictionary,report:
 	closed.award=summary
 	closed.receipt=receipt
 	return closed
+
+# Read-only handoff. The installed D4 head and receipts stay byte-exact.
+# An earned follow-on is not an exposed offer or a writable origin yet.
+static func project_installed_standard_d4_scramble_followon(expected: PackedByteArray) -> Dictionary:
+	if expected.is_empty() or not _matches(expected): return {}
+	var source:=_installed_standard_d4_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var proposal:=_project_standard_d4_scramble_followon(source.value)
+	return proposal if _matches(expected) else {}
+
+static func _project_standard_d4_scramble_followon(head: Dictionary) -> Dictionary:
+	if not Codec.whole(head.get("version"),38,38) or not _d4_final_close_bound(head) or not head.final_close.title: return {}
+	var predecessor:=_standard_d4_archive(head)
+	if predecessor.is_empty(): return {}
+	var admission:=_verified_standard_d4_admission(predecessor)
+	if admission.is_empty() or not Codec.same(admission.offer,head.offer): return {}
+	var final_out: Dictionary={}
+	if _standard_d4_draft_view(head,final_out).is_empty() or not final_out.has("closed"): return {}
+	var closed: Dictionary=final_out.closed
+	var start: Dictionary=head.offer.basis
+	var ordinal: int=int(start.ordinal)
+	if ordinal>=ClubCareer.MAX_RUNS: return {}
+	var sequence: int=int(start.common_sequence)+1
+	var close_id: String="%s:%d:close"%[start.lineage,ordinal]
+	var progress:=preload("common_progress.gd")
+	var folded:=progress.fold_installed_standard_d4_champion(admission.aggregate,closed.season,close_id,sequence)
+	var contract=preload("standard_d1_transition.gd")
+	if folded.is_empty() or not Codec.same(folded.receipt,head.final_close.award) \
+			or contract._slot_text(folded.proof).sha256_text()!=head.final_close.season_sha256: return {}
+	var aggregate: Dictionary=folded.aggregate
+	var titles: Dictionary=admission.aggregate.titles.duplicate()
+	titles["4"]=true
+	if not Codec.same(aggregate.titles,titles) or aggregate.closed!=sequence or aggregate.currency!=head.final_close.closing_credits: return {}
+	var policy:=preload("res://src/gameplay/season/league_unlocks.gd")
+	if "scramble" not in policy.from_titles(aggregate.titles): return {}
+	var life:=preload("lifecycle.gd")
+	var common:=preload("common_lifecycle.gd")
+	var basis: Dictionary=contract.Start.make(contract.retry_seed(start.lineage,ordinal+1),start.lineage,ordinal+1,
+		sequence,life.digest(aggregate),common.projection_from(aggregate,start))
+	if basis.is_empty(): return {}
+	var draft: SeasonState=Adapter.OrdinaryRuntime.create_common(basis,"scramble")
+	if draft==null or draft.career==null or not Codec.same(draft.career.start_basis,basis) \
+			or draft.phase!=SeasonState.Phase.DRAFT or draft.cash()!=0 or not draft.picks.is_empty() \
+			or not draft.physical.pending.is_empty() or not Codec.same(draft.league_rules,LeagueRules.capture("scramble",0,draft.season_seed)): return {}
+	return {"basis":basis,"credits":int(aggregate.currency),"titles":titles,"cash":draft.cash(),
+		"league":"scramble","closed":sequence,"source_close":close_id,"source_proof":head.final_close.season_sha256}
 
 static func _d4_final_closed_view(view: Dictionary,receipt: Dictionary) -> void:
 	view.state="standard_d4_postseason_closed"
