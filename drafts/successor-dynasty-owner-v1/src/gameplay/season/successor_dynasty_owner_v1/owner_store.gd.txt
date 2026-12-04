@@ -7100,6 +7100,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if value.has("semifinal_cpu"): keys.append("semifinal_cpu")
 	if value.has("semifinal_paid"): keys.append("semifinal_paid")
 	if value.has("final_human"): keys.append("final_human")
+	if value.has("career_close"): keys.append("career_close")
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,1,1) \
 		or value.kind!=INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND or not _standard_scramble_origin_shape(value.origin) \
 		or not value.picks is Array or value.picks.size()>4: return false
@@ -7178,6 +7179,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 			or not BaseArchive._digest(value.semifinal_paid.state_sha256)): return false
 	if value.has("final_human") and (not value.has("semifinal_paid") \
 			or not _standard_scramble_regular_refs_valid([value.final_human],pages_used,1,1)): return false
+	if value.has("career_close") and (not value.has("final_human") or not _standard_scramble_career_close_shape(value)): return false
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
@@ -7302,6 +7304,9 @@ static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
 							paid=next
 					if value.has("final_human"):
 						paid=_standard_scramble_project_final(paid,_read_installed_standard_d1_retry_page(value.final_human))
+					if value.has("career_close"):
+						var closed:=_project_standard_scramble_career_close(value,paid)
+						if closed.is_empty() or not Codec.same(value.career_close,closed.close): return null
 					return paid
 			return settled
 	return draft
@@ -7731,6 +7736,88 @@ static func worker_standard_scramble_draft_cold(source: Dictionary) -> Dictionar
 		archive_sha=_standard_scramble_snapshot_page_hash(archive)
 	return {"draft_sha256":digest,"archive_sha256":archive_sha}
 
+static func _standard_scramble_career_close_shape(value: Dictionary) -> bool:
+	var row: Variant=value.career_close
+	var origin: Dictionary=value.origin.aggregate
+	if not Codec.keys(row,["version","id","sequence","final_sha256","proof_sha256","aggregate_sha256","credits","award"]) \
+		or not Codec.whole(row.version,1,1) or not Codec.whole(origin.get("closed"),0,ClubCareer.MAX_RUNS-1) \
+		or not Codec.whole(origin.get("currency"),0,2147483647) \
+		or not BaseArchive._digest(row.proof_sha256) or not BaseArchive._digest(row.aggregate_sha256): return false
+	var basis: Dictionary=value.origin.preview.carrier.basis
+	var award: Variant=row.award
+	return row.id=="%s:%d:close"%[basis.lineage,int(basis.ordinal)] \
+		and Codec.whole(row.sequence,int(origin.closed)+1,int(origin.closed)+1) \
+		and row.final_sha256==value.final_human.source_sha256 \
+		and Codec.keys(award,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
+		and Codec.whole(award.version,1,1) and award.finish in ["champion","runner_up"] \
+		and Codec.whole(award.wins,0,12) and Codec.whole(award.finish_award,0,999) \
+		and Codec.whole(award.record_bonus,0,999) and Codec.whole(award.first_bonus,0,25) \
+		and Codec.whole(award.total,1,999) and award.total==award.finish_award+award.record_bonus+award.first_bonus \
+		and Codec.whole(row.credits,0,2147483647) and row.credits==origin.currency+award.total
+
+# Only the staged native final can supply the Common career ledger fold.
+# Finish, award, and carry state are all derived rather than accepted claims.
+static func _project_standard_scramble_career_close(value: Dictionary,draft: SeasonState) -> Dictionary:
+	if draft==null or not value.has("final_human") or not value.has("semifinal_paid") \
+		or not LeagueRules.scramble(draft.league_rules) or not Codec.whole(draft.league_rules.get("tier"),0,0): return {}
+	var terminal:=EquipmentBase.DugoutTitle.managed_final_destination(draft)
+	if terminal not in ["final_champion","final_runner_up"]: return {}
+	var prior: Dictionary=value.origin.aggregate
+	var basis: Dictionary=value.origin.preview.carrier.basis
+	var life:=preload("lifecycle.gd")
+	var progress:=preload("common_progress.gd")
+	if not progress.valid(prior) or not Codec.same(draft.career.start_basis,basis) \
+		or int(prior.closed)!=int(basis.common_sequence) or life.digest(prior)!=basis.common_sha256 \
+		or not prior.titles.get("2",false) or not Codec.same(value.picks,draft.picks): return {}
+	var sequence: int=int(prior.closed)+1
+	var id: String="%s:%d:close"%[basis.lineage,int(basis.ordinal)]
+	var folded:=progress.fold(prior,"ordinary",draft,id,sequence,"complete")
+	if folded.is_empty() or folded.receipt.get("finish")!=("champion" if terminal=="final_champion" else "runner_up"): return {}
+	var titles: Dictionary=prior.titles.duplicate(true)
+	if terminal=="final_champion": titles["scramble:0"]=true
+	if not Codec.same(titles,folded.aggregate.titles) or folded.aggregate.closed!=sequence \
+		or folded.aggregate.currency!=prior.currency+folded.receipt.total: return {}
+	# Native and snapshot-restored draws may differ before the existing
+	# exact wire materialization. Bind the canonical proof, not in-memory floats.
+	var proof_wire:=_standard_scramble_draft_wire(folded.proof)
+	if proof_wire.is_empty(): return {}
+	var close: Dictionary={"version":1,"id":id,"sequence":sequence,"final_sha256":value.final_human.source_sha256,
+		"proof_sha256":Owner._hash(proof_wire),"aggregate_sha256":life.digest(folded.aggregate),
+		"credits":folded.aggregate.currency,"award":folded.receipt}
+	return {"close":close,"aggregate":folded.aggregate}
+
+static func complete_installed_standard_scramble(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null \
+		or app.saved_bytes!=expected or expected.is_empty() or expected!=_installed_standard_scramble_bound \
+		or not app.installed_dugout_d1_draft.get("standard_scramble_close_available",false) \
+		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var source:=_installed_standard_scramble_draft_source()
+	if source.is_empty() or source.bytes!=expected or not source.value.has("final_human") \
+		or source.value.has("career_close"): return {}
+	var snapshot_files:=_standard_scramble_snapshot_inventory()
+	var draft:=_read_standard_scramble_snapshot(expected,snapshot_files)
+	if draft==null or _standard_scramble_snapshot_inventory()!=snapshot_files:
+		draft=_standard_scramble_draft_local(source.value)
+	var projected:=_project_standard_scramble_career_close(source.value,draft)
+	if projected.is_empty(): return {}
+	var next: Dictionary=source.value.duplicate(true)
+	next.career_close=projected.close
+	var body:=_standard_scramble_draft_wire(next)
+	var decoded: Variant=Owner._bytes_value(body)
+	if body.is_empty() or body.size()>_standard_scramble_draft_limit(next) \
+		or not _standard_scramble_draft_shape(decoded) or _standard_scramble_draft_wire(decoded)!=body \
+		or not Codec.same(decoded.career_close,projected.close) or not _matches(expected): return {}
+	saving=true
+	var saved:=_write_exact_result(body,expected,true)
+	saving=false
+	if saved=="renamed_unverified":
+		_invalidate()
+		return {"state":"standard_scramble_recheck","bytes":body}
+	if saved!="saved": return {}
+	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,draft)
+	return _installed_standard_scramble_view(body,decoded,draft)
+
 static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
 	var regular_held: bool=value.has("regular_human")
 	var semi_paid: bool=value.has("semifinal_paid")
@@ -7787,6 +7874,11 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		if draft.round_index==EquipmentBase.REGULAR_LIMIT:
 			view.finish=EquipmentBase.DugoutTitle.settled_semifinal(draft) if semi_paid else EquipmentBase.DugoutTitle.final_regular_destination(draft)
 			if value.has("final_human"): view.finish=EquipmentBase.DugoutTitle.managed_final_destination(draft)
+			if view.finish in ["final_champion","final_runner_up"]:
+				view.standard_scramble_close_available=not value.has("career_close")
+				if value.has("career_close"):
+					view.standard_scramble_close=value.career_close.duplicate(true)
+					view.credits=int(value.career_close.credits)
 			view.stage="final" if view.finish in ["final_ready","final_champion","final_runner_up"] else ("semifinal" if view.finish=="semifinal" else "")
 			view.can_play=view.finish in ["semifinal","final_ready"]
 			view.playoff_seeds=draft.playoff_seeds.duplicate()
