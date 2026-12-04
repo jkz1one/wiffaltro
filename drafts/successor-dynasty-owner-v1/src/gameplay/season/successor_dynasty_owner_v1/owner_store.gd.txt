@@ -80,6 +80,7 @@ static var _installed_named_base_bound: PackedByteArray
 static var _installed_standard_d1_bound: PackedByteArray
 static var _installed_standard_d2_bound: PackedByteArray
 static var _installed_standard_d4_bound: PackedByteArray
+static var _installed_standard_d4_scramble_ready: Dictionary
 static var _installed_standard_d3_bound: PackedByteArray
 static var _installed_standard_d1_opening_labels: Dictionary={}
 static var _installed_standard_d1_play: Dictionary={}
@@ -686,6 +687,7 @@ static func _invalidate() -> void:
 	_installed_standard_d1_bound=PackedByteArray()
 	_installed_standard_d2_bound=PackedByteArray()
 	_installed_standard_d4_bound=PackedByteArray()
+	_installed_standard_d4_scramble_ready={}
 	_installed_standard_d3_bound=PackedByteArray()
 	_installed_standard_d1_opening_labels={}
 	_installed_equipment_bound=PackedByteArray()
@@ -9345,7 +9347,12 @@ const STANDARD_D4_COLD_VIEW_PACKED_MAX: int=128*1024
 
 static func standard_d4_cold_valid(plan: Variant) -> bool:
 	if standard_d3_cold_valid(plan): return true
-	return Codec.keys(plan,["head_pin","view_sha256","archive_sha256","closed_view","closed_view_bytes"]) \
+	if not plan is Dictionary: return false
+	var keys: Array=["head_pin","view_sha256","archive_sha256","closed_view","closed_view_bytes"]
+	if plan.has("scramble_origin"): keys.append("scramble_origin")
+	return Codec.keys(plan,keys) \
+		and (not plan.has("scramble_origin") or (plan.scramble_origin is String \
+			and plan.scramble_origin.length()>0 and plan.scramble_origin.length()<=4*ceili(STANDARD_D4_SCRAMBLE_ORIGIN_MAX/3.0))) \
 		and BaseArchive._digest(plan.head_pin) and BaseArchive._digest(plan.view_sha256) \
 		and BaseArchive._digest(plan.archive_sha256) and plan.closed_view is String \
 		and Codec.whole(plan.closed_view_bytes,1,STANDARD_D4_COLD_VIEW_MAX) \
@@ -9375,9 +9382,11 @@ static func worker_standard_d4_cold(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
 	var head: Dictionary=source.value
 	var files:=_standard_scramble_snapshot_inventory() if Codec.whole(head.get("version"),38,38) else PackedStringArray()
-	var closed:=_standard_d4_archive(head)
-	if closed.is_empty() or not Codec.same(_project_standard_d4_offer(closed),head.offer): return {}
-	var view:=_standard_d4_draft_view(head)
+	var predecessor:=_standard_d4_archive(head)
+	var admission:=_verified_standard_d4_admission(predecessor) if not predecessor.is_empty() else {}
+	if admission.is_empty() or not Codec.same(admission.offer,head.offer): return {}
+	var retained: Dictionary={}
+	var view:=_standard_d4_draft_view(head,retained)
 	if view.is_empty(): return {}
 	var contract=preload("standard_d1_transition.gd")
 	var plan: Dictionary={"head_pin":head.stamp,"view_sha256":contract._slot_text(view).sha256_text()}
@@ -9390,7 +9399,37 @@ static func worker_standard_d4_cold(source: Dictionary) -> Dictionary:
 				plan.archive_sha256=_standard_scramble_snapshot_page_hash(files)
 				plan.closed_view=Marshalls.raw_to_base64(packed)
 				plan.closed_view_bytes=raw.size()
+				if retained.has("closed") and head.final_close.title:
+					var projected: Dictionary={}
+					var offer:=_standard_d4_scramble_from_verified(head,admission,retained.closed,projected)
+					var origin:=_pack_standard_d4_scramble_origin(_installed_wire(source.bytes),head,offer,projected)
+					if _standard_scramble_snapshot_inventory()!=files: return {}
+					if not origin.is_empty(): plan.scramble_origin=Marshalls.raw_to_base64(origin)
 	return plan
+
+# Only called after the existing one-shot reader and its exact view checks.
+static func _standard_d4_worker_origin(encoded: String,expected: PackedByteArray,head: Dictionary) -> PackedByteArray:
+	var bytes:=Marshalls.base64_to_raw(encoded)
+	if bytes.is_empty() or bytes.size()>STANDARD_D4_SCRAMBLE_ORIGIN_MAX or Marshalls.raw_to_base64(bytes)!=encoded: return PackedByteArray()
+	var origin: Variant=Owner._bytes_value(bytes)
+	var contract=preload("standard_d1_transition.gd")
+	if not _standard_d4_scramble_origin_shape(origin) or contract._slot_text(origin).to_utf8_buffer()!=bytes \
+			or not Codec.same(origin.source,contract.retry_page(_installed_wire(expected))) \
+			or not _standard_d4_scramble_origin_bound(origin,head): return PackedByteArray()
+	return bytes
+
+# The certificate exists only in this open installed career session. This
+# accessor neither stages nor authorizes a mutable save by itself.
+static func prepared_installed_standard_d4_scramble_origin(expected: PackedByteArray) -> PackedByteArray:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound \
+			or _installed_standard_d4_scramble_ready.is_empty() \
+			or _installed_standard_d4_scramble_ready.revision!=Owner._hash(expected) or not _installed_dugout_d1_lane() \
+			or not _matches(expected): return PackedByteArray()
+	var inventory:=_standard_scramble_snapshot_inventory()
+	if inventory.is_empty() or _standard_scramble_snapshot_page_hash(inventory)!=_installed_standard_d4_scramble_ready.archive_sha256 \
+			or not _matches(expected): return PackedByteArray()
+	var bytes: PackedByteArray=_installed_standard_d4_scramble_ready.bytes
+	return bytes.duplicate()
 
 static func open_installed_standard_d4_draft(expected: PackedByteArray,reader: Node) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or not is_instance_valid(reader) \
@@ -9410,7 +9449,13 @@ static func open_installed_standard_d4_draft(expected: PackedByteArray,reader: N
 		var contract=preload("standard_d1_transition.gd")
 		if not view.is_empty() and contract._slot_text(view).sha256_text()!=plan.view_sha256: return {}
 	if view.is_empty() or not _matches(expected): return {}
+	var origin:=PackedByteArray()
+	if plan.has("scramble_origin"):
+		origin=_standard_d4_worker_origin(plan.scramble_origin,expected,head)
+		if origin.is_empty(): return {}
 	_invalidate()
+	if not origin.is_empty():
+		_installed_standard_d4_scramble_ready={"bytes":origin,"archive_sha256":plan.archive_sha256,"revision":Owner._hash(expected)}
 	return _bind_standard_d4_draft(expected,view)
 
 static func write_installed_standard_d4_birth(expected: PackedByteArray,reader: Node) -> Dictionary:
@@ -14100,7 +14145,10 @@ static func _project_standard_d4_scramble_followon(head: Dictionary, origin_out:
 	if admission.is_empty() or not Codec.same(admission.offer,head.offer): return {}
 	var final_out: Dictionary={}
 	if _standard_d4_draft_view(head,final_out).is_empty() or not final_out.has("closed"): return {}
-	var closed: Dictionary=final_out.closed
+	return _standard_d4_scramble_from_verified(head,admission,final_out.closed,origin_out)
+
+# Both callers verified the full prior admission and the exact D4 close.
+static func _standard_d4_scramble_from_verified(head: Dictionary,admission: Dictionary,closed: Dictionary,origin_out: Dictionary) -> Dictionary:
 	var start: Dictionary=head.offer.basis
 	var ordinal: int=int(start.ordinal)
 	if ordinal>=ClubCareer.MAX_RUNS: return {}
@@ -14164,12 +14212,16 @@ static func _standard_d4_scramble_origin_shape(value: Variant) -> bool:
 		and value.aggregate is Dictionary and progress.valid(value.aggregate) and value.initial is Dictionary
 
 static func _encode_standard_d4_scramble_origin(archive: PackedByteArray,head: Dictionary) -> PackedByteArray:
-	var contract=preload("standard_d1_transition.gd")
-	var ref: Dictionary=contract.retry_page(archive)
-	if ref.is_empty() or head.is_empty(): return PackedByteArray()
+	if archive.is_empty() or head.is_empty(): return PackedByteArray()
 	var projected: Dictionary={}
 	var offer:=_project_standard_d4_scramble_followon(head,projected)
+	return _pack_standard_d4_scramble_origin(archive,head,offer,projected)
+
+static func _pack_standard_d4_scramble_origin(archive: PackedByteArray,head: Dictionary,offer: Dictionary,projected: Dictionary) -> PackedByteArray:
 	if offer.is_empty(): return PackedByteArray()
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(archive)
+	if ref.is_empty(): return PackedByteArray()
 	var initial: Dictionary=Adapter.capture("ordinary",projected.draft)
 	if initial.is_empty(): return PackedByteArray()
 	var value: Dictionary={"version":1,"kind":STANDARD_D4_SCRAMBLE_ORIGIN_KIND,"source":ref, \
