@@ -54,3 +54,37 @@ and PCK SHA-256
 `f2d237934f39787a5fbcd513a755e4029acff1ccaa7d2afd15d189efec1c705c`.
 These describe this exact artifact, not a reproducible-signature promise.
 The app has not been executed on Mac hardware.
+
+## Native career lock preflight (no game or player data)
+
+Run the isolated preflight from the source checkout with a native C compiler:
+
+```sh
+scratch=$(mktemp -d)
+cc -std=c11 -Wall -Wextra -Werror -pedantic -O2 \
+  tools/probe_successor_career_save_lease.c -o "$scratch/lease-probe"
+"$scratch/lease-probe"
+```
+
+The probe creates and removes its own data directory in the OS temporary
+location. It checks a private directory and refuses an unsafe leaf
+permission or symlink. It exercises an owner keeping an exclusive lease
+over exec, a worker closing its inherited descriptor without
+unlocking the owner, a competing open failing and the lease being reusable
+after the synthetic owner dies. The original Linux launcher remains unchanged.
+This probe is not an owner or worker admission mechanism, a sandbox, a
+complete ancestry check, or a way to launch the game.
+
+This is the first native preflight, not a migration or release. Filesystem
+lease behavior is checked on the volume hosting the temporary directory;
+a packaging test still needs the same checks on the intended isolated
+career root. A native owner/worker implementation must establish real
+process lifetime, ensure the data root is private end to end, and prove no
+worker can mutate the career. Further steps are a same-binary worker
+request, one paid round, and a safe save/reopen in the packaged game. The
+engine's user-data path, launch arguments, app signing and native controls
+are additional checks. A Linux pass is not a pass on macOS.
+
+References: [Apple flock(2)](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/flock.2.html),
+[Apple kqueue(2)](https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/kqueue.2.html),
+and [Godot 4.6 OS class and user-data paths](https://docs.godotengine.org/en/4.6/classes/class_os.html).
