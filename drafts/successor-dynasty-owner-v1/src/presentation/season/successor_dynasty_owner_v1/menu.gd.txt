@@ -647,18 +647,61 @@ func _display_standard_record(history: Dictionary) -> void:
 			history.teams[row.away],row.away_runs,row.home_runs,history.teams[row.home]],16)
 		if row.away==0 or row.home==0: line.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
 
+var _scramble_lineup: Dictionary={}
+var _scramble_pregame: Dictionary={}
+
 func show_installed_scramble_pregame(expected: PackedByteArray) -> void:
 	var draft: Dictionary=app.installed_dugout_d1_draft
 	if page!="home" or app._busy or app.installed_dugout_d1_reading() or app.saved_bytes!=expected or draft.get("bytes")!=expected: return
 	var preview: Dictionary=draft.get("pregame",{})
 	if not draft.get("can_play",false) or preview.is_empty(): return
+	_scramble_pregame=preview.duplicate(true)
+	_scramble_lineup={}
+	if preview.get("lineup_editable",false):
+		_scramble_lineup={"order":preview.ids.duplicate(),"starter":preview.ids[preview.starter],"fielder":preview.ids[preview.fielder]}
+	_render_installed_scramble_pregame(expected)
+
+func _render_installed_scramble_pregame(expected: PackedByteArray) -> void:
+	var preview:=_scramble_pregame
 	_screen("installed_scramble_pregame","PREGAME • LINEUP & DEFENSE","%s at %s • %s"%[preview.away,preview.home,preview.field])
 	_label(_body,"BATTING ORDER",22)
+	var changed:=false
 	for i: int in range(preview.order.size()):
-		var role: String=" • Starting Pitcher" if i==preview.starter else (" • Primary Fielder" if i==preview.fielder else "")
-		_label(_body,"%d. %s%s"%[i+1,preview.order[i],role],20)
-	_bound_button(_footer,"PLAY GAME",Callable(app,"play_installed_dugout_d1").bind(expected))
+		if _scramble_lineup.is_empty():
+			var role: String=" • Starting Pitcher" if i==preview.starter else (" • Primary Fielder" if i==preview.fielder else "")
+			_label(_body,"%d. %s%s"%[i+1,preview.order[i],role],20)
+			continue
+		var id: String=_scramble_lineup.order[i]
+		var original: int=preview.ids.find(id)
+		changed=changed or original!=i
+		var row:=HBoxContainer.new()
+		_body.add_child(row)
+		_label(row,"%d. %s"%[i+1,preview.order[original]],19)
+		if i>0: _bound_button(row,"UP",Callable(self,"_swap_scramble_lineup").bind(expected,i,i-1))
+		var pitch: bool=id==_scramble_lineup.starter
+		var field: bool=id==_scramble_lineup.fielder
+		_bound_button(row,"STARTER ✓" if pitch else "SET STARTER",Callable(self,"_role_scramble_lineup").bind(expected,id,"starter")).disabled=pitch
+		_bound_button(row,"FIELDER ✓" if field else "SET FIELDER",Callable(self,"_role_scramble_lineup").bind(expected,id,"fielder")).disabled=field
+	if not _scramble_lineup.is_empty():
+		changed=changed or _scramble_lineup.starter!=preview.ids[preview.starter] or _scramble_lineup.fielder!=preview.ids[preview.fielder]
+		if changed:
+			_bound_button(_footer,"SAVE LINEUP",Callable(app,"save_installed_scramble_lineup").bind(expected,_scramble_lineup.duplicate(true)))
+		elif app.notice=="Lineup saved.": _note(app.notice)
+	_bound_button(_footer,"PLAY GAME",Callable(app,"play_installed_dugout_d1").bind(expected)).disabled=changed
 	_bound_button(_footer,"BACK TO SEASON",Callable(app,"show_season"))
+
+func _swap_scramble_lineup(expected: PackedByteArray,first: int,second: int) -> void:
+	var order: Array=_scramble_lineup.order
+	var held: String=order[first]
+	order[first]=order[second]
+	order[second]=held
+	_render_installed_scramble_pregame(expected)
+
+func _role_scramble_lineup(expected: PackedByteArray,id: String,role: String) -> void:
+	var other: String="fielder" if role=="starter" else "starter"
+	if _scramble_lineup[other]==id: _scramble_lineup[other]=_scramble_lineup[role]
+	_scramble_lineup[role]=id
+	_render_installed_scramble_pregame(expected)
 
 func _installed_scramble_ratings(expected: PackedByteArray) -> void:
 	var draft: Dictionary=app.installed_dugout_d1_draft
