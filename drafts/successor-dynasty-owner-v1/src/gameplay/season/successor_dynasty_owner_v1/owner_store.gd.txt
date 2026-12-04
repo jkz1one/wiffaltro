@@ -8095,7 +8095,7 @@ static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Di
 		"career_ordinal":int(projected.basis.ordinal),"season_seed":fresh.season_seed,"offer_ratings":{},
 		"can_play":fresh.picks.size()==4 and not value.next_started.has("opening"),
 		"next_fixture":fresh.pending_fixture().duplicate(true),"opening_score":fresh.physical.pending.get("human",[]).slice(1,3),
-		"opening_cpu_scores":[]}
+		"opening_cpu_scores":[],"team_stats":_standard_scramble_team_stats(fresh)}
 	if paid:
 		view.opening_paid=value.next_started.opening_paid.duplicate(true)
 		view.can_shop=_standard_scramble_regular_shop_window(fresh,fresh.round_index) if paid_second \
@@ -8184,6 +8184,28 @@ static func write_installed_standard_scramble_next(app: Variant,expected: Packed
 	_refresh_standard_scramble_snapshot(body,terminal)
 	return _standard_scramble_next_active_view(body,decoded,terminal)
 
+# Project only verified managed stats already in memory; no journal replay or writes.
+static func _standard_scramble_team_stats(season: SeasonState) -> Dictionary:
+	if season.picks.size()!=4: return {}
+	var count: int=0
+	for result: Dictionary in season.player_results:
+		if result.has("performance"): count+=1
+	var stats: Dictionary={"settled":{},"settled_games":season.player_results.size(),"recorded":count,"latest":{}}
+	if count>0: stats.settled=SeasonPerformance.totals(season)
+	var human: Array=season.physical.pending.get("human",[])
+	if human.size()==13 and human[3] is Dictionary:
+		var lines: Dictionary={}
+		for id: String in season.picks:
+			var row: Variant=human[3].get(id)
+			if not row is Dictionary: return stats
+			var line: Dictionary={}
+			for key: String in MatchPerformance.KEYS:
+				if not Codec.whole(row.get(key),0,1000000): return stats
+				line[key]=int(row[key])
+			lines[id]=line
+		stats.latest={"away":int(human[1]),"home":int(human[2]),"lines":lines}
+	return stats
+
 static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
 	if value.has("next_started"): return _standard_scramble_next_active_view(bytes,value,draft)
 	var regular_held: bool=value.has("regular_human")
@@ -8201,7 +8223,7 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		"from_standard":true,"bytes":bytes.duplicate(),
 		"credits":int(value.origin.aggregate.currency),"cash":draft.cash(),"picks":draft.picks.duplicate(),
 		"offers":draft.offers(),"round":draft.round_index,"stage":"regular" if held or ready or paid else "","finish":"",
-		"can_play":ready,"can_shop":false,"offer_ratings":{},"club_score":value.held.human.slice(1,3) if held else []}
+		"can_play":ready,"can_shop":false,"offer_ratings":{},"club_score":value.held.human.slice(1,3) if held else [],"team_stats":_standard_scramble_team_stats(draft)}
 	if held:
 		view.cpu_reports=value.get("round_two_cpu",[]).size() if later_held else value.held.reports.size()
 		view.cpu_total=2
