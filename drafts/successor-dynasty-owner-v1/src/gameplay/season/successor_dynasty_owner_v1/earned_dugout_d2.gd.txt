@@ -387,8 +387,23 @@ static func d4_held_opening(season: SeasonState) -> bool:
 			or season.pending_fixture().get("id")!=0 or not season.results.is_empty() \
 			or not season.player_results.is_empty() or not season.physical.reports.is_empty(): return false
 	var pending: Dictionary=season.physical.pending
-	return SeasonOwnership._keys(pending,["human","reports"]) and pending.human is Array \
-		and pending.human.size()==13 and pending.human[0]==0 and pending.reports is Array and pending.reports.is_empty()
+	if not SeasonOwnership._keys(pending,["human","reports"]) or not pending.human is Array \
+			or pending.human.size()!=13 or pending.human[0]!=0 or not pending.reports is Array or pending.reports.size()>2: return false
+	for i: int in pending.reports.size():
+		if not pending.reports[i] is Dictionary or not SeasonOwnership._whole(pending.reports[i].get("fixture"),i+1,i+1): return false
+	return true
+
+# The unpaid checkpoint contains only fixture zero and the ordered CPU prefix.
+static func project_d4_opening(draft: SeasonState) -> Dictionary:
+	if not d4_held_opening(draft): return {}
+	var count: int=draft.physical.pending.reports.size()
+	var api:=Archive._owner()
+	var result: Dictionary=api.Adapter.OrdinaryPending.project(draft)
+	if result.has("error") or not result.get("candidate") is SeasonState: return {}
+	if count<2:
+		if not result.get("fixture") is Dictionary or result.fixture.get("id")!=count+1 or result.fixture.get("round")!=0: return {}
+	elif result.has("fixture") or result.candidate.round_index!=1: return {}
+	return {"projection":result,"session":draft,"count":count,"round":0,"managed_id":0}
 
 static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false) -> SeasonState:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null
@@ -423,8 +438,6 @@ static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 	if held:
 		if not value.ordinary.get("physical") is Dictionary or not value.ordinary.physical.get("pending") is Dictionary: return null
 		draft.physical.pending=value.ordinary.physical.pending.duplicate(true)
-		if not d4_held_opening(draft): return null
-		var check: Dictionary=api.Adapter.OrdinaryPending.project(draft)
-		if check.has("error") or not check.get("fixture") is Dictionary or check.fixture.get("id")!=1: return null
+		if project_d4_opening(draft).is_empty(): return null
 	expected.ordinary=api.Adapter.Ordinary.capture(draft)
 	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
