@@ -7362,8 +7362,11 @@ static func _standard_scramble_replay_regular_chapter(paid: SeasonState,chapter:
 	for row: Dictionary in chapter.get("regular_closed",[]):
 		var date: int=int(row.round)
 		paid=_standard_scramble_replay_regular_shop(paid,date,row.get("shop",[]))
-		if paid==null or not _standard_scramble_replay_regular_game(paid,date,row.page,row.refs): return null
-		var complete_date:=_standard_scramble_regular_projection(paid,date)
+		if paid==null: return null
+		# The checked replay already projects the exact witness on a disposable
+		# copy. Reuse that result instead of rebuilding the unchanged season.
+		var complete_date:=_standard_scramble_replay_regular_game(paid,date,row.page,row.refs)
+		if complete_date.is_empty() or complete_date.has("fixture"): return null
 		var next: SeasonState=complete_date.get("candidate")
 		if not Codec.same(row.paid,_standard_scramble_regular_receipt(paid,next,date)): return null
 		paid=next
@@ -7372,7 +7375,7 @@ static func _standard_scramble_replay_regular_chapter(paid: SeasonState,chapter:
 		if paid==null: return null
 	if chapter.has("regular_human"):
 		var date: int=int(chapter.regular_human.round)
-		if not _standard_scramble_replay_regular_game(paid,date,chapter.regular_human.page,chapter.get("regular_cpu",{}).get("refs",[])):
+		if _standard_scramble_replay_regular_game(paid,date,chapter.regular_human.page,chapter.get("regular_cpu",{}).get("refs",[])).is_empty():
 			return null
 	return paid
 
@@ -7383,14 +7386,14 @@ static func _standard_scramble_replay_regular_shop(prior: SeasonState,date: int,
 		if session==null: return null
 	return session
 
-static func _standard_scramble_replay_regular_game(session: SeasonState,date: int,human_ref: Dictionary,refs: Array) -> bool:
+static func _standard_scramble_replay_regular_game(session: SeasonState,date: int,human_ref: Dictionary,refs: Array) -> Dictionary:
 	var human:=_standard_scramble_regular_human(_read_installed_standard_d1_retry_page(human_ref),date)
 	var reports: Array=[]
 	for ref: Dictionary in refs:
 		var report:=_standard_scramble_cpu_page(_read_installed_standard_d1_retry_page(ref),3*date+1+reports.size(),3*date)
-		if report.is_empty(): return false
+		if report.is_empty(): return {}
 		reports.append(report)
-	return _standard_scramble_apply_regular_human(session,date,human,reports)
+	return _standard_scramble_stage_regular_human(session,date,human,reports)
 
 # A page contains the stock request-bound envelope, not an authority token.
 static func _standard_scramble_cpu_page(bytes: PackedByteArray,fixture: int,managed: int=0) -> Dictionary:
@@ -7473,12 +7476,14 @@ static func _standard_scramble_regular_human(bytes: PackedByteArray,date: int) -
 # Only the authenticated managed witness and its two scheduled native opponents
 # may project an ordinary later date. The terminal date has separate bracket rules.
 static func _standard_scramble_apply_regular_human(season: SeasonState,date: int,human: Array,peers: Array=[]) -> bool:
-	if not _standard_scramble_regular_ready(season,date) or human.size()!=13 or human[0]!=3*date: return false
+	return not _standard_scramble_stage_regular_human(season,date,human,peers).is_empty()
+
+static func _standard_scramble_stage_regular_human(season: SeasonState,date: int,human: Array,peers: Array) -> Dictionary:
+	if not _standard_scramble_regular_ready(season,date) or human.size()!=13 or human[0]!=3*date: return {}
 	season.physical.pending={"human":human.duplicate(true),"reports":peers.duplicate(true)}
-	if _standard_scramble_regular_projection(season,date).is_empty():
-		season.physical.pending.clear()
-		return false
-	return true
+	var projection:=_standard_scramble_regular_projection(season,date)
+	if projection.is_empty(): season.physical.pending.clear()
+	return projection
 
 static func _standard_scramble_regular_projection(season: SeasonState,date: int) -> Dictionary:
 	if date<2 or date>=EquipmentBase.REGULAR_LIMIT or not EquipmentBase._regular_boundary(season,date) \
