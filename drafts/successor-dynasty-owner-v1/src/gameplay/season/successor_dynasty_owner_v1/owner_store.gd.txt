@@ -7191,6 +7191,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 		if active is Dictionary and active.has("opening_paid"): active_keys.append("opening_paid")
 		if active is Dictionary and active.has("opening_shop"): active_keys.append("opening_shop")
 		if active is Dictionary and active.has("round_two_human"): active_keys.append("round_two_human")
+		if active is Dictionary and active.has("round_two_cpu"): active_keys.append("round_two_cpu")
 		if not value.has("next_scramble") or not Codec.keys(active,active_keys) \
 			or not _standard_scramble_regular_refs_valid([active.source],pages_used,1,1) \
 			or not active.picks is Array or active.picks.size()>4: return false
@@ -7206,6 +7207,8 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 			or not _standard_scramble_shop_log_valid(active.opening_shop)): return false
 		if active.has("round_two_human") and (not active.has("opening_paid") \
 			or not _standard_scramble_regular_refs_valid([active.round_two_human],pages_used,1,1)): return false
+		if active.has("round_two_cpu") and (not active.has("round_two_human") \
+			or not _standard_scramble_regular_refs_valid(active.round_two_cpu,pages_used,1,2)): return false
 	if value.has("next_started") and value.next_started.has("opening_paid"):
 		var p: Variant=value.next_started.opening_paid
 		if value.next_started.get("opening_cpu",[]).size()!=2 or not Codec.keys(p,["version","state_sha256"]) \
@@ -7998,7 +8001,13 @@ static func _standard_scramble_active_next(value: Dictionary,projected: Dictiona
 			if value.next_started.has("round_two_human"):
 				var body:=_read_installed_standard_d1_retry_page(value.next_started.round_two_human)
 				var human:=_standard_scramble_round_two_human(body,STANDARD_SCRAMBLE_NEXT_ROUND_TWO_KIND)
-				if not _standard_scramble_apply_round_two_human(paid,human): return null
+				var peers: Array=[]
+				for ref: Dictionary in value.next_started.get("round_two_cpu",[]):
+					var peer_bytes:=_read_installed_standard_d1_retry_page(ref)
+					var row:=_standard_scramble_cpu_page(peer_bytes,4+peers.size(),3)
+					if row.is_empty(): return null
+					peers.append(row)
+				if not _standard_scramble_apply_round_two_human(paid,human,peers): return null
 			return paid
 	return fresh
 
@@ -8036,6 +8045,10 @@ static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Di
 		view.can_play=not held_next and _standard_scramble_round_two_ready(fresh)
 		if held_next:
 			view.round_two_score=fresh.physical.pending.human.slice(1,3)
+			view.round_two_cpu_scores=[]
+			for row: Dictionary in fresh.physical.pending.reports:
+				var score: Dictionary=row.report.physical
+				view.round_two_cpu_scores.append([int(row.fixture),int(score.away_runs),int(score.home_runs)])
 		view.opening_score=[fresh.results[0].away_runs,fresh.results[0].home_runs]
 		for row: Dictionary in fresh.results.slice(1,3):
 			view.opening_cpu_scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
@@ -16658,17 +16671,20 @@ static func _installed_standard_scramble_pending(expected: PackedByteArray) -> D
 	if source.is_empty() or source.bytes!=expected or not source.value.has("held") \
 		or _read_installed_standard_d1_retry_page(source.value.origin.source).is_empty(): return {}
 	if source.value.has("next_started"):
-		if not source.value.next_started.has("opening") or source.value.next_started.has("opening_paid"): return {}
+		var active: Dictionary=source.value.next_started
+		var successor_round_two: bool=active.has("round_two_human") and active.has("opening_paid")
+		if not successor_round_two and (not active.has("opening") or active.has("opening_paid")): return {}
 		var files:=_standard_scramble_snapshot_inventory()
 		var terminal:=_read_standard_scramble_snapshot(expected,files)
 		if terminal==null or _standard_scramble_snapshot_inventory()!=files:
 			terminal=_standard_scramble_draft_local(source.value)
 		var closed:=_project_standard_scramble_career_close(source.value,terminal)
 		var fresh:=_standard_scramble_active_next(source.value,_project_standard_scramble_next(source.value,closed))
-		var active_opening:=_standard_scramble_opening_projection(fresh)
-		if active_opening.is_empty() or not _matches(expected): return {}
-		return {"source":source,"session":fresh,"terminal":terminal,"projection":active_opening,"round":0,"managed_id":0,
-			"count":fresh.physical.pending.reports.size(),"standard_scramble":true,"new_opening":true}
+		var projected_round:=_standard_scramble_round_two_projection(fresh) if successor_round_two else _standard_scramble_opening_projection(fresh)
+		if projected_round.is_empty() or not _matches(expected): return {}
+		return {"source":source,"session":fresh,"terminal":terminal,"projection":projected_round,
+			"round":int(successor_round_two),"managed_id":3*int(successor_round_two),"count":fresh.physical.pending.reports.size(),
+			"standard_scramble":true,"new_opening":not successor_round_two,"new_round_two":successor_round_two}
 	if source.value.has("semifinal_human"):
 		if source.value.has("semifinal_paid"): return {}
 		var semi:=_standard_scramble_draft_local(source.value)
@@ -16742,7 +16758,7 @@ static func _installed_dugout_d1_project_pending(session: SeasonState) -> Dictio
 static func _installed_dugout_d1_round_app(app: Variant) -> bool:
 	return is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 		and app.career_owner==null and app.season==null and not is_instance_valid(app.lab) \
-		and app.installed_dugout_d1_draft.get("state") in ["unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","scramble_held","scramble_next_opening_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
+		and app.installed_dugout_d1_draft.get("state") in ["unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
 
 # Only the actual OrdinaryRunner's completion for the projected fixture can
 # append one receipt. No score/fixture selector or fallback save is exposed.
@@ -16782,6 +16798,7 @@ static func start_installed_dugout_d1_cpu(app: Variant) -> bool:
 		"pair_request":pair_job.get("binding",{}).get("request",""),"cpu_playoff":bracket,"club_other":club_other,"club_final":club_final}
 	if round_plan.get("standard_scramble",false): _installed_dugout_d1_cpu.standard_scramble=true
 	if round_plan.get("new_opening",false): _installed_dugout_d1_cpu.new_opening=true
+	if round_plan.get("new_round_two",false): _installed_dugout_d1_cpu.new_round_two=true
 	app.ai_runner=runner
 	app.add_child(runner)
 	runner.finished.connect(_finish_installed_dugout_d1_cpu.bind(app,runner),CONNECT_ONE_SHOT)
@@ -16831,7 +16848,8 @@ static func _stage_installed_dugout_d1_cpu(lease: Dictionary,report: Dictionary)
 			or round_plan.projection.fixture.id!=lease.fixture or lease.get("dynasty",false)!=round_plan.get("dynasty",false): return {}
 	if lease.get("named_game",false)!=round_plan.get("named_game",false) or lease.get("paired_game",false)!=round_plan.get("paired_game",false) \
 		or lease.get("standard_scramble",false)!=round_plan.get("standard_scramble",false) \
-		or lease.get("new_opening",false)!=round_plan.get("new_opening",false): return {}
+		or lease.get("new_opening",false)!=round_plan.get("new_opening",false) \
+		or lease.get("new_round_two",false)!=round_plan.get("new_round_two",false): return {}
 	if round_plan.get("standard_scramble",false): return _stage_installed_standard_scramble_cpu(round_plan,lease,report)
 	if round_plan.get("paired_game",false): return _stage_installed_doubleheader_cpu(round_plan,lease,report)
 	if round_plan.get("named_game",false): return _stage_installed_equipment_cpu(round_plan,lease.bytes,report)
@@ -16967,7 +16985,10 @@ static func _stage_installed_standard_scramble_cpu(plan: Dictionary,lease: Dicti
 	var regular: bool=date>=2 and date<EquipmentBase.REGULAR_LIMIT and plan.managed_id==3*date and plan.source.value.has("regular_human")
 	var semifinal: bool=plan.get("semifinal",false) and date==10 and plan.source.value.has("semifinal_human") \
 		and not plan.source.value.has("semifinal_paid") and plan.source.value.semifinal_human.fixture==plan.managed_id
-	var round_two: bool=date==1 and plan.managed_id==3 and plan.source.value.has("round_two_human")
+	var new_round_two: bool=plan.get("new_round_two",false)
+	var round_two: bool=date==1 and plan.managed_id==3 and (new_round_two or plan.source.value.has("round_two_human"))
+	if new_round_two and (not round_two or count not in [0,1] \
+		or not plan.source.value.next_started.has("round_two_human")): return {}
 	if regular and plan.source.value.regular_human.round!=date: return {}
 	var new_opening: bool=plan.get("new_opening",false)
 	if new_opening and (date!=0 or plan.managed_id!=0 or count not in [0,1] or not plan.source.value.next_started.has("opening")): return {}
@@ -16992,6 +17013,11 @@ static func _stage_installed_standard_scramble_cpu(plan: Dictionary,lease: Dicti
 		if refs.size()!=count: return {}
 		refs.append(ref)
 		value.next_started.opening_cpu=refs
+	elif new_round_two:
+		var refs: Array=value.next_started.get("round_two_cpu",[])
+		if refs.size()!=count: return {}
+		refs.append(ref)
+		value.next_started.round_two_cpu=refs
 	elif semifinal:
 		var refs: Array=value.get("semifinal_cpu",[])
 		if refs.size()!=count: return {}
@@ -17023,7 +17049,7 @@ static func _stage_installed_standard_scramble_cpu(plan: Dictionary,lease: Dicti
 		return {"state":"standard_scramble_recheck","bytes":body}
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
-	var snapshot: SeasonState=plan.terminal if new_opening else candidate
+	var snapshot: SeasonState=plan.terminal if new_opening or new_round_two else candidate
 	_refresh_standard_scramble_snapshot(body,snapshot)
 	return _installed_standard_scramble_view(body,next,snapshot)
 
@@ -17391,7 +17417,7 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_club_semifinals_held":
 		return _settle_installed_club_semifinals(expected)
 	var round_plan:=_installed_dugout_d1_pending(expected)
-	if round_plan.is_empty() or round_plan.projection.has("fixture"): return {}
+	if round_plan.is_empty() or round_plan.projection.has("fixture") or round_plan.get("new_round_two",false): return {}
 	if round_plan.get("new_opening",false): return _settle_installed_standard_scramble_new_opening(round_plan,expected)
 	if round_plan.get("standard_scramble",false): return _settle_installed_standard_scramble_round(round_plan,expected)
 	if round_plan.get("paired_game",false):
