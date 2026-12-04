@@ -33,6 +33,8 @@ const EARNED_DUGOUT_D3 := "earned-dugout-d3-archive-v1"
 const EARNED_DUGOUT_D3_VERSION := 11
 const EARNED_DOUBLEHEADER := "earned-doubleheader-base-archive-v1"
 const EARNED_DOUBLEHEADER_VERSION := 12
+const EARNED_DUGOUT_D4 := "earned-dugout-d4-archive-v1"
+const EARNED_DUGOUT_D4_VERSION := 13
 const STANDARD_REPEAT: String="standard-base-repeat-archive-v1"
 const SPONSOR_ARCHIVED: String="standard-to-sponsorship-archive-v1"
 const FLAGS: Array[String]=["rain","transfer","checkout","association","freezer","sides","jump","sure","major","copy","order","field"]
@@ -55,11 +57,13 @@ static func valid(value: Variant) -> bool:
 	if not value is Dictionary or not Builds._primitive(value) or value.get("kind")!=KIND: return false
 	var archived: bool=value.has("archive_origin")
 	if not SeasonOwnership._keys(value,FIELDS+(["archive_origin"] if archived else [])) \
-		or not SeasonOwnership._whole(value.version,2 if archived else 1,EARNED_DOUBLEHEADER_VERSION if archived else 1): return false
+		or not SeasonOwnership._whole(value.version,2 if archived else 1,EARNED_DUGOUT_D4_VERSION if archived else 1): return false
 	if archived:
 		var origin: Variant=value.archive_origin
 		if not origin is Dictionary: return false
-		if value.version==EARNED_DOUBLEHEADER_VERSION:
+		if value.version==EARNED_DUGOUT_D4_VERSION:
+			if not _earned_dugout_continuation_origin(value,origin,4): return false
+		elif value.version==EARNED_DOUBLEHEADER_VERSION:
 			if not _earned_doubleheader_origin(value,origin): return false
 		elif value.version==EARNED_DUGOUT_D3_VERSION:
 			if not _earned_dugout_continuation_origin(value,origin,3): return false
@@ -166,9 +170,13 @@ static func detached_earned_dugout_d2(basis: Dictionary) -> bool:
 static func detached_earned_dugout_d3(basis: Dictionary) -> bool:
 	return basis.get("version")==EARNED_DUGOUT_D3_VERSION and basis.get("kind")==KIND
 
+static func detached_earned_dugout_d4(basis: Dictionary) -> bool:
+	return basis.get("version")==EARNED_DUGOUT_D4_VERSION and basis.get("kind")==KIND
+
 static func _earned_dugout_continuation_origin(basis: Dictionary, origin: Dictionary, tier: int) -> bool:
-	if tier not in [2,3] or not SeasonOwnership._keys(origin,["kind","ordered_sha256","offer"]) \
-		or origin.kind!=(EARNED_DUGOUT_D2 if tier==2 else EARNED_DUGOUT_D3) \
+	var names: Dictionary={2:EARNED_DUGOUT_D2,3:EARNED_DUGOUT_D3,4:EARNED_DUGOUT_D4}
+	if not names.has(tier) or not SeasonOwnership._keys(origin,["kind","ordered_sha256","offer"]) \
+		or origin.kind!=names[tier] \
 		or basis.get("ordinal")!=tier+1 or basis.get("common_sequence")!=tier \
 		or not origin.ordered_sha256 is Array or origin.ordered_sha256.size()!=tier or not origin.offer is Dictionary: return false
 	var seen: Dictionary={}
@@ -200,6 +208,13 @@ static func bind_earned_dugout_d3(basis: Dictionary, offer: Dictionary, ordered:
 	var result: Dictionary=basis.duplicate(true)
 	result.version=EARNED_DUGOUT_D3_VERSION
 	result.archive_origin={"kind":EARNED_DUGOUT_D3,"offer":offer.duplicate(true),"ordered_sha256":ordered.duplicate()}
+	return result if valid(result) else {}
+
+static func bind_earned_dugout_d4(basis: Dictionary,offer: Dictionary,ordered: Array) -> Dictionary:
+	if not valid(basis) or basis.version!=1: return {}
+	var result: Dictionary=basis.duplicate(true)
+	result.version=EARNED_DUGOUT_D4_VERSION
+	result.archive_origin={"kind":EARNED_DUGOUT_D4,"offer":offer.duplicate(true),"ordered_sha256":ordered.duplicate()}
 	return result if valid(result) else {}
 
 # This native basis is detached. The installed archive reader, not the
@@ -286,6 +301,9 @@ static func _archive_target(basis: Dictionary,build: SeasonBuild) -> bool:
 	if detached_earned_doubleheader(basis):
 		return ClubCareer.same(build._league_rules,LeagueRules.capture("doubleheader")) \
 			and not build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()
+	if detached_earned_dugout_d4(basis):
+		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("dugout",4)) \
+			and build.d1_pricing_valid() and build.d4_sponsors_valid()
 	if detached_earned_dugout_d3(basis):
 		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("dugout",3)) \
 			and build.d1_pricing_valid() and build.d3_sponsors_valid() and not build.d4_sponsors_valid()

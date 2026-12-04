@@ -54,6 +54,11 @@ static func prepare_d3(image: Dictionary, head: Dictionary, proven: SeasonState)
 	var checked:=_champion_source(image,head,proven,2)
 	return {} if checked.is_empty() else _prepare_next_checked(image,checked,proven,3)
 
+static func prepare_d4(image: Dictionary,head: Dictionary,proven: SeasonState) -> Dictionary:
+	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return {}
+	var checked:=_champion_source(image,head,proven,3)
+	return {} if checked.is_empty() else _prepare_next_checked(image,checked,proven,4)
+
 # This read-only boundary is separate from owner admission and all writers.
 # A title field or the rotating backup alone cannot authorize this start.
 static func authenticated_dynasty_birth(head_bytes: PackedByteArray,pages: Array[PackedByteArray],current: Dictionary) -> Dictionary:
@@ -97,7 +102,7 @@ static func dynasty_draft_from_verified(current: Dictionary, head: Dictionary, o
 	return {"source_close":id,"source_head_sha256":Archive._hash(Archive._wire(head)),"basis":basis,"ledger":ledger,"dynasty":image,"season":dynasty}
 
 static func _prepare_next_checked(image: Dictionary, head: Dictionary, proven: SeasonState, tier: int) -> Dictionary:
-	if tier not in [2,3] or head.ordinal!=tier or head.pages.size()!=tier-1: return {}
+	if tier not in [2,3,4] or head.ordinal!=tier or head.pages.size()!=tier-1: return {}
 	var ordinal: int=tier+1
 	var api:=Archive._owner()
 	var c: Script=api.Codec
@@ -112,7 +117,7 @@ static func _prepare_next_checked(image: Dictionary, head: Dictionary, proven: S
 	var new_head: Dictionary=Archive._head(new_head_raw)
 	if page.is_empty() or new_head.is_empty() or new_head.ordinal!=ordinal or not c.same(new_head.pages.slice(0,-1),head.pages): return {}
 	var next_seed: int=("ordinary:%s:%d:nextseed"%[lineage,ordinal]).hash() & 0x7fffffff
-	var offer: Dictionary={"kind":KIND if tier==2 else "earned-dugout-d3-offer-v1","version":1,"source_close":image.ordinary_state.last_close.id,
+	var offer: Dictionary={"kind":"earned-dugout-d%d-offer-v1"%tier,"version":1,"source_close":image.ordinary_state.last_close.id,
 		"source_session_sha256":source,"source_head_sha256":Archive._hash(old_head),
 		"archived_page_sha256":Archive._hash(page),"target_head_sha256":Archive._hash(new_head_raw),
 		"lineage":lineage,"next_ordinal":ordinal,"seed":next_seed,"common_sequence":tier,"common_sha256":Life.digest(common.aggregate),
@@ -126,9 +131,13 @@ static func _prepare_next_checked(image: Dictionary, head: Dictionary, proven: S
 	var live: Script=api.Adapter.OrdinaryRuntime
 	var starts: Script=live.CommonStart
 	var basis: Dictionary=starts.make(next_seed,lineage,ordinal,tier,offer.common_sha256,api.Common.projection(carrier))
-	basis=starts.bind_earned_dugout_d2(basis,offer,new_head.pages) if tier==2 else starts.bind_earned_dugout_d3(basis,offer,new_head.pages)
-	if basis.is_empty(): return {}
-	var draft: SeasonState=live.create_earned_dugout_d2_draft(basis) if tier==2 else live.create_earned_dugout_d3_draft(basis)
+	var draft: SeasonState
+	if tier==4:
+		basis=starts.bind_earned_dugout_d4(basis,offer,new_head.pages)
+		if not basis.is_empty(): draft=live.create_earned_dugout_d4_draft(basis)
+	else:
+		basis=starts.bind_earned_dugout_d2(basis,offer,new_head.pages) if tier==2 else starts.bind_earned_dugout_d3(basis,offer,new_head.pages)
+		if not basis.is_empty(): draft=live.create_earned_dugout_d2_draft(basis) if tier==2 else live.create_earned_dugout_d3_draft(basis)
 	if not draft_boundary_for_tier(draft,tier) or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty(): return {}
 	var packed: Dictionary=api.Adapter.Ordinary.capture(draft)
 	if packed.is_empty() or not api.Adapter.capture("ordinary",draft).is_empty(): return {}
@@ -146,14 +155,15 @@ static func draft_boundary(draft: SeasonState) -> bool:
 	return draft_boundary_for_tier(draft,2)
 
 static func draft_boundary_for_tier(draft: SeasonState, tier: int) -> bool:
-	if tier not in [2,3] or draft==null or draft.build==null or draft.career==null or draft.physical==null or draft.opponents==null \
+	if tier not in [2,3,4] or draft==null or draft.build==null or draft.career==null or draft.physical==null or draft.opponents==null \
 			or not ClubCareer.same(draft.league_rules,LeagueRules.capture_tier("dugout",tier)) \
 			or draft.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE or not draft.build.d1_pricing_valid() \
-			or draft.build.d3_sponsors_valid()!=(tier==3) or draft.build.d4_sponsors_valid() or draft.cash()!=0 \
+			or draft.build.d3_sponsors_valid()!=(tier==3) or draft.build.d4_sponsors_valid()!=(tier==4) or draft.cash()!=0 \
 			or draft.round_index!=0 or not draft.results.is_empty() or not draft.player_results.is_empty() \
 			or not draft.physical.reports.is_empty() or not draft.physical.pending.is_empty(): return false
 	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
-	if not (starts.detached_earned_dugout_d2(draft.career.start_basis) if tier==2 else starts.detached_earned_dugout_d3(draft.career.start_basis)): return false
+	var basis: Dictionary=draft.career.start_basis
+	if not (starts.detached_earned_dugout_d4(basis) if tier==4 else (starts.detached_earned_dugout_d2(basis) if tier==2 else starts.detached_earned_dugout_d3(basis))): return false
 	return (draft.phase==SeasonState.Phase.DRAFT and draft.picks.size()<4 and draft.opponents.clubs.is_empty()) \
 		or (draft.phase==SeasonState.Phase.REGULAR and draft.picks.size()==4 and draft.opponents.clubs.size()==5)
 
