@@ -8136,6 +8136,7 @@ static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Di
 		var details:=PackedStringArray()
 		for stat: String in SeasonPlayerCatalog.STATS: details.append("%s: %d"%[stat.capitalize(),int(entry.stats[stat])])
 		view.offer_ratings[id]=" · ".join(details)
+	if view.can_play: view.pregame=_standard_scramble_pregame(fresh)
 	return view
 
 static func write_installed_standard_scramble_next(app: Variant,expected: PackedByteArray,id: String="") -> Dictionary:
@@ -8183,6 +8184,25 @@ static func write_installed_standard_scramble_next(app: Variant,expected: Packed
 	_installed_standard_scramble_bound=body.duplicate()
 	_refresh_standard_scramble_snapshot(body,terminal)
 	return _standard_scramble_next_active_view(body,decoded,terminal)
+
+# Read-only pregame view of the already-admitted fixture. Launch still uses the bound match path.
+static func _standard_scramble_pregame(season: SeasonState) -> Dictionary:
+	if season.teams.size()!=6 or season.picks.size()!=4 or not season.physical.pending.is_empty(): return {}
+	var roster: Array=season.teams[0].get("roster",[])
+	if roster.size()!=4 or not Codec.whole(season.starter_index,0,3) or not Codec.whole(season.fielder_index,0,3): return {}
+	var fixture:=season.pending_fixture()
+	var away: int=int(fixture.get("away",-1))
+	var home: int=int(fixture.get("home",-1))
+	if away<0 or home<0 or away>=6 or home>=6 or away==home or (away!=0 and home!=0): return {}
+	var field:=SeasonState.field_for_fixture(fixture,season)
+	if field==null: return {}
+	var order: Array[String]=[]
+	for id: String in roster:
+		var player:=season.player_definition(id)
+		if player==null: return {}
+		order.append(player.display_name)
+	return {"fixture":int(fixture.id),"field":field.display_name,"away":SeasonState.TEAM_NAMES[away],
+		"home":SeasonState.TEAM_NAMES[home],"order":order,"starter":int(season.starter_index),"fielder":int(season.fielder_index)}
 
 # Project only verified managed stats already in memory; no journal replay or writes.
 static func _standard_scramble_team_stats(season: SeasonState) -> Dictionary:
@@ -8283,6 +8303,7 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		for stat: String in SeasonPlayerCatalog.STATS:
 			details.append("%s: %d"%[stat.capitalize(),int(profile.stats[stat])])
 		view.offer_ratings[id]=" · ".join(details)
+	if view.can_play: view.pregame=_standard_scramble_pregame(draft)
 	return view
 
 static func worker_standard_scramble_draft_birth(source: Dictionary) -> Dictionary:
