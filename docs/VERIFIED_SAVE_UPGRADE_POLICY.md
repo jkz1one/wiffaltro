@@ -1,0 +1,30 @@
+# Verified save upgrades: release audit and test gates
+
+The pack audit is an unsigned comparison, not a compatibility grant. It reads
+only the two artifact sets (engine, PCK and launcher) and writes a deterministic
+report. It neither loads a save nor creates a signature.
+
+Run `python tools/audit_successor_upgrade_pair.py --help` for the six artifact
+arguments. The PCK input may be an exact lossless gzip copy. Unsupported pack
+formats or malformed data fail the audit. Engine, launcher, executable resource,
+validation, or unclassified changes default to full verification. Test-only QA
+changes do not qualify a release. Asset-looking changes still require review:
+assets can affect collision, rules, and validation.
+
+A future qualified pair must explicitly bind the exact old and new artifact
+identities, direction, and validation contract under a release trust root.
+The signed approval is separate from the audit, with no signing secrets in
+the checkout or distributed bundle. Absent, unknown, or rejected approval
+uses the existing strict verifier. Even an approved pair must restore the
+normal state and authenticate the exact local profile, save and archive
+against the existing verified checkpoint. Imports cannot acquire local
+verified status without full verification.
+
+Before enabling release use, test an approved A → B with no play or save, then
+B → C. Confirm that any local checkpoint renewal happens only after successful
+restore and verification of both slots and all archive pages. Interrupt
+renewal before the atomic replacement and check that the original save is
+recoverable. Also test jumping directly from A to C with no approval for that
+pair: it must choose strict verification. Use the same disposable backed-up
+profile and record which build the local proof actually binds. Linux results
+do not qualify a Mac package.
