@@ -7185,13 +7185,17 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if value.has("next_scramble") and (not value.has("career_close") or not _standard_scramble_next_shape(value)): return false
 	if value.has("next_started"):
 		var active: Variant=value.next_started
-		if not value.has("next_scramble") or not Codec.keys(active,["source","picks"]) \
+		var active_keys: Array=["source","picks"]
+		if active is Dictionary and active.has("opening"): active_keys.append("opening")
+		if not value.has("next_scramble") or not Codec.keys(active,active_keys) \
 			or not _standard_scramble_regular_refs_valid([active.source],pages_used,1,1) \
 			or not active.picks is Array or active.picks.size()>4: return false
 		var seen_active: Dictionary={}
 		for id: Variant in active.picks:
 			if not id is String or not id.begins_with("player.") or id.length()>96 or seen_active.has(id): return false
 			seen_active[id]=true
+		if active.has("opening") and (active.picks.size()!=4 \
+			or not _standard_scramble_regular_refs_valid([active.opening],pages_used,1,1)): return false
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
@@ -7921,7 +7925,21 @@ static func _standard_scramble_active_next(value: Dictionary,projected: Dictiona
 	var fresh: SeasonState=projected.draft
 	for id: String in value.next_started.picks:
 		if not fresh.choose_player(id): return null
+	if value.next_started.has("opening"):
+		var witness:=_read_installed_standard_d1_retry_page(value.next_started.opening)
+		if not _standard_scramble_apply_new_opening(fresh,witness): return null
 	return fresh
+
+static func _standard_scramble_apply_new_opening(fresh: SeasonState,witness: PackedByteArray) -> bool:
+	if fresh==null or fresh.picks.size()!=4 or fresh.cash()!=0 or not fresh.results.is_empty() \
+		or not fresh.physical.pending.is_empty() or witness.is_empty() or fresh.pending_fixture().get("id")!=0: return false
+	var row: Variant=Owner._bytes_value(witness)
+	if not Codec.keys(row,["kind","human"]) or row.kind!="standard-scramble-new-season-opening-v1" \
+		or not row.human is Array or row.human.size()!=13 or not Codec.whole(row.human[0],0,0) \
+		or _standard_scramble_draft_wire(row)!=witness: return false
+	fresh.physical.pending={"human":row.human.duplicate(true),"reports":[]}
+	var projection:=_standard_scramble_opening_projection(fresh)
+	return not projection.is_empty() and projection.get("fixture",{}).get("id")==1
 
 static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Dictionary,terminal: SeasonState) -> Dictionary:
 	var closed:=_project_standard_scramble_career_close(value,terminal)
@@ -7931,7 +7949,9 @@ static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Di
 	var view: Dictionary={"state":"scramble_next_roster","bytes":bytes.duplicate(),"from_standard":true,
 		"credits":int(closed.aggregate.currency),"cash":fresh.cash(),"picks":fresh.picks.duplicate(),"offers":fresh.offers(),
 		"titles":closed.aggregate.titles.duplicate(true),"prior_scores":terminal.results.duplicate(true),"prior_cash":terminal.cash(),
-		"career_ordinal":int(projected.basis.ordinal),"season_seed":fresh.season_seed,"offer_ratings":{}}
+		"career_ordinal":int(projected.basis.ordinal),"season_seed":fresh.season_seed,"offer_ratings":{},
+		"can_play":fresh.picks.size()==4 and not value.next_started.has("opening"),
+		"next_fixture":fresh.pending_fixture().duplicate(true),"opening_score":fresh.physical.pending.get("human",[]).slice(1,3)}
 	for id: String in view.offers:
 		var entry: Dictionary=fresh.build.player(id)
 		if not entry.get("stats") is Dictionary: continue
@@ -7947,7 +7967,7 @@ static func write_installed_standard_scramble_next(app: Variant,expected: Packed
 	var source:=_installed_standard_scramble_draft_source()
 	if source.is_empty() or source.bytes!=expected or not source.value.has("next_scramble"): return {}
 	var activate: bool=id.is_empty()
-	if activate==source.value.has("next_started"): return {}
+	if activate==source.value.has("next_started") or source.value.get("next_started",{}).has("opening"): return {}
 	var view: Dictionary=app.installed_dugout_d1_draft
 	if (activate and not view.get("standard_scramble_start_available",false)) \
 		or (not activate and view.get("state")!="scramble_next_roster"): return {}
@@ -15731,6 +15751,52 @@ static func _open_installed_equipment_match(app: Variant,expected: PackedByteArr
 	var source:=_bound_installed_named_game(expected)
 	return not source.is_empty() and _open_bound_installed_ordinary_match(app,expected,source.draft,false)
 
+static func _bound_installed_standard_scramble_new_opening(expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
+		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var source:=_installed_standard_scramble_draft_source()
+	if source.is_empty() or source.bytes!=expected or not source.value.has("next_started") \
+		or source.value.next_started.has("opening") or source.value.next_started.picks.size()!=4: return {}
+	var files:=_standard_scramble_snapshot_inventory()
+	var terminal:=_read_standard_scramble_snapshot(expected,files)
+	if terminal==null or _standard_scramble_snapshot_inventory()!=files:
+		terminal=_standard_scramble_draft_local(source.value)
+	var closed:=_project_standard_scramble_career_close(source.value,terminal)
+	var projected:=_project_standard_scramble_next(source.value,closed)
+	var fresh:=_standard_scramble_active_next(source.value,projected)
+	if fresh==null or EquipmentBase.play_slot(fresh)!="regular" or fresh.round_index!=0 or fresh.cash()!=0 \
+		or fresh.pending_fixture().get("id")!=0 or not _matches(expected): return {}
+	source.fresh=fresh
+	source.terminal=terminal
+	return source
+
+static func _save_installed_standard_scramble_new_opening(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_play.get("standard_scramble_new_opening",false) or not installed_dugout_d1_match_bound(app): return {}
+	var source:=_bound_installed_standard_scramble_new_opening(expected)
+	if source.is_empty(): return {}
+	var human:=_capture_installed_opening_human(app,Adapter.capture("ordinary",source.fresh))
+	if human.size()!=13 or human[0]!=0: return {}
+	var page:=_standard_scramble_draft_wire({"kind":"standard-scramble-new-season-opening-v1","human":human})
+	var ref:=preload("standard_d1_transition.gd").retry_page(page)
+	if ref.is_empty() or not _standard_scramble_apply_new_opening(source.fresh,page): return {}
+	var value: Dictionary=source.value.duplicate(true)
+	value.next_started.opening=ref
+	var body:=_standard_scramble_draft_wire(value)
+	var decoded: Variant=Owner._bytes_value(body)
+	if body.is_empty() or body.size()>_standard_scramble_draft_limit(value) \
+		or not _standard_scramble_draft_shape(decoded) or _standard_scramble_draft_wire(decoded)!=body \
+		or not Codec.same(decoded.next_started.opening,ref) or not installed_dugout_d1_match_bound(app) or not _matches(expected): return {}
+	saving=true
+	var saved: String=_write_exact_result(body,expected,true) if _keep_installed_dugout_d1_page(page) and _matches(expected) else "not_renamed"
+	saving=false
+	if saved=="renamed_unverified":
+		_invalidate()
+		return {"state":"standard_scramble_recheck","bytes":body}
+	if saved!="saved": return {}
+	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,source.terminal)
+	return _installed_standard_scramble_view(body,decoded,source.terminal)
+
 static func _bound_installed_standard_scramble_opening(expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
 		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
@@ -15790,7 +15856,8 @@ static func _bound_installed_standard_scramble_final(expected: PackedByteArray) 
 	return source
 
 static func _open_bound_installed_ordinary_match(app: Variant,expected: PackedByteArray,bound: SeasonState,
-		standard_opening: bool,standard_next: bool=false,standard_regular: bool=false,standard_semifinal: bool=false,standard_final: bool=false) -> bool:
+		standard_opening: bool,standard_next: bool=false,standard_regular: bool=false,standard_semifinal: bool=false,standard_final: bool=false,
+		standard_new_opening: bool=false) -> bool:
 	var slot:=EquipmentBase.play_slot(bound)
 	if slot.is_empty() or not bound.physical.pending.is_empty() or (standard_semifinal and slot!="semifinal") \
 		or (standard_final and slot!="final"): return false
@@ -15804,7 +15871,7 @@ static func _open_bound_installed_ordinary_match(app: Variant,expected: PackedBy
 		if fixture.get("id")!=32 or fixture.get("round")!=11 or fixture.get("neutral")!=true: return false
 	elif fixture.get("id")!=3*bound.round_index or fixture.get("round")!=bound.round_index: return false
 	# The stock managed route carries the earned gear and chosen lineup into play.
-	var state: MatchState=live.make_match() if standard_next or standard_regular or standard_semifinal or standard_final else Adapter.OrdinaryFixtures.match_for(live,fixture)
+	var state: MatchState=live.make_match() if standard_next or standard_regular or standard_semifinal or standard_final or standard_new_opening else Adapter.OrdinaryFixtures.match_for(live,fixture)
 	var field: FieldDefinition=SeasonState.field_for_fixture(fixture,live)
 	if state==null or field==null or not state.stadium.is_empty() or not state.sure_shot.enable_current_evidence(): return false
 	app.season=live
@@ -15814,7 +15881,8 @@ static func _open_bound_installed_ordinary_match(app: Variant,expected: PackedBy
 	app._open_match(state,int(fixture.home)==0,true,field.id)
 	if not is_instance_valid(app.lab) or app.lab._match_state!=state or app.season!=live: return false
 	_installed_dugout_d1_play={"app":weakref(app),"bytes":expected.duplicate(),"season":live,"state":state,
-		"lab":weakref(app.lab),"field":field,"fixture":int(fixture.id),"named_game":not standard_opening and not standard_next and not standard_regular and not standard_semifinal and not standard_final}
+		"lab":weakref(app.lab),"field":field,"fixture":int(fixture.id),"named_game":not standard_opening and not standard_next and not standard_regular and not standard_semifinal and not standard_final and not standard_new_opening}
+	if standard_new_opening: _installed_dugout_d1_play.standard_scramble_new_opening=true
 	if standard_opening: _installed_dugout_d1_play.standard_scramble_opening=true
 	if standard_next: _installed_dugout_d1_play.standard_scramble_round_two=true
 	if standard_regular: _installed_dugout_d1_play.standard_scramble_regular=true
@@ -16158,6 +16226,9 @@ static func open_installed_dugout_d1_match(app: Variant) -> bool:
 		return _open_installed_managed_final(app,expected) if app.installed_dugout_d1_draft.get("club_can_play_final",false) else false
 	if app.installed_dugout_d1_draft.get("state") in ["doubleheader_draft","doubleheader_paid"]:
 		return _open_installed_doubleheader_match(app,expected)
+	if app.installed_dugout_d1_draft.get("state")=="scramble_next_roster":
+		var next:=_bound_installed_standard_scramble_new_opening(expected)
+		return not next.is_empty() and _open_bound_installed_ordinary_match(app,expected,next.fresh,false,false,false,false,false,true)
 	if app.installed_dugout_d1_draft.get("state") in ["equipment_draft","equipment_paid","earnings_draft","earnings_paid","scramble_draft","scramble_paid"]:
 		return _open_installed_equipment_match(app,expected)
 	var source:=_bound_installed_dugout_d1(expected,true)
@@ -16307,6 +16378,7 @@ static func save_installed_dugout_d1_managed(app: Variant) -> Dictionary:
 	if not installed_dugout_d1_match_bound(app): return {}
 	var expected: PackedByteArray=app.saved_bytes
 	if _installed_dugout_d1_play.has("pair_binding"): return _save_installed_doubleheader_managed(app,expected)
+	if _installed_dugout_d1_play.get("standard_scramble_new_opening",false): return _save_installed_standard_scramble_new_opening(app,expected)
 	if _installed_dugout_d1_play.get("standard_scramble_opening",false): return _save_installed_standard_scramble_managed(app,expected)
 	if _installed_dugout_d1_play.get("standard_scramble_round_two",false): return _save_installed_standard_scramble_round_two(app,expected)
 	if _installed_dugout_d1_play.get("standard_scramble_regular",false): return _save_installed_standard_scramble_regular(app,expected)
