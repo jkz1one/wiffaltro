@@ -7741,9 +7741,38 @@ static func _standard_scramble_regular_receipt(before: SeasonState,after: Season
 	var fingerprint:=_standard_scramble_draft_fingerprint(after)
 	return {"version":1,"state_sha256":fingerprint} if not fingerprint.is_empty() else {}
 
+# Leave bounded space under the reader's existing one-megabyte reply cap.
+const STANDARD_SCRAMBLE_READER_IMAGE_WIRE: int=1024*1024-2048
+
 static func standard_scramble_draft_cold_valid(value: Variant) -> bool:
-	return Codec.keys(value,["draft_sha256","archive_sha256"]) and BaseArchive._digest(value.draft_sha256) \
-		and (value.archive_sha256=="" or BaseArchive._digest(value.archive_sha256))
+	if not value is Dictionary: return false
+	var keys: Array=["draft_sha256","archive_sha256"]
+	if value.has("terminal_image"): keys.append("terminal_image")
+	if not Codec.keys(value,keys) or not BaseArchive._digest(value.draft_sha256) \
+		or (value.archive_sha256!="" and not BaseArchive._digest(value.archive_sha256)): return false
+	if not value.has("terminal_image"): return true
+	var row: Variant=value.terminal_image
+	return BaseArchive._digest(value.archive_sha256) and Codec.keys(row,["bytes","deflate"]) \
+		and Codec.whole(row.bytes,1,STANDARD_SCRAMBLE_SNAPSHOT_LIMIT) \
+		and row.deflate is String and row.deflate.length()>0 and row.deflate.length()%4==0 \
+		and row.deflate.length()<=STANDARD_SCRAMBLE_READER_IMAGE_WIRE
+
+# This is only a materialized reply from the live read worker, not a save or
+# imported cache. The owner must already have consumed the exact nonce-bound
+# job and independently matched the current content-addressed archive.
+static func _standard_scramble_restore_reader_image(plan: Dictionary) -> SeasonState:
+	if not standard_scramble_draft_cold_valid(plan) or not plan.has("terminal_image"): return null
+	var row: Dictionary=plan.terminal_image
+	var packed:=Marshalls.base64_to_raw(row.deflate)
+	if packed.is_empty() or Marshalls.raw_to_base64(packed)!=row.deflate: return null
+	var canonical:=packed.decompress(int(row.bytes),FileAccess.COMPRESSION_DEFLATE)
+	if canonical.size()!=int(row.bytes) or Owner._hash(canonical)!=plan.draft_sha256: return null
+	var verified: Variant=Owner._bytes_value(canonical)
+	if not verified is Dictionary: return null
+	var restored:=Adapter.checked_restore("ordinary",verified)
+	var terminal: SeasonState=restored.get("season")
+	if terminal==null or _standard_scramble_draft_wire(Adapter.capture("ordinary",terminal))!=canonical: return null
+	return terminal
 
 static func _standard_scramble_draft_fingerprint(draft: SeasonState) -> String:
 	if draft==null: return ""
@@ -7760,12 +7789,21 @@ static func worker_standard_scramble_draft_cold(source: Dictionary) -> Dictionar
 	if verified.is_empty(): return {}
 	var replay_value:=value.duplicate()
 	replay_value.origin=verified
-	var digest:=_standard_scramble_draft_fingerprint(_standard_scramble_draft_local(replay_value))
-	if digest.is_empty(): return {}
-	var archive_sha: String=""
+	var terminal:=_standard_scramble_draft_local(replay_value)
+	if terminal==null: return {}
+	var image:=Adapter.capture("ordinary",terminal)
+	if image.is_empty(): return {}
+	var canonical:=_standard_scramble_draft_wire(image)
+	if canonical.is_empty(): return {}
+	var plan: Dictionary={"draft_sha256":Owner._hash(canonical),"archive_sha256":""}
 	if not archive.is_empty() and _standard_scramble_snapshot_inventory()==archive:
-		archive_sha=_standard_scramble_snapshot_page_hash(archive)
-	return {"draft_sha256":digest,"archive_sha256":archive_sha}
+		plan.archive_sha256=_standard_scramble_snapshot_page_hash(archive)
+		if canonical.size()<=STANDARD_SCRAMBLE_SNAPSHOT_LIMIT:
+			var packed:=canonical.compress(FileAccess.COMPRESSION_DEFLATE)
+			var encoded:=Marshalls.raw_to_base64(packed)
+			if not packed.is_empty() and encoded.length()<=STANDARD_SCRAMBLE_READER_IMAGE_WIRE:
+				plan.terminal_image={"bytes":canonical.size(),"deflate":encoded}
+	return plan
 
 static func _standard_scramble_career_close_shape(value: Dictionary) -> bool:
 	var row: Variant=value.career_close
@@ -8275,16 +8313,29 @@ static func open_installed_standard_scramble_draft(expected: PackedByteArray,rea
 	if source.is_empty() or source.bytes!=expected: return {}
 	var plan: Dictionary=reader.take_standard_scramble_draft_cold(expected)
 	if not standard_scramble_draft_cold_valid(plan): return {}
-	var draft:=_standard_scramble_draft_local(source.value)
-	if _standard_scramble_draft_fingerprint(draft)!=plan.draft_sha256 or not _matches(expected): return {}
+	var draft: SeasonState
+	var files:=PackedStringArray()
+	if plan.has("terminal_image"):
+		if not source.value.has("paid"): return {}
+		files=_standard_scramble_snapshot_inventory()
+		if files.is_empty() or _standard_scramble_snapshot_page_hash(files)!=plan.archive_sha256 or not _matches(expected): return {}
+		draft=_standard_scramble_restore_reader_image(plan)
+		if draft==null: return {}
+	else:
+		# An old, unpaid or oversized result retains the original replay path.
+		draft=_standard_scramble_draft_local(source.value)
+		if _standard_scramble_draft_fingerprint(draft)!=plan.draft_sha256: return {}
+	var view:=_installed_standard_scramble_view(expected,source.value,draft)
+	if view.is_empty() or not _matches(expected): return {}
+	if not files.is_empty() and _standard_scramble_snapshot_inventory()!=files: return {}
 	_invalidate()
 	_installed_standard_scramble_bound=expected.duplicate()
 	if not plan.archive_sha256.is_empty():
-		var files:=_standard_scramble_snapshot_inventory()
+		if files.is_empty(): files=_standard_scramble_snapshot_inventory()
 		if _standard_scramble_snapshot_page_hash(files)==plan.archive_sha256 and _matches(expected):
 			_standard_scramble_snapshot_pages=files
 			_publish_standard_scramble_snapshot(expected,draft,files)
-	return _installed_standard_scramble_view(expected,source.value,draft)
+	return view
 
 static func write_installed_standard_scramble_birth(expected: PackedByteArray,reader: Node) -> Dictionary:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1") or saving or _ticket!=null or not _installed_dugout_d1_lane() \
