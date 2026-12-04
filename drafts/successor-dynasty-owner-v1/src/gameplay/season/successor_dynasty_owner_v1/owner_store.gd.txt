@@ -7067,7 +7067,7 @@ const INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND: String="installed-standard-d2-scra
 const INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX: int=STANDARD_D2_SCRAMBLE_ORIGIN_MAX+8192
 const STANDARD_SCRAMBLE_SHOP_BYTES: int=64*1024
 const STANDARD_SCRAMBLE_SHOP_OPS: int=128
-const STANDARD_SCRAMBLE_CLOSED_LIMIT: int=EquipmentBase.REGULAR_LIMIT-3
+const STANDARD_SCRAMBLE_CLOSED_LIMIT: int=EquipmentBase.REGULAR_LIMIT-2
 const STANDARD_SCRAMBLE_DATE_BYTES: int=1024
 const STANDARD_SCRAMBLE_ROUND_TWO_HUMAN_KIND: String="standard-scramble-round-two-human-v1"
 const STANDARD_SCRAMBLE_REGULAR_HUMAN_KIND: String="standard-scramble-regular-human-v1"
@@ -7137,7 +7137,8 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 			if row is Dictionary and row.has("shop"): fields.append("shop")
 			if not Codec.keys(row,fields) or not Codec.whole(row.round,date,date) \
 				or not _standard_scramble_regular_refs_valid([row.page],pages_used,1,1) \
-				or not _standard_scramble_regular_refs_valid(row.refs,pages_used,2,2) \
+				or not _standard_scramble_regular_refs_valid(row.refs,pages_used,2,EquipmentBase.DugoutTitle.regular_report_cap(date)) \
+				or not EquipmentBase.DugoutTitle.regular_projection_shape(date,row.refs.size(),false) \
 				or (row.has("shop") and not _standard_scramble_shop_log_valid(row.shop)) \
 				or not Codec.keys(row.paid,["version","state_sha256"]) or not Codec.whole(row.paid.version,1,1) \
 				or not BaseArchive._digest(row.paid.state_sha256): return false
@@ -7154,8 +7155,8 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if value.has("regular_cpu"):
 		var cpu: Variant=value.regular_cpu
 		if not value.has("regular_human") or not Codec.keys(cpu,["round","refs"]) \
-			or not Codec.whole(cpu.round,date,date) or date>=EquipmentBase.REGULAR_LIMIT-1 \
-			or not _standard_scramble_regular_refs_valid(cpu.refs,pages_used,1,2): return false
+			or not Codec.whole(cpu.round,date,date) or date>=EquipmentBase.REGULAR_LIMIT \
+			or not _standard_scramble_regular_refs_valid(cpu.refs,pages_used,1,EquipmentBase.DugoutTitle.regular_report_cap(date)): return false
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
@@ -7284,8 +7285,9 @@ static func _standard_scramble_replay_regular_game(session: SeasonState,date: in
 
 # A page contains the stock request-bound envelope, not an authority token.
 static func _standard_scramble_cpu_page(bytes: PackedByteArray,fixture: int,managed: int=0) -> Dictionary:
-	if bytes.is_empty() or managed<0 or managed%3!=0 or managed>=3*(EquipmentBase.REGULAR_LIMIT-1) \
-		or fixture<managed+1 or fixture>managed+2: return {}
+	if bytes.is_empty() or managed<0 or managed%3!=0 or managed>=3*EquipmentBase.REGULAR_LIMIT: return {}
+	var date: int=int(managed/3.0)
+	if fixture<managed+1 or fixture>managed+EquipmentBase.DugoutTitle.regular_report_cap(date): return {}
 	var row: Variant=Owner._bytes_value(bytes)
 	if not Codec.keys(row,["fixture","request","report"]) or not Codec.whole(row.fixture,fixture,fixture) \
 		or not BaseArchive._digest(row.request) or not row.report is Dictionary \
@@ -7375,19 +7377,24 @@ static func _standard_scramble_regular_projection(season: SeasonState,date: int)
 	var witness: Dictionary=season.physical.pending
 	var managed: int=3*date
 	if not Codec.keys(witness,["human","reports"]) or not witness.human is Array or witness.human.size()!=13 \
-		or witness.human[0]!=managed or not witness.reports is Array or witness.reports.size()>2: return {}
+		or witness.human[0]!=managed or not witness.reports is Array \
+		or witness.reports.size()>EquipmentBase.DugoutTitle.regular_report_cap(date): return {}
 	var count: int=witness.reports.size()
-	if count>0 and date==EquipmentBase.REGULAR_LIMIT-1: return {}
 	for i: int in count:
 		if not witness.reports[i] is Dictionary or witness.reports[i].get("fixture")!=managed+i+1: return {}
 	var result:=Adapter.OrdinaryPending.project(season)
 	var next: SeasonState=result.get("candidate")
 	if result.has("error") or next==null: return {}
-	if count<2:
-		if not result.get("fixture") is Dictionary or result.fixture.get("id")!=managed+1+count \
-			or result.fixture.get("round")!=date: return {}
-	elif result.has("fixture") or not EquipmentBase._regular_boundary(next,date+1) \
-		or not next.physical.pending.is_empty() or not Codec.same(next.results.slice(0,managed),season.results): return {}
+	var has_job: bool=result.has("fixture")
+	if not EquipmentBase.DugoutTitle.regular_projection_shape(date,count,has_job): return {}
+	if has_job:
+		var id: int=managed+1+count
+		var fixture_round: int=date if id<30 else (10 if id<32 else 11)
+		if not result.fixture is Dictionary or result.fixture.get("id")!=id or result.fixture.get("round")!=fixture_round \
+			or result.fixture.get("away")==0 or result.fixture.get("home")==0: return {}
+	elif not EquipmentBase._regular_boundary(next,date+1) or not next.physical.pending.is_empty() \
+		or not Codec.same(next.results.slice(0,managed),season.results) \
+		or not Codec.same(next.physical.reports,season.physical.reports+witness.reports): return {}
 	return result
 
 static func _standard_scramble_round_two_ready(season: SeasonState) -> bool:
@@ -7493,43 +7500,55 @@ static func _standard_scramble_round_two_receipt(before: SeasonState,after: Seas
 # per scheduled club. CPU wallets may spend rewards in their own markets.
 static func _standard_scramble_regular_receipt(before: SeasonState,after: SeasonState,date: int) -> Dictionary:
 	var first: int=3*date
-	if date<2 or date>=EquipmentBase.REGULAR_LIMIT-1 or not EquipmentBase._regular_boundary(before,date) \
-		or not _standard_scramble_regular_ready(after,date+1) \
+	if date<2 or date>=EquipmentBase.REGULAR_LIMIT or not EquipmentBase._regular_boundary(before,date): return {}
+	var terminal: bool=date==EquipmentBase.REGULAR_LIMIT-1
+	var destination: String=EquipmentBase.DugoutTitle.final_regular_destination(after) if terminal else ""
+	if (terminal and destination.is_empty()) or (not terminal and not _standard_scramble_regular_ready(after,date+1)) \
 		or not Codec.same(after.picks,before.picks) or not Codec.same(after.league_rules,before.league_rules) \
 		or not Codec.same(after.results.slice(0,first),before.results) \
 		or not Codec.same(after.player_results.slice(0,date),before.player_results): return {}
 	var witness: Dictionary=before.physical.pending
 	if not Codec.keys(witness,["human","reports"]) or not witness.human is Array or witness.human.size()!=13 \
-		or witness.human[0]!=first or not witness.reports is Array or witness.reports.size()!=2 \
+		or witness.human[0]!=first or not witness.reports is Array \
+		or witness.reports.size()!=(5 if destination=="missed" else 2) \
 		or not Codec.same(after.physical.reports.slice(0,2*date),before.physical.reports) \
 		or not Codec.same(after.physical.reports.slice(2*date),witness.reports): return {}
+	# Match every native result and build the chronological new wallet suffix.
+	# A missed postseason finishes the CPU bracket in this same native transaction.
+	var additions: Dictionary={}
 	var clubs: Dictionary={}
-	for id: int in range(first,first+3):
+	for id: int in range(first,first+1+witness.reports.size()):
 		var game: Dictionary=after.results[id]
 		var scores: Array=witness.human.slice(1,3)
 		if id>first:
 			var detail: Dictionary=witness.reports[id-first-1].report.physical
 			scores=[detail.away_runs,detail.home_runs]
-		if game.get("id")!=id or game.get("round")!=date or not Codec.same([game.away_runs,game.home_runs],scores): return {}
+		var game_round: int=date if id<30 else (10 if id<32 else 11)
+		if game.get("id")!=id or game.get("round")!=game_round or not Codec.same([game.away_runs,game.home_runs],scores): return {}
 		for club: int in [int(game.away),int(game.home)]:
-			if club<0 or club>5 or clubs.has(club): return {}
-			var key:=str(club)
-			var prior: SeasonBuild=before.build if club==0 else before.opponents.clubs[key].build
-			var current: SeasonBuild=after.build if club==0 else after.opponents.clubs[key].build
+			if club<0 or club>5 or (id<first+3 and clubs.has(club)) or (id>=first+3 and club==0): return {}
+			if id<first+3: clubs[club]=true
 			var won: bool=SeasonState._winner(game)==club
-			var old_bank: Dictionary=prior._bank.view().rewards
-			var new_bank: Dictionary=old_bank.duplicate()
-			var game_key:=str(id)
-			if old_bank.size()!=date or new_bank.has(game_key): return {}
-			new_bank[game_key]=won
-			var old_rows: Array=prior._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")
-			var rows: Array=current._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")
-			if old_rows.size()!=date or rows.size()!=date+1 or not Codec.same(rows.slice(0,date),old_rows) \
-				or rows[date].get("game")!=id or rows[date].get("win")!=won \
-				or not Codec.same(current._bank.view().rewards,new_bank): return {}
-			clubs[club]=true
+			var suffix: Array=additions.get(club,[])
+			suffix.append({"game":id,"win":won})
+			additions[club]=suffix
 			if club==0 and (id!=first or after.cash()!=before.cash()+LeagueRules.game_income(before.league_rules,won)): return {}
 	if clubs.size()!=6: return {}
+	for club: int in range(6):
+		var key:=str(club)
+		var prior: SeasonBuild=before.build if club==0 else before.opponents.clubs[key].build
+		var current: SeasonBuild=after.build if club==0 else after.opponents.clubs[key].build
+		var new_bank: Dictionary=prior._bank.view().rewards.duplicate()
+		var old_rows: Array=prior._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")
+		var rows: Array=current._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")
+		var suffix: Array=additions[club]
+		if new_bank.size()!=date or old_rows.size()!=date or rows.size()!=date+suffix.size() 				or not Codec.same(rows.slice(0,date),old_rows): return {}
+		for i: int in suffix.size():
+			var wanted: Dictionary=suffix[i]
+			var game_key:=str(wanted.game)
+			if new_bank.has(game_key) or rows[date+i].get("game")!=wanted.game or rows[date+i].get("win")!=wanted.win: return {}
+			new_bank[game_key]=wanted.win
+		if not Codec.same(current._bank.view().rewards,new_bank): return {}
 	var expected_gear: Dictionary={}
 	for id: String in before.build.view().used_gear: expected_gear[id]=true
 	for id: String in witness.human[4]:
@@ -7586,14 +7605,24 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		view.regular_held=true
 		view.club_score=draft.physical.pending.human.slice(1,3)
 		view.cpu_reports=value.get("regular_cpu",{}).get("refs",[]).size()
-		view.more_cpu=draft.round_index<EquipmentBase.REGULAR_LIMIT-1 and view.cpu_reports<view.cpu_total
+		view.more_cpu=view.cpu_reports<view.cpu_total
 		view.regular_can_settle=view.cpu_reports==view.cpu_total
+		if draft.round_index==EquipmentBase.REGULAR_LIMIT-1 and view.cpu_reports>=2:
+			var terminal:=_standard_scramble_regular_projection(draft,draft.round_index)
+			view.more_cpu=terminal.has("fixture")
+			view.regular_can_settle=not terminal.is_empty() and not view.more_cpu
+			if view.more_cpu or view.cpu_reports>2: view.cpu_total=EquipmentBase.DugoutTitle.regular_report_cap(draft.round_index)
 	if paid:
 		view.results=draft.results.duplicate(true)
 		view.can_shop=_standard_scramble_regular_shop_window(draft,draft.round_index) if later_paid else draft.shop_available()
 	if later_paid:
 		view.next_fixture=draft.pending_fixture().duplicate(true)
 		view.used_gear=draft.build.view().used_gear.duplicate()
+		if draft.round_index==EquipmentBase.REGULAR_LIMIT:
+			view.finish=EquipmentBase.DugoutTitle.final_regular_destination(draft)
+			view.stage="semifinal" if view.finish=="semifinal" else ""
+			view.playoff_seeds=draft.playoff_seeds.duplicate()
+			view.semifinals=draft.semifinals.duplicate(true)
 	for id: String in view.offers:
 		var profile: Dictionary=draft.build.player(id)
 		if not profile.get("stats") is Dictionary: continue
@@ -15731,7 +15760,6 @@ static func _installed_standard_scramble_pending(expected: PackedByteArray) -> D
 	var round_two: bool=source.value.has("round_two_human") and not source.value.has("round_two_paid")
 	if not regular and not round_two and source.value.has("paid"): return {}
 	var date: int=int(source.value.regular_human.round) if regular else int(round_two)
-	if regular and date>=EquipmentBase.REGULAR_LIMIT-1: return {}
 	var draft:=_standard_scramble_draft_local(source.value)
 	if draft==null or not _matches(expected): return {}
 	var projection:=_standard_scramble_regular_projection(draft,date) if regular else (_standard_scramble_round_two_projection(draft) if round_two else _standard_scramble_opening_projection(draft))
@@ -16013,7 +16041,7 @@ static func _stage_installed_standard_scramble_cpu(plan: Dictionary,lease: Dicti
 	if prior.is_empty() or witness.reports.size()!=count+1 or not Codec.same(witness.human,prior.physical.pending.human) \
 		or not Codec.same(witness.reports.slice(0,count),prior.physical.pending.reports): return {}
 	var date: int=int(plan.round)
-	var regular: bool=date>=2 and date<EquipmentBase.REGULAR_LIMIT-1 and plan.managed_id==3*date and plan.source.value.has("regular_human")
+	var regular: bool=date>=2 and date<EquipmentBase.REGULAR_LIMIT and plan.managed_id==3*date and plan.source.value.has("regular_human")
 	var round_two: bool=date==1 and plan.managed_id==3 and plan.source.value.has("round_two_human")
 	if regular and plan.source.value.regular_human.round!=date: return {}
 	if not regular and not round_two and (date!=0 or plan.managed_id!=0 or plan.source.value.has("paid")): return {}
@@ -16299,8 +16327,9 @@ static func _settle_installed_standard_scramble_round(plan: Dictionary,expected:
 	var before: SeasonState=plan.session
 	var after: SeasonState=plan.projection.get("candidate")
 	var value: Dictionary=plan.source.value
-	if plan.count!=2 or plan.projection.has("fixture") or plan.source.bytes!=expected: return {}
+	if plan.projection.has("fixture") or plan.source.bytes!=expected: return {}
 	if plan.round>=2: return _settle_installed_standard_scramble_regular(plan,expected)
+	if plan.count!=2: return {}
 	var round_two: bool=plan.round==1 and plan.managed_id==3 and value.has("round_two_human") and value.has("paid")
 	if not round_two and (plan.round!=0 or plan.managed_id!=0 or value.has("paid")): return {}
 	var key: String="round_two_paid" if round_two else "paid"
@@ -16330,7 +16359,8 @@ static func _settle_installed_standard_scramble_regular(plan: Dictionary,expecte
 	var date: int=int(plan.round)
 	var value: Dictionary=plan.source.value
 	if plan.managed_id!=3*date or not value.has("regular_human") or not value.has("regular_cpu") \
-		or value.regular_human.round!=date or value.regular_cpu.round!=date or value.regular_cpu.refs.size()!=2: return {}
+		or value.regular_human.round!=date or value.regular_cpu.round!=date \
+		or not EquipmentBase.DugoutTitle.regular_projection_shape(date,value.regular_cpu.refs.size(),false): return {}
 	var after: SeasonState=plan.projection.get("candidate")
 	var receipt:=_standard_scramble_regular_receipt(plan.session,after,date)
 	if receipt.is_empty(): return {}
