@@ -378,7 +378,19 @@ static func _restore_d3_draft(head_bytes: PackedByteArray,pages: Array[PackedByt
 
 # Cold admission for the no-game D4 draft only. The ordered pages are
 # replayed through their native rules and the new head is rederived exactly.
-static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary) -> SeasonState:
+static func d4_held_opening(season: SeasonState) -> bool:
+	if season==null or season.career==null or season.build==null or season.physical==null \
+			or not ClubCareer.same(season.league_rules,LeagueRules.capture_tier("dugout",4)) \
+			or not Archive._owner().Adapter.OrdinaryRuntime.CommonStart.detached_earned_dugout_d4(season.career.start_basis) \
+			or season.phase!=SeasonState.Phase.REGULAR or season.picks.size()!=4 or season.cash()!=0 \
+			or season.opponents==null or season.opponents.clubs.size()!=5 or season.round_index!=0 \
+			or season.pending_fixture().get("id")!=0 or not season.results.is_empty() \
+			or not season.player_results.is_empty() or not season.physical.reports.is_empty(): return false
+	var pending: Dictionary=season.physical.pending
+	return SeasonOwnership._keys(pending,["human","reports"]) and pending.human is Array \
+		and pending.human.size()==13 and pending.human[0]==0 and pending.reports is Array and pending.reports.is_empty()
+
+static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false) -> SeasonState:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null
 	var h: Dictionary=Archive._head(head_bytes)
 	if h.is_empty() or int(h.ordinal)!=5 or pages.size()!=4 \
@@ -408,5 +420,11 @@ static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 	if not draft_boundary_for_tier(draft,4): return null
 	var expected: Dictionary=staged.current
 	var api:=Archive._owner()
+	if held:
+		if not value.ordinary.get("physical") is Dictionary or not value.ordinary.physical.get("pending") is Dictionary: return null
+		draft.physical.pending=value.ordinary.physical.pending.duplicate(true)
+		if not d4_held_opening(draft): return null
+		var check: Dictionary=api.Adapter.OrdinaryPending.project(draft)
+		if check.has("error") or not check.get("fixture") is Dictionary or check.fixture.get("id")!=1: return null
 	expected.ordinary=api.Adapter.Ordinary.capture(draft)
 	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
