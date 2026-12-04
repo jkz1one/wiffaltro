@@ -515,24 +515,38 @@ static func d4_round_two_proof(paid: SeasonState,fixture: Dictionary) -> Diction
 	return {"fixture":[int(fixture.id),int(fixture.round),int(fixture.away),int(fixture.home)],
 		"field":String(field.id),"players":players,"tier":4,"cash":paid.cash()}
 
-static func d4_round_two_human(paid: SeasonState,witness: Dictionary) -> bool:
-	if paid==null or not SeasonOwnership._keys(witness,["start","human"]): return false
+static func d4_round_two_projection(paid: SeasonState,witness: Dictionary) -> Dictionary:
+	var fields: Array=["start","human"]
+	if witness.has("reports"): fields.append("reports")
+	if paid==null or not SeasonOwnership._keys(witness,fields): return {}
 	var api:=Archive._owner()
 	var fixture:=paid.pending_fixture()
 	var start:=d4_round_two_proof(paid,fixture)
 	var evidence: Script=preload("res://src/gameplay/season/successor_live_play_v1/evidence_boundary.gd")
-	if start.is_empty() or not api.Codec.same(start,witness.start) \
-			or not evidence.codec_human_shape(witness.human,paid.league_rules,paid.build.pitch_catalog_signature()) \
-			or witness.human[0]!=3: return false
-	# Exercise the same native result rules on this disposable paid replay.
-	# CPU jobs and the second payout remain separate from the held human wire.
+	var reports: Variant=witness.get("reports",[])
+	var catalog: String=paid.build.pitch_catalog_signature()
+	if start.is_empty() or not api.Codec.same(start,witness.start) or not evidence.codec_human_shape(witness.human,paid.league_rules,catalog) \
+			or witness.human[0]!=3 or not reports is Array or reports.size()>2: return {}
+	for i: int in reports.size():
+		var row: Variant=reports[i]
+		if not row is Dictionary or row.get("fixture")!=4+i or not api.Adapter.OrdinaryFixtures.envelope(row,catalog): return {}
+	paid.physical.reports.append_array(reports.duplicate(true))
 	paid.physical.projecting=true
-	var finished: bool=paid.callv("record_player_result",witness.human)
-	return not finished and paid.physical.error.is_empty() and paid.physical.cursor==2 \
-		and paid.physical.needed.get("id")==4 and paid.physical.needed.get("round")==1 \
-		and paid.results.size()==4 and paid.player_results.size()==2 \
-		and api.Codec.same([paid.results.back().id,paid.results.back().away_runs,paid.results.back().home_runs],
-			witness.human.slice(0,3))
+	var completed: bool=paid.callv("record_player_result",witness.human)
+	var count: int=reports.size()
+	if not paid.physical.error.is_empty() or paid.physical.cursor!=2+count or paid.results.size()!=4+count \
+			or paid.player_results.size()!=2 or not api.Codec.same([paid.results[3].id,paid.results[3].away_runs,paid.results[3].home_runs],
+			witness.human.slice(0,3)): return {}
+	if count<2:
+		if completed or paid.physical.needed.get("id")!=4+count or paid.physical.needed.get("round")!=1: return {}
+		return {"candidate":paid,"fixture":paid.physical.needed.duplicate(true)}
+	if not completed or paid.round_index!=2 or not paid.physical.needed.is_empty() \
+			or not api.Adapter.OrdinaryPending.Original._receipts(paid): return {}
+	paid.physical.projecting=false
+	return {"candidate":paid}
+
+static func d4_round_two_human(paid: SeasonState,witness: Dictionary) -> bool:
+	return not d4_round_two_projection(paid,witness).is_empty()
 
 static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={}) -> SeasonState:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null

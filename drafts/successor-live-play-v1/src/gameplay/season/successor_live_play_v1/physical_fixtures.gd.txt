@@ -91,11 +91,44 @@ static func d4_round_two_start(season: SeasonState, fixture: Dictionary) -> bool
 			or not ClubCareer.same(fixture,season.pending_fixture()) or (fixture.home!=0)==(fixture.away!=0): return false
 	var p: SeasonPhysicalFixtures=season.physical
 	if p==null or p.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd") \
-			or p.cursor!=2 or p.reports.size()!=2 or not p.pending.is_empty() or not p.needed.is_empty() or not p.error.is_empty() \
+			or p.cursor!=2 or not d4_round_two_report_order(p) or (not p.projecting and p.reports.size()!=2) \
+			or not p.pending.is_empty() or not p.needed.is_empty() or not p.error.is_empty() \
 			or season.results.size()!=3 or season.player_results.size()!=1 or season.player_results[0].get("id")!=0: return false
 	for i: int in 3:
 		if season.results[i].get("id")!=i: return false
-	return p.reports[0].get("fixture")==1 and p.reports[1].get("fixture")==2
+	return true
+
+static func d4_round_two_report_order(physical: SeasonPhysicalFixtures) -> bool:
+	if physical.reports.size()<2 or physical.reports.size()>4: return false
+	var ids: Array[int]=[1,2,4,5]
+	for index: int in physical.reports.size():
+		if not physical.reports[index] is Dictionary or physical.reports[index].get("fixture")!=ids[index]: return false
+	return true
+
+static func _dugout_d4_round_two_cpu(season: SeasonState,fixture: Dictionary) -> bool:
+	if season==null or not OS.has_feature("wiffaltro_catalog_forward_v1") or season.career==null \
+			or season.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/runtime.gd") \
+			or not preload("common_start.gd").detached_earned_dugout_d4(season.career.start_basis) \
+			or not ClubCareer.same(season.league_rules,LeagueRules.capture_tier("dugout",4)) \
+			or not season.league_live or season.phase!=SeasonState.Phase.REGULAR or season.round_index!=1 \
+			or season.picks.size()!=4 or season.ownership==null or not season.home_property.is_empty() \
+			or not season.npc_venues.is_empty() or not season.final_venue.is_empty() \
+			or not season.inventory_rules.is_empty() or not season._league_home_context.is_empty() \
+			or not SeasonOwnership._whole(fixture.get("id"),4,5) or not SeasonOwnership._whole(fixture.get("round"),1,1): return false
+	var i: int=int(fixture.id)
+	var p: SeasonPhysicalFixtures=season.physical
+	if p==null or p.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd") \
+			or not p.projecting or not p.pending.is_empty() or not p.error.is_empty() \
+			or (not p.needed.is_empty() and not ClubCareer.same(p.needed,fixture)) \
+			or p.cursor!=i-2 or not d4_round_two_report_order(p) or p.reports.size()<p.cursor \
+			or season.schedule.size()!=30 or not ClubCareer.same(SeasonVenues.fixture_for_id(season,i),fixture) \
+			or season.player_results.size()!=2 or season.player_results[0].get("id")!=0 \
+			or season.player_results[1].get("id")!=3 or season.results.size()!=i: return false
+	if not SeasonOwnership._whole(fixture.get("away"),1,5) or not SeasonOwnership._whole(fixture.get("home"),1,5) \
+			or fixture.away==fixture.home: return false
+	for j: int in i:
+		if season.results[j].get("id")!=j: return false
+	return true
 
 
 # The opening CPU job is built from the transient settlement fork, not the
@@ -129,7 +162,7 @@ static func _dugout_d4_opening_cpu(season: SeasonState,fixture: Dictionary) -> b
 
 
 static func match_for(season: SeasonState, fixture: Dictionary) -> MatchState:
-	var projected: bool=_dugout_d4_opening_cpu(season,fixture)
+	var projected: bool=_dugout_d4_opening_cpu(season,fixture) or _dugout_d4_round_two_cpu(season,fixture)
 	if season!=null and season.league_rules.get("league","")=="doubleheader":
 		projected=not load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd").projected_npc_fixture(season,fixture).is_empty()
 		if not projected: return null
@@ -294,7 +327,7 @@ static func request_key(season: SeasonState, fixture: Dictionary) -> String:
 	# reconstruction from authored rules yields ints; retain the same pinned
 	# digest after checking exact schedule identity, without changing old lanes.
 	var request_fixture: Dictionary=fixture
-	if _dugout_d4_opening_cpu(season,fixture):
+	if _dugout_d4_opening_cpu(season,fixture) or _dugout_d4_round_two_cpu(season,fixture):
 		request_fixture=fixture.duplicate()
 		for key: String in ["id","round","home","away"]:
 			request_fixture[key]=float(fixture[key])

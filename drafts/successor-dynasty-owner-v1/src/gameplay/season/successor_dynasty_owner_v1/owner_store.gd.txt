@@ -21,6 +21,7 @@ const INSTALLED_DUGOUT_D4_OPENING_CPU_VERSION := 26
 const INSTALLED_DUGOUT_D4_OPENING_PAID_VERSION := 27
 const INSTALLED_DUGOUT_D4_OPENING_SHOP_VERSION := 28
 const INSTALLED_DUGOUT_D4_ROUND_TWO_HELD_VERSION := 29
+const INSTALLED_DUGOUT_D4_ROUND_TWO_CPU_VERSION := 30
 const INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT := 1024 * 1024
 const INSTALLED_DUGOUT_D4_DRAFT_LIMIT := 512 * 1024
 const INSTALLED_DUGOUT_D1_PAGES := "user://wiffaltro-installed-dugout-d1-pages-v1"
@@ -3134,11 +3135,11 @@ static func inspect_installed_earned_dugout_d1(owner: RefCounted, expected: Pack
 # Neither the older installed formats nor a D4 physical game is widened here.
 static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1") \
-			or not Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_ROUND_TWO_HELD_VERSION): return {}
+			or not Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_ROUND_TWO_CPU_VERSION): return {}
 	var version: int=int(value.version)
 	var paid: bool=version>=INSTALLED_DUGOUT_D4_OPENING_PAID_VERSION
 	var shop: bool=version>=INSTALLED_DUGOUT_D4_OPENING_SHOP_VERSION
-	var round_two: bool=version==INSTALLED_DUGOUT_D4_ROUND_TWO_HELD_VERSION
+	var round_two: bool=version>=INSTALLED_DUGOUT_D4_ROUND_TWO_HELD_VERSION
 	var fields: Array=["kind","version","head","current"]
 	if paid: fields.append("opening_paid")
 	if shop: fields.append("opening_shop")
@@ -3158,9 +3159,13 @@ static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 		if receipt.wallets[0][1]!=0 or receipt.wallets[0][2]!=receipt.cash: return {}
 	if shop and not preload("earned_dugout_d2.gd").d4_opening_shop_shape(value.opening_shop) \
 			and (not round_two or not Codec.same(value.opening_shop,{})): return {}
-	if round_two and (not Codec.keys(value.round_two,["start","human"]) or not value.round_two.start is Dictionary \
-			or not value.round_two.human is Array or value.round_two.human.size()!=13 \
-			or not Codec.whole(value.round_two.human[0],3,3)): return {}
+	if round_two:
+		var cpu: bool=version==INSTALLED_DUGOUT_D4_ROUND_TWO_CPU_VERSION
+		var shape: Array=["start","human","reports"] if cpu else ["start","human"]
+		if not Codec.keys(value.round_two,shape) or not value.round_two.start is Dictionary \
+				or not value.round_two.human is Array or value.round_two.human.size()!=13 \
+				or not Codec.whole(value.round_two.human[0],3,3): return {}
+		if cpu and (not value.round_two.reports is Array or value.round_two.reports.is_empty() or value.round_two.reports.size()>2): return {}
 	var wire: PackedByteArray=BaseArchive._wire(value.head)
 	var head:=BaseArchive._head(wire)
 	var current: Dictionary=value.current
@@ -3187,7 +3192,7 @@ static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 		"d4_limit":INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT if version>=INSTALLED_DUGOUT_D4_OPENING_CPU_VERSION else INSTALLED_DUGOUT_D4_DRAFT_LIMIT}
 
 static func _installed_dugout_d1_parts(value: Variant) -> Dictionary:
-	if value is Dictionary and Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_ROUND_TWO_HELD_VERSION):
+	if value is Dictionary and Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_ROUND_TWO_CPU_VERSION):
 		return _installed_dugout_d4_draft_parts(value)
 	if not Codec.keys(value,["kind","version","head","current"]) \
 			or not value.kind is String or value.kind!=INSTALLED_DUGOUT_D1_KIND or not Codec.whole(value.version,1,20) \
@@ -5561,7 +5566,8 @@ static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
 				"cash":draft.cash() if receipt.is_empty() else int(source.d4_opening_shop.get("cash",receipt.cash)),
 				"state":"dugout_d4_round_two_held" if not round_two.is_empty() else ("dugout_d4_opening_held" if receipt.is_empty() else "dugout_d4_opening_paid"),
 				"score":draft.physical.pending.human.slice(1,3),"cpu_scores":scores,
-				"round_two_score":[] if round_two.is_empty() else round_two.human.slice(1,3)}
+				"round_two_score":[] if round_two.is_empty() else round_two.human.slice(1,3),
+				"round_two_cpu_scores":_d4_round_two_cpu_scores(round_two.get("reports",[]))}
 		if not earned_d4.draft_boundary_for_tier(draft,4): return {}
 		return {"bytes":expected.duplicate(),"tier":4,"picks":draft.picks.duplicate(),"offers":draft.offers(),
 			"credits":int(source.current.common.aggregate.currency),"cash":draft.cash(),
@@ -17415,6 +17421,22 @@ static func _installed_standard_scramble_pending(expected: PackedByteArray) -> D
 	return {"source":source,"session":draft,"projection":projection,"round":date,"managed_id":3*date,
 		"count":draft.physical.pending.reports.size(),"standard_scramble":true}
 
+static func _d4_round_two_cpu_scores(rows: Array) -> Array:
+	var scores: Array=[]
+	for row: Dictionary in rows:
+		scores.append([int(row.report.physical.away_runs),int(row.report.physical.home_runs)])
+	return scores
+
+static func _d4_round_two_pending(source: Dictionary,witness: Dictionary) -> Dictionary:
+	if source.d4_opening_paid.is_empty() or source.d4_round_two.is_empty(): return {}
+	var earned: Script=preload("earned_dugout_d2.gd")
+	var paid: SeasonState=earned.d4_round_two_state(earned.project_d4_opening(_installed_dugout_d1_bound.draft),
+		source.d4_opening_paid,source.d4_opening_shop)
+	var result: Dictionary=earned.d4_round_two_projection(paid,witness)
+	if result.is_empty(): return {}
+	return {"source":source,"projection":result,"count":witness.get("reports",[]).size(),"round":1,
+		"managed_id":3,"d4_round_two_cpu":true}
+
 static func _installed_dugout_d1_pending(expected: PackedByteArray) -> Dictionary:
 	if not expected.is_empty() and expected==_installed_standard_scramble_bound:
 		return _installed_standard_scramble_pending(expected)
@@ -17447,7 +17469,8 @@ static func _installed_dugout_d1_pending(expected: PackedByteArray) -> Dictionar
 		if projection.is_empty(): return {}
 		return {"source":source,"projection":projection,"session":dynasty,"count":dynasty.physical.pending.reports.size(),
 			"round":round,"managed_id":int(dynasty.pending_fixture().id),"dynasty":true,"semifinal":post,"carried":carried}
-	if source.tier==4 and not source.d4_opening_paid.is_empty(): return {}
+	if source.tier==4 and not source.d4_opening_paid.is_empty():
+		return _d4_round_two_pending(source,source.d4_round_two) if not source.d4_round_two.is_empty() else {}
 	var plan:=preload("earned_dugout_d2.gd").project_d4_opening(_installed_dugout_d1_bound.draft) if source.tier==4 else _installed_dugout_d1_project_pending(_installed_dugout_d1_bound.draft)
 	if not plan.is_empty(): plan.source=source
 	return plan
@@ -17470,7 +17493,7 @@ static func _installed_dugout_d1_project_pending(session: SeasonState) -> Dictio
 static func _installed_dugout_d1_round_app(app: Variant) -> bool:
 	return is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 		and app.career_owner==null and app.season==null and not is_instance_valid(app.lab) \
-		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_opening_held","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
+		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_opening_held","dugout_d4_round_two_held","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
 
 # Only the actual OrdinaryRunner's completion for the projected fixture can
 # append one receipt. No score/fixture selector or fallback save is exposed.
@@ -17566,6 +17589,7 @@ static func _stage_installed_dugout_d1_cpu(lease: Dictionary,report: Dictionary)
 	if round_plan.get("paired_game",false): return _stage_installed_doubleheader_cpu(round_plan,lease,report)
 	if round_plan.get("named_game",false): return _stage_installed_equipment_cpu(round_plan,lease.bytes,report)
 	if round_plan.get("dynasty",false): return _stage_installed_earned_dynasty_cpu(round_plan,lease.bytes,report)
+	if round_plan.get("d4_round_two_cpu",false): return _stage_installed_dugout_d4_round_two_cpu(round_plan,lease,report)
 	var admitted: Dictionary=Adapter.OrdinaryPending.stage_report(round_plan.session,report)
 	if admitted.has("error") or not admitted.get("candidate") is SeasonState: return {}
 	var candidate: SeasonState=admitted.candidate
@@ -17582,6 +17606,36 @@ static func _stage_installed_dugout_d1_cpu(lease: Dictionary,report: Dictionary)
 			or not Codec.same(recorded.physical.reports,prior.physical.reports) \
 			or not Codec.same(recorded.build,prior.build): return {}
 	return _write_installed_dugout_d1_opening(round_plan.source,lease.bytes,recorded,native)
+
+static func _stage_installed_dugout_d4_round_two_cpu(plan: Dictionary,lease: Dictionary,report: Dictionary) -> Dictionary:
+	if saving or _ticket!=null or not Codec.primitive(report) or not Codec.whole(lease.count,0,1): return {}
+	var source: Dictionary=plan.source
+	var witness: Dictionary=source.d4_round_two.duplicate(true)
+	var rows: Array=witness.get("reports",[])
+	var request: String=Adapter.OrdinaryFixtures.request_key(plan.projection.candidate,plan.projection.fixture)
+	if not BaseArchive._digest(request) or rows.size()!=lease.count: return {}
+	var row: Variant=Owner._bytes_value(_standard_scramble_draft_wire({"fixture":int(lease.fixture),"request":request,"report":report}))
+	if not row is Dictionary or row.fixture!=lease.fixture or row.request!=request: return {}
+	rows.append(row)
+	witness.reports=rows
+	var checked:=_d4_round_two_pending(source,witness)
+	if checked.is_empty() or checked.count!=rows.size() or checked.projection.has("fixture")!=(rows.size()<2): return {}
+	var value: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":INSTALLED_DUGOUT_D4_ROUND_TWO_CPU_VERSION,
+		"head":source.head,"current":source.current,"opening_paid":source.d4_opening_paid,
+		"opening_shop":source.d4_opening_shop,"round_two":witness}
+	var parts:=_installed_dugout_d1_parts(value)
+	if parts.is_empty(): return {}
+	var body:=_native_encoded(value)
+	var current:=_bound_installed_dugout_d1(lease.bytes)
+	if body.is_empty() or body.size()>parts.d4_limit or current.is_empty() or current.bytes!=lease.bytes or current.pages!=source.pages: return {}
+	var held: SeasonState=_installed_dugout_d1_bound.draft
+	saving=true
+	var saved:=_write_exact_bytes(body,lease.bytes)
+	saving=false
+	if not saved: return {}
+	_invalidate()
+	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":held}
+	return installed_dugout_d1_view(body)
 
 # The actual runner has completed the other semifinal. Persist it beside
 # the club result, never a reordered bracket or a premature game award.
@@ -18184,7 +18238,8 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 		return _settle_installed_club_semifinals(expected)
 	var round_plan:=_installed_dugout_d1_pending(expected)
 	if round_plan.is_empty() or round_plan.projection.has("fixture"): return {}
-	if round_plan.source.get("tier",0)==4: return _settle_installed_dugout_d4_opening(round_plan,expected)
+	if round_plan.source.get("tier",0)==4:
+		return {} if round_plan.get("d4_round_two_cpu",false) else _settle_installed_dugout_d4_opening(round_plan,expected)
 	if round_plan.get("new_round_two",false): return _settle_installed_standard_scramble_next_round_two(round_plan,expected)
 	if round_plan.get("new_opening",false): return _settle_installed_standard_scramble_new_opening(round_plan,expected)
 	if round_plan.get("standard_scramble",false): return _settle_installed_standard_scramble_round(round_plan,expected)
