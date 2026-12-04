@@ -7188,6 +7188,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 		var active_keys: Array=["source","picks"]
 		if active is Dictionary and active.has("opening"): active_keys.append("opening")
 		if active is Dictionary and active.has("opening_cpu"): active_keys.append("opening_cpu")
+		if active is Dictionary and active.has("opening_paid"): active_keys.append("opening_paid")
 		if not value.has("next_scramble") or not Codec.keys(active,active_keys) \
 			or not _standard_scramble_regular_refs_valid([active.source],pages_used,1,1) \
 			or not active.picks is Array or active.picks.size()>4: return false
@@ -7199,6 +7200,10 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 			or not _standard_scramble_regular_refs_valid([active.opening],pages_used,1,1)): return false
 		if active.has("opening_cpu") and (not active.has("opening") \
 			or not _standard_scramble_regular_refs_valid(active.opening_cpu,pages_used,1,2)): return false
+	if value.has("next_started") and value.next_started.has("opening_paid"):
+		var p: Variant=value.next_started.opening_paid
+		if value.next_started.get("opening_cpu",[]).size()!=2 or not Codec.keys(p,["version","state_sha256"]) \
+			or not Codec.whole(p.version,1,1) or not BaseArchive._digest(p.state_sha256): return false
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or not pick.begins_with("player.") or pick.length()>96 or seen.has(pick): return false
@@ -7936,7 +7941,12 @@ static func _standard_scramble_active_next(value: Dictionary,projected: Dictiona
 			var row:=_standard_scramble_cpu_page(_read_installed_standard_d1_retry_page(ref),fixture)
 			if row.is_empty(): return null
 			fresh.physical.pending.reports.append(row)
-		if _standard_scramble_opening_projection(fresh).is_empty(): return null
+		var opening:=_standard_scramble_opening_projection(fresh)
+		if opening.is_empty(): return null
+		if value.next_started.has("opening_paid"):
+			var paid: SeasonState=opening.get("candidate")
+			if opening.has("fixture") or not Codec.same(value.next_started.opening_paid,_standard_scramble_opening_paid(fresh,paid)): return null
+			return paid
 	return fresh
 
 static func _standard_scramble_apply_new_opening(fresh: SeasonState,witness: PackedByteArray) -> bool:
@@ -7955,7 +7965,8 @@ static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Di
 	var projected:=_project_standard_scramble_next(value,closed)
 	var fresh:=_standard_scramble_active_next(value,projected)
 	if fresh==null: return {}
-	var view: Dictionary={"state":"scramble_next_opening_held" if value.next_started.has("opening") else "scramble_next_roster",
+	var paid: bool=value.next_started.has("opening_paid")
+	var view: Dictionary={"state":"scramble_next_opening_paid" if paid else ("scramble_next_opening_held" if value.next_started.has("opening") else "scramble_next_roster"),
 		"bytes":bytes.duplicate(),"from_standard":true,
 		"credits":int(closed.aggregate.currency),"cash":fresh.cash(),"picks":fresh.picks.duplicate(),"offers":fresh.offers(),
 		"titles":closed.aggregate.titles.duplicate(true),"prior_scores":terminal.results.duplicate(true),"prior_cash":terminal.cash(),
@@ -7963,9 +7974,15 @@ static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Di
 		"can_play":fresh.picks.size()==4 and not value.next_started.has("opening"),
 		"next_fixture":fresh.pending_fixture().duplicate(true),"opening_score":fresh.physical.pending.get("human",[]).slice(1,3),
 		"opening_cpu_scores":[]}
-	for row: Dictionary in fresh.physical.pending.get("reports",[]):
-		var score: Dictionary=row.report.physical
-		view.opening_cpu_scores.append([int(row.fixture),int(score.away_runs),int(score.home_runs)])
+	if paid:
+		view.opening_paid=value.next_started.opening_paid.duplicate(true)
+		view.opening_score=[fresh.results[0].away_runs,fresh.results[0].home_runs]
+		for row: Dictionary in fresh.results.slice(1,3):
+			view.opening_cpu_scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	else:
+		for row: Dictionary in fresh.physical.pending.get("reports",[]):
+			var score: Dictionary=row.report.physical
+			view.opening_cpu_scores.append([int(row.fixture),int(score.away_runs),int(score.home_runs)])
 	for id: String in view.offers:
 		var entry: Dictionary=fresh.build.player(id)
 		if not entry.get("stats") is Dictionary: continue
@@ -16514,7 +16531,7 @@ static func _installed_standard_scramble_pending(expected: PackedByteArray) -> D
 	if source.is_empty() or source.bytes!=expected or not source.value.has("held") \
 		or _read_installed_standard_d1_retry_page(source.value.origin.source).is_empty(): return {}
 	if source.value.has("next_started"):
-		if not source.value.next_started.has("opening"): return {}
+		if not source.value.next_started.has("opening") or source.value.next_started.has("opening_paid"): return {}
 		var files:=_standard_scramble_snapshot_inventory()
 		var terminal:=_read_standard_scramble_snapshot(expected,files)
 		if terminal==null or _standard_scramble_snapshot_inventory()!=files:
@@ -17118,6 +17135,31 @@ static func _settle_installed_club_managed_final(app: Variant,expected: PackedBy
 	_remember_verified_doubleheader({"bytes":staged.bytes,"named_base":staged.value})
 	return _installed_named_base_view(staged.bytes,staged.value,source.draft)
 
+static func _settle_installed_standard_scramble_new_opening(plan: Dictionary,expected: PackedByteArray) -> Dictionary:
+	if plan.round!=0 or plan.managed_id!=0 or plan.count!=2 or plan.source.bytes!=expected \
+		or plan.projection.has("fixture") or plan.source.value.next_started.has("opening_paid"): return {}
+	var after: SeasonState=plan.projection.get("candidate")
+	var receipt:=_standard_scramble_opening_paid(plan.session,after)
+	if receipt.is_empty(): return {}
+	var value: Dictionary=plan.source.value.duplicate(true)
+	value.next_started.opening_paid=receipt
+	var body:=_standard_scramble_draft_wire(value)
+	var decoded: Variant=Owner._bytes_value(body)
+	if body.is_empty() or body.size()>_standard_scramble_draft_limit(value) \
+		or not _standard_scramble_draft_shape(decoded) or _standard_scramble_draft_wire(decoded)!=body \
+		or not Codec.same(decoded.next_started.opening_paid,receipt) or expected!=_installed_standard_scramble_bound \
+		or saving or _ticket!=null or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	saving=true
+	var saved:=_write_exact_result(body,expected,true)
+	saving=false
+	if saved=="renamed_unverified":
+		_invalidate()
+		return {"state":"standard_scramble_recheck","bytes":body}
+	if saved!="saved": return {}
+	_installed_standard_scramble_bound=body.duplicate()
+	_refresh_standard_scramble_snapshot(body,plan.terminal)
+	return _installed_standard_scramble_view(body,decoded,plan.terminal)
+
 static func _settle_installed_standard_scramble_round(plan: Dictionary,expected: PackedByteArray) -> Dictionary:
 	var before: SeasonState=plan.session
 	var after: SeasonState=plan.projection.get("candidate")
@@ -17222,7 +17264,8 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_club_semifinals_held":
 		return _settle_installed_club_semifinals(expected)
 	var round_plan:=_installed_dugout_d1_pending(expected)
-	if round_plan.is_empty() or round_plan.projection.has("fixture") or round_plan.get("new_opening",false): return {}
+	if round_plan.is_empty() or round_plan.projection.has("fixture"): return {}
+	if round_plan.get("new_opening",false): return _settle_installed_standard_scramble_new_opening(round_plan,expected)
 	if round_plan.get("standard_scramble",false): return _settle_installed_standard_scramble_round(round_plan,expected)
 	if round_plan.get("paired_game",false):
 		var source: SeasonState=round_plan.session
