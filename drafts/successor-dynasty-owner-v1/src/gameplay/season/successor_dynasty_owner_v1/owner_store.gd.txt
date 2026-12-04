@@ -14039,7 +14039,7 @@ static func project_installed_standard_d4_scramble_followon(expected: PackedByte
 	var proposal:=_project_standard_d4_scramble_followon(source.value)
 	return proposal if _matches(expected) else {}
 
-static func _project_standard_d4_scramble_followon(head: Dictionary) -> Dictionary:
+static func _project_standard_d4_scramble_followon(head: Dictionary, origin_out: Dictionary={}) -> Dictionary:
 	if not Codec.whole(head.get("version"),38,38) or not _d4_final_close_bound(head) or not head.final_close.title: return {}
 	var predecessor:=_standard_d4_archive(head)
 	if predecessor.is_empty(): return {}
@@ -14073,8 +14073,78 @@ static func _project_standard_d4_scramble_followon(head: Dictionary) -> Dictiona
 	if draft==null or draft.career==null or not Codec.same(draft.career.start_basis,basis) \
 			or draft.phase!=SeasonState.Phase.DRAFT or draft.cash()!=0 or not draft.picks.is_empty() \
 			or not draft.physical.pending.is_empty() or not Codec.same(draft.league_rules,LeagueRules.capture("scramble",0,draft.season_seed)): return {}
+	origin_out.aggregate=aggregate
+	origin_out.draft=draft
 	return {"basis":basis,"credits":int(aggregate.currency),"titles":titles,"cash":draft.cash(),
 		"league":"scramble","closed":sequence,"source_close":close_id,"source_proof":head.final_close.season_sha256}
+
+# Standalone canonical origin. It is neither a new installed head nor a menu
+# option. The old Standard D2 origin format and its admission are untouched.
+const STANDARD_D4_SCRAMBLE_ORIGIN_KIND: String="standard-d4-scramble-origin-v1"
+const STANDARD_D4_SCRAMBLE_ORIGIN_MAX: int=256*1024
+
+static func _standard_d4_scramble_origin_bound(value: Dictionary,head: Dictionary) -> bool:
+	if not Codec.whole(head.get("version"),38,38) or not _d4_final_close_bound(head) \
+			or not head.final_close.title: return false
+	var start: Dictionary=head.offer.basis
+	var basis: Dictionary=value.basis
+	var aggregate: Dictionary=value.aggregate
+	var contract=preload("standard_d1_transition.gd")
+	var life:=preload("lifecycle.gd")
+	var common:=preload("common_lifecycle.gd")
+	return int(start.ordinal)<ClubCareer.MAX_RUNS and basis.lineage==start.lineage \
+		and int(basis.ordinal)==int(start.ordinal)+1 and int(basis.common_sequence)==int(start.common_sequence)+1 \
+		and basis.seed==contract.retry_seed(start.lineage,int(basis.ordinal)) \
+		and value.source_proof==head.final_close.season_sha256 \
+		and int(aggregate.currency)==int(head.final_close.closing_credits) and int(aggregate.closed)==int(basis.common_sequence) \
+		and aggregate.titles.get("4")==true \
+		and Codec.same(basis,contract.Start.make(int(basis.seed),start.lineage,int(start.ordinal)+1,
+			int(start.common_sequence)+1,life.digest(aggregate),common.projection_from(aggregate,start)))
+
+static func _standard_d4_scramble_origin_shape(value: Variant) -> bool:
+	var contract=preload("standard_d1_transition.gd")
+	var progress:=preload("common_progress.gd")
+	return Codec.keys(value,["version","kind","source","source_proof","basis","aggregate","initial"]) \
+		and Codec.whole(value.version,1,1) and value.kind==STANDARD_D4_SCRAMBLE_ORIGIN_KIND \
+		and contract.valid_retry_page(value.source) and BaseArchive._digest(value.source_proof) \
+		and value.basis is Dictionary and contract.Start.valid(value.basis) \
+		and value.aggregate is Dictionary and progress.valid(value.aggregate) and value.initial is Dictionary
+
+static func _encode_standard_d4_scramble_origin(archive: PackedByteArray,head: Dictionary) -> PackedByteArray:
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(archive)
+	if ref.is_empty() or head.is_empty(): return PackedByteArray()
+	var projected: Dictionary={}
+	var offer:=_project_standard_d4_scramble_followon(head,projected)
+	if offer.is_empty(): return PackedByteArray()
+	var initial: Dictionary=Adapter.capture("ordinary",projected.draft)
+	if initial.is_empty(): return PackedByteArray()
+	var value: Dictionary={"version":1,"kind":STANDARD_D4_SCRAMBLE_ORIGIN_KIND,"source":ref, \
+		"source_proof":offer.source_proof,"basis":offer.basis,"aggregate":projected.aggregate,"initial":initial}
+	if not _standard_d4_scramble_origin_shape(value) or not _standard_d4_scramble_origin_bound(value,head): return PackedByteArray()
+	var bytes: PackedByteArray=contract._slot_text(value).to_utf8_buffer()
+	return bytes if bytes.size()<=STANDARD_D4_SCRAMBLE_ORIGIN_MAX else PackedByteArray()
+
+static func stage_installed_standard_d4_scramble_origin(expected: PackedByteArray) -> PackedByteArray:
+	if expected.is_empty() or not _matches(expected): return PackedByteArray()
+	var source:=_installed_standard_d4_source()
+	if source.is_empty() or source.bytes!=expected: return PackedByteArray()
+	var bytes:=_encode_standard_d4_scramble_origin(_installed_wire(expected),source.value)
+	return bytes if _matches(expected) else PackedByteArray()
+
+static func replay_installed_standard_d4_scramble_origin(bytes: PackedByteArray) -> Dictionary:
+	if bytes.is_empty() or bytes.size()>STANDARD_D4_SCRAMBLE_ORIGIN_MAX: return {}
+	var contract=preload("standard_d1_transition.gd")
+	var candidate: Variant=Owner._bytes_value(bytes)
+	if not _standard_d4_scramble_origin_shape(candidate) or contract._slot_text(candidate).to_utf8_buffer()!=bytes: return {}
+	var archive:=_read_installed_standard_d1_retry_page(candidate.source)
+	if archive.is_empty(): return {}
+	var head:=_standard_d4_head(_installed_payload(archive))
+	if head.is_empty() or not _standard_d4_scramble_origin_bound(candidate,head): return {}
+	var rebuilt:=_encode_standard_d4_scramble_origin(archive,head)
+	if rebuilt.is_empty() or rebuilt!=bytes: return {}
+	var verified: Variant=Owner._bytes_value(rebuilt)
+	return verified if verified is Dictionary else {}
 
 static func _d4_final_closed_view(view: Dictionary,receipt: Dictionary) -> void:
 	view.state="standard_d4_postseason_closed"
