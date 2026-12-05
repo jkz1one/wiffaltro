@@ -128,6 +128,7 @@ const STANDARD_D1_SHOP_PATH: String="res://src/gameplay/season/successor_live_pl
 const INSTALLED_STANDARD_D1_READER: String="res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd"
 const INSTALLED_PHYSICAL_CHILD: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
 static var _installed_dugout_d1_bound: Dictionary={}
+static var _dugout_d4_verified_carried_basis: Dictionary={}
 static var _installed_dugout_d1_play: Dictionary={}
 static var _installed_dugout_d1_cpu: Dictionary={}
 static var _base_archive_source_pair: Dictionary = {}
@@ -705,6 +706,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 	return same
 
 static func _invalidate() -> void:
+	_dugout_d4_verified_carried_basis={}
 	_installed_dugout_d4_shop={}
 	_installed_standard_scramble_bound=PackedByteArray()
 	_standard_scramble_snapshot_pages=PackedStringArray()
@@ -5839,6 +5841,9 @@ static func _earned_dynasty_opening_settled(season: SeasonState,witness: Diction
 	return true
 
 static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
+	return _installed_dugout_d1_view_with_reader(expected,null)
+
+static func _installed_dugout_d1_view_with_reader(expected: PackedByteArray,reader: Node) -> Dictionary:
 	if not expected.is_empty() and expected==_installed_standard_scramble_bound:
 		var standard:=_installed_standard_scramble_draft_source()
 		if standard.is_empty() or standard.bytes!=expected or not _matches(expected): return {}
@@ -5854,7 +5859,11 @@ static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
 	if not source.d4_retry.is_empty():
 		if not source.d4_retry_opening.is_empty():
 			if source.d4_retry.has("regular"):
-				return _dugout_d4_retry_regular_view(expected,source,_dugout_d4_retry_regular(source))
+				var carried:=_dugout_d4_retry_regular(source)
+				var view:=_dugout_d4_retry_regular_view(expected,source,carried)
+				if not view.is_empty() and is_instance_valid(reader) and reader.verified_revision(expected):
+					_remember_dugout_d4_carried_basis(source,expected,carried)
+				return view
 			if source.d4_retry.has("game_two"):
 				var second:=_dugout_d4_retry_game_two_replay(source,source.d4_retry_game_two)
 				return _dugout_d4_retry_game_two_view(expected,source,second,source.d4_retry_game_two)
@@ -16240,7 +16249,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 	if dynasty!=null: _installed_dugout_d1_bound.dynasty=dynasty
 	if live_carried!=null: _installed_dugout_d1_bound.dynasty_next=live_carried
 	if live_third!=null: _installed_dugout_d1_bound.dynasty_third=live_third
-	var view:=installed_dugout_d1_view(expected)
+	var view:=_installed_dugout_d1_view_with_reader(expected,reader)
 	if not view.is_empty() and source.tier==4 and reader.verified_revision(expected):
 		_remember_dugout_d4_ancestry(source,expected)
 	return view
@@ -16456,6 +16465,9 @@ static func _dugout_d4_retry_next_draft(terminal: SeasonState,close: Dictionary,
 	var sub: Dictionary=preload("common_lifecycle.gd").projection_from(close.aggregate,inherited)
 	var basis: Dictionary=starts.make(seed,inherited.lineage,7,int(close.sequence),close.aggregate_sha256,sub)
 	basis=starts.bind_dugout_d4_retry_preview(basis,next.source.source_sha256,close.id)
+	return _materialize_dugout_d4_retry_next_draft(basis,next)
+
+static func _materialize_dugout_d4_retry_next_draft(basis: Dictionary,next: Dictionary) -> SeasonState:
 	var fresh: SeasonState=Adapter.OrdinaryRuntime.create_dugout_d4_retry_preview(basis)
 	if fresh==null: return null
 	for id: String in next.picks:
@@ -17972,58 +17984,67 @@ static func _dugout_d4_retry_regular(source: Dictionary,staging: PackedByteArray
 				if not _dugout_d4_retry_next_archive(source.d4_retry,next): return {}
 				var next_draft:=_dugout_d4_retry_next_draft(terminal.candidate,close,next)
 				if next_draft==null: return {}
-				base.next_draft=next_draft
-				if next.has("opening"):
-					var human:=_dugout_d4_retry_opening_packet(_read_installed_standard_d1_retry_page(next.opening))
-					var reports: Array=[]
-					for page: Dictionary in next.get("cpu",[]):
-						var row:=_dugout_d4_retry_cpu_packet(_read_installed_standard_d1_retry_page(page),1+reports.size())
-						if row.is_empty(): return {}
-						reports.append(row)
-					var opening:=_project_dugout_d4_retry_opener(_activate_dugout_d4_retry_opener(next_draft),human,reports,next)
-					if opening.is_empty(): return {}
-					base.next_opening=opening
-					if next.has("shop"):
-						var market:=_project_dugout_d4_retry_opening_shop(source,opening,next.shop,false)
-						if market.is_empty(): return {}
-						base.next_market=market
-					if next.has("game_two"):
-						var witness:=_dugout_d4_retry_game_two_packet(_read_installed_standard_d1_retry_page(next.game_two))
-						var ready: Dictionary=base.next_market if base.has("next_market") else _project_dugout_d4_retry_opening_shop(source,opening,{},false)
-						if ready.is_empty(): return {}
-						var before_build:=BaseArchive._hash(_standard_scramble_draft_wire(ready.session.build.to_data()))
-						if not BaseArchive._digest(before_build): return {}
-						var second_reports: Array=[]
-						for page: Dictionary in next.get("second_cpu",[]):
-							var report:=_dugout_d4_retry_cpu_packet(_read_installed_standard_d1_retry_page(page),4+second_reports.size())
-							if report.is_empty(): return {}
-							second_reports.append(report)
-						var next_second:=_project_dugout_d4_retry_game_two(source,ready,witness,second_reports,next.get("second_paid",{}))
-						if next_second.is_empty(): return {}
-						next_second.carried_retry_second=true
-						next_second.reports=second_reports
-						next_second.witness=witness
-						# The round reducer consumes the detached pregame session.
-						# Do not leave a postgame session labeled as a shop.
-						base.erase("next_market")
-						base.next_second={"witness":witness,"proof":next_second,"pregame_build_sha256":before_build}
-						if not next_second.second_paid.is_empty():
-							var dated: Array=next.get("regular",[])
-							var carried_witnesses: Array=[]
-							for row: Dictionary in dated:
-								var captured: Dictionary={}
-								if not staging.is_empty() and int(row.date)==dated.size()+1:
-									# Only validate an in-memory candidate against its exact last row.
-									if not Codec.same(row.page,preload("standard_d1_transition.gd").retry_page(staging)): return {}
-									captured=_dugout_d4_decode_witness(staging,int(row.date))
-								elif not row.page.is_empty():
-									captured=_dugout_d4_read_witness(row.page,int(row.date))
-								if captured.is_empty()!=row.page.is_empty(): return {}
-								carried_witnesses.append(captured)
-							var current:=_project_dugout_d4_retry_dates({"second":next_second,"live":next_second.projection.candidate,
-								"next":2,"source":source},dated,carried_witnesses)
-							if current.is_empty(): return {}
-							base.next_regular=current
+				var branch:=_project_dugout_d4_carried_dates(source,next_draft,staging)
+				if branch.is_empty(): return {}
+				base.merge(branch,true)
+	return base
+
+# Rebuild the active journal from an owned, fresh draft. This is shared by
+# strict replay and the memoized, exact-revision local Play/finish path.
+static func _project_dugout_d4_carried_dates(source: Dictionary,next_draft: SeasonState,staging: PackedByteArray) -> Dictionary:
+	var next: Dictionary=source.d4_retry.next_draft
+	var base: Dictionary={"next_draft":next_draft,"next_basis":next_draft.career.start_basis.duplicate(true)}
+	if next.has("opening"):
+		var human:=_dugout_d4_retry_opening_packet(_read_installed_standard_d1_retry_page(next.opening))
+		var reports: Array=[]
+		for page: Dictionary in next.get("cpu",[]):
+			var row:=_dugout_d4_retry_cpu_packet(_read_installed_standard_d1_retry_page(page),1+reports.size())
+			if row.is_empty(): return {}
+			reports.append(row)
+		var opening:=_project_dugout_d4_retry_opener(_activate_dugout_d4_retry_opener(next_draft),human,reports,next)
+		if opening.is_empty(): return {}
+		base.next_opening=opening
+		if next.has("shop"):
+			var market:=_project_dugout_d4_retry_opening_shop(source,opening,next.shop,false)
+			if market.is_empty(): return {}
+			base.next_market=market
+		if next.has("game_two"):
+			var witness:=_dugout_d4_retry_game_two_packet(_read_installed_standard_d1_retry_page(next.game_two))
+			var ready: Dictionary=base.next_market if base.has("next_market") else _project_dugout_d4_retry_opening_shop(source,opening,{},false)
+			if ready.is_empty(): return {}
+			var before_build:=BaseArchive._hash(_standard_scramble_draft_wire(ready.session.build.to_data()))
+			if not BaseArchive._digest(before_build): return {}
+			var second_reports: Array=[]
+			for page: Dictionary in next.get("second_cpu",[]):
+				var report:=_dugout_d4_retry_cpu_packet(_read_installed_standard_d1_retry_page(page),4+second_reports.size())
+				if report.is_empty(): return {}
+				second_reports.append(report)
+			var next_second:=_project_dugout_d4_retry_game_two(source,ready,witness,second_reports,next.get("second_paid",{}))
+			if next_second.is_empty(): return {}
+			next_second.carried_retry_second=true
+			next_second.reports=second_reports
+			next_second.witness=witness
+			# The round reducer consumes the detached pregame session.
+			# Do not leave a postgame session labeled as a shop.
+			base.erase("next_market")
+			base.next_second={"witness":witness,"proof":next_second,"pregame_build_sha256":before_build}
+			if not next_second.second_paid.is_empty():
+				var dated: Array=next.get("regular",[])
+				var carried_witnesses: Array=[]
+				for row: Dictionary in dated:
+					var captured: Dictionary={}
+					if not staging.is_empty() and int(row.date)==dated.size()+1:
+						# Only validate an in-memory candidate against its exact last row.
+						if not Codec.same(row.page,preload("standard_d1_transition.gd").retry_page(staging)): return {}
+						captured=_dugout_d4_decode_witness(staging,int(row.date))
+					elif not row.page.is_empty():
+						captured=_dugout_d4_read_witness(row.page,int(row.date))
+					if captured.is_empty()!=row.page.is_empty(): return {}
+					carried_witnesses.append(captured)
+				var current:=_project_dugout_d4_retry_dates({"second":next_second,"live":next_second.projection.candidate,
+					"next":2,"source":source},dated,carried_witnesses)
+				if current.is_empty(): return {}
+				base.next_regular=current
 	return base
 
 # Project regular dates from whichever season owns the already-paid opening.
@@ -18066,7 +18087,33 @@ static func _dugout_d4_retry_active_journal(source: Dictionary) -> Dictionary:
 	var journal: Dictionary=source.d4_retry
 	return journal.get("next_draft",journal)
 
+# Keep only immutable typed start data derived during strict Continue. It
+# cannot certify a different head, turn an import into a local save, or
+# skip validation of any active fixture/report/market receipt.
+static func _remember_dugout_d4_carried_basis(source: Dictionary,expected: PackedByteArray,plan: Dictionary) -> void:
+	var next: Dictionary=source.d4_retry.get("next_draft",{})
+	var basis: Dictionary=plan.get("next_basis",{})
+	if next.is_empty() or basis.is_empty() or not plan.has("next_regular") or expected!=source.bytes \
+			or expected!=_installed_dugout_d1_bound.get("bytes") or not _matches(expected): return
+	_dugout_d4_verified_carried_basis={"bytes":expected.duplicate(),"pin":source.pin,
+		"archive":next.source.duplicate(true),"basis":basis.duplicate(true)}
+
+static func _dugout_d4_read_carried_basis(source: Dictionary) -> Dictionary:
+	var memo:=_dugout_d4_verified_carried_basis
+	var journal: Dictionary=source.get("d4_retry",{})
+	var next: Dictionary=journal.get("next_draft",{})
+	if memo.is_empty() or next.is_empty() or source.get("bytes")!=memo.bytes or source.get("pin")!=memo.pin \
+			or _installed_dugout_d1_bound.get("bytes")!=memo.bytes or not Codec.same(next.get("source"),memo.archive) \
+			or not _matches(memo.bytes) or not _dugout_d4_retry_next_archive(journal,next): return {}
+	return memo.basis.duplicate(true)
+
 static func _dugout_d4_retry_active_regular(source: Dictionary) -> Dictionary:
+	var basis:=_dugout_d4_read_carried_basis(source)
+	if not basis.is_empty():
+		var draft:=_materialize_dugout_d4_retry_next_draft(basis,source.d4_retry.next_draft)
+		if draft!=null:
+			var active:=_project_dugout_d4_carried_dates(source,draft,PackedByteArray())
+			if active.has("next_regular"): return active.next_regular
 	var plan:=_dugout_d4_retry_regular(source)
 	return plan.get("next_regular",{}) if source.d4_retry.has("next_draft") else plan
 
