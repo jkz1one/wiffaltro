@@ -3290,7 +3290,7 @@ static func _dugout_d4_retry_journal(value: Variant) -> Dictionary:
 	var journal: Variant=value.retry
 	if not journal is Dictionary: return {}
 	var fields: Array=["source","seed","picks"]
-	for key: String in ["opening","cpu","paid","shop","game_two","second_cpu","second_paid","regular","semifinal","semifinal_cpu","semifinal_paid","final_cpu"]:
+	for key: String in ["opening","cpu","paid","shop","game_two","second_cpu","second_paid","regular","semifinal","semifinal_cpu","semifinal_paid","final_cpu","close"]:
 		if journal.has(key): fields.append(key)
 	if not Codec.keys(journal,fields) \
 		or not preload("standard_d1_transition.gd").valid_retry_page(journal.source) \
@@ -3333,6 +3333,7 @@ static func _dugout_d4_retry_journal(value: Variant) -> Dictionary:
 	if journal.has("final_cpu") and (not journal.has("semifinal_paid") or int(journal.semifinal_paid.final.away)==0 \
 			or int(journal.semifinal_paid.final.home)==0 or not preload("standard_d1_transition.gd").valid_retry_page(journal.final_cpu) \
 			or not Codec.whole(journal.final_cpu.source_bytes,1,INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT)): return {}
+	if journal.has("close") and (not journal.has("final_cpu") or not journal.close is Dictionary or journal.close.is_empty()): return {}
 	var seen: Dictionary={}
 	for id: Variant in journal.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -16380,6 +16381,44 @@ static func _dugout_d4_close_receipt(source: Dictionary,terminal: SeasonState,pi
 		"receipt":folded.receipt,"cursors":{"ordinary":5,"dynasty":0},"sequence":5}
 	return receipt if _dugout_d4_close_shape(receipt,pin,active) else {}
 
+static func _dugout_d4_retry_close_receipt(source: Dictionary,terminal: SeasonState) -> Dictionary:
+	var previous: Dictionary=source.get("d4_close",{})
+	var before: Dictionary=previous.get("aggregate",{})
+	if previous.get("ordinal")!=5 or previous.get("sequence")!=5 \
+			or not Codec.same(previous.get("cursors"),{"ordinary":5,"dynasty":0}) \
+			or terminal==null or terminal.career==null: return {}
+	var basis: Dictionary=terminal.career.start_basis
+	var origin: Dictionary=basis.get("archive_origin",{})
+	if origin.get("source_close")!=previous.get("id") \
+			or origin.get("closed_sha256")!=source.d4_retry.source.source_sha256 \
+			or previous.aggregate_sha256!=basis.get("common_sha256"): return {}
+	var close_id: String="%s:6:close"%basis.get("lineage","")
+	var folded: Dictionary=preload("common_progress.gd").fold_installed_dugout_d4_retry_loss(before,terminal,close_id)
+	if folded.is_empty(): return {}
+	var journal: Dictionary=source.d4_retry.duplicate(true)
+	journal.erase("close")
+	# Both the initial commit and cold validation derive the same canonical
+	# source digest from this finished, still unbanked retry journal.
+	var bytes:=_standard_scramble_draft_wire({"kind":INSTALLED_DUGOUT_D1_KIND,"version":INSTALLED_DUGOUT_D4_RETRY_DRAFT_VERSION,"retry":journal})
+	if bytes.is_empty(): return {}
+	return {"id":close_id,"ordinal":6,"league":"dugout","tier":4,"source":BaseArchive._hash(bytes),
+		"before":previous.aggregate_sha256,"aggregate":folded.aggregate,"aggregate_sha256":Owner.Life.digest(folded.aggregate),
+		"receipt":folded.receipt,"cursors":{"ordinary":6,"dynasty":0},"sequence":6}
+
+static func complete_installed_dugout_d4_retry_loss(app: Variant) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or saving or _ticket!=null \
+			or app.installed_dugout_d1_draft.get("state")!="dugout_d4_retry_cpu_final_complete" \
+			or not app.installed_dugout_d1_draft.get("close_available",false): return {}
+	var expected: PackedByteArray=app.saved_bytes
+	var source:=_bound_installed_dugout_d1(expected,false,true)
+	if source.is_empty() or source.d4_retry.is_empty() or not source.d4_retry.has("final_cpu") or source.d4_retry.has("close"): return {}
+	var plan:=_dugout_d4_retry_regular(source)
+	var close: Dictionary=plan.get("retry_close_offer",{})
+	if close.is_empty(): return {}
+	var journal: Dictionary=source.d4_retry.duplicate(true)
+	journal.close=close
+	return _write_dugout_d4_retry_semi(source,expected,journal,PackedByteArray())
+
 static func complete_installed_dugout_d4_qualified_loss(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_entry_app(app) or app.season!=null or saving or _ticket!=null \
 			or app.installed_dugout_d1_draft.get("state")!="dugout_d4_cpu_final_complete" \
@@ -17827,6 +17866,9 @@ static func _dugout_d4_retry_regular(source: Dictionary) -> Dictionary:
 			var terminal: Dictionary=earned.d4_cpu_final_projection(semis.candidate,semis_paid,final_cpu)
 			if terminal.is_empty() or not terminal.has("winner"): return {}
 			base.retry_terminal=terminal
+			var close:=_dugout_d4_retry_close_receipt(source,terminal.candidate)
+			if source.d4_retry.has("close") and (close.is_empty() or not Codec.same(close,source.d4_retry.close)): return {}
+			base.retry_close_offer=close
 	return base
 
 static func _dugout_d4_retry_semi_cpu_packet(raw: PackedByteArray,fixture: int) -> Dictionary:
@@ -17904,6 +17946,12 @@ static func _dugout_d4_retry_regular_view(bytes: PackedByteArray,source: Diction
 				view.state="dugout_d4_retry_cpu_final_complete"
 				view.retry_final_score=plan.retry_terminal.score.duplicate()
 				view.retry_final_winner=int(plan.retry_terminal.winner)
+				view.close_available=not plan.retry_close_offer.is_empty() and not source.d4_retry.has("close")
+				if source.d4_retry.has("close"):
+					view.state="dugout_d4_retry_closed"
+					view.credits=int(plan.retry_close_offer.aggregate.currency)
+					view.titles=plan.retry_close_offer.aggregate.titles.duplicate(true)
+					view.retry_close_credits=int(plan.retry_close_offer.receipt.total)
 	elif int(plan.date)==DUGOUT_D4_LAST_DATED and not receipt.is_empty():
 		var entry:=_dugout_d4_regular_playoff_entry(plan.live,receipt)
 		if not entry.is_empty(): view.retry_playoff_entry=entry
