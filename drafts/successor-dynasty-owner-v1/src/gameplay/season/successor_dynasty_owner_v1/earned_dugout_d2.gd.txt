@@ -773,23 +773,31 @@ static func d4_later_round_projection(paid: SeasonState,witness: Dictionary) -> 
 # but cannot rewrite a previously earned game or complete this one.
 static func d4_later_payout_shape(receipt: Variant,date: int,previous: int) -> bool:
 	var c: Script=Archive._owner().Codec
-	if date<2 or date>8 or previous<0 or not c.keys(receipt,["round","cash","prior_cash","wallets"]) \
+	if date<2 or date>9 or previous<0: return false
+	var keys: Array=["round","cash","prior_cash","wallets"]
+	if date==9: keys.append_array(["playoff_seeds","semifinals"])
+	if not c.keys(receipt,keys) \
 		or not c.whole(receipt.round,date+1,date+1) or not c.whole(receipt.prior_cash,previous,previous) \
 		or not c.whole(receipt.cash,previous+1,100000) or not receipt.wallets is Array or receipt.wallets.size()!=6: return false
 	for i: int in 6:
 		var row: Variant=receipt.wallets[i]
 		if not row is Array or row.size()!=4 or not c.whole(row[0],i,i) or not c.whole(row[1],3*date,3*date+2) \
 			or not c.whole(row[2],0,100000) or not row[3] is bool: return false
+	if date==9 and load("res://src/gameplay/season/successor_live_play_v1/standard_d1_opening.gd").seeded_bracket( \
+			receipt.playoff_seeds,receipt.semifinals).is_empty(): return false
 	return receipt.wallets[0][1]==3*date and receipt.wallets[0][2]==receipt.cash
 
 static func d4_later_payout_receipt(projection: Dictionary,date: int,previous: int) -> Dictionary:
 	if projection.is_empty() or projection.has("fixture") or not projection.get("candidate") is SeasonState: return {}
 	var s: SeasonState=projection.candidate
 	var upto:=date+1
-	if date<2 or date>8 or previous<0 or s.round_index!=upto or s.phase!=SeasonState.Phase.REGULAR \
+	var terminal:=date==9
+	var expected_phase:=SeasonState.Phase.SEMIFINAL if terminal else SeasonState.Phase.REGULAR
+	if date<2 or date>9 or previous<0 or s.round_index!=upto or s.phase!=expected_phase \
 		or s.player_results.size()!=upto or s.results.size()!=3*upto or s.physical.projecting \
 		or not s.physical.pending.is_empty() or not s.physical.error.is_empty() or not s.physical.needed.is_empty() \
 		or s.physical.cursor!=2*upto or s.physical.reports.size()!=2*upto or s.cash()<=previous: return {}
+	if terminal and not Archive._owner().Adapter.OrdinaryFixtures.dugout_d4_regular_complete(s): return {}
 	var wallets: Array=[]
 	for club: int in 6:
 		var expected: Dictionary={}
@@ -814,4 +822,10 @@ static func d4_later_payout_receipt(projection: Dictionary,date: int,previous: i
 		if one!=1 or closed!=1: return {}
 		wallets.append([club,current,bank.cash(),expected[str(current)]])
 	var out: Dictionary={"round":upto,"cash":s.cash(),"prior_cash":previous,"wallets":wallets}
+	if terminal:
+		var ranked:=s.standings()
+		var seeds: Array=ranked.slice(0,4).map(func(row: Dictionary) -> int: return int(row.team))
+		if ranked.size()!=6 or not ClubCareer.same(seeds,s.playoff_seeds): return {}
+		out.playoff_seeds=s.playoff_seeds.duplicate()
+		out.semifinals=s.semifinals.duplicate(true)
 	return out if d4_later_payout_shape(out,date,previous) else {}
