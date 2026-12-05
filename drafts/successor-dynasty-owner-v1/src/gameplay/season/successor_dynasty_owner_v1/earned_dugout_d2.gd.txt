@@ -771,6 +771,36 @@ static func d4_later_round_projection(paid: SeasonState,witness: Dictionary) -> 
 # Each played date contributes exactly one native result, reward, and
 # sponsor-season closure to each club. The pregame market may change cash,
 # but cannot rewrite a previously earned game or complete this one.
+static func d4_semifinal_start(season: SeasonState) -> Dictionary:
+	var pair: Dictionary=Archive._owner().Adapter.OrdinaryFixtures.dugout_d4_seeded(season)
+	if pair.is_empty() or season.physical.projecting or season.build._visit.open: return {}
+	var fixture: Dictionary=pair.club
+	var field:=SeasonState.field_for_fixture(fixture,season)
+	var transition: Script=preload("standard_d1_transition.gd")
+	var encoded: PackedByteArray=transition._slot_text(season.build.to_data()).to_utf8_buffer()
+	if field==null or encoded.is_empty(): return {}
+	return {"fixture":fixture,"sibling":pair.sibling,"seeds":season.playoff_seeds.duplicate(),
+		"field":String(field.id),"picks":season.picks.duplicate(),"roster":season.teams[0].roster.duplicate(),
+		"cash":season.cash(),"build_sha256":Archive._hash(encoded)}
+
+# Qualify the managed result on a detached copy. A correctly recorded
+# semifinal stops at the independently unplayed sibling; no payout becomes
+# durable until both genuine results have been settled by a separate action.
+static func d4_semifinal_held(season: SeasonState,witness: Dictionary) -> bool:
+	var proof:=d4_semifinal_start(season)
+	if proof.is_empty() or not SeasonOwnership._keys(witness,["start","human"]) \
+			or not ClubCareer.same(witness.start,proof): return false
+	var boundary: Script=preload("res://src/gameplay/season/successor_live_play_v1/evidence_boundary.gd")
+	if not boundary.codec_human_shape(witness.human,season.league_rules,season.build.pitch_catalog_signature()) \
+			or not SeasonOwnership._whole(witness.human[0],int(proof.fixture.id),int(proof.fixture.id)): return false
+	season.physical.projecting=true
+	var complete: bool=season.callv("record_player_result",witness.human)
+	return not complete and season.phase==SeasonState.Phase.SEMIFINAL and season.results.size()==31 \
+		and season.player_results.size()==11 and season.physical.cursor==20 and season.physical.reports.size()==20 \
+		and season.physical.error.is_empty() and ClubCareer.same(season.physical.needed,proof.sibling) \
+		and season.final_fixture.is_empty() and season.champion==-1 \
+		and ClubCareer.same([season.results.back().id,season.results.back().away_runs,season.results.back().home_runs],witness.human.slice(0,3))
+
 static func d4_later_payout_shape(receipt: Variant,date: int,previous: int) -> bool:
 	var c: Script=Archive._owner().Codec
 	if date<2 or date>9 or previous<0: return false
