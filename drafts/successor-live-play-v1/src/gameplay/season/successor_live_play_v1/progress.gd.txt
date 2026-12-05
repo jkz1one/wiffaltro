@@ -47,7 +47,13 @@ static func _capture_games(season: SeasonState) -> Dictionary:
 	# The complete detached regular projection uses D4's reward and
 	# closure rules, never the legacy D3 sponsor interpretation.
 	var dugout_d4_regular: bool=dugout_d4 and _dugout_d4_paid_regular_counts_scope(season)
-	var sponsors: Dictionary=_empty_d4_early_sponsor_counts(season) if standard_d4 or dugout_d4_opening or dugout_d4_round_two or dugout_d4_regular else _sponsor_counts(season.build,standard_d3)
+	var sponsors: Dictionary
+	if dugout_d4_regular:
+		sponsors=_dugout_d4_later_sponsor_counts(season)
+	elif standard_d4 or dugout_d4_opening or dugout_d4_round_two:
+		sponsors=_empty_d4_early_sponsor_counts(season)
+	else:
+		sponsors=_sponsor_counts(season.build,standard_d3)
 	if sponsors.has("invalid"): return {}
 	var development: Dictionary = _current_development(season.build,basis)
 	if development.is_empty():
@@ -291,6 +297,33 @@ static func _dugout_d4_paid_regular_counts_scope(season: SeasonState) -> bool:
 	for i: int in season.results.size():
 		if season.results[i].get("id")!=i: return false
 	return true
+
+# The native ledger already knows how to count timed sponsors before its
+# exact game-end step ages them. Keep the later Dugout admission and paid
+# game order strict, but do not reject legal purchases or ordinary gear sales.
+static func _dugout_d4_later_sponsor_counts(season: SeasonState) -> Dictionary:
+	var bank: SeasonOwnership=season.build._bank
+	if bank==null or not bank.d4_sponsors_valid() or not bank.completion_closed() \
+		or bank._events.size()>SeasonOwnership.MAX_EVENTS: return {"invalid":true}
+	var count:=season.player_results.size()
+	var paid:=0
+	var closed:=0
+	for event: Dictionary in bank._events:
+		if event.get("op")=="reward":
+			if paid!=closed or paid>=count or not SeasonOwnership._whole(event.get("game"),3*paid,3*paid): return {"invalid":true}
+			paid+=1
+		elif event.get("op")=="sponsor_game_end":
+			if closed>=count or paid!=closed+1 or not SeasonOwnership._whole(event.get("game"),3*closed,3*closed): return {"invalid":true}
+			closed+=1
+	if paid!=count or closed!=count: return {"invalid":true}
+	var coverage:=ClubPlayerProgress._sponsor_counts(season.build)
+	var rewards: Dictionary=bank.view().rewards
+	if coverage.size()!=count or rewards.size()!=count: return {"invalid":true}
+	for i: int in count:
+		var game:=3*i
+		if season.player_results[i].get("id")!=game or not SeasonOwnership._whole(coverage.get(game),0,SeasonOwnership.MAX_EVENTS) or not rewards.get(str(game)) is bool:
+			return {"invalid":true}
+	return coverage
 
 static func _empty_d4_early_sponsor_counts(season: SeasonState) -> Dictionary:
 	var bank: SeasonOwnership=season.build._bank
