@@ -582,7 +582,7 @@ static func d4_round_two_receipt(projection: Dictionary,prior_cash: int) -> Dict
 		wallets.append([club,id,bank.cash(),expected[str(id)]])
 	return {"round":2,"cash":after.cash(),"prior_cash":prior_cash,"wallets":wallets}
 
-static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={},round_two_paid: Dictionary={}) -> SeasonState:
+static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={},round_two_paid: Dictionary={},regular_shop: Dictionary={}) -> SeasonState:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null
 	var h: Dictionary=Archive._head(head_bytes)
 	if h.is_empty() or int(h.ordinal)!=5 or pages.size()!=4 \
@@ -623,6 +623,71 @@ static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 			if projected.is_empty(): return null
 			if not round_two_paid.is_empty() and not api.Codec.same(d4_round_two_receipt(projected,int(shop.get("cash",paid.cash))),round_two_paid):
 				return null
+			if not regular_shop.is_empty() and (round_two_paid.is_empty() or not d4_regular_shop_replay(projected.candidate,regular_shop,false)):
+				return null
 		elif not shop.is_empty() and d4_opening_shop_session(plan,paid,shop,false).is_empty(): return null
 	expected.ordinary=api.Adapter.Ordinary.capture(draft)
 	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
+
+# Dugout's earned branch already owns its authored venue and pricing state.
+# A detached paid visit uses the native build reducer, never a Standard offer.
+const D4_REGULAR_SHOP_MAX: int=64
+
+static func d4_regular_shop_boundary(season: SeasonState,visit: int) -> bool:
+	if visit<2 or visit>=LAST_REGULAR_ROUND or season==null or season.career==null or season.build==null or season.physical==null:
+		return false
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	return starts.detached_earned_dugout_d4(season.career.start_basis) \
+		and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("dugout",4)) \
+		and season.career.active_tier()==4 and season.build.d4_sponsors_valid() \
+		and season.build._bank.completion_closed() and season.shop_available() and season.physical.pending.is_empty() \
+		and season.phase==SeasonState.Phase.REGULAR and season.round_index==visit and season.build._visit.number==visit \
+		and season.results.size()==3*visit and season.player_results.size()==visit and season.physical.reports.size()==2*visit \
+		and season.pending_fixture().get("id")==3*visit
+
+static func d4_regular_shop_shape(value: Variant,visit: int) -> bool:
+	var c: Script=Archive._owner().Codec
+	if not c.keys(value,["visit","cash","commands"]) or not c.whole(value.visit,visit,visit) \
+		or not c.whole(value.cash,0,100000) or not value.commands is Array \
+		or value.commands.size()<2 or value.commands.size()>D4_REGULAR_SHOP_MAX: return false
+	var seen: Dictionary={}
+	for i: int in value.commands.size():
+		var cmd: Variant=value.commands[i]
+		if not cmd is Dictionary or not cmd.get("id") is String or cmd.id.is_empty() or seen.has(cmd.id) \
+			or not SeasonBuild.SHOP_OPS.has(str(cmd.get("op",""))) or (cmd.op=="open")!=(i==0) or not c.primitive(cmd): return false
+		seen[cmd.id]=true
+	return true
+
+static func d4_regular_shop_step(season: SeasonState,visit: int,cmd: Dictionary) -> SeasonBuild:
+	var c: Script=Archive._owner().Codec
+	if not d4_regular_shop_boundary(season,visit) or not c.primitive(cmd) \
+		or not SeasonBuild.SHOP_OPS.has(str(cmd.get("op",""))): return null
+	var build:=season.build
+	var id: Variant=cmd.get("id")
+	var opening: bool=cmd.op=="open"
+	if not id is String or id.is_empty() or build._requests.has(id) or build._visit.open==opening \
+		or not c.whole(cmd.get("rev"),build.revision(),build.revision()): return null
+	if opening and (not c.keys(cmd,["id","rev","op"]) or id!="shop-open:%d"%build.revision()): return null
+	var next:=build.candidate(cmd.duplicate(true))
+	if next==null or not next._visit.open or next._visit.number!=visit or not next.d4_sponsors_valid() \
+		or not next._bank.completion_closed() or next.revision()!=build.revision()+1 \
+		or not c.same(next._events.slice(0,-1),build._events) or not c.same(next._events.back(),cmd) \
+		or not c.same(next.roster(),build.roster()) \
+		or not c.same(next._bank.view().rewards,build._bank.view().rewards): return null
+	return next
+
+static func d4_regular_shop_replay(season: SeasonState,journal: Dictionary,preview: bool) -> bool:
+	if season==null or not d4_regular_shop_boundary(season,season.round_index) or season.build._visit.open: return false
+	var visit:=season.round_index
+	if not journal.is_empty() and not d4_regular_shop_shape(journal,visit): return false
+	var commands: Array=journal.get("commands",[])
+	if commands.is_empty() and preview:
+		var rev:=season.build.revision()
+		commands=[{"id":"shop-open:%d"%rev,"rev":rev,"op":"open"}]
+	for cmd: Dictionary in commands:
+		var b:=d4_regular_shop_step(season,visit,cmd)
+		if b==null: return false
+		# Earned Dugout is a detached replay. The live adopter deliberately
+		# refuses this scope, even for a validated replacement of the same roster.
+		season.build=b
+	return (commands.is_empty() or season.build._visit.open) and (journal.is_empty() or season.cash()==journal.cash)
