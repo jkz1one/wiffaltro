@@ -372,7 +372,7 @@ static func installed_owner_shape(owner: RefCounted) -> bool:
 		or Owner.Common.cross_proposal_kind(owner.ordinary_state.get("proposal",{}).get("kind")): return false
 	if owner.ordinary_state.has("archive"):
 		return OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
-			and (_installed_sponsorship_owner_shape(owner) or Owner.Common.academy_chain_scope(owner))
+			and (_installed_sponsorship_owner_shape(owner) or Owner.Common.sponsor_successor_chain_scope(owner))
 	var current: SeasonState=owner.session
 	return (not current.league_live and current.career!=null \
 		and current.career.start_basis.get("kind")!="common-standard-d1-transition-v1") \
@@ -1619,14 +1619,14 @@ static func installed_academy_available(owner: RefCounted) -> bool:
 		and owner.session==_owner_session and _installed_sponsorship_owner_shape(owner) \
 		and Owner.Common.academy_source_scope(owner)
 
-static func prepare_installed_academy_and_write(owner: RefCounted,expected: PackedByteArray) -> RefCounted:
+static func prepare_installed_academy_and_write(owner: RefCounted,expected: PackedByteArray,sponsor_d1: bool=false) -> RefCounted:
 	forget_projection()
 	last_error=""
 	if saving or _ticket!=null or not installed_academy_available(owner) or not match_owner(owner,expected): return null
 	var candidate: RefCounted=Owner.new()
 	if not Codec.install_fields(candidate,Owner.DATA_FIELDS,Codec.data_fields(owner,Owner.DATA_FIELDS)): return null
 	candidate.session=owner.session
-	if not Owner.Common.install_academy_chain(candidate,expected): return null
+	if not Owner.Common.install_academy_chain(candidate,expected,sponsor_d1): return null
 	var data: Dictionary=Owner.capture(candidate)
 	if data.is_empty() or not installed_owner_shape(candidate): return null
 	var snapshot:=RawGuard.capture(candidate)
@@ -4265,11 +4265,14 @@ static func _installed_academy_history_source(worker: bool=false) -> Dictionary:
 static func _installed_academy_history_shape(value: Variant) -> bool:
 	if not value is Dictionary or value.get("active")!="ordinary": return false
 	var state: Variant=value.get("ordinary_state")
-	if not state is Dictionary or state.get("ordinal")!=3 or state.get("status")!="active" \
-			or not Owner.Common._two_archive_shape(state.get("archive"),Owner.Common.ACADEMY_CHAIN,Owner.Common.ARCHIVE_KIND): return false
+	if not state is Dictionary or state.get("ordinal")!=3 or state.get("status")!="active": return false
+	var archive: Variant=state.get("archive")
+	if not archive is Dictionary or archive.get("kind") not in [Owner.Common.ACADEMY_CHAIN,Owner.Common.SPONSOR_D1_CHAIN] \
+			or not Owner.Common._two_archive_shape(archive,archive.kind,Owner.Common.ARCHIVE_KIND): return false
 	var transition: Variant=state.get("last_transition")
-	return transition is Dictionary and transition.get("kind")==Owner.Common.ACADEMY_TRANSITION \
-		and transition.get("league")=="academy"
+	var sponsor_d1: bool=archive.kind==Owner.Common.SPONSOR_D1_CHAIN
+	return transition is Dictionary and transition.get("kind")== (Owner.Common.SPONSOR_D1_TRANSITION if sponsor_d1 else Owner.Common.ACADEMY_TRANSITION) \
+		and transition.get("league")== ("sponsorship" if sponsor_d1 else "academy")
 
 # Snapshot only this fixed revision and its one immutable page. Never fall
 # back to .bak, an unbound path, or another saved-career dialect.
@@ -6228,7 +6231,7 @@ static func adopt_installed_academy_read(reader: Node,expected: PackedByteArray)
 	var source:=_installed_academy_history_source()
 	if source.is_empty() or source.bytes!=expected: return null
 	var native:=Owner._restore_canonical(source.value)
-	if native==null or not Owner.Common.academy_chain_scope(native.owner) \
+	if native==null or not Owner.Common.sponsor_successor_chain_scope(native.owner) \
 			or not _starter_owner_allowed(native.owner): return null
 	var snapshot:=RawGuard.capture(native.owner)
 	if snapshot.is_empty() or not _matches(expected): return null

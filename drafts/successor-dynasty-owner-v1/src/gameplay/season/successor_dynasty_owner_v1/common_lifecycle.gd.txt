@@ -24,6 +24,8 @@ const SPONSOR_PROPOSAL: String="common-standard-to-sponsorship-proposal-v1"
 const SPONSOR_TRANSITION: String="common-standard-to-sponsorship-archive-v1"
 const ACADEMY_CHAIN: String="common-sponsorship-champion-to-academy-predecessors-v1"
 const ACADEMY_TRANSITION: String="common-sponsorship-champion-to-academy-transition-v1"
+const SPONSOR_D1_CHAIN: String="common-sponsorship-champion-to-d1-predecessors-v1"
+const SPONSOR_D1_TRANSITION: String="common-sponsorship-champion-to-d1-transition-v1"
 const CROSS_KIND: String="common-ordinary-league-proposal-v1"
 const ARCHIVED_NEXT_KIND: String="common-ordinary-archived-dugout-next-proposal-v1"
 const ORDINARY_FIELDS: Array[String]=["lineage","ordinal","status","last_close","proposal","last_transition","start_basis_sha256"]
@@ -107,6 +109,8 @@ static func valid(owner) -> bool:
 		if t.basis.version==3:
 			if t.get("kind")==ACADEMY_TRANSITION:
 				if t.league!="academy" or t.basis.archive_origin.kind!=Start.ACADEMY_CHAIN_ARCHIVED: return false
+			elif t.get("kind")==SPONSOR_D1_TRANSITION:
+				if t.league!="sponsorship" or t.basis.archive_origin.kind!=Start.SPONSOR_D1_CHAIN_ARCHIVED: return false
 			elif t.get("kind")==StandardChain.TRANSITION:
 				if t.league!="standard" or t.basis.archive_origin.kind not in [Start.STANDARD_CHAIN,Start.STANDARD_CHAIN_OPENING]: return false
 			elif t.get("kind")!=CHAIN_TRANSITION or t.league!="dugout" or t.basis.archive_origin.kind!=Start.CHAIN_ARCHIVED: return false
@@ -218,7 +222,7 @@ static func _archive_shape(owner) -> bool:
 	if a is Dictionary and a.get("kind")==StandardArchive.KIND: return StandardArchive.shape(owner)
 	if a is Dictionary and a.get("kind")==StandardChain.KIND: return StandardChain.shape(owner)
 	if a is Dictionary and a.get("kind")==STARTER_DUGOUT_CHAIN: return starter_dugout_chain_scope(owner)
-	if a is Dictionary and a.get("kind")==ACADEMY_CHAIN: return academy_chain_scope(owner)
+	if a is Dictionary and a.get("kind") in [ACADEMY_CHAIN,SPONSOR_D1_CHAIN]: return sponsor_successor_chain_scope(owner)
 	if a is Dictionary and a.get("kind")==ARCHIVE_CHAIN:
 		return owner.active=="ordinary" and owner.paused.is_empty() and owner._missing_dynasty(owner) \
 			and state.ordinal==3 and state.proposal.is_empty() \
@@ -311,7 +315,10 @@ static func academy_source_scope(owner) -> bool:
 	return ClubSeasonRecord.analyze(proof).get("finish")=="champion" \
 		and C.same(row.get("receipt"),ClubSeasonRecord.receipt(proof,true,0))
 
-static func academy_chain_scope(owner) -> bool:
+static func sponsor_successor_chain_scope(owner) -> bool:
+	return academy_chain_scope(owner) or academy_chain_scope(owner,true)
+
+static func academy_chain_scope(owner,sponsor_d1: bool=false) -> bool:
 	if owner==null or owner.active!="ordinary" or owner.session==null or not owner.paused.is_empty() \
 			or not owner._missing_dynasty(owner) or not owner.migration_v3.is_empty() \
 			or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE): return false
@@ -319,31 +326,35 @@ static func academy_chain_scope(owner) -> bool:
 	var a: Variant=s.get("archive")
 	var t: Variant=s.get("last_transition")
 	var season: SeasonState=owner.session
+	var league: String="sponsorship" if sponsor_d1 else "academy"
 	return s.get("ordinal")==3 and s.get("status")=="active" and s.get("proposal")=={} \
-		and season.league_live and season.league_rules.get("league")=="academy" and season.league_rules.get("tier")==0 \
+		and season.league_live and season.league_rules.get("league")==league and season.league_rules.get("tier")==int(sponsor_d1) \
 		and ClubLeagueCareer.rules_valid(season.league_rules,season.season_seed) \
-		and t is Dictionary and t.get("kind")==ACADEMY_TRANSITION and t.get("league")=="academy" \
-		and _two_archive_shape(a,ACADEMY_CHAIN,ARCHIVE_KIND) \
+		and t is Dictionary and t.get("kind")== (SPONSOR_D1_TRANSITION if sponsor_d1 else ACADEMY_TRANSITION) and t.get("league")==league \
+		and _two_archive_shape(a,SPONSOR_D1_CHAIN if sponsor_d1 else ACADEMY_CHAIN,ARCHIVE_KIND) \
 		and C.same(t.get("basis",{}).get("archive_origin",{}).get("ordered_sha256"),
 			[a.entries[0].sha256,a.entries[1].sha256])
 
-static func academy_entry_basis(owner,archive: Dictionary) -> Dictionary:
-	if not academy_source_scope(owner) or not _two_archive_shape(archive,ACADEMY_CHAIN,ARCHIVE_KIND) \
+static func academy_entry_basis(owner,archive: Dictionary,sponsor_d1: bool=false) -> Dictionary:
+	if not academy_source_scope(owner) or not _two_archive_shape(archive,SPONSOR_D1_CHAIN if sponsor_d1 else ACADEMY_CHAIN,ARCHIVE_KIND) \
 			or not C.same(archive.entries[0],owner.ordinary_state.archive): return {}
 	var lineage: String=owner.ordinary_state.lineage
 	var basis:=Start.make(starter_dugout_seed(lineage,3),lineage,3,int(owner.common.sequence),
 		Life.digest(owner.common.aggregate),projection(owner))
-	return Start.bind_academy_chain(basis,archive.entries[0].sha256,archive.entries[1].sha256)
+	return Start.bind_sponsorship_d1_chain(basis,archive.entries[0].sha256,archive.entries[1].sha256) if sponsor_d1 \
+		else Start.bind_academy_chain(basis,archive.entries[0].sha256,archive.entries[1].sha256)
 
-static func install_academy_chain(owner,raw: PackedByteArray) -> bool:
+static func install_academy_chain(owner,raw: PackedByteArray,sponsor_d1: bool=false) -> bool:
 	if not academy_source_scope(owner): return false
 	var s: Dictionary=owner.ordinary_state
-	var archive:=_make_two_archive(s.archive,raw,ACADEMY_CHAIN,ARCHIVE_KIND)
-	var basis:=academy_entry_basis(owner,archive)
-	var next: SeasonState=Adapter.OrdinaryRuntime.create_common(basis,"academy") if not basis.is_empty() else null
-	if next==null or next.phase!=SeasonState.Phase.DRAFT or not next.picks.is_empty() or next.build.cash()!=0: return false
-	s.last_transition={"kind":ACADEMY_TRANSITION,"id":"%s:2:next"%s.lineage,
-		"source":s.last_close.session_sha256,"from":2,"to":3,"league":"academy","basis":basis.duplicate(true)}
+	var league: String="sponsorship" if sponsor_d1 else "academy"
+	var archive:=_make_two_archive(s.archive,raw,SPONSOR_D1_CHAIN if sponsor_d1 else ACADEMY_CHAIN,ARCHIVE_KIND)
+	var basis:=academy_entry_basis(owner,archive,sponsor_d1)
+	var next: SeasonState=Adapter.OrdinaryRuntime.create_common(basis,league) if not basis.is_empty() else null
+	if next==null or next.phase!=SeasonState.Phase.DRAFT or not next.picks.is_empty() or next.build.cash()!=0 \
+			or not C.same(next.league_rules,LeagueRules.capture_tier(league,int(sponsor_d1))): return false
+	s.last_transition={"kind":SPONSOR_D1_TRANSITION if sponsor_d1 else ACADEMY_TRANSITION,"id":"%s:2:next"%s.lineage,
+		"source":s.last_close.session_sha256,"from":2,"to":3,"league":league,"basis":basis.duplicate(true)}
 	s.ordinal=3;s.status="active";s.last_close={};s.proposal={}
 	s.start_basis_sha256=Life.digest(basis);s.archive=archive
 	owner.session=next
@@ -446,6 +457,8 @@ static func archive_play_scope(season: SeasonState) -> bool:
 	if season!=null and season.league_rules.get("league")=="academy":
 		return season.league_rules.get("tier")==0 and season.career!=null \
 			and season.career.start_basis.get("archive_origin",{}).get("kind")==Start.ACADEMY_CHAIN_ARCHIVED
+	if season!=null and season.league_rules.get("league")=="sponsorship" and season.league_rules.get("tier")==1:
+		return season.career!=null and season.career.start_basis.get("archive_origin",{}).get("kind")==Start.SPONSOR_D1_CHAIN_ARCHIVED
 	return season!=null and season.league_rules.get("league") in ["dugout","sponsorship"] \
 		and season.league_rules.get("tier")==0 and not season.career.start_basis.is_empty()
 
