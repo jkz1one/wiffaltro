@@ -17783,6 +17783,35 @@ static func _dugout_d4_retry_regular(source: Dictionary) -> Dictionary:
 		base.next=date+1 if date<DUGOUT_D4_LAST_DATED else -1
 	return base
 
+# A replayed regular season owns its own bracket. In particular, the parked
+# prior career's final and its old entry rights are never consulted here.
+static func _dugout_d4_regular_playoff_entry(live: SeasonState,receipt: Dictionary) -> Dictionary:
+	if not Adapter.OrdinaryFixtures.dugout_d4_regular_complete(live) \
+			or live.phase!=SeasonState.Phase.SEMIFINAL or live.physical.projecting or live.build._visit.open \
+			or receipt.get("round")!=10 or receipt.get("cash")!=live.cash() \
+			or not Codec.same(receipt.get("playoff_seeds"),live.playoff_seeds) \
+			or not Codec.same(receipt.get("semifinals"),live.semifinals): return {}
+	var ranked:=live.standings()
+	if ranked.size()!=6 or not Codec.same(ranked.slice(0,4).map(func(row: Dictionary)->int:return int(row.team)),live.playoff_seeds):
+		return {}
+	var entry:=_dugout_d4_playoff_route(live.playoff_seeds,live.semifinals)
+	if entry.is_empty(): return {}
+	if entry.route=="managed":
+		var start: Dictionary=preload("earned_dugout_d2.gd").d4_semifinal_start(live)
+		if start.is_empty() or not Codec.same(start.fixture,entry.fixture): return {}
+	elif not live.pending_fixture().is_empty(): return {}
+	return entry
+
+# Classify the authored top-four pairings before deciding which worker the
+# owning Store may launch. This function alone grants no action or write.
+static func _dugout_d4_playoff_route(seeds: Array,fixtures: Array) -> Dictionary:
+	var opening: Script=preload("res://src/gameplay/season/successor_live_play_v1/standard_d1_opening.gd")
+	var bracket: Dictionary=opening.seeded_bracket(seeds,fixtures)
+	if bracket.is_empty(): return {}
+	var managed: bool=not bracket.club.is_empty()
+	return {"route":"managed" if managed else "cpu_only","seeds":seeds.duplicate(),
+		"games":bracket.games,"fixture":bracket.club if managed else bracket.games[0]}
+
 static func _dugout_d4_retry_regular_view(bytes: PackedByteArray,source: Dictionary,plan: Dictionary) -> Dictionary:
 	if plan.is_empty(): return {}
 	var view:=_dugout_d4_retry_game_two_view(bytes,source,plan.second,source.d4_retry_game_two)
@@ -17799,6 +17828,9 @@ static func _dugout_d4_retry_regular_view(bytes: PackedByteArray,source: Diction
 	view.regular_round=int(plan.date)+1
 	view.regular_next=int(plan.next)+1 if int(plan.next)>=2 else 0
 	view.cash=int(plan.market.cash) if plan.has("market") else int(receipt.get("cash",plan.prior))
+	if int(plan.date)==DUGOUT_D4_LAST_DATED and not receipt.is_empty():
+		var entry:=_dugout_d4_regular_playoff_entry(plan.live,receipt)
+		if not entry.is_empty(): view.retry_playoff_entry=entry
 	return view
 
 static func _write_dugout_d4_retry_regular(source: Dictionary,expected: PackedByteArray,row: Dictionary,packet: PackedByteArray) -> Dictionary:
