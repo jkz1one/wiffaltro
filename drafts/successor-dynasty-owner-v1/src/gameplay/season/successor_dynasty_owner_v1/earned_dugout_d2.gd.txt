@@ -582,7 +582,7 @@ static func d4_round_two_receipt(projection: Dictionary,prior_cash: int) -> Dict
 		wallets.append([club,id,bank.cash(),expected[str(id)]])
 	return {"round":2,"cash":after.cash(),"prior_cash":prior_cash,"wallets":wallets}
 
-static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={},round_two_paid: Dictionary={},regular_shop: Dictionary={}) -> SeasonState:
+static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={},round_two_paid: Dictionary={},regular_shop: Dictionary={},regular_game: Dictionary={}) -> SeasonState:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null
 	var h: Dictionary=Archive._head(head_bytes)
 	if h.is_empty() or int(h.ordinal)!=5 or pages.size()!=4 \
@@ -625,6 +625,10 @@ static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 				return null
 			if not regular_shop.is_empty() and (round_two_paid.is_empty() or not d4_regular_shop_replay(projected.candidate,regular_shop,false)):
 				return null
+			if not regular_game.is_empty():
+				if round_two_paid.is_empty(): return null
+				var checked:=d4_later_round_projection(projected.candidate,regular_game)
+				if checked.is_empty() or checked.get("fixture",{}).get("id")!=7: return null
 		elif not shop.is_empty() and d4_opening_shop_session(plan,paid,shop,false).is_empty(): return null
 	expected.ordinary=api.Adapter.Ordinary.capture(draft)
 	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
@@ -691,3 +695,58 @@ static func d4_regular_shop_replay(season: SeasonState,journal: Dictionary,previ
 		# refuses this scope, even for a validated replacement of the same roster.
 		season.build=b
 	return (commands.is_empty() or season.build._visit.open) and (journal.is_empty() or season.cash()==journal.cash)
+
+# A dated regular game starts from the same two authenticated prior rounds
+# and the actual paid market journal. Return a detached replay, not a save.
+static func d4_paid_second_state(draft: SeasonState,opening: Dictionary,first_shop: Dictionary,second: Dictionary,receipt: Dictionary,shop: Dictionary) -> SeasonState:
+	if receipt.is_empty(): return null
+	var early:=d4_round_two_state(project_d4_opening(draft),opening,first_shop)
+	var projected:=d4_round_two_projection(early,second)
+	var earned:=d4_round_two_receipt(projected,int(receipt.get("prior_cash",-1)))
+	if earned.is_empty() or not ClubCareer.same(receipt,earned): return null
+	var paid: SeasonState=projected.candidate
+	return paid if d4_regular_shop_replay(paid,shop,false) else null
+
+static func d4_later_round_start(season: SeasonState) -> Dictionary:
+	if season==null: return {}
+	var fixture:=season.pending_fixture()
+	var api:=Archive._owner()
+	if not api.Adapter.OrdinaryFixtures.d4_later_regular_start(season,fixture) or season.physical.projecting: return {}
+	var field:=SeasonState.field_for_fixture(fixture,season)
+	var transition: Script=preload("standard_d1_transition.gd")
+	var encoded: PackedByteArray=transition._slot_text(season.build.to_data()).to_utf8_buffer()
+	if field==null or encoded.is_empty(): return {}
+	return {"fixture":[int(fixture.id),int(fixture.round),int(fixture.away),int(fixture.home)],
+		"field":String(field.id),"picks":season.picks.duplicate(),"roster":season.teams[0].roster.duplicate(),
+		"cash":season.cash(),"build_sha256":Archive._hash(encoded)}
+
+# Only the captured managed match and its own consecutive opponent reports
+# can enter this detached projection; the owning Store must still match bytes.
+static func d4_later_round_projection(paid: SeasonState,witness: Dictionary) -> Dictionary:
+	if not SeasonOwnership._keys(witness,["start","human","reports"]): return {}
+	var api:=Archive._owner()
+	var start:=d4_later_round_start(paid)
+	if start.is_empty() or not api.Codec.same(start,witness.start): return {}
+	var evidence: Script=preload("res://src/gameplay/season/successor_live_play_v1/evidence_boundary.gd")
+	var catalog:=paid.build.pitch_catalog_signature()
+	var i:=paid.round_index
+	var id:=3*i
+	if not evidence.codec_human_shape(witness.human,paid.league_rules,catalog) or witness.human[0]!=id \
+			or not witness.reports is Array or witness.reports.size()>2: return {}
+	for j: int in witness.reports.size():
+		var row: Variant=witness.reports[j]
+		if not row is Dictionary or row.get("fixture")!=id+j+1 or not api.Adapter.OrdinaryFixtures.envelope(row,catalog): return {}
+	paid.physical.reports.append_array(witness.reports.duplicate(true))
+	paid.physical.projecting=true
+	var completed: bool=paid.callv("record_player_result",witness.human)
+	var count: int=witness.reports.size()
+	if not paid.physical.error.is_empty() or paid.physical.cursor!=2*i+count or paid.results.size()!=id+1+count \
+			or paid.player_results.size()!=i+1 or not api.Codec.same([paid.results[id].id,paid.results[id].away_runs,
+				paid.results[id].home_runs],witness.human.slice(0,3)): return {}
+	if count<2:
+		if completed or paid.physical.needed.get("id")!=id+1+count or paid.physical.needed.get("round")!=i: return {}
+		return {"candidate":paid,"fixture":paid.physical.needed.duplicate(true)}
+	if not completed or paid.round_index!=i+1 or not paid.physical.needed.is_empty() \
+			or not api.Adapter.OrdinaryPending.Original._receipts(paid): return {}
+	paid.physical.projecting=false
+	return {"candidate":paid}
