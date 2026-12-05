@@ -582,7 +582,7 @@ static func d4_round_two_receipt(projection: Dictionary,prior_cash: int) -> Dict
 		wallets.append([club,id,bank.cash(),expected[str(id)]])
 	return {"round":2,"cash":after.cash(),"prior_cash":prior_cash,"wallets":wallets}
 
-static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={},round_two_paid: Dictionary={},regular_shop: Dictionary={},regular_game: Dictionary={}) -> SeasonState:
+static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={},round_two_paid: Dictionary={},regular_shop: Dictionary={},regular_game: Dictionary={},regular_paid: Dictionary={}) -> SeasonState:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null
 	var h: Dictionary=Archive._head(head_bytes)
 	if h.is_empty() or int(h.ordinal)!=5 or pages.size()!=4 \
@@ -630,6 +630,8 @@ static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 				var checked:=d4_later_round_projection(projected.candidate,regular_game)
 				if checked.is_empty() or checked.has("fixture")!=(regular_game.reports.size()<2): return null
 				if checked.has("fixture") and checked.fixture.get("id")!=7+regular_game.reports.size(): return null
+				if not regular_paid.is_empty() and not api.Codec.same(regular_paid,
+						d4_later_payout_receipt(checked,2,int(regular_shop.get("cash",round_two_paid.cash)))): return null
 		elif not shop.is_empty() and d4_opening_shop_session(plan,paid,shop,false).is_empty(): return null
 	expected.ordinary=api.Adapter.Ordinary.capture(draft)
 	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
@@ -751,3 +753,51 @@ static func d4_later_round_projection(paid: SeasonState,witness: Dictionary) -> 
 			or not api.Adapter.OrdinaryPending.Original._receipts(paid): return {}
 	paid.physical.projecting=false
 	return {"candidate":paid}
+
+# Each played date contributes exactly one native result, reward, and
+# sponsor-season closure to each club. The pregame market may change cash,
+# but cannot rewrite a previously earned game or complete this one.
+static func d4_later_payout_shape(receipt: Variant,date: int,previous: int) -> bool:
+	var c: Script=Archive._owner().Codec
+	if date<2 or date>8 or previous<0 or not c.keys(receipt,["round","cash","prior_cash","wallets"]) \
+		or not c.whole(receipt.round,date+1,date+1) or not c.whole(receipt.prior_cash,previous,previous) \
+		or not c.whole(receipt.cash,previous+1,100000) or not receipt.wallets is Array or receipt.wallets.size()!=6: return false
+	for i: int in 6:
+		var row: Variant=receipt.wallets[i]
+		if not row is Array or row.size()!=4 or not c.whole(row[0],i,i) or not c.whole(row[1],3*date,3*date+2) \
+			or not c.whole(row[2],0,100000) or not row[3] is bool: return false
+	return receipt.wallets[0][1]==3*date and receipt.wallets[0][2]==receipt.cash
+
+static func d4_later_payout_receipt(projection: Dictionary,date: int,previous: int) -> Dictionary:
+	if projection.is_empty() or projection.has("fixture") or not projection.get("candidate") is SeasonState: return {}
+	var s: SeasonState=projection.candidate
+	var upto:=date+1
+	if date<2 or date>8 or previous<0 or s.round_index!=upto or s.phase!=SeasonState.Phase.REGULAR \
+		or s.player_results.size()!=upto or s.results.size()!=3*upto or s.physical.projecting \
+		or not s.physical.pending.is_empty() or not s.physical.error.is_empty() or not s.physical.needed.is_empty() \
+		or s.physical.cursor!=2*upto or s.physical.reports.size()!=2*upto or s.cash()<=previous: return {}
+	var wallets: Array=[]
+	for club: int in 6:
+		var expected: Dictionary={}
+		var current: int=-1
+		for i: int in s.results.size():
+			var row: Dictionary=s.results[i]
+			if row.get("id")!=i: return {}
+			if row.away!=club and row.home!=club: continue
+			expected[str(i)]=SeasonState._winner(row)==club
+			if i>=3*date:
+				if current!=-1: return {}
+				current=i
+		if current<0 or expected.size()!=upto: return {}
+		var bank: SeasonOwnership=s.build._bank if club==0 else s.opponents.clubs[str(club)].build._bank
+		if not bank.completion_closed() or not ClubCareer.same(bank.view().rewards,expected): return {}
+		var one:=0
+		var closed:=0
+		for event: Dictionary in bank._events:
+			if event.get("game")!=current: continue
+			one+=int(event.get("op")=="reward")
+			closed+=int(event.get("op")=="sponsor_game_end")
+		if one!=1 or closed!=1: return {}
+		wallets.append([club,current,bank.cash(),expected[str(current)]])
+	var out: Dictionary={"round":upto,"cash":s.cash(),"prior_cash":previous,"wallets":wallets}
+	return out if d4_later_payout_shape(out,date,previous) else {}

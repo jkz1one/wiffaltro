@@ -26,6 +26,7 @@ const INSTALLED_DUGOUT_D4_ROUND_TWO_PAID_VERSION := 31
 const INSTALLED_DUGOUT_D4_REGULAR_SHOP_VERSION := 32
 const INSTALLED_DUGOUT_D4_REGULAR_HELD_VERSION := 33
 const INSTALLED_DUGOUT_D4_REGULAR_CPU_VERSION := 34
+const INSTALLED_DUGOUT_D4_REGULAR_PAID_VERSION := 35
 const INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT := 1024 * 1024
 const INSTALLED_DUGOUT_D4_DRAFT_LIMIT := 512 * 1024
 const INSTALLED_DUGOUT_D1_PAGES := "user://wiffaltro-installed-dugout-d1-pages-v1"
@@ -3141,13 +3142,14 @@ static func inspect_installed_earned_dugout_d1(owner: RefCounted, expected: Pack
 # Neither the older installed formats nor a D4 physical game is widened here.
 static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1") \
-			or not Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_REGULAR_CPU_VERSION): return {}
+			or not Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_REGULAR_PAID_VERSION): return {}
 	var version: int=int(value.version)
 	var paid: bool=version>=INSTALLED_DUGOUT_D4_OPENING_PAID_VERSION
 	var shop: bool=version>=INSTALLED_DUGOUT_D4_OPENING_SHOP_VERSION
 	var round_two: bool=version>=INSTALLED_DUGOUT_D4_ROUND_TWO_HELD_VERSION
 	var round_two_paid: bool=version>=INSTALLED_DUGOUT_D4_ROUND_TWO_PAID_VERSION
 	var regular_held: bool=version>=INSTALLED_DUGOUT_D4_REGULAR_HELD_VERSION
+	var regular_paid: bool=version==INSTALLED_DUGOUT_D4_REGULAR_PAID_VERSION
 	var regular_shop: bool=version==INSTALLED_DUGOUT_D4_REGULAR_SHOP_VERSION or (regular_held and value.has("regular_shop"))
 	var fields: Array=["kind","version","head","current"]
 	if paid: fields.append("opening_paid")
@@ -3156,6 +3158,7 @@ static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 	if round_two_paid: fields.append("round_two_paid")
 	if regular_shop: fields.append("regular_shop")
 	if regular_held: fields.append("regular_game")
+	if regular_paid: fields.append("regular_paid")
 	if not Codec.keys(value,fields) or value.kind!=INSTALLED_DUGOUT_D1_KIND \
 			or not value.head is Dictionary or not value.current is Dictionary: return {}
 	var receipt: Dictionary={}
@@ -3192,6 +3195,9 @@ static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 	if regular_shop and not preload("earned_dugout_d2.gd").d4_regular_shop_shape(value.regular_shop,2): return {}
 	if regular_held and (not Codec.keys(value.regular_game,["date","page"]) or not Codec.whole(value.regular_game.date,2,2) \
 			or not preload("standard_d1_transition.gd").valid_retry_page(value.regular_game.page)): return {}
+	if regular_paid:
+		var previous: int=int(value.get("regular_shop",{}).get("cash",value.round_two_paid.cash))
+		if not preload("earned_dugout_d2.gd").d4_later_payout_shape(value.regular_paid,2,previous): return {}
 	var wire: PackedByteArray=BaseArchive._wire(value.head)
 	var head:=BaseArchive._head(wire)
 	var current: Dictionary=value.current
@@ -3215,11 +3221,12 @@ static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 				or (paid and reports.size()!=2): return {}
 	return {"head":head,"current":current,"closed":false,"tier":4,"pin":BaseArchive._hash(wire),"d4_opening_held":held,
 		"d4_opening_paid":receipt,"d4_opening_shop":value.get("opening_shop",{}),"d4_round_two":value.get("round_two",{}),
-		"d4_round_two_paid":value.get("round_two_paid",{}),"d4_regular_shop":value.get("regular_shop",{}),"d4_regular_game_ref":value.get("regular_game",{}),"d4_regular_cpu":version==INSTALLED_DUGOUT_D4_REGULAR_CPU_VERSION,
+		"d4_round_two_paid":value.get("round_two_paid",{}),"d4_regular_shop":value.get("regular_shop",{}),"d4_regular_game_ref":value.get("regular_game",{}),"d4_regular_cpu":version>=INSTALLED_DUGOUT_D4_REGULAR_CPU_VERSION,
+		"d4_regular_paid":value.get("regular_paid",{}),
 		"d4_limit":INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT if version>=INSTALLED_DUGOUT_D4_OPENING_CPU_VERSION else INSTALLED_DUGOUT_D4_DRAFT_LIMIT}
 
 static func _installed_dugout_d1_parts(value: Variant) -> Dictionary:
-	if value is Dictionary and Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_REGULAR_CPU_VERSION):
+	if value is Dictionary and Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_REGULAR_PAID_VERSION):
 		return _installed_dugout_d4_draft_parts(value)
 	if not Codec.keys(value,["kind","version","head","current"]) \
 			or not value.kind is String or value.kind!=INSTALLED_DUGOUT_D1_KIND or not Codec.whole(value.version,1,20) \
@@ -4188,7 +4195,7 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 	return {"bytes":before,"head":parts.head,"current":parts.current,"pages":pages,"closed":parts.closed,
 		"tier":parts.tier,"pin":parts.pin,"d4_opening_held":parts.get("d4_opening_held",false),
 		"d4_opening_paid":parts.get("d4_opening_paid",{}),"d4_opening_shop":parts.get("d4_opening_shop",{}),
-		"d4_round_two":parts.get("d4_round_two",{}),"d4_round_two_paid":parts.get("d4_round_two_paid",{}),"d4_regular_shop":parts.get("d4_regular_shop",{}),"d4_regular_game":regular_game,
+		"d4_round_two":parts.get("d4_round_two",{}),"d4_round_two_paid":parts.get("d4_round_two_paid",{}),"d4_regular_shop":parts.get("d4_regular_shop",{}),"d4_regular_game":regular_game,"d4_regular_game_ref":game_ref,"d4_regular_paid":parts.get("d4_regular_paid",{}),
 		"dynasty":parts.get("dynasty",{}),"dynasty_pending":parts.get("dynasty_pending",false),
 		"dynasty_round_one":parts.get("dynasty_round_one",{}),"dynasty_shop":parts.get("dynasty_shop",[]),
 		"dynasty_home_pending":parts.get("dynasty_home_pending",false),
@@ -4205,7 +4212,7 @@ static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: 
 	var head: PackedByteArray=BaseArchive._wire(source.head)
 	if source.tier==4:
 		if dugout_only or source.closed: return null
-		return preload("earned_dugout_d2.gd").restore_d4_draft(head,pages,source.current,source.d4_opening_held,source.d4_opening_paid,source.d4_opening_shop,source.d4_round_two,source.d4_round_two_paid,source.d4_regular_shop,source.d4_regular_game)
+		return preload("earned_dugout_d2.gd").restore_d4_draft(head,pages,source.current,source.d4_opening_held,source.d4_opening_paid,source.d4_opening_shop,source.d4_round_two,source.d4_round_two_paid,source.d4_regular_shop,source.d4_regular_game,source.d4_regular_paid)
 	if source.tier==3:
 		var earned: Script=preload("earned_dugout_d2.gd")
 		var ordinary: SeasonState=earned.restore_d3_draft(head,pages,source.current,source.closed)
@@ -5601,10 +5608,11 @@ static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
 			var round_two: Dictionary=source.d4_round_two
 			var round_two_paid: Dictionary=source.d4_round_two_paid
 			var later: Dictionary=source.d4_regular_game
+			var later_paid: Dictionary=source.d4_regular_paid
 			return {"bytes":expected.duplicate(),"tier":4,"picks":draft.picks.duplicate(),"offers":[],
 				"credits":int(source.current.common.aggregate.currency),
-				"cash":int(source.d4_regular_shop.get("cash",round_two_paid.cash)) if not round_two_paid.is_empty() else (draft.cash() if receipt.is_empty() else int(source.d4_opening_shop.get("cash",receipt.cash))),
-				"state":"dugout_d4_regular_held" if not later.is_empty() else ("dugout_d4_round_two_paid" if not round_two_paid.is_empty() else ("dugout_d4_round_two_held" if not round_two.is_empty() else ("dugout_d4_opening_held" if receipt.is_empty() else "dugout_d4_opening_paid"))),
+				"cash":int(later_paid.cash) if not later_paid.is_empty() else (int(source.d4_regular_shop.get("cash",round_two_paid.cash)) if not round_two_paid.is_empty() else (draft.cash() if receipt.is_empty() else int(source.d4_opening_shop.get("cash",receipt.cash)))),
+				"state":"dugout_d4_regular_paid" if not later_paid.is_empty() else ("dugout_d4_regular_held" if not later.is_empty() else ("dugout_d4_round_two_paid" if not round_two_paid.is_empty() else ("dugout_d4_round_two_held" if not round_two.is_empty() else ("dugout_d4_opening_held" if receipt.is_empty() else "dugout_d4_opening_paid")))),
 				"regular_score":[] if later.is_empty() else later.human.slice(1,3),
 				"regular_cpu_scores":_d4_round_two_cpu_scores(later.get("reports",[])),
 				"score":draft.physical.pending.human.slice(1,3),"cpu_scores":scores,
@@ -17585,6 +17593,7 @@ static func _installed_dugout_d1_pending(expected: PackedByteArray) -> Dictionar
 		return {"source":source,"projection":projection,"session":dynasty,"count":dynasty.physical.pending.reports.size(),
 			"round":round,"managed_id":int(dynasty.pending_fixture().id),"dynasty":true,"semifinal":post,"carried":carried}
 	if source.tier==4 and not source.d4_opening_paid.is_empty():
+		if not source.d4_regular_paid.is_empty(): return {}
 		if not source.d4_regular_game.is_empty(): return _d4_later_pending(source,source.d4_regular_game)
 		return _d4_round_two_pending(source,source.d4_round_two) if not source.d4_round_two.is_empty() else {}
 	var plan:=preload("earned_dugout_d2.gd").project_d4_opening(_installed_dugout_d1_bound.draft) if source.tier==4 else _installed_dugout_d1_project_pending(_installed_dugout_d1_bound.draft)
@@ -18409,6 +18418,34 @@ static func _settle_installed_dugout_d4_round_two(plan: Dictionary,expected: Pac
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":held}
 	return installed_dugout_d1_view(body)
 
+static func _settle_installed_dugout_d4_later_regular(plan: Dictionary,expected: PackedByteArray) -> Dictionary:
+	var source: Dictionary=plan.source
+	if saving or _ticket!=null or plan.count!=2 or plan.round!=2 or not source.d4_regular_paid.is_empty() \
+		or source.d4_regular_game_ref.is_empty(): return {}
+	var previous: int=int(source.d4_regular_shop.get("cash",source.d4_round_two_paid.cash))
+	var receipt: Dictionary=preload("earned_dugout_d2.gd").d4_later_payout_receipt(plan.projection,plan.round,previous)
+	if receipt.is_empty(): return {}
+	var value: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":INSTALLED_DUGOUT_D4_REGULAR_PAID_VERSION,
+		"head":source.head,"current":source.current,"opening_paid":source.d4_opening_paid,"opening_shop":source.d4_opening_shop,
+		"round_two":source.d4_round_two,"round_two_paid":source.d4_round_two_paid,
+		"regular_game":source.d4_regular_game_ref,"regular_paid":receipt}
+	if not source.d4_regular_shop.is_empty(): value.regular_shop=source.d4_regular_shop
+	var parts:=_installed_dugout_d1_parts(value)
+	if parts.is_empty(): return {}
+	var body:=_native_encoded(value)
+	var now:=_bound_installed_dugout_d1(expected,true)
+	if body.is_empty() or body.size()>parts.d4_limit or now.is_empty() or now.bytes!=expected or now.pages!=source.pages \
+			or not Codec.same(now.d4_regular_game_ref,source.d4_regular_game_ref): return {}
+	var held: SeasonState=_installed_dugout_d1_bound.draft
+	saving=true
+	var status:=_write_exact_result(body,expected,false)
+	saving=false
+	if status=="renamed_unverified": _invalidate()
+	if status!="saved": return {}
+	_invalidate()
+	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":held}
+	return installed_dugout_d1_view(body)
+
 static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	if is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 			and app.installed_dugout_d1_draft.get("state")=="doubleheader_club_managed_final_held":
@@ -18420,8 +18457,8 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	var round_plan:=_installed_dugout_d1_pending(expected)
 	if round_plan.is_empty() or round_plan.projection.has("fixture"): return {}
 	if round_plan.source.get("tier",0)==4:
+		if round_plan.get("d4_later_cpu",false): return _settle_installed_dugout_d4_later_regular(round_plan,expected)
 		return _settle_installed_dugout_d4_round_two(round_plan,expected) if round_plan.get("d4_round_two_cpu",false) else _settle_installed_dugout_d4_opening(round_plan,expected)
-	if round_plan.get("d4_later_cpu",false): return {} # Held until the separate payout.
 	if round_plan.get("new_round_two",false): return _settle_installed_standard_scramble_next_round_two(round_plan,expected)
 	if round_plan.get("new_opening",false): return _settle_installed_standard_scramble_new_opening(round_plan,expected)
 	if round_plan.get("standard_scramble",false): return _settle_installed_standard_scramble_round(round_plan,expected)
