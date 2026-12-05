@@ -74,3 +74,56 @@ static func _record(owner, ordinal: int, basis: Dictionary) -> Dictionary:
 	if restored==null or not C.same(restored.to_data(),saved): return {}
 	return {"version":1,"lineage":Life.lineage(owner),"ordinal":ordinal,
 		"source":basis.source,"prefix_sha256":basis.sha256,"ledger":saved}
+
+
+# Separate from the original chair receipt, so earlier archives and grant
+# identities remain byte-compatible. Enable items only with a verified layout.
+const EXTRA_ITEM: String="ST-001"
+const EXTRA_COPY: String="purchase:stadium-buy:1:0"
+
+static func extra_price() -> int:
+	return int(StadiumPurchases.PRICES.get(EXTRA_ITEM,-1))
+
+static func _extra_record(owner,ordinal: int) -> Dictionary:
+	var chair: Dictionary=owner.workshop_chair_purchase
+	if chair.is_empty() or not valid(owner) or int(chair.ordinal)>ordinal: return {}
+	var basis:=_basis(owner.workshop_close_history,ordinal)
+	var price:=extra_price()
+	if basis.is_empty() or basis.through<=0 or price<=0: return {}
+	var ledger:=ClubAssetLedger.from_data(chair.ledger,owner.birth_seed,basis.credits,basis.progress,{})
+	if ledger==null or ledger.revision()!=1 or ledger.balance()<price: return {}
+	var before: Dictionary=ledger.construction().copies.duplicate(true)
+	if before.has(EXTRA_COPY): return {}
+	var catalog: Dictionary=ClubConstruction.copy_catalog(EXTRA_ITEM)
+	if catalog!={"known":true,"price_version":StadiumPurchases.VERSION,"progress":false}: return {}
+	var balance: int=ledger.balance()
+	var receipt: Dictionary=ledger.commit({"id":"stadium-buy:1","rev":1,"op":"stadium_buy",
+		"item":EXTRA_ITEM,"quantity":1,"through":basis.through,"price_version":catalog.price_version})
+	if not receipt.get("ok",false) or receipt.get("replayed",true) or ledger.balance()!=balance-price: return {}
+	var after: Dictionary=ledger.construction().copies
+	if after.size()!=before.size()+1 or after.get(EXTRA_COPY,{}).get("item")!=EXTRA_ITEM: return {}
+	for id: String in before:
+		if not after.has(id) or not C.same(after[id],before[id]): return {}
+	var data: Dictionary=ledger.to_data()
+	var restored:=ClubAssetLedger.from_data(data,owner.birth_seed,basis.credits,basis.progress,{})
+	if restored==null or not C.same(restored.to_data(),data): return {}
+	return {"version":1,"lineage":Life.lineage(owner),"ordinal":ordinal,"item":EXTRA_ITEM,
+		"source":basis.source,"prefix_sha256":basis.sha256,"ledger":data}
+
+static func issue_extra(owner) -> Dictionary:
+	if owner.active!="dynasty" or owner.status!="closed": return {}
+	var record:=_extra_record(owner,owner.ordinal)
+	return record if record.get("source") == owner.last_close.get("session_sha256") else {}
+
+static func extra_shape(record: Variant,ordinal: int) -> bool:
+	return C.keys(record,["version","lineage","ordinal","item","source","prefix_sha256","ledger"]) \
+		and C.whole(record.version,1,1) and C.whole(record.ordinal,ordinal,ordinal) and record.item==EXTRA_ITEM \
+		and record.lineage is String and record.source is String and record.source.length()==64 \
+		and record.prefix_sha256 is String and record.prefix_sha256.length()==64 and record.ledger is Dictionary
+
+static func extra_ledger(owner,record: Dictionary) -> ClubAssetLedger:
+	if not C.whole(record.get("ordinal"),1,int(owner.ledger.get("closed",0))): return null
+	var ordinal: int=int(record.ordinal)
+	if not extra_shape(record,ordinal) or not C.same(_extra_record(owner,ordinal),record): return null
+	var basis:=_basis(owner.workshop_close_history,ordinal)
+	return ClubAssetLedger.from_data(record.ledger,owner.birth_seed,basis.credits,basis.progress,{})
