@@ -548,7 +548,41 @@ static func d4_round_two_projection(paid: SeasonState,witness: Dictionary) -> Di
 static func d4_round_two_human(paid: SeasonState,witness: Dictionary) -> bool:
 	return not d4_round_two_projection(paid,witness).is_empty()
 
-static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={}) -> SeasonState:
+# Both rounds must be represented by one signed-off fixture per club. The
+# existing game projector supplies the authoritative wallets and game closure.
+static func d4_round_two_receipt(projection: Dictionary,prior_cash: int) -> Dictionary:
+	if projection.is_empty() or projection.has("fixture") or not projection.get("candidate") is SeasonState: return {}
+	var after: SeasonState=projection.candidate
+	if after.round_index!=2 or after.phase!=SeasonState.Phase.REGULAR or after.results.size()!=6 or after.player_results.size()!=2 \
+			or after.physical.projecting or not after.physical.pending.is_empty() or after.physical.cursor!=4 \
+			or after.physical.reports.size()!=4 or after.cash()<=prior_cash or prior_cash<0: return {}
+	var wallets: Array=[]
+	for club: int in 6:
+		var expected: Dictionary={}
+		var last: Dictionary={}
+		for i: int in after.results.size():
+			var row: Dictionary=after.results[i]
+			if row.get("id")!=i: return {}
+			if row.away!=club and row.home!=club: continue
+			expected[str(i)]=SeasonState._winner(row)==club
+			if i>=3:
+				if not last.is_empty(): return {}
+				last=row
+		if expected.size()!=2 or last.is_empty(): return {}
+		var bank: SeasonOwnership=after.build._bank if club==0 else after.opponents.clubs[str(club)].build._bank
+		var id: int=int(last.id)
+		if not ClubCareer.same(bank.view().rewards,expected) or not bank.completion_closed(): return {}
+		var rewards:=0
+		var closes:=0
+		for event: Dictionary in bank._events:
+			if event.get("game")!=id: continue
+			rewards+=int(event.get("op")=="reward")
+			closes+=int(event.get("op")=="sponsor_game_end")
+		if rewards!=1 or closes!=1: return {}
+		wallets.append([club,id,bank.cash(),expected[str(id)]])
+	return {"round":2,"cash":after.cash(),"prior_cash":prior_cash,"wallets":wallets}
+
+static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,held: bool=false,paid: Dictionary={},shop: Dictionary={},round_two: Dictionary={},round_two_paid: Dictionary={}) -> SeasonState:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1"): return null
 	var h: Dictionary=Archive._head(head_bytes)
 	if h.is_empty() or int(h.ordinal)!=5 or pages.size()!=4 \
@@ -585,7 +619,10 @@ static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 		if plan.is_empty(): return null
 		if not paid.is_empty() and not api.Codec.same(d4_opening_receipt(plan),paid): return null
 		if not round_two.is_empty():
-			if not d4_round_two_human(d4_round_two_state(plan,paid,shop),round_two): return null
+			var projected:=d4_round_two_projection(d4_round_two_state(plan,paid,shop),round_two)
+			if projected.is_empty(): return null
+			if not round_two_paid.is_empty() and not api.Codec.same(d4_round_two_receipt(projected,int(shop.get("cash",paid.cash))),round_two_paid):
+				return null
 		elif not shop.is_empty() and d4_opening_shop_session(plan,paid,shop,false).is_empty(): return null
 	expected.ordinary=api.Adapter.Ordinary.capture(draft)
 	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
