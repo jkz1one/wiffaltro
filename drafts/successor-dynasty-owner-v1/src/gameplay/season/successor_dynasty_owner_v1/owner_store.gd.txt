@@ -33,6 +33,7 @@ const INSTALLED_DUGOUT_D4_SEMIFINAL_HELD_VERSION := 38
 const INSTALLED_DUGOUT_D4_SEMIFINAL_CPU_VERSION := 39
 const INSTALLED_DUGOUT_D4_SEMIFINAL_PAID_VERSION := 40
 const INSTALLED_DUGOUT_D4_CPU_FINAL_VERSION := 41
+const INSTALLED_DUGOUT_D4_CLOSE_VERSION := 42
 const DUGOUT_D4_FIRST_DATED := 3
 const DUGOUT_D4_LAST_DATED := 9
 const INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT := 1024 * 1024
@@ -3152,7 +3153,7 @@ static func inspect_installed_earned_dugout_d1(owner: RefCounted, expected: Pack
 # Neither the older installed formats nor a D4 physical game is widened here.
 static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1") \
-			or not Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_CPU_FINAL_VERSION): return {}
+			or not Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_CLOSE_VERSION): return {}
 	var version: int=int(value.version)
 	var paid: bool=version>=INSTALLED_DUGOUT_D4_OPENING_PAID_VERSION
 	var shop: bool=version>=INSTALLED_DUGOUT_D4_OPENING_SHOP_VERSION
@@ -3165,7 +3166,8 @@ static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 	var semifinal: bool=version>=INSTALLED_DUGOUT_D4_SEMIFINAL_HELD_VERSION
 	var semifinal_cpu: bool=version>=INSTALLED_DUGOUT_D4_SEMIFINAL_CPU_VERSION
 	var semifinal_paid: bool=version>=INSTALLED_DUGOUT_D4_SEMIFINAL_PAID_VERSION
-	var final_cpu: bool=version==INSTALLED_DUGOUT_D4_CPU_FINAL_VERSION
+	var final_cpu: bool=version>=INSTALLED_DUGOUT_D4_CPU_FINAL_VERSION
+	var closed_d4: bool=version==INSTALLED_DUGOUT_D4_CLOSE_VERSION
 	var regular_shop: bool=version==INSTALLED_DUGOUT_D4_REGULAR_SHOP_VERSION or (regular_held and value.has("regular_shop"))
 	var fields: Array=["kind","version","head","current"]
 	if paid: fields.append("opening_paid")
@@ -3181,6 +3183,7 @@ static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 	if semifinal_cpu: fields.append("semifinal_cpu")
 	if semifinal_paid: fields.append("semifinal_paid")
 	if final_cpu: fields.append("final_cpu")
+	if closed_d4: fields.append("close")
 	if not Codec.keys(value,fields) or value.kind!=INSTALLED_DUGOUT_D1_KIND \
 			or not value.head is Dictionary or not value.current is Dictionary: return {}
 	var receipt: Dictionary={}
@@ -3230,6 +3233,10 @@ static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 		if semifinal_paid and not preload("earned_dugout_d2.gd").d4_semifinal_payout_shape(value.semifinal_paid,int(last.paid.cash)): return {}
 		if final_cpu and (value.semifinal_paid.final.home==0 or value.semifinal_paid.final.away==0 \
 				or not preload("standard_d1_transition.gd").valid_retry_page(value.final_cpu)): return {}
+	if closed_d4:
+		var base:=value.duplicate()
+		base.erase("close");base.version=INSTALLED_DUGOUT_D4_CPU_FINAL_VERSION
+		if not _dugout_d4_close_shape(value.close,BaseArchive._hash(_standard_scramble_draft_wire(base)),value.current): return {}
 	var wire: PackedByteArray=BaseArchive._wire(value.head)
 	var head:=BaseArchive._head(wire)
 	var current: Dictionary=value.current
@@ -3255,7 +3262,7 @@ static func _installed_dugout_d4_draft_parts(value: Dictionary) -> Dictionary:
 		"d4_opening_paid":receipt,"d4_opening_shop":value.get("opening_shop",{}),"d4_round_two":value.get("round_two",{}),
 		"d4_round_two_paid":value.get("round_two_paid",{}),"d4_regular_shop":value.get("regular_shop",{}),"d4_regular_game_ref":value.get("regular_game",{}),"d4_regular_cpu":version>=INSTALLED_DUGOUT_D4_REGULAR_CPU_VERSION,
 		"d4_regular_paid":value.get("regular_paid",{}),"d4_next_shop":value.get("next_shop",{}),"d4_dated":value.get("dated",[]),
-		"d4_semifinal":value.get("semifinal",{}),"d4_semifinal_cpu":value.get("semifinal_cpu",{}),"d4_semifinal_paid":value.get("semifinal_paid",{}),"d4_cpu_final":value.get("final_cpu",{}),
+		"d4_semifinal":value.get("semifinal",{}),"d4_semifinal_cpu":value.get("semifinal_cpu",{}),"d4_semifinal_paid":value.get("semifinal_paid",{}),"d4_cpu_final":value.get("final_cpu",{}),"d4_close":value.get("close",{}),
 		"d4_limit":INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT if version>=INSTALLED_DUGOUT_D4_OPENING_CPU_VERSION else INSTALLED_DUGOUT_D4_DRAFT_LIMIT}
 
 static func _dugout_d4_dated_shape(rows: Variant,prior: int) -> bool:
@@ -3276,7 +3283,7 @@ static func _dugout_d4_dated_shape(rows: Variant,prior: int) -> bool:
 	return true
 
 static func _installed_dugout_d1_parts(value: Variant) -> Dictionary:
-	if value is Dictionary and Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_CPU_FINAL_VERSION):
+	if value is Dictionary and Codec.whole(value.get("version"),INSTALLED_DUGOUT_D4_DRAFT_VERSION,INSTALLED_DUGOUT_D4_CLOSE_VERSION):
 		return _installed_dugout_d4_draft_parts(value)
 	if not Codec.keys(value,["kind","version","head","current"]) \
 			or not value.kind is String or value.kind!=INSTALLED_DUGOUT_D1_KIND or not Codec.whole(value.version,1,20) \
@@ -4270,7 +4277,7 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 				or not BaseArchive._digest(parsed.request) or not parsed.report is Dictionary \
 				or _standard_scramble_draft_wire(parsed)!=raw: return {}
 		final=parsed
-	return {"d4_cpu_final":final,"d4_semifinal":semifinal,"d4_semifinal_cpu":other,"d4_semifinal_paid":parts.get("d4_semifinal_paid",{}),"bytes":before,"head":parts.head,"current":parts.current,"pages":pages,"closed":parts.closed,
+	return {"d4_close":parts.get("d4_close",{}),"d4_cpu_final":final,"d4_semifinal":semifinal,"d4_semifinal_cpu":other,"d4_semifinal_paid":parts.get("d4_semifinal_paid",{}),"bytes":before,"head":parts.head,"current":parts.current,"pages":pages,"closed":parts.closed,
 		"tier":parts.tier,"pin":parts.pin,"d4_opening_held":parts.get("d4_opening_held",false),
 		"d4_opening_paid":parts.get("d4_opening_paid",{}),"d4_opening_shop":parts.get("d4_opening_shop",{}),
 		"d4_round_two":parts.get("d4_round_two",{}),"d4_round_two_paid":parts.get("d4_round_two_paid",{}),"d4_regular_shop":parts.get("d4_regular_shop",{}),"d4_regular_game":regular_game,"d4_regular_game_ref":game_ref,"d4_regular_paid":parts.get("d4_regular_paid",{}),"d4_next_shop":parts.get("d4_next_shop",{}),"d4_dated":dated,"d4_dated_witnesses":dated_witnesses,
@@ -4434,7 +4441,12 @@ static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: 
 			var other: Dictionary=earned.d4_semifinal_projection(checked.candidate,source.d4_semifinal,source.d4_semifinal_cpu)
 			if other.is_empty(): return null
 			if not source.d4_semifinal_paid.is_empty() and not Codec.same(source.d4_semifinal_paid,earned.d4_semifinal_payout(other.candidate,int(last.paid.cash))): return null
-			if not source.d4_cpu_final.is_empty() and earned.d4_cpu_final_projection(other.candidate,source.d4_semifinal_paid,source.d4_cpu_final).is_empty(): return null
+			if not source.d4_cpu_final.is_empty():
+				var terminal: Dictionary=earned.d4_cpu_final_projection(other.candidate,source.d4_semifinal_paid,source.d4_cpu_final)
+				if terminal.is_empty(): return null
+				if not source.d4_close.is_empty():
+					var actual:=_dugout_d4_close_receipt(source,terminal.candidate,source.d4_close.source)
+					if actual.is_empty() or not Codec.same(source.d4_close,actual): return null
 		return draft
 	if source.tier==3:
 		var earned: Script=preload("earned_dugout_d2.gd")
@@ -5859,9 +5871,12 @@ static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
 				"d4_semifinal_final":semi_paid.get("final",{}).duplicate(true),
 				"d4_cpu_final_score":[] if source.d4_cpu_final.is_empty() else _d4_round_two_cpu_scores([source.d4_cpu_final])[0],
 				"bytes":expected.duplicate(),"tier":4,"picks":draft.picks.duplicate(),"offers":[],
-				"credits":int(source.current.common.aggregate.currency),
+				"credits":int(source.current.common.aggregate.currency) if source.d4_close.is_empty() else int(source.d4_close.aggregate.currency),
 				"cash":int(semi_paid.cash) if not semi_paid.is_empty() else (int(next_cash.get("cash",later_paid.cash)) if not later_paid.is_empty() else (regular_cash if not round_two_paid.is_empty() else (draft.cash() if receipt.is_empty() else int(source.d4_opening_shop.get("cash",receipt.cash))))),
-				"state":"dugout_d4_cpu_final_complete" if not source.d4_cpu_final.is_empty() else (state_semi if not state_semi.is_empty() else ("dugout_d4_regular_paid" if not later_paid.is_empty() else ("dugout_d4_regular_held" if not later.is_empty() else ("dugout_d4_round_two_paid" if not round_two_paid.is_empty() else ("dugout_d4_round_two_held" if not round_two.is_empty() else ("dugout_d4_opening_held" if receipt.is_empty() else "dugout_d4_opening_paid")))))),
+				"close_available":not source.d4_cpu_final.is_empty() and source.d4_close.is_empty(),
+				"d4_close_credits":int(source.d4_close.get("receipt",{}).get("total",0)),
+				"d4_close_titles":source.d4_close.get("aggregate",{}).get("titles",{}).duplicate(true),
+				"state":"dugout_d4_closed" if not source.d4_close.is_empty() else ("dugout_d4_cpu_final_complete" if not source.d4_cpu_final.is_empty() else (state_semi if not state_semi.is_empty() else ("dugout_d4_regular_paid" if not later_paid.is_empty() else ("dugout_d4_regular_held" if not later.is_empty() else ("dugout_d4_round_two_paid" if not round_two_paid.is_empty() else ("dugout_d4_round_two_held" if not round_two.is_empty() else ("dugout_d4_opening_held" if receipt.is_empty() else "dugout_d4_opening_paid"))))))),
 				"regular_round":later_date+1,"regular_next":next_date+1 if next_date>=DUGOUT_D4_FIRST_DATED and next_date<=DUGOUT_D4_LAST_DATED else 0,
 				"regular_score":[] if later.is_empty() else later.human.slice(1,3),
 				"regular_playoff_seeds":later_paid.get("playoff_seeds",[]).duplicate(),
@@ -16059,6 +16074,59 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 # Called only by the installed bound App after its complete-only prompt.
 # The Store derives the receipt from the native settled season. No input
 # supplies a score, claim, payout, path, or successor entitlement.
+static func _dugout_d4_close_shape(close: Variant,pin: String,current: Dictionary) -> bool:
+	var progress: Script=preload("common_progress.gd")
+	if not Codec.keys(close,["id","ordinal","league","tier","source","before","aggregate","aggregate_sha256","receipt","cursors","sequence"]) \
+			or not progress._close_id(close.id) or not Codec.whole(close.ordinal,5,5) or close.league!="dugout" \
+			or not Codec.whole(close.tier,4,4) or not BaseArchive._digest(pin) or close.source!=pin \
+			or not Codec.whole(close.sequence,5,5) or not Codec.same(close.cursors,{"ordinary":5,"dynasty":0}) \
+			or not progress.valid(close.aggregate) or Owner.Life.digest(close.aggregate)!=close.aggregate_sha256: return false
+	var common: Variant=current.get("common")
+	if not common is Dictionary or not progress.valid(common.get("aggregate")) or not current.get("ordinary_state") is Dictionary: return false
+	var before: Dictionary=common.aggregate
+	var out: Dictionary=close.aggregate
+	if not Codec.whole(before.closed,4,4) or not Codec.whole(out.closed,5,5) or out.completed!=before.completed+1 \
+			or out.abandoned!=before.abandoned or close.before!=Owner.Life.digest(before) \
+			or close.id!="%s:5:close"%current.ordinary_state.get("lineage","") or not Codec.same(out.titles,before.titles): return false
+	var r: Variant=close.receipt
+	return Codec.keys(r,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
+		and Codec.whole(r.version,5,5) and r.finish=="semifinal" and Codec.whole(r.wins,0,10) \
+		and Codec.whole(r.finish_award,78,78) and r.record_bonus==int(int(r.wins)*1.5) and Codec.whole(r.first_bonus,0,0) \
+		and r.total==78+r.record_bonus and out.currency==before.currency+r.total
+
+static func _dugout_d4_close_receipt(source: Dictionary,terminal: SeasonState,pin: String) -> Dictionary:
+	var active: Dictionary=source.current
+	var state: Dictionary=active.ordinary_state
+	var common: Dictionary=active.common
+	var close_id: String="%s:5:close"%state.lineage
+	if state.status!="active" or state.last_close!={} or state.proposal!={} or not Codec.whole(state.ordinal,5,5) \
+			or not Codec.whole(common.sequence,4,4) or not Codec.same(common.cursors,{"ordinary":4,"dynasty":0}) \
+			or terminal==null or terminal.career==null or state.start_basis_sha256!=Owner.Life.digest(terminal.career.start_basis): return {}
+	var progress: Script=preload("common_progress.gd")
+	var folded: Dictionary=progress.fold_installed_dugout_d4_qualified_loss(common.aggregate,terminal,close_id)
+	if folded.is_empty(): return {}
+	var receipt: Dictionary={"id":close_id,"ordinal":5,"league":"dugout","tier":4,"source":pin,
+		"before":Owner.Life.digest(common.aggregate),"aggregate":folded.aggregate,"aggregate_sha256":Owner.Life.digest(folded.aggregate),
+		"receipt":folded.receipt,"cursors":{"ordinary":5,"dynasty":0},"sequence":5}
+	return receipt if _dugout_d4_close_shape(receipt,pin,active) else {}
+
+static func complete_installed_dugout_d4_qualified_loss(app: Variant) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or saving or _ticket!=null \
+			or app.installed_dugout_d1_draft.get("state")!="dugout_d4_cpu_final_complete" \
+			or not app.installed_dugout_d1_draft.get("close_available",false): return {}
+	var expected: PackedByteArray=app.saved_bytes
+	var source:=_bound_installed_dugout_d1(expected,true)
+	if source.is_empty() or source.tier!=4 or source.d4_cpu_final.is_empty() or not source.d4_close.is_empty(): return {}
+	var result:=_dugout_d4_cpu_final_replay(source,source.d4_cpu_final,true)
+	if result.is_empty(): return {}
+	var value: Variant=Owner._bytes_value(source.bytes)
+	if not value is Dictionary or value.get("version")!=INSTALLED_DUGOUT_D4_CPU_FINAL_VERSION: return {}
+	var receipt:=_dugout_d4_close_receipt(source,result.candidate,BaseArchive._hash(_standard_scramble_draft_wire(value)))
+	if receipt.is_empty(): return {}
+	value.version=INSTALLED_DUGOUT_D4_CLOSE_VERSION
+	value.close=receipt
+	return _dugout_d4_write_semi_stage(source,expected,value,PackedByteArray())
+
 static func complete_installed_dugout_d1(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_shop_app(app) or app.season!=null: return {}
 	var expected: PackedByteArray=app.saved_bytes
@@ -18089,8 +18157,8 @@ static func _dugout_d4_write_semi_stage(source: Dictionary,expected: PackedByteA
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":held}
 	return installed_dugout_d1_view(body)
 
-static func _dugout_d4_cpu_final_replay(source: Dictionary,report: Dictionary) -> Dictionary:
-	if source.d4_semifinal_paid.is_empty() or source.d4_semifinal_cpu.is_empty() or not source.d4_cpu_final.is_empty(): return {}
+static func _dugout_d4_cpu_final_replay(source: Dictionary,report: Dictionary,close: bool=false) -> Dictionary:
+	if source.d4_semifinal_paid.is_empty() or source.d4_semifinal_cpu.is_empty() or source.d4_cpu_final.is_empty()==close: return {}
 	var season:=_dugout_d4_paid_prefix(_installed_dugout_d1_bound.draft,source,10)
 	var earned: Script=preload("earned_dugout_d2.gd")
 	var semis: Dictionary=earned.d4_semifinal_projection(season,source.d4_semifinal,source.d4_semifinal_cpu)
