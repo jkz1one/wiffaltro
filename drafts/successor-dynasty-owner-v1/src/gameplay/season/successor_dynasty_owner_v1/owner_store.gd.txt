@@ -45,6 +45,8 @@ const DOUBLEHEADER_PROOF_KEY := "user://.wiffaltro-doubleheader-verified-v1.key"
 const DOUBLEHEADER_PROOF_TAG := "user://.wiffaltro-doubleheader-verified-v1.tag"
 const DUGOUT_D4_ANCESTRY_KEY := "user://.wiffaltro-dugout-d4-ancestry-v1.key"
 const DUGOUT_D4_ANCESTRY_TAG := "user://.wiffaltro-dugout-d4-ancestry-v1.tag"
+const DYNASTY_D3_ANCESTRY_KEY := "user://.wiffaltro-dynasty-d3-ancestry-v1.key"
+const DYNASTY_D3_ANCESTRY_TAG := "user://.wiffaltro-dynasty-d3-ancestry-v1.tag"
 const SCRAMBLE_PROOF_KEY := "user://.wiffaltro-scramble-verified-v1.key"
 const SCRAMBLE_PROOF_TAG := "user://.wiffaltro-scramble-verified-v1.tag"
 const SCRAMBLE_ORIGIN_RECORD := "user://.wiffaltro-scramble-origin-v1.local"
@@ -4562,6 +4564,59 @@ static func _remember_dugout_d4_ancestry(source: Dictionary,expected: PackedByte
 	if previous.size()!=32 or not crypto.constant_time_compare(previous,tag):
 		_doubleheader_private_publish(DUGOUT_D4_ANCESTRY_TAG,tag,true)
 
+# The closed ordinary career is an immutable input to carried Dynasty, not
+# the active Dynasty save. A warm marker cannot certify any Dynasty receipt.
+static func _dynasty_d3_ancestry_input(source: Dictionary) -> PackedByteArray:
+	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+			or not OS.has_feature("wiffaltro_catalog_forward_v1") or source.get("tier")!=3 \
+			or source.get("closed")!=true or source.get("dynasty_compact_ordinal",0)<4 \
+			or source.get("dynasty_third",{}).is_empty() or source.get("dynasty_compact_history",[]).is_empty() \
+			or not source.get("current") is Dictionary: return PackedByteArray()
+	var head: PackedByteArray=BaseArchive._wire(source.head)
+	var checked:=BaseArchive._head(head)
+	if checked.is_empty() or int(checked.ordinal)!=4 or source.pages.size()!=3 or checked.pages.size()!=3 \
+			or BaseArchive._hash(head)!=source.pin: return PackedByteArray()
+	for i: int in 3:
+		if not source.pages[i] is PackedByteArray or source.pages[i].is_empty() or source.pages[i].size()>BaseArchive.MAX_PAGE \
+				or BaseArchive._hash(source.pages[i])!=checked.pages[i]: return PackedByteArray()
+	var current:=_standard_scramble_draft_wire(source.current)
+	if current.is_empty() or current.size()>MAX_BYTES: return PackedByteArray()
+	var executable:=OS.get_executable_path()
+	var exe:=FileAccess.get_sha256(executable)
+	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
+	var launcher:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
+	if not BaseArchive._digest(exe) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
+	var pins:=PackedStringArray([exe,pack,launcher,OS.get_user_data_dir().sha256_text(),source.pin,Owner._hash(current)])
+	return ("wiffaltro:dynasty-d3-local-ancestry:v1\n"+"\n".join(pins)).to_utf8_buffer()
+
+static func _dynasty_d3_ancestry_verified(source: Dictionary) -> bool:
+	if not _installed_dugout_d1_read_worker(): return false
+	var key:=_doubleheader_private_read(DYNASTY_D3_ANCESTRY_KEY)
+	var tag:=_doubleheader_private_read(DYNASTY_D3_ANCESTRY_TAG)
+	if key.size()!=32 or tag.size()!=32: return false
+	var input:=_dynasty_d3_ancestry_input(source)
+	if input.is_empty(): return false
+	var crypto:=Crypto.new()
+	return crypto.constant_time_compare(tag,crypto.hmac_digest(HashingContext.HASH_SHA256,key,input))
+
+# Only an already completed, revision-bound installed Continue reaches this.
+static func _remember_dynasty_d3_ancestry(source: Dictionary,expected: PackedByteArray) -> void:
+	if not _installed_dugout_d1_lane() or _installed_dugout_d1_bound.get("bytes")!=expected or not _matches(expected): return
+	var input:=_dynasty_d3_ancestry_input(source)
+	if input.is_empty(): return
+	var crypto:=Crypto.new()
+	var key:=_doubleheader_private_read(DYNASTY_D3_ANCESTRY_KEY)
+	if key.is_empty():
+		var fresh:=crypto.generate_random_bytes(32)
+		if not _doubleheader_private_publish(DYNASTY_D3_ANCESTRY_KEY,fresh,false): return
+		key=_doubleheader_private_read(DYNASTY_D3_ANCESTRY_KEY)
+	if key.size()!=32: return
+	var tag:=crypto.hmac_digest(HashingContext.HASH_SHA256,key,input)
+	if not _matches(expected) or _installed_paths_blocked(): return
+	var previous:=_doubleheader_private_read(DYNASTY_D3_ANCESTRY_TAG)
+	if previous.size()!=32 or not crypto.constant_time_compare(previous,tag):
+		_doubleheader_private_publish(DYNASTY_D3_ANCESTRY_TAG,tag,true)
+
 static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: bool=false) -> SeasonState:
 	if source.is_empty() or source.has("equipment"): return null
 	var pages: Array[PackedByteArray]=source.pages
@@ -4611,7 +4666,13 @@ static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: 
 		return draft
 	if source.tier==3:
 		var earned: Script=preload("earned_dugout_d2.gd")
-		var ordinary: SeasonState=earned.restore_d3_draft(head,pages,source.current,source.closed)
+		var ordinary: SeasonState
+		if _dynasty_d3_ancestry_verified(source):
+			ordinary=_installed_dugout_d3_local_draft(source.current.ordinary)
+			if ordinary!=null and ordinary.phase!=SeasonState.Phase.COMPLETE:
+				ordinary=null
+		if ordinary==null:
+			ordinary=earned.restore_d3_draft(head,pages,source.current,source.closed)
 		if ordinary==null: return null
 		if not dugout_only and not _verify_installed_dugout_dynasty(source,ordinary): return null
 		return ordinary
@@ -16250,8 +16311,12 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 	if live_carried!=null: _installed_dugout_d1_bound.dynasty_next=live_carried
 	if live_third!=null: _installed_dugout_d1_bound.dynasty_third=live_third
 	var view:=_installed_dugout_d1_view_with_reader(expected,reader)
-	if not view.is_empty() and source.tier==4 and reader.verified_revision(expected):
-		_remember_dugout_d4_ancestry(source,expected)
+	if not view.is_empty() and (source.tier==4 or (source.tier==3 and not source.dynasty_third.is_empty())) \
+			and reader.verified_revision(expected):
+		if source.tier==4:
+			_remember_dugout_d4_ancestry(source,expected)
+		elif source.tier==3 and not source.dynasty_third.is_empty():
+			_remember_dynasty_d3_ancestry(source,expected)
 	return view
 
 # Called only by the installed bound App after its complete-only prompt.
