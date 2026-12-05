@@ -3289,7 +3289,7 @@ static func _dugout_d4_retry_journal(value: Variant) -> Dictionary:
 	var journal: Variant=value.retry
 	if not journal is Dictionary: return {}
 	var fields: Array=["source","seed","picks"]
-	for key: String in ["opening","cpu","paid","shop"]:
+	for key: String in ["opening","cpu","paid","shop","game_two"]:
 		if journal.has(key): fields.append(key)
 	if not Codec.keys(journal,fields) \
 		or not preload("standard_d1_transition.gd").valid_retry_page(journal.source) \
@@ -3307,6 +3307,8 @@ static func _dugout_d4_retry_journal(value: Variant) -> Dictionary:
 		or not Codec.keys(journal.paid,["round","cash","wallets"]) or not Codec.whole(journal.paid.round,1,1) \
 		or not Codec.whole(journal.paid.cash,1,100000) or not journal.paid.wallets is Array or journal.paid.wallets.size()!=6): return {}
 	if journal.has("shop") and (not journal.has("paid") or not preload("earned_dugout_d2.gd").d4_opening_shop_shape(journal.shop)): return {}
+	if journal.has("game_two") and (not journal.has("paid") or not preload("standard_d1_transition.gd").valid_retry_page(journal.game_two) \
+		or not Codec.whole(journal.game_two.source_bytes,1,INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT)): return {}
 	var seen: Dictionary={}
 	for id: Variant in journal.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -4223,6 +4225,7 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 	var retry: Dictionary={}
 	var retry_opening: Array=[]
 	var retry_cpu: Array=[]
+	var retry_game_two: Dictionary={}
 	if decoded is Dictionary and decoded.get("version")==INSTALLED_DUGOUT_D4_RETRY_DRAFT_VERSION:
 		retry=_dugout_d4_retry_journal(decoded)
 		if retry.is_empty() or before.size()>4096: return {}
@@ -4239,6 +4242,9 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 				var row:=_dugout_d4_retry_cpu_packet(_read_installed_standard_d1_retry_page(ref),1+retry_cpu.size())
 				if row.is_empty(): return {}
 				retry_cpu.append(row)
+		if retry.has("game_two"):
+			retry_game_two=_dugout_d4_retry_game_two_packet(_read_installed_standard_d1_retry_page(retry.game_two))
+			if retry_game_two.is_empty(): return {}
 	else:
 		parts=_installed_dugout_d1_parts(decoded)
 	if parts.get("tier")==4 and before.size()>parts.d4_limit: return {}
@@ -4329,7 +4335,7 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 				or not BaseArchive._digest(parsed.request) or not parsed.report is Dictionary \
 				or _standard_scramble_draft_wire(parsed)!=raw: return {}
 		final=parsed
-	return {"d4_retry":retry,"d4_retry_opening":retry_opening,"d4_retry_cpu":retry_cpu,"d4_close":parts.get("d4_close",{}),"d4_cpu_final":final,"d4_semifinal":semifinal,"d4_semifinal_cpu":other,"d4_semifinal_paid":parts.get("d4_semifinal_paid",{}),"bytes":before,"head":parts.head,"current":parts.current,"pages":pages,"closed":parts.closed,
+	return {"d4_retry":retry,"d4_retry_opening":retry_opening,"d4_retry_cpu":retry_cpu,"d4_retry_game_two":retry_game_two,"d4_close":parts.get("d4_close",{}),"d4_cpu_final":final,"d4_semifinal":semifinal,"d4_semifinal_cpu":other,"d4_semifinal_paid":parts.get("d4_semifinal_paid",{}),"bytes":before,"head":parts.head,"current":parts.current,"pages":pages,"closed":parts.closed,
 		"tier":parts.tier,"pin":parts.pin,"d4_opening_held":parts.get("d4_opening_held",false),
 		"d4_opening_paid":parts.get("d4_opening_paid",{}),"d4_opening_shop":parts.get("d4_opening_shop",{}),
 		"d4_round_two":parts.get("d4_round_two",{}),"d4_round_two_paid":parts.get("d4_round_two_paid",{}),"d4_regular_shop":parts.get("d4_regular_shop",{}),"d4_regular_game":regular_game,"d4_regular_game_ref":game_ref,"d4_regular_paid":parts.get("d4_regular_paid",{}),"d4_next_shop":parts.get("d4_next_shop",{}),"d4_dated":dated,"d4_dated_witnesses":dated_witnesses,
@@ -4502,6 +4508,8 @@ static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: 
 					if not source.d4_retry.is_empty():
 						if source.d4_retry_opening.is_empty():
 							if _dugout_d4_retry_draft(source,source.d4_retry)==null: return null
+						elif source.d4_retry.has("game_two"):
+							if _dugout_d4_retry_game_two_replay(source,source.d4_retry_game_two).is_empty(): return null
 						elif source.d4_retry.has("shop"):
 							if _dugout_d4_retry_shop(source,false).is_empty(): return null
 						elif _dugout_d4_retry_round(source,source.d4_retry_opening,source.d4_retry_cpu).is_empty(): return null
@@ -5752,6 +5760,9 @@ static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
 	if source.is_empty(): return {}
 	if not source.d4_retry.is_empty():
 		if not source.d4_retry_opening.is_empty():
+			if source.d4_retry.has("game_two"):
+				var second:=_dugout_d4_retry_game_two_replay(source,source.d4_retry_game_two)
+				return _dugout_d4_retry_game_two_view(expected,source,second,source.d4_retry_game_two)
 			if source.d4_retry.has("shop"):
 				var shop:=_dugout_d4_retry_shop(source,false)
 				return {} if shop.is_empty() else _dugout_d4_retry_held_view(expected,source,shop.held,shop.paid,shop.session.cash())
@@ -17587,6 +17598,90 @@ static func _write_installed_doubleheader_checkpoint(source: Dictionary,expected
 
 # Only the exact installed App can open the authored opening fixture. The
 # lease holds the native match and its one lab, not a caller-provided score.
+static func _dugout_d4_retry_game_two_packet(raw: PackedByteArray) -> Dictionary:
+	if raw.is_empty(): return {}
+	var value: Variant=Owner._bytes_value(raw)
+	if not Codec.keys(value,["kind","start","human"]) or value.kind!="dugout-d4-retry-game-two-v1" \
+		or not value.start is Dictionary or not value.human is Array or value.human.size()!=13 \
+		or not Codec.whole(value.human[0],3,3) or _standard_scramble_draft_wire(value)!=raw: return {}
+	return {"start":value.start,"human":value.human}
+
+static func _dugout_d4_retry_game_two_replay(source: Dictionary,witness: Dictionary) -> Dictionary:
+	if witness.is_empty() or not source.d4_retry.has("paid"): return {}
+	var ready:=_dugout_d4_retry_shop(source,false)
+	if ready.is_empty(): return {}
+	var earned: Script=preload("earned_dugout_d2.gd")
+	var cash: int=ready.session.cash()
+	var proof: Dictionary=earned.d4_round_two_projection(ready.session,witness)
+	if proof.is_empty() or proof.get("fixture",{}).get("id")!=4: return {}
+	return {"held":ready.held,"paid":ready.paid,"cash":cash,"next_fixture":4}
+
+static func _dugout_d4_retry_game_two_view(bytes: PackedByteArray,source: Dictionary,replay: Dictionary,witness: Dictionary) -> Dictionary:
+	if replay.is_empty(): return {}
+	var view:=_dugout_d4_retry_held_view(bytes,source,replay.held,replay.paid,replay.cash)
+	if view.is_empty(): return {}
+	view.state="dugout_d4_retry_game_two_held"
+	view.game_two_score=witness.human.slice(1,3)
+	return view
+
+static func _open_installed_dugout_d4_retry_game_two(app: Variant,expected: PackedByteArray) -> bool:
+	var source:=_bound_installed_dugout_d1(expected,false,true)
+	if source.is_empty() or not source.d4_retry.has("paid") or source.d4_retry.has("game_two"): return false
+	var ready:=_dugout_d4_retry_shop(source,false)
+	if ready.is_empty(): return false
+	var live: SeasonState=ready.session
+	var fixture:=live.pending_fixture()
+	var proof: Dictionary=preload("earned_dugout_d2.gd").d4_round_two_proof(live,fixture)
+	if proof.is_empty(): return false
+	var field:=SeasonState.field_for_fixture(fixture,live)
+	var state: MatchState=Adapter.OrdinaryFixtures._match_materialized(live,fixture)
+	if state==null or field==null or not state.stadium.is_empty() or not state.sure_shot.enable_current_evidence(): return false
+	app.season=live
+	app._fixture_id=3
+	app._result_recorded=false
+	app._result_saved=false
+	app._open_match(state,int(fixture.home)==0,true,field.id)
+	if not is_instance_valid(app.lab) or app.lab._match_state!=state or app.season!=live: return false
+	_installed_dugout_d1_play={"app":weakref(app),"bytes":expected.duplicate(),"season":live,"state":state,
+		"lab":weakref(app.lab),"field":field,"fixture":3,"dugout_d4_retry_game_two":proof}
+	return installed_dugout_d1_match_bound(app)
+
+static func _save_dugout_d4_retry_game_two(app: Variant,expected: PackedByteArray) -> Dictionary:
+	var source:=_bound_installed_dugout_d1(expected,false,true)
+	if source.is_empty() or not source.d4_retry.has("paid") or source.d4_retry.has("game_two") or saving or _ticket!=null:
+		last_error="Game 2 is not at a verified unpaid save boundary."
+		return {}
+	var start: Dictionary=preload("earned_dugout_d2.gd").d4_round_two_proof(app.season,app.season.pending_fixture())
+	if start.is_empty() or not Codec.same(start,_installed_dugout_d1_play.dugout_d4_retry_game_two):
+		last_error="Game 2 no longer matches its verified lineup and park."
+		return {}
+	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func():return installed_dugout_d1_match_bound(app))
+	if human.size()!=13 or not installed_dugout_d1_match_bound(app):
+		last_error="Game 2 completed play could not be captured."
+		return {}
+	var packet:=_standard_scramble_draft_wire({"kind":"dugout-d4-retry-game-two-v1","start":start,"human":human})
+	var witness:=_dugout_d4_retry_game_two_packet(packet)
+	var replay:=_dugout_d4_retry_game_two_replay(source,witness)
+	if replay.is_empty() or not _matches(expected):
+		last_error="Game 2 could not be verified against the exact paid shop."
+		return {}
+	var journal: Dictionary=source.d4_retry.duplicate(true)
+	journal.game_two=preload("standard_d1_transition.gd").retry_page(packet)
+	var value: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":INSTALLED_DUGOUT_D4_RETRY_DRAFT_VERSION,"retry":journal}
+	var material:=_native_materialize(value)
+	if material.is_empty() or material.bytes.size()>4096 or _dugout_d4_retry_journal(material.value).is_empty(): return {}
+	var parked: SeasonState=_installed_dugout_d1_bound.draft
+	saving=true
+	var outcome:=_write_exact_result(material.bytes,expected,false) if _keep_installed_dugout_d1_page(packet) else "not_renamed"
+	saving=false
+	if outcome=="renamed_unverified": _invalidate()
+	if outcome!="saved":
+		last_error="The Game 2 checkpoint could not be written."
+		return {}
+	_invalidate()
+	_installed_dugout_d1_bound={"bytes":material.bytes,"page":source.pin,"draft":parked}
+	return _dugout_d4_retry_game_two_view(material.bytes,source,replay,witness)
+
 static func _open_installed_dugout_d4_round_two(app: Variant,source: Dictionary,expected: PackedByteArray) -> bool:
 	if source.d4_opening_paid.is_empty() or not source.d4_round_two.is_empty(): return false
 	var earned: Script=preload("earned_dugout_d2.gd")
@@ -17636,6 +17731,8 @@ static func open_installed_dugout_d1_match(app: Variant) -> bool:
 	var expected: PackedByteArray=app.saved_bytes
 	if app.installed_dugout_d1_draft.get("state")=="dugout_d4_retry_draft":
 		return _open_installed_dugout_d4_retry_opening(app,expected)
+	if app.installed_dugout_d1_draft.get("state")=="dugout_d4_retry_opening_paid":
+		return _open_installed_dugout_d4_retry_game_two(app,expected)
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_club_semifinals_paid":
 		return _open_installed_managed_final(app,expected) if app.installed_dugout_d1_draft.get("club_can_play_final",false) else false
 	if app.installed_dugout_d1_draft.get("state") in ["doubleheader_draft","doubleheader_paid"]:
@@ -17999,6 +18096,7 @@ static func save_installed_dugout_d1_managed(app: Variant) -> Dictionary:
 	if not installed_dugout_d1_match_bound(app): return {}
 	var expected: PackedByteArray=app.saved_bytes
 	if _installed_dugout_d1_play.get("dugout_d4_retry_opening",false): return _save_dugout_d4_retry_opening(app,expected)
+	if _installed_dugout_d1_play.has("dugout_d4_retry_game_two"): return _save_dugout_d4_retry_game_two(app,expected)
 	if _installed_dugout_d1_play.has("pair_binding"): return _save_installed_doubleheader_managed(app,expected)
 	if _installed_dugout_d1_play.get("standard_scramble_new_opening",false): return _save_installed_standard_scramble_new_opening(app,expected)
 	if _installed_dugout_d1_play.get("standard_scramble_next_round_two",false): return _save_installed_standard_scramble_next_round_two(app,expected)
@@ -19415,7 +19513,8 @@ static func _installed_dugout_d1_shop_source(expected: PackedByteArray) -> Dicti
 			if not witness.is_empty() and EquipmentBase.shop_window(draft,witness) else {}
 	var source:=_bound_installed_dugout_d1(expected,true,true)
 	if source.is_empty(): return {}
-	if not source.d4_retry.is_empty(): return _dugout_d4_retry_shop(source,true)
+	if not source.d4_retry.is_empty():
+		return {} if source.d4_retry.has("game_two") else _dugout_d4_retry_shop(source,true)
 	if not source.dynasty_third.is_empty():
 		var third: SeasonState=_installed_dugout_d1_bound.dynasty_third
 		return {"source":source,"session":third,"dynasty":true,"third":true} \
