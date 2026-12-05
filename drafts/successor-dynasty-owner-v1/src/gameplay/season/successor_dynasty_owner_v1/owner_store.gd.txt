@@ -36,6 +36,8 @@ const INSTALLED_DUGOUT_D4_DRAFT_LIMIT := 512 * 1024
 const INSTALLED_DUGOUT_D1_PAGES := "user://wiffaltro-installed-dugout-d1-pages-v1"
 const DOUBLEHEADER_PROOF_KEY := "user://.wiffaltro-doubleheader-verified-v1.key"
 const DOUBLEHEADER_PROOF_TAG := "user://.wiffaltro-doubleheader-verified-v1.tag"
+const DUGOUT_D4_ANCESTRY_KEY := "user://.wiffaltro-dugout-d4-ancestry-v1.key"
+const DUGOUT_D4_ANCESTRY_TAG := "user://.wiffaltro-dugout-d4-ancestry-v1.tag"
 const SCRAMBLE_PROOF_KEY := "user://.wiffaltro-scramble-verified-v1.key"
 const SCRAMBLE_PROOF_TAG := "user://.wiffaltro-scramble-verified-v1.tag"
 const SCRAMBLE_ORIGIN_RECORD := "user://.wiffaltro-scramble-origin-v1.local"
@@ -4299,6 +4301,60 @@ static func _dugout_d4_dated_value(source: Dictionary,date: int,row: Dictionary)
 	if not source.d4_regular_shop.is_empty(): value.regular_shop=source.d4_regular_shop
 	return value
 
+# A marker attests the stable held draft and its immutable title ancestry,
+# never later game, payout or shop data. The fixed child only reads it.
+static func _dugout_d4_ancestry_input(source: Dictionary) -> PackedByteArray:
+	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+		or not OS.has_feature("wiffaltro_catalog_forward_v1") \
+		or source.get("tier")!=4 or source.get("closed")!=false or not source.get("d4_opening_held",false) \
+		or source.get("d4_dated",[]).is_empty() or not source.get("current") is Dictionary: return PackedByteArray()
+	var head: PackedByteArray=BaseArchive._wire(source.head)
+	var checked:=BaseArchive._head(head)
+	if checked.is_empty() or int(checked.ordinal)!=5 or source.pages.size()!=4 or checked.pages.size()!=4 \
+		or BaseArchive._hash(head)!=source.pin: return PackedByteArray()
+	for i: int in 4:
+		if not source.pages[i] is PackedByteArray or source.pages[i].size()>BaseArchive.MAX_PAGE \
+			or BaseArchive._hash(source.pages[i])!=checked.pages[i]: return PackedByteArray()
+	var current:=_standard_scramble_draft_wire(source.current)
+	if current.is_empty() or current.size()>INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT: return PackedByteArray()
+	var executable:=OS.get_executable_path()
+	var exe:=FileAccess.get_sha256(executable)
+	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
+	var launcher:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
+	if not BaseArchive._digest(exe) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
+	var pins:=PackedStringArray([exe,pack,launcher,OS.get_user_data_dir().sha256_text(),source.pin,Owner._hash(current)])
+	return ("wiffaltro:dugout-d4-local-ancestry:v1\n"+"\n".join(pins)).to_utf8_buffer()
+
+static func _dugout_d4_ancestry_verified(source: Dictionary) -> bool:
+	if not _installed_dugout_d1_read_worker(): return false
+	var key:=_doubleheader_private_read(DUGOUT_D4_ANCESTRY_KEY)
+	var tag:=_doubleheader_private_read(DUGOUT_D4_ANCESTRY_TAG)
+	if key.size()!=32 or tag.size()!=32: return false
+	var input:=_dugout_d4_ancestry_input(source)
+	if input.is_empty():return false
+	var crypto:=Crypto.new()
+	return crypto.constant_time_compare(tag,crypto.hmac_digest(HashingContext.HASH_SHA256,key,input))
+
+# Only called after the installed reader and parent both accepted the same
+# authoritative revision. A changed path falls back to a strict read.
+static func _remember_dugout_d4_ancestry(source: Dictionary,expected: PackedByteArray) -> void:
+	if not _installed_dugout_d1_lane() or _installed_dugout_d1_bound.is_empty() \
+		or _installed_dugout_d1_bound.bytes!=expected or not _matches(expected): return
+	var input:=_dugout_d4_ancestry_input(source)
+	if input.is_empty():return
+	var crypto:=Crypto.new()
+	var key:=_doubleheader_private_read(DUGOUT_D4_ANCESTRY_KEY)
+	if key.is_empty():
+		var fresh:=crypto.generate_random_bytes(32)
+		if not _doubleheader_private_publish(DUGOUT_D4_ANCESTRY_KEY,fresh,false):return
+		key=_doubleheader_private_read(DUGOUT_D4_ANCESTRY_KEY)
+	if key.size()!=32:return
+	var tag:=crypto.hmac_digest(HashingContext.HASH_SHA256,key,input)
+	if not _matches(expected) or _installed_paths_blocked():return
+	var previous:=_doubleheader_private_read(DUGOUT_D4_ANCESTRY_TAG)
+	if previous.size()!=32 or not crypto.constant_time_compare(previous,tag):
+		_doubleheader_private_publish(DUGOUT_D4_ANCESTRY_TAG,tag,true)
+
 static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: bool=false) -> SeasonState:
 	if source.is_empty() or source.has("equipment"): return null
 	var pages: Array[PackedByteArray]=source.pages
@@ -4306,7 +4362,15 @@ static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: 
 	if source.tier==4:
 		if dugout_only or source.closed: return null
 		var earned: Script=preload("earned_dugout_d2.gd")
-		var draft: SeasonState=earned.restore_d4_draft(head,pages,source.current,source.d4_opening_held,source.d4_opening_paid,source.d4_opening_shop,source.d4_round_two,source.d4_round_two_paid,source.d4_regular_shop,source.d4_regular_game,source.d4_regular_paid,source.d4_next_shop)
+		var draft: SeasonState
+		if _dugout_d4_ancestry_verified(source):
+			draft=_installed_dugout_d4_local_draft(source.current.ordinary,true)
+			if not earned.verify_d4_frontier(draft,source.current,true,source.d4_opening_paid,
+				source.d4_opening_shop,source.d4_round_two,source.d4_round_two_paid,
+				source.d4_regular_shop,source.d4_regular_game,source.d4_regular_paid,source.d4_next_shop):
+				draft=null
+		if draft==null:
+			draft=earned.restore_d4_draft(head,pages,source.current,source.d4_opening_held,source.d4_opening_paid,source.d4_opening_shop,source.d4_round_two,source.d4_round_two_paid,source.d4_regular_shop,source.d4_regular_game,source.d4_regular_paid,source.d4_next_shop)
 		if draft==null or source.d4_dated.is_empty(): return draft
 		var last: Dictionary=source.d4_dated.back()
 		var witness: Dictionary=source.d4_dated_witnesses.back()
@@ -15922,7 +15986,10 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 	if dynasty!=null: _installed_dugout_d1_bound.dynasty=dynasty
 	if live_carried!=null: _installed_dugout_d1_bound.dynasty_next=live_carried
 	if live_third!=null: _installed_dugout_d1_bound.dynasty_third=live_third
-	return installed_dugout_d1_view(expected)
+	var view:=installed_dugout_d1_view(expected)
+	if not view.is_empty() and source.tier==4 and reader.verified_revision(expected):
+		_remember_dugout_d4_ancestry(source,expected)
+	return view
 
 # Called only by the installed bound App after its complete-only prompt.
 # The Store derives the receipt from the native settled season. No input

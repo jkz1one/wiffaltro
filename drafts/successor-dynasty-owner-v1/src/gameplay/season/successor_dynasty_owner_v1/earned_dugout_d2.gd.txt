@@ -611,32 +611,44 @@ static func restore_d4_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 		if not draft.choose_player(id): return null
 	if not draft_boundary_for_tier(draft,4): return null
 	var expected: Dictionary=staged.current
+	if not verify_d4_frontier(draft,value,held,paid,shop,round_two,round_two_paid,regular_shop,regular_game,regular_paid,next_shop):
+		return null
 	var api:=Archive._owner()
-	if held:
-		if not value.ordinary.get("physical") is Dictionary or not value.ordinary.physical.get("pending") is Dictionary: return null
-		draft.physical.pending=value.ordinary.physical.pending.duplicate(true)
-		var plan:=project_d4_opening(draft)
-		if plan.is_empty(): return null
-		if not paid.is_empty() and not api.Codec.same(d4_opening_receipt(plan),paid): return null
-		if not round_two.is_empty():
-			var projected:=d4_round_two_projection(d4_round_two_state(plan,paid,shop),round_two)
-			if projected.is_empty(): return null
-			if not round_two_paid.is_empty() and not api.Codec.same(d4_round_two_receipt(projected,int(shop.get("cash",paid.cash))),round_two_paid):
-				return null
-			if not regular_shop.is_empty() and (round_two_paid.is_empty() or not d4_regular_shop_replay(projected.candidate,regular_shop,false)):
-				return null
-			if not regular_game.is_empty():
-				if round_two_paid.is_empty(): return null
-				var checked:=d4_later_round_projection(projected.candidate,regular_game)
-				if checked.is_empty() or checked.has("fixture")!=(regular_game.reports.size()<2): return null
-				if checked.has("fixture") and checked.fixture.get("id")!=7+regular_game.reports.size(): return null
-				if not regular_paid.is_empty() and not api.Codec.same(regular_paid,
-						d4_later_payout_receipt(checked,2,int(regular_shop.get("cash",round_two_paid.cash)))): return null
-				if not next_shop.is_empty() and (regular_paid.is_empty() or not d4_regular_shop_replay(checked.candidate,next_shop,false)):
-					return null
-		elif not shop.is_empty() and d4_opening_shop_session(plan,paid,shop,false).is_empty(): return null
 	expected.ordinary=api.Adapter.Ordinary.capture(draft)
 	return draft if not expected.ordinary.is_empty() and api.Codec.same(expected,value) else null
+
+
+# An authenticated saved draft still has to prove every native early result
+# and payout. Both the full ancestry path and the exact local marker use it.
+static func verify_d4_frontier(draft: SeasonState,value: Dictionary,held: bool,paid: Dictionary,
+		shop: Dictionary,round_two: Dictionary,round_two_paid: Dictionary,regular_shop: Dictionary,
+		regular_game: Dictionary,regular_paid: Dictionary,next_shop: Dictionary) -> bool:
+	if draft==null:return false
+	var api:=Archive._owner()
+	if held:
+		if not value.ordinary.get("physical") is Dictionary or not value.ordinary.physical.get("pending") is Dictionary: return false
+		draft.physical.pending=value.ordinary.physical.pending.duplicate(true)
+		var plan:=project_d4_opening(draft)
+		if plan.is_empty(): return false
+		if not paid.is_empty() and not api.Codec.same(d4_opening_receipt(plan),paid): return false
+		if not round_two.is_empty():
+			var projected:=d4_round_two_projection(d4_round_two_state(plan,paid,shop),round_two)
+			if projected.is_empty(): return false
+			if not round_two_paid.is_empty() and not api.Codec.same(d4_round_two_receipt(projected,int(shop.get("cash",paid.cash))),round_two_paid):
+				return false
+			if not regular_shop.is_empty() and (round_two_paid.is_empty() or not d4_regular_shop_replay(projected.candidate,regular_shop,false)):
+				return false
+			if not regular_game.is_empty():
+				if round_two_paid.is_empty(): return false
+				var checked:=d4_later_round_projection(projected.candidate,regular_game)
+				if checked.is_empty() or checked.has("fixture")!=(regular_game.reports.size()<2): return false
+				if checked.has("fixture") and checked.fixture.get("id")!=7+regular_game.reports.size(): return false
+				if not regular_paid.is_empty() and not api.Codec.same(regular_paid,
+						d4_later_payout_receipt(checked,2,int(regular_shop.get("cash",round_two_paid.cash)))): return false
+				if not next_shop.is_empty() and (regular_paid.is_empty() or not d4_regular_shop_replay(checked.candidate,next_shop,false)):
+					return false
+		elif not shop.is_empty() and d4_opening_shop_session(plan,paid,shop,false).is_empty(): return false
+	return true
 
 # Dugout's earned branch already owns its authored venue and pricing state.
 # A detached paid visit uses the native build reducer, never a Standard offer.
