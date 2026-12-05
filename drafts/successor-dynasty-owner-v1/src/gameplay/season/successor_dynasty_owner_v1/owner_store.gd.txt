@@ -3277,7 +3277,7 @@ static func _dugout_d4_dated_shape(rows: Variant,prior: int,first: int=DUGOUT_D4
 			or not row.shop is Dictionary or not row.page is Dictionary or not row.paid is Dictionary: return false
 		if not row.shop.is_empty() and not earned.d4_regular_shop_shape(row.shop,date): return false
 		if row.page.is_empty():
-			return first!=2 and i==rows.size()-1 and not row.shop.is_empty() and row.paid.is_empty()
+			return i==rows.size()-1 and not row.shop.is_empty() and row.paid.is_empty()
 		if not preload("standard_d1_transition.gd").valid_retry_page(row.page): return false
 		if row.paid.is_empty(): return i==rows.size()-1
 		if not earned.d4_later_payout_shape(row.paid,date,int(row.shop.get("cash",prior))): return false
@@ -17759,11 +17759,16 @@ static func _dugout_d4_retry_regular(source: Dictionary) -> Dictionary:
 		if row.date!=date or live.round_index!=date or not earned.d4_regular_shop_replay(live,row.shop,false): return {}
 		var witness: Dictionary=witness_rows[i]
 		base.next=date
+		base.live=live
+		if witness.is_empty():
+			# The only incomplete prefix is a verified market at the next
+			# fixture. Keep the previous played round visible after checkout.
+			if i!=rows.size()-1 or row.shop.is_empty() or not live.build._visit.open: return {}
+			base.market=row.shop
+			return base
 		base.date=date
 		base.witness=witness
-		base.live=live
 		base.prior=live.cash()
-		if witness.is_empty(): return base if i==rows.size()-1 else {}
 		var projected: Dictionary=earned.d4_later_round_projection(live,witness)
 		if projected.is_empty(): return {}
 		base.projection=projected
@@ -17784,12 +17789,16 @@ static func _dugout_d4_retry_regular_view(bytes: PackedByteArray,source: Diction
 	if view.is_empty(): return {}
 	var witness: Dictionary=plan.get("witness",{})
 	var receipt: Dictionary=plan.get("paid",{})
+	if witness.is_empty():
+		if int(plan.next)!=2 or not plan.has("market"): return {}
+		view.cash=int(plan.market.cash)
+		return view
 	view.state="dugout_d4_retry_regular_held" if receipt.is_empty() else "dugout_d4_retry_regular_paid"
 	view.regular_score=witness.get("human",[]).slice(1,3)
 	view.regular_cpu_scores=_d4_round_two_cpu_scores(witness.get("reports",[]))
 	view.regular_round=int(plan.date)+1
 	view.regular_next=int(plan.next)+1 if int(plan.next)>=2 else 0
-	view.cash=int(receipt.get("cash",plan.prior))
+	view.cash=int(plan.market.cash) if plan.has("market") else int(receipt.get("cash",plan.prior))
 	return view
 
 static func _write_dugout_d4_retry_regular(source: Dictionary,expected: PackedByteArray,row: Dictionary,packet: PackedByteArray) -> Dictionary:
@@ -20552,7 +20561,7 @@ static func _write_installed_standard_d3_paged_shop(expected: PackedByteArray,ap
 
 static func _installed_dugout_d1_shop_app(app: Variant) -> bool:
 	return _installed_dugout_d1_entry_app(app) \
-		and app.installed_dugout_d1_draft.get("state") in ["paid","dugout_d4_retry_opening_paid","dugout_d4_opening_paid","dugout_d4_round_two_paid","dugout_d4_regular_paid","dynasty_paid","dynasty_postseason_ready","equipment_paid","earnings_paid","scramble_paid","doubleheader_paid","scramble_next_opening_paid","scramble_next_round_two_paid","scramble_next_regular_paid",
+		and app.installed_dugout_d1_draft.get("state") in ["paid","dugout_d4_retry_opening_paid","dugout_d4_retry_game_two_paid","dugout_d4_retry_regular_paid","dugout_d4_opening_paid","dugout_d4_round_two_paid","dugout_d4_regular_paid","dynasty_paid","dynasty_postseason_ready","equipment_paid","earnings_paid","scramble_paid","doubleheader_paid","scramble_next_opening_paid","scramble_next_round_two_paid","scramble_next_regular_paid",
 			"standard_d1_round_three_paid","standard_d1_regular_shop","standard_d1_regular_paid","standard_d2_round_two_paid","standard_d2_regular_paid","standard_d3_paged_regular_paid"]
 
 static func _installed_dugout_d1_shop_view(view: Dictionary) -> Dictionary:
@@ -20565,6 +20574,10 @@ static func _installed_dugout_d1_shop_view(view: Dictionary) -> Dictionary:
 static func open_installed_dugout_d1_shop(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_shop_app(app) or app.season!=null: return {}
 	var expected: PackedByteArray=app.saved_bytes
+	if app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_game_two_paid","dugout_d4_retry_regular_paid"]:
+		var retry:=_bound_installed_dugout_d1(expected,false,true)
+		var entered: Dictionary={} if retry.is_empty() else _installed_dugout_d4_retry_market(retry)
+		return {} if entered.is_empty() else {"view":app.installed_dugout_d1_draft,"session":entered.session}
 	if app.installed_dugout_d1_draft.get("state") in ["dugout_d4_round_two_paid","dugout_d4_regular_paid"]:
 		var source:=_bound_installed_dugout_d1(expected,true)
 		if source.is_empty() or source.tier!=4 or source.d4_round_two_paid.is_empty(): return {}
@@ -20605,7 +20618,7 @@ static func write_installed_dugout_d1_shop(app: Variant,window: Variant,ticket: 
 		return _write_installed_standard_d3_paged_shop(expected,app,window,ticket)
 	if app.installed_dugout_d1_draft.get("state") in ["standard_d2_round_two_paid","standard_d2_regular_paid"]:
 		return _write_installed_standard_d2_regular_shop(expected,app,window,ticket)
-	if app.installed_dugout_d1_draft.get("state") in ["dugout_d4_round_two_paid","dugout_d4_regular_paid"]:
+	if app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_game_two_paid","dugout_d4_retry_regular_paid","dugout_d4_round_two_paid","dugout_d4_regular_paid"]:
 		return _write_installed_dugout_d4_regular_shop(app,expected,window,ticket)
 	var shop_source:=_installed_dugout_d1_shop_source(expected)
 	if shop_source.is_empty(): return {}
@@ -20697,12 +20710,53 @@ static func _installed_dugout_d4_regular_market(source: Dictionary,draft: Season
 	_installed_dugout_d4_shop={"bytes":source.bytes,"session":session,"commands":commands,"visit":session.round_index,"base":session.build.to_data()}
 	return {"session":session}
 
+static func _installed_dugout_d4_retry_market(source: Dictionary) -> Dictionary:
+	var preview:=_dugout_d4_retry_regular(source)
+	var session:=_dugout_d4_retry_date_start(source,preview)
+	if session==null: return {}
+	var earned: Script=preload("earned_dugout_d2.gd")
+	var visit: int=session.round_index
+	var market: Dictionary=preview.get("market",{})
+	var commands: Array=market.get("commands",[])
+	if market.is_empty():
+		if not earned.d4_regular_shop_replay(session,{},true): return {}
+		commands=[session.build._events.back().duplicate(true)]
+	if not session.build._visit.open or not earned.d4_regular_shop_boundary(session,visit): return {}
+	_installed_dugout_d4_shop={"bytes":source.bytes,"session":session,"commands":commands,"visit":visit,"base":session.build.to_data()}
+	return {"session":session}
+
+static func _write_dugout_d4_retry_regular_shop(source: Dictionary,expected: PackedByteArray,journal: Dictionary,next: SeasonBuild) -> Dictionary:
+	var visit: int=journal.visit
+	var row: Dictionary={"date":visit,"shop":journal,"page":{},"paid":{}}
+	var staged:=source.duplicate()
+	staged.d4_retry=source.d4_retry.duplicate(true)
+	staged.d4_retry_dates=source.d4_retry_dates.duplicate(true)
+	var dates: Array=staged.d4_retry.get("regular",[])
+	var i:=visit-2
+	if i<0 or i>dates.size(): return {}
+	if i==dates.size():
+		dates.append(row)
+		staged.d4_retry_dates.append({})
+	elif dates[i].page.is_empty() and dates[i].date==visit:
+		dates[i]=row
+	else: return {}
+	staged.d4_retry.regular=dates
+	var proof:=_dugout_d4_retry_regular(staged)
+	var candidate:=_dugout_d4_retry_date_start(staged,proof)
+	if candidate==null or not candidate.build._visit.open or not Codec.same(candidate.build.to_data(),next.to_data()): return {}
+	var view:=_write_dugout_d4_retry_regular(source,expected,row,PackedByteArray())
+	if view.is_empty(): return {}
+	_installed_dugout_d4_shop={"bytes":view.bytes,"session":candidate,"commands":journal.commands.duplicate(true),"visit":visit,"base":next.to_data()}
+	return {"view":view,"session":candidate}
+
 static func _write_installed_dugout_d4_regular_shop(app: Variant,expected: PackedByteArray,window: Node,ticket: RefCounted) -> Dictionary:
 	var cached:=_installed_dugout_d4_shop
 	if saving or _ticket!=null or cached.is_empty() or cached.bytes!=expected or cached.session!=app.season \
 		or not Codec.same(app.season.build.to_data(),cached.base): return {}
-	var source:=_bound_installed_dugout_d1(expected,true)
-	if source.is_empty() or source.tier!=4 or source.d4_round_two_paid.is_empty(): return {}
+	var source:=_bound_installed_dugout_d1(expected,true,true)
+	if source.is_empty() or source.tier!=4: return {}
+	var retry: bool=not source.d4_retry.is_empty()
+	if (retry and not source.d4_retry.has("second_paid")) or (not retry and source.d4_round_two_paid.is_empty()): return {}
 	var cmd: Dictionary=window.take_base_archive_shop(ticket)
 	if cmd.is_empty() or cmd.get("op")=="open": return {}
 	var canonical:=_standard_scramble_draft_wire(cmd)
@@ -20712,13 +20766,14 @@ static func _write_installed_dugout_d4_regular_shop(app: Variant,expected: Packe
 	var session: SeasonState=cached.session
 	var commands: Array=cached.commands.duplicate(true)
 	if commands.size()>=earned.D4_REGULAR_SHOP_MAX: return {}
-	var visit:=_dugout_d4_next_date(source)
+	var visit: int=int(cached.visit) if retry else _dugout_d4_next_date(source)
 	if visit<2 or visit>DUGOUT_D4_LAST_DATED: return {}
 	if cached.visit!=visit: return {}
 	var next: SeasonBuild=earned.d4_regular_shop_step(session,visit,command)
 	if next==null: return {}
 	commands.append(command)
 	var journal: Dictionary={"visit":visit,"cash":next.cash(),"commands":commands}
+	if retry: return _write_dugout_d4_retry_regular_shop(source,expected,journal,next)
 	var value: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":INSTALLED_DUGOUT_D4_REGULAR_SHOP_VERSION,
 		"head":source.head,"current":source.current,"opening_paid":source.d4_opening_paid,"opening_shop":source.d4_opening_shop,
 		"round_two":source.d4_round_two,"round_two_paid":source.d4_round_two_paid}
