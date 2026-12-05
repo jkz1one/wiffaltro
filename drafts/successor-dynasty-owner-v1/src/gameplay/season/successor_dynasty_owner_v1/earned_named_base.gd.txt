@@ -8,6 +8,7 @@ const Progress = preload("common_progress.gd")
 const Unlocks = preload("res://src/gameplay/season/league_unlocks.gd")
 const KIND := "installed-earned-named-base-v1"
 const EQUIPMENT_TO_EARNINGS := "equipment:0>earnings:0"
+const EQUIPMENT_TO_D1 := "equipment:0>equipment:1"
 const DUGOUT_D2_TO_SCRAMBLE := "dugout:2>scramble:0"
 const DUGOUT_D1_TO_DOUBLEHEADER := "dugout:1>doubleheader:0"
 const FITTED_DUGOUT_KIND := "installed-forward-dugout-d1-draft-v1"
@@ -18,20 +19,26 @@ const PAIRED_PAID_LIMIT: int=Paired.Live.EARNED_PAIRED_PAID_LIMIT
 static func target(value: Dictionary) -> String:
 	match value.get("offer",{}).get("route","") if value.get("offer") is Dictionary else "":
 		EQUIPMENT_TO_EARNINGS: return "earnings"
+		EQUIPMENT_TO_D1: return "equipment"
 		DUGOUT_D2_TO_SCRAMBLE: return "scramble"
 		DUGOUT_D1_TO_DOUBLEHEADER: return "doubleheader"
 		_: return ""
+
+static func equipment_source_goal(goal: String) -> bool:
+	return goal in ["earnings","equipment"]
 
 static func page_ids(value: Dictionary) -> Array:
 	var goal:=target(value)
 	if goal.is_empty(): return []
 	var offer: Dictionary=value.offer
-	if goal in ["earnings","doubleheader"]: return [offer.get("origin_page_sha256"),offer.get("close_page_sha256")]
+	if equipment_source_goal(goal) or goal=="doubleheader": return [offer.get("origin_page_sha256"),offer.get("close_page_sha256")]
 	return [offer.get("origin_page_sha256"),offer.get("prior_title_page_sha256"),offer.get("close_page_sha256")]
 
 # Only this authored pair is installed. Other named legs must supply their
 # own authenticated source proof, not a caller-selected league or badge.
-static func stage(source: Dictionary, season: SeasonState, origin_page: PackedByteArray) -> Dictionary:
+static func stage(source: Dictionary, season: SeasonState, origin_page: PackedByteArray,equipment_d1: bool=false) -> Dictionary:
+	var league: String="equipment" if equipment_d1 else "earnings"
+	var tier: int=int(equipment_d1)
 	if season==null or season.career==null or Equipment.finish(season)!="final_champion" \
 			or season.champion!=0 or not season.physical.pending.is_empty() or not season.physical.needed.is_empty() \
 			or season.physical.projecting or season.build.pack_pending() \
@@ -56,7 +63,7 @@ static func stage(source: Dictionary, season: SeasonState, origin_page: PackedBy
 	var folded:=Progress.fold(previous,"ordinary",season,id,2,"complete")
 	if folded.is_empty() or folded.receipt.get("finish")!="champion" or not Progress.valid(folded.aggregate) \
 			or folded.aggregate.closed!=2 or folded.aggregate.titles!={"dugout:0":true,"equipment:0":true} \
-			or not "earnings" in Unlocks.from_titles(folded.aggregate.titles): return {}
+			or not league in Unlocks.from_titles(folded.aggregate.titles): return {}
 	var close: Dictionary={"reason":"complete","ordinal":2,"id":id,"league":"equipment","tier":0,
 		"session_sha256":Life.digest(source),"native_session_sha256":Life.digest(image),
 		"aggregate_sha256":Life.digest(folded.aggregate),"receipt":folded.receipt}
@@ -72,13 +79,15 @@ static func stage(source: Dictionary, season: SeasonState, origin_page: PackedBy
 	var detached: Dictionary={"common":{"aggregate":folded.aggregate},"session":season}
 	var start: Dictionary=api.Adapter.OrdinaryRuntime.CommonStart.make(seed,lineage,3,2,
 		close.aggregate_sha256,api.Common.projection(detached,season))
-	var draft: SeasonState=null if start.is_empty() else api.Adapter.OrdinaryRuntime.create_common(start,"earnings")
-	if draft==null or not Archive.C.same(draft.league_rules,LeagueRules.capture("earnings")) \
+	if equipment_d1:
+		start=api.Adapter.OrdinaryRuntime.CommonStart.bind_equipment_d1_chain(start,head.pages[0],head.pages[1])
+	var draft: SeasonState=null if start.is_empty() else api.Adapter.OrdinaryRuntime.create_common(start,league)
+	if draft==null or not Archive.C.same(draft.league_rules,LeagueRules.capture_tier(league,tier)) \
 			or not Archive.C.same(draft.career.start_basis,start) \
 			or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() or draft.build.cash()!=0: return {}
 	var current: Dictionary=api.Adapter.capture("ordinary",draft)
 	if current.is_empty(): return {}
-	var offer: Dictionary={"route":EQUIPMENT_TO_EARNINGS,"source_close":id,
+	var offer: Dictionary={"route":EQUIPMENT_TO_D1 if equipment_d1 else EQUIPMENT_TO_EARNINGS,"source_close":id,
 		"source_session_sha256":close.native_session_sha256,"previous_head_sha256":Archive._hash(old_head_bytes),
 		"origin_page_sha256":head.pages[0],"close_page_sha256":head.pages[1],
 		"head_sha256":Archive._hash(chain.head),"basis_sha256":Life.digest(start)}
@@ -474,7 +483,7 @@ static func _local_draft(value: Variant,live: bool,verified_current: bool) -> Se
 	var goal:=target(value)
 	var closed: int=3 if goal=="scramble" else 2
 	var titles: Dictionary={"dugout:0":true}
-	if goal=="earnings": titles["equipment:0"]=true
+	if equipment_source_goal(goal): titles["equipment:0"]=true
 	else: titles["dugout:1"]=true
 	if goal=="scramble": titles["dugout:2"]=true
 	if value.aggregate.closed!=closed or value.aggregate.titles!=titles: return null
@@ -487,6 +496,9 @@ static func _local_draft(value: Variant,live: bool,verified_current: bool) -> Se
 		session=adapter.Ordinary.restore_common(value.current) if paired else adapter.restore("ordinary",value.current)
 	if session==null or not (_paired_current(session) if paired else Equipment.named_runtime(session)) \
 			or session.picks.size()>4 or session.league_rules.get("league")!=goal: return null
+	if goal=="equipment":
+		var basis_origin: Dictionary=session.career.start_basis.get("archive_origin",{})
+		if session.league_rules.get("tier")!=1 or basis_origin.get("ordered_sha256")!=page_ids(value): return null
 	if paired:
 		var origin: Dictionary=session.career.start_basis.archive_origin
 		if origin.ordered_sha256!=page_ids(value) or origin.target_head_sha256!=value.offer.get("head_sha256") \
@@ -598,11 +610,11 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 	var closing:=Archive._page(pages.back(),head,expected)
 	if closing.is_empty() or closing.close.get("reason")!="complete": return {}
 	var computed: Dictionary={}
-	if goal=="earnings":
-		if closing.close.get("league")!="equipment": return {}
+	if equipment_source_goal(goal):
+		if closing.close.get("league")!="equipment" or closing.close.get("tier")!=0: return {}
 		var recognized:=Equipment.replay_draft(closing.image,pages[0])
 		if recognized.is_empty(): return {}
-		computed=stage(closing.image,recognized.draft,pages[0])
+		computed=stage(closing.image,recognized.draft,pages[0],goal=="equipment")
 	elif goal=="doubleheader":
 		if closing.close.get("league")!="dugout" or closing.close.get("tier")!=1 \
 				or not closing.image.get("head") is Dictionary or not closing.image.get("current") is Dictionary: return {}
