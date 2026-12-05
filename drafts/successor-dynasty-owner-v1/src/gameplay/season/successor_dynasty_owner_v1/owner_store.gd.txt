@@ -4439,7 +4439,9 @@ static func _dugout_d4_semifinal_packet(raw: PackedByteArray) -> Dictionary:
 	return parsed
 
 static func _dugout_d4_read_witness(ref: Dictionary,date: int) -> Dictionary:
-	var raw:=_read_installed_standard_d1_retry_page(ref)
+	return _dugout_d4_decode_witness(_read_installed_standard_d1_retry_page(ref),date)
+
+static func _dugout_d4_decode_witness(raw: PackedByteArray,date: int) -> Dictionary:
 	if raw.is_empty(): return {}
 	var value: Variant=Owner._bytes_value(raw)
 	if not Codec.keys(value,["start","human","reports"]) or not value.start is Dictionary \
@@ -17933,7 +17935,7 @@ static func _open_installed_dugout_d4_round_two(app: Variant,source: Dictionary,
 
 # The retry journal starts at date 2 (Round 3). Each row reuses the
 # same authored fixture/wallet reducer; there is no per-date dispatch table.
-static func _dugout_d4_retry_regular(source: Dictionary) -> Dictionary:
+static func _dugout_d4_retry_regular(source: Dictionary,staging: PackedByteArray=PackedByteArray()) -> Dictionary:
 	if not source.d4_retry.has("second_paid"): return {}
 	var second:=_dugout_d4_retry_game_two_replay(source,source.d4_retry_game_two)
 	if second.is_empty() or second.second_paid.is_empty(): return {}
@@ -18009,7 +18011,13 @@ static func _dugout_d4_retry_regular(source: Dictionary) -> Dictionary:
 							var dated: Array=next.get("regular",[])
 							var carried_witnesses: Array=[]
 							for row: Dictionary in dated:
-								var captured: Dictionary={} if row.page.is_empty() else _dugout_d4_read_witness(row.page,int(row.date))
+								var captured: Dictionary={}
+								if not staging.is_empty() and int(row.date)==dated.size()+1:
+									# Only validate an in-memory candidate against its exact last row.
+									if not Codec.same(row.page,preload("standard_d1_transition.gd").retry_page(staging)): return {}
+									captured=_dugout_d4_decode_witness(staging,int(row.date))
+								elif not row.page.is_empty():
+									captured=_dugout_d4_read_witness(row.page,int(row.date))
 								if captured.is_empty()!=row.page.is_empty(): return {}
 								carried_witnesses.append(captured)
 							var current:=_project_dugout_d4_retry_dates({"second":next_second,"live":next_second.projection.candidate,
@@ -18176,6 +18184,7 @@ static func _dugout_d4_retry_regular_view(bytes: PackedByteArray,source: Diction
 										view.regular_round=int(current.date)+1
 										view.regular_score=current.witness.human.slice(1,3)
 										view.regular_cpu_scores=_d4_round_two_cpu_scores(current.witness.reports)
+										view.regular_paid=paid_date.duplicate(true)
 										if not current.has("market"): view.cash=int(paid_date.get("cash",current.prior))
 	elif int(plan.date)==DUGOUT_D4_LAST_DATED and not receipt.is_empty():
 		var entry:=_dugout_d4_regular_playoff_entry(plan.live,receipt)
@@ -18913,6 +18922,11 @@ static func _d4_later_pending(source: Dictionary,witness: Dictionary) -> Diction
 	return {"source":source,"projection":projected,"count":witness.reports.size(),
 		"round":date,"managed_id":date*3,"d4_later_cpu":true,"witness":witness}
 
+static func _dugout_d4_retry_dated_pending(plan: Dictionary) -> Dictionary:
+	if plan.is_empty() or not plan.get("paid",{}).is_empty() or plan.get("witness",{}).is_empty() or plan.has("market"): return {}
+	plan.merge({"count":plan.witness.reports.size(),"round":plan.date,"managed_id":3*int(plan.date),"d4_later_cpu":true},true)
+	return plan
+
 static func _installed_dugout_d1_pending(expected: PackedByteArray) -> Dictionary:
 	if not expected.is_empty() and expected==_installed_standard_scramble_bound:
 		return _installed_standard_scramble_pending(expected)
@@ -18939,7 +18953,9 @@ static func _installed_dugout_d1_pending(expected: PackedByteArray) -> Dictionar
 		if source.d4_retry.has("next_draft"):
 			var active:=_dugout_d4_retry_regular(source)
 			var carried_second: Dictionary=active.get("next_second",{}).get("proof",{})
-			if not carried_second.is_empty(): return carried_second if carried_second.second_paid.is_empty() else {}
+			if not carried_second.is_empty() and not carried_second.second_paid.is_empty():
+				return _dugout_d4_retry_dated_pending(active.get("next_regular",{}))
+			if not carried_second.is_empty(): return carried_second
 			var opening: Dictionary=active.get("next_opening",{})
 			if opening.is_empty() or opening.has("paid"): return {}
 			opening.source=source
@@ -18956,10 +18972,7 @@ static func _installed_dugout_d1_pending(expected: PackedByteArray) -> Dictionar
 			return {"source":source,"projection":semis.semi_projection,"count":int(not semis.semi_cpu.is_empty()),"round":10,
 				"managed_id":int(semis.semifinal.human[0]),"semifinal":true,"d4_semi_cpu":true,"retry_semi":true,"regular_cash":int(semis.paid.cash)}
 		if source.d4_retry.has("regular"):
-			var plan:=_dugout_d4_retry_regular(source)
-			if plan.is_empty() or not plan.get("paid",{}).is_empty() or plan.get("witness",{}).is_empty(): return {}
-			plan.merge({"witness":plan.witness,"count":plan.witness.reports.size(),"round":plan.date,"managed_id":3*int(plan.date),"d4_later_cpu":true},true)
-			return plan
+			return _dugout_d4_retry_dated_pending(_dugout_d4_retry_regular(source))
 		if source.d4_retry.has("game_two"):
 			return {} if source.d4_retry.has("second_paid") else _dugout_d4_retry_game_two_replay(source,source.d4_retry_game_two)
 		if source.d4_retry_opening.is_empty() or source.d4_retry.has("paid"): return {}
@@ -19005,7 +19018,7 @@ static func _installed_dugout_d1_project_pending(session: SeasonState) -> Dictio
 static func _installed_dugout_d1_round_app(app: Variant) -> bool:
 	return is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 		and app.career_owner==null and app.season==null and not is_instance_valid(app.lab) \
-		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_next_game_two_held","dugout_d4_retry_next_opening_held","dugout_d4_retry_semifinals_paid","dugout_d4_retry_semifinal_held","dugout_d4_retry_semifinals_held","dugout_d4_retry_regular_held","dugout_d4_retry_game_two_held","dugout_d4_retry_opening_held","dugout_d4_opening_held","dugout_d4_round_two_held","dugout_d4_regular_held","dugout_d4_semifinal_held","dugout_d4_semifinals_held","dugout_d4_semifinals_paid","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
+		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_next_regular_held","dugout_d4_retry_next_game_two_held","dugout_d4_retry_next_opening_held","dugout_d4_retry_semifinals_paid","dugout_d4_retry_semifinal_held","dugout_d4_retry_semifinals_held","dugout_d4_retry_regular_held","dugout_d4_retry_game_two_held","dugout_d4_retry_opening_held","dugout_d4_opening_held","dugout_d4_round_two_held","dugout_d4_regular_held","dugout_d4_semifinal_held","dugout_d4_semifinals_held","dugout_d4_semifinals_paid","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
 
 # Only the actual OrdinaryRunner's completion for the projected fixture can
 # append one receipt. No score/fixture selector or fallback save is exposed.
@@ -19405,13 +19418,24 @@ static func _stage_installed_dugout_d4_later_cpu(plan: Dictionary,lease: Diction
 		var packet:=_standard_scramble_draft_wire(witness)
 		var decoded: Variant=Owner._bytes_value(packet)
 		if not decoded is Dictionary or _standard_scramble_draft_wire(decoded)!=packet: return {}
-		var next:=source.duplicate()
-		next.d4_retry_dates=source.d4_retry_dates.duplicate(true)
-		next.d4_retry_dates[-1]=decoded
-		var check:=_dugout_d4_retry_regular(next)
-		if check.is_empty() or check.projection.has("fixture")!=(rows.size()<2): return {}
-		var latest: Dictionary=source.d4_retry.regular.back().duplicate(true)
+		var dates: Array=_dugout_d4_retry_active_journal(source).get("regular",[])
+		if dates.is_empty(): return {}
+		var latest: Dictionary=dates.back().duplicate(true)
+		if latest.date!=plan.round or not latest.paid.is_empty() or latest.page.is_empty(): return {}
 		latest.page=preload("standard_d1_transition.gd").retry_page(packet)
+		if latest.page.is_empty() or latest.page.source_sha256!=BaseArchive._hash(packet): return {}
+		var next:=source.duplicate()
+		var check: Dictionary
+		if source.d4_retry.has("next_draft"):
+			next.d4_retry=source.d4_retry.duplicate(true)
+			next.d4_retry.next_draft.regular[-1]=latest
+			check=_dugout_d4_retry_regular(next,packet).get("next_regular",{})
+		else:
+			next.d4_retry_dates=source.d4_retry_dates.duplicate(true)
+			next.d4_retry_dates[-1]=decoded
+			check=_dugout_d4_retry_regular(next)
+		if check.is_empty() or check.date!=plan.round or check.witness.reports.size()!=rows.size() \
+				or check.projection.has("fixture")!=(rows.size()<2): return {}
 		return _write_dugout_d4_retry_regular(source,expected,latest,packet)
 	var checked:=_d4_later_pending(source,witness)
 	if checked.is_empty() or checked.count!=rows.size() or checked.projection.has("fixture")!=(rows.size()<2): return {}
@@ -20093,7 +20117,9 @@ static func _settle_installed_dugout_d4_later_regular(plan: Dictionary,expected:
 	var date: int=plan.round
 	if saving or _ticket!=null or plan.count!=2 or date<2 or date>DUGOUT_D4_LAST_DATED: return {}
 	if not source.d4_retry.is_empty():
-		var latest: Dictionary=source.d4_retry.regular.back().duplicate(true)
+		var dates: Array=_dugout_d4_retry_active_journal(source).get("regular",[])
+		if dates.is_empty(): return {}
+		var latest: Dictionary=dates.back().duplicate(true)
 		if latest.date!=date or not latest.paid.is_empty(): return {}
 		latest.paid=preload("earned_dugout_d2.gd").d4_later_payout_receipt(plan.projection,date,plan.prior)
 		if latest.paid.is_empty(): return {}
