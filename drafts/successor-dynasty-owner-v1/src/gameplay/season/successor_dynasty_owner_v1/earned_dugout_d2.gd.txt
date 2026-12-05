@@ -852,6 +852,37 @@ static func d4_semifinal_payout(season: SeasonState,prior: int) -> Dictionary:
 	var receipt: Dictionary={"cash":season.cash(),"prior_cash":prior,"wallets":wallets,"final":season.final_fixture.duplicate(true)}
 	return receipt if d4_semifinal_payout_shape(receipt,prior) else {}
 
+static func d4_cpu_final_projection(season: SeasonState,paid: Dictionary,cpu: Dictionary) -> Dictionary:
+	if season==null or paid.is_empty() or not ClubCareer.same(season.final_fixture,paid.final) or season.cash()!=paid.cash: return {}
+	var api:=Archive._owner()
+	var fixture:=season.final_fixture.duplicate(true)
+	season.physical.projecting=true
+	if not api.Adapter.OrdinaryFixtures.dugout_d4_cpu_final(season,fixture): return {}
+	if cpu.is_empty(): return {"candidate":season,"fixture":fixture}
+	if not api.Adapter.OrdinaryFixtures.envelope(cpu,season.build.pitch_catalog_signature()) or cpu.fixture!=32: return {}
+	season.physical.reports.append(cpu.duplicate(true))
+	var landed: Dictionary=season.physical.resolve(season,fixture)
+	if landed.is_empty() or landed.id!=32 or season.physical.cursor!=22 or not season.physical.error.is_empty() \
+			or not season.physical.needed.is_empty() or landed.away_runs==landed.home_runs: return {}
+	var winner:=SeasonState._winner(landed)
+	if winner!=fixture.away and winner!=fixture.home: return {}
+	season.results.append(landed)
+	season.opponents.settle([landed],[])
+	var preserved: Dictionary=season.build._bank.view().rewards
+	if season.cash()!=paid.cash or preserved.size()!=11 or preserved.has("32") or not season.build._bank.completion_closed(): return {}
+	for club: int in range(1,6):
+		var bank: SeasonOwnership=season.opponents.clubs[str(club)].build._bank
+		var involved: bool=club==fixture.away or club==fixture.home
+		if not bank.completion_closed() or bank.view().rewards.has("32")!=involved: return {}
+		if not involved: continue
+		if bank.view().rewards.get("32")!=(club==winner): return {}
+		for op: String in ["reward","sponsor_game_end"]:
+			if bank._events.filter(func(event: Dictionary)->bool:return event.get("op")==op and event.get("game")==32).size()!=1: return {}
+	season.champion=winner
+	season.phase=SeasonState.Phase.COMPLETE
+	season.physical.projecting=false
+	return {"candidate":season,"winner":winner,"score":[int(landed.away_runs),int(landed.home_runs)]}
+
 static func d4_later_payout_shape(receipt: Variant,date: int,previous: int) -> bool:
 	var c: Script=Archive._owner().Codec
 	if date<2 or date>9 or previous<0: return false
