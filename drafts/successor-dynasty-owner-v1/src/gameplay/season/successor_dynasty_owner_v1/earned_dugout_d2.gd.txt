@@ -787,19 +787,70 @@ static func d4_semifinal_start(season: SeasonState) -> Dictionary:
 # semifinal stops at the independently unplayed sibling; no payout becomes
 # durable until both genuine results have been settled by a separate action.
 static func d4_semifinal_held(season: SeasonState,witness: Dictionary) -> bool:
+	return not d4_semifinal_projection(season,witness,{}).is_empty()
+
+static func d4_semifinal_projection(season: SeasonState,witness: Dictionary,cpu: Dictionary) -> Dictionary:
 	var proof:=d4_semifinal_start(season)
 	if proof.is_empty() or not SeasonOwnership._keys(witness,["start","human"]) \
-			or not ClubCareer.same(witness.start,proof): return false
+			or not ClubCareer.same(witness.start,proof): return {}
 	var boundary: Script=preload("res://src/gameplay/season/successor_live_play_v1/evidence_boundary.gd")
-	if not boundary.codec_human_shape(witness.human,season.league_rules,season.build.pitch_catalog_signature()) \
-			or not SeasonOwnership._whole(witness.human[0],int(proof.fixture.id),int(proof.fixture.id)): return false
+	var api:=Archive._owner()
+	var catalog:=season.build.pitch_catalog_signature()
+	if not boundary.codec_human_shape(witness.human,season.league_rules,catalog) \
+			or not SeasonOwnership._whole(witness.human[0],int(proof.fixture.id),int(proof.fixture.id)): return {}
 	season.physical.projecting=true
+	if not cpu.is_empty():
+		if not api.Adapter.OrdinaryFixtures.envelope(cpu,catalog) or cpu.fixture!=proof.sibling.id: return {}
+		season.physical.reports.append(cpu.duplicate(true))
 	var complete: bool=season.callv("record_player_result",witness.human)
-	return not complete and season.phase==SeasonState.Phase.SEMIFINAL and season.results.size()==31 \
-		and season.player_results.size()==11 and season.physical.cursor==20 and season.physical.reports.size()==20 \
-		and season.physical.error.is_empty() and ClubCareer.same(season.physical.needed,proof.sibling) \
-		and season.final_fixture.is_empty() and season.champion==-1 \
-		and ClubCareer.same([season.results.back().id,season.results.back().away_runs,season.results.back().home_runs],witness.human.slice(0,3))
+	if season.results.size()<31 or not ClubCareer.same([season.results[30].id,season.results[30].away_runs,season.results[30].home_runs],witness.human.slice(0,3)): return {}
+	if cpu.is_empty():
+		if complete or season.phase!=SeasonState.Phase.SEMIFINAL or season.physical.reports.size()!=20 \
+				or not ClubCareer.same(season.physical.needed,proof.sibling) \
+				or api.Adapter.OrdinaryFixtures.dugout_d4_semifinal_frame(season,false).is_empty(): return {}
+		return {"candidate":season,"fixture":proof.sibling}
+	if not complete or season.phase!=SeasonState.Phase.FINAL or season.final_fixture.get("id")!=32 \
+			or api.Adapter.OrdinaryFixtures.dugout_d4_semifinal_frame(season,true).is_empty(): return {}
+	season.physical.projecting=false
+	return {"candidate":season}
+
+static func d4_semifinal_payout_shape(row: Variant,prior: int) -> bool:
+	var c: Script=Archive._owner().Codec
+	if not c.keys(row,["cash","prior_cash","wallets","final"]) or not c.whole(row.prior_cash,prior,prior) \
+			or not c.whole(row.cash,prior+1,100000) or not row.wallets is Array or row.wallets.size()!=4 \
+			or not c.keys(row.final,["id","round","home","away","neutral"]) or not c.whole(row.final.id,32,32) \
+			or not c.whole(row.final.round,11,11) or not c.whole(row.final.home,0,5) or not c.whole(row.final.away,0,5) \
+			or row.final.home==row.final.away or row.final.neutral!=true: return false
+	var last: int=-1
+	for wallet: Variant in row.wallets:
+		if not wallet is Array or wallet.size()!=4 or not c.whole(wallet[0],last+1,5) \
+				or not c.whole(wallet[1],30,31) or not c.whole(wallet[2],0,100000) or not wallet[3] is bool: return false
+		last=int(wallet[0])
+	return row.wallets[0][0]==0 and row.wallets[0][2]==row.cash
+
+static func d4_semifinal_payout(season: SeasonState,prior: int) -> Dictionary:
+	if season==null or season.phase!=SeasonState.Phase.FINAL or season.results.size()!=32 \
+			or season.player_results.size()!=11 or season.physical.cursor!=21 or season.champion!=-1: return {}
+	var wallets: Array=[]
+	for club: int in 6:
+		var bank: SeasonOwnership=season.build._bank if club==0 else season.opponents.clubs[str(club)].build._bank
+		if not bank.completion_closed(): return {}
+		var expected: Dictionary={}
+		var fixture: int=-1
+		for game: Dictionary in season.results:
+			if game.home!=club and game.away!=club: continue
+			var id: int=int(game.id)
+			expected[str(id)]=SeasonState._winner(game)==club
+			if id>=30:
+				if fixture!=-1:return {}
+				fixture=id
+		if not ClubCareer.same(bank.view().rewards,expected): return {}
+		if fixture<0:continue
+		for op: String in ["reward","sponsor_game_end"]:
+			if bank._events.filter(func(event: Dictionary)->bool:return event.get("op")==op and event.get("game")==fixture).size()!=1: return {}
+		wallets.append([club,fixture,bank.cash(),expected[str(fixture)]])
+	var receipt: Dictionary={"cash":season.cash(),"prior_cash":prior,"wallets":wallets,"final":season.final_fixture.duplicate(true)}
+	return receipt if d4_semifinal_payout_shape(receipt,prior) else {}
 
 static func d4_later_payout_shape(receipt: Variant,date: int,previous: int) -> bool:
 	var c: Script=Archive._owner().Codec

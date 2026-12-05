@@ -187,22 +187,25 @@ static func _dugout_d4_later_prefix(season: SeasonState) -> bool:
 		if not report is Dictionary or not SeasonOwnership._whole(report.get("fixture"),id,id): return false
 	return true
 
-# Only the admitted native last-date projection may stop at seeding.
-# There is no postseason report admission through this route.
 static func dugout_d4_regular_complete(season: SeasonState) -> bool:
+	return _dugout_d4_exact_prefix(season,0,0) and season.physical.reports.size()==20 and season.physical.needed.is_empty()
+
+# The regular rows are immutable; the only admitted continuation is a
+# single managed semifinal and its exact other pairing.
+static func _dugout_d4_exact_prefix(season: SeasonState,managed: int,cpu: int) -> bool:
 	if season==null or season.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/runtime.gd") \
 			or not OS.has_feature("wiffaltro_catalog_forward_v1") or season.career==null \
 			or not preload("common_start.gd").detached_earned_dugout_d4(season.career.start_basis) \
 			or not ClubCareer.same(season.league_rules,LeagueRules.capture_tier("dugout",4)) \
 			or season.career.active_tier()!=4 or not season.league_live or season.round_index!=10 \
-			or season.schedule.size()!=30 or season.results.size()!=30 or season.player_results.size()!=10 \
+			or season.schedule.size()!=30 or season.results.size()!=30+managed+cpu or season.player_results.size()!=10+managed \
 			or season.picks.size()!=4 or season.ownership==null or season.build==null \
 			or not season.build.d4_sponsors_valid() or season.build.pack_pending() \
-			or not season.final_fixture.is_empty() or season.champion!=-1: return false
+			or (cpu==0 and not season.final_fixture.is_empty()) or season.champion!=-1: return false
 	var p:=season.physical
 	if p==null or p.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd") \
-			or p.cursor!=20 or p.reports.size()!=20 or not p.pending.is_empty() \
-			or not p.error.is_empty() or not p.needed.is_empty(): return false
+			or p.cursor!=20+cpu or (p.reports.size()!=20+cpu and (cpu!=0 or not p.projecting or p.reports.size()!=21)) \
+			or not p.pending.is_empty() or not p.error.is_empty(): return false
 	# Schedule is stored in authored pairing order, not report/fixture order.
 	var by_id: Dictionary={}
 	for f: Dictionary in season.schedule:
@@ -221,14 +224,41 @@ static func dugout_d4_regular_complete(season: SeasonState) -> bool:
 				or p.reports[2*i+1].get("fixture")!=3*i+2: return false
 	return true
 
-static func dugout_d4_seeded(season: SeasonState) -> Dictionary:
-	if not dugout_d4_regular_complete(season) or season.phase!=SeasonState.Phase.SEMIFINAL: return {}
+static func dugout_d4_seeded(season: SeasonState,queued: bool=false) -> Dictionary:
+	if not _dugout_d4_exact_prefix(season,0,0) or season.phase!=SeasonState.Phase.SEMIFINAL or not season.physical.needed.is_empty(): return {}
+	var count:=season.physical.reports.size()
+	if count!=20 and (not queued or count!=21 or not season.physical.projecting): return {}
 	var bracket: Dictionary=load("res://src/gameplay/season/successor_live_play_v1/standard_d1_opening.gd").seeded_bracket(
 		season.playoff_seeds,season.semifinals)
 	if bracket.is_empty() or bracket.club.is_empty() or not ClubCareer.same(bracket.club,season.pending_fixture()): return {}
+	if count==21 and (not season.physical.reports[20] is Dictionary or season.physical.reports[20].get("fixture")!=bracket.sibling.id): return {}
 	var ranked:=season.standings()
 	var expected: Array=ranked.slice(0,4).map(func(row: Dictionary)->int:return int(row.team))
 	return bracket if ranked.size()==6 and ClubCareer.same(expected,season.playoff_seeds) else {}
+
+static func _dugout_d4_same_playoff_result(row: Dictionary,fixture: Dictionary) -> bool:
+	return SeasonOwnership._whole(row.get("away_runs"),0,100000) and SeasonOwnership._whole(row.get("home_runs"),0,100000) \
+		and row.away_runs!=row.home_runs and row.get("id")==fixture.id and row.get("round")==fixture.round \
+		and row.get("away")==fixture.away and row.get("home")==fixture.home
+
+static func dugout_d4_semifinal_frame(season: SeasonState,both: bool) -> Dictionary:
+	if not _dugout_d4_exact_prefix(season,1,int(both)) or not season.physical.projecting \
+			or season.phase not in ([SeasonState.Phase.SEMIFINAL,SeasonState.Phase.FINAL] if both else [SeasonState.Phase.SEMIFINAL]): return {}
+	var bracket: Dictionary=load("res://src/gameplay/season/successor_live_play_v1/standard_d1_opening.gd").seeded_bracket(season.playoff_seeds,season.semifinals)
+	if bracket.is_empty() or bracket.club.is_empty() or not _dugout_d4_same_playoff_result(season.results[30],bracket.club) \
+			or not ClubCareer.same(season.results[30],season.player_results[10]): return {}
+	var ranked:=season.standings()
+	if ranked.size()!=6 or not ClubCareer.same(ranked.slice(0,4).map(func(row: Dictionary)->int:return int(row.team)),season.playoff_seeds): return {}
+	if both:
+		if not season.physical.needed.is_empty() or season.physical.reports[20].get("fixture")!=bracket.sibling.id \
+				or not _dugout_d4_same_playoff_result(season.results[31],bracket.sibling): return {}
+		return bracket
+	if not season.physical.needed.is_empty() and not ClubCareer.same(season.physical.needed,bracket.sibling): return {}
+	return bracket
+
+static func _dugout_d4_semifinal_cpu(season: SeasonState,fixture: Dictionary) -> bool:
+	var bracket:=dugout_d4_semifinal_frame(season,false)
+	return not bracket.is_empty() and ClubCareer.same(bracket.sibling,fixture)
 
 static func d4_later_regular_start(season: SeasonState,fixture: Dictionary) -> bool:
 	if not _dugout_d4_later_prefix(season): return false
@@ -259,7 +289,7 @@ static func _dugout_d4_later_regular_cpu(season: SeasonState,fixture: Dictionary
 
 static func match_for(season: SeasonState, fixture: Dictionary) -> MatchState:
 	var projected: bool=_dugout_d4_opening_cpu(season,fixture) or _dugout_d4_round_two_cpu(season,fixture) \
-		or _dugout_d4_later_regular_cpu(season,fixture)
+		or _dugout_d4_later_regular_cpu(season,fixture) or _dugout_d4_semifinal_cpu(season,fixture)
 	if season!=null and season.league_rules.get("league","")=="doubleheader":
 		projected=not load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd").projected_npc_fixture(season,fixture).is_empty()
 		if not projected: return null
@@ -425,7 +455,7 @@ static func request_key(season: SeasonState, fixture: Dictionary) -> String:
 	# digest after checking exact schedule identity, without changing old lanes.
 	var request_fixture: Dictionary=fixture
 	if _dugout_d4_opening_cpu(season,fixture) or _dugout_d4_round_two_cpu(season,fixture) \
-		or _dugout_d4_later_regular_cpu(season,fixture):
+		or _dugout_d4_later_regular_cpu(season,fixture) or _dugout_d4_semifinal_cpu(season,fixture):
 		request_fixture=fixture.duplicate()
 		for key: String in ["id","round","home","away"]:
 			request_fixture[key]=float(fixture[key])
