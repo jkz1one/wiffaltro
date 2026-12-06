@@ -1010,9 +1010,9 @@ static func _equipment_d2_rollover_record(value: Dictionary,receipt: Dictionary)
 		"aggregate_sha256":Life.digest(receipt.aggregate),"receipt":receipt.award}
 
 
-# Append the exact closed compact journal before creating the next draft.
-# Matching score history stays in the immutable page, not in the new head.
-static func stage_equipment_d2_retry(value: Dictionary,before: Dictionary) -> Dictionary:
+# Seal one exact verified D2 close; both next-tier and same-tier transitions
+# must keep its immutable journal. The shape alone is not authorization.
+static func _equipment_d2_closed_archive(value: Dictionary,before: Dictionary) -> Dictionary:
 	var dialect:=equipment_d2_rollover_dialect(value)
 	if dialect.is_empty(): return {}
 	var closed:=replay_equipment_d2_missed_close(value,before) if dialect=="missed_close" else replay_equipment_d2_managed_close(value,before)
@@ -1022,26 +1022,53 @@ static func stage_equipment_d2_retry(value: Dictionary,before: Dictionary) -> Di
 	var ordinal: int=int(d.basis.ordinal)+1
 	if ordinal>ClubCareer.MAX_RUNS or ordinal!=int(receipt.aggregate.closed)+1: return {}
 	var record:=_equipment_d2_rollover_record(value,receipt)
-	var source_sha: String=record.session_sha256
 	var linked:=Archive.make_page_and_head(Archive._wire(d.head),value,record)
 	if linked.is_empty(): return {}
 	var head:=Archive._head(linked.head)
 	if head.is_empty() or head.ordinal!=ordinal or not Archive.C.same(head.pages.slice(0,-1),d.head.pages): return {}
+	return {"head":head,"page":linked.page,"record":record,"aggregate":receipt.aggregate}
+
+
+static func stage_equipment_d2_retry(value: Dictionary,before: Dictionary) -> Dictionary:
+	var archived:=_equipment_d2_closed_archive(value,before)
+	if archived.is_empty(): return {}
+	var d: Dictionary=value.descriptor
+	var record: Dictionary=archived.record
+	var aggregate: Dictionary=archived.aggregate
+	var head: Dictionary=archived.head
+	var ordinal: int=int(head.ordinal)
 	var api:=Archive._owner()
 	var starts: Script=api.Adapter.OrdinaryRuntime.CommonStart
 	var seed: int=("ordinary:%s:%d:nextseed"%[d.basis.lineage,ordinal]).hash() & 0x7fffffff
-	var projection: Dictionary=api.Common.projection_from(receipt.aggregate,d.basis)
+	var projection: Dictionary=api.Common.projection_from(aggregate,d.basis)
 	var basis: Dictionary=starts.bind_equipment_d2_draft(
 		starts.make(seed,d.basis.lineage,ordinal,ordinal-1,record.aggregate_sha256,projection),head.pages,true)
 	if basis.is_empty(): return {}
 	var descriptor: Dictionary={"kind":"detached-equipment-d2-draft-v1","version":1,"head":head,
-		"source_sha256":source_sha,"entitlement":{"league":"equipment","from_tier":2,"to_tier":2,"aggregate_sha256":record.aggregate_sha256},
-		"basis":basis,"credits":receipt.aggregate.currency}
+		"source_sha256":record.session_sha256,"entitlement":{"league":"equipment","from_tier":2,"to_tier":2,"aggregate_sha256":record.aggregate_sha256},
+		"basis":basis,"credits":aggregate.currency}
 	var next: Dictionary={"kind":INSTALLED_EQUIPMENT_D2_DRAFT,"version":1,"descriptor":descriptor,"picks":[]}
 	var draft:=local_equipment_d2_draft(next)
 	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or draft.cash()!=0 or not draft.results.is_empty() \
 			or draft.offers().size()!=3 or draft.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE: return {}
-	return {"value":next,"draft":draft,"page":linked.page}
+	return {"value":next,"draft":draft,"page":archived.page}
+
+
+# Detached entitlement only: this supplies no draft/menu or writable save.
+# A previously earned D2 title remains valid after a later exact D2 close.
+static func stage_equipment_d3_entitlement(value: Dictionary,pages: Array) -> Dictionary:
+	if equipment_d2_rollover_dialect(value).is_empty(): return {}
+	var before:=verified_equipment_d2_opening_aggregate(value,pages)
+	if before.is_empty(): return {}
+	var archived:=_equipment_d2_closed_archive(value,before)
+	if archived.is_empty() or archived.aggregate.titles.get("equipment:2")!=true: return {}
+	var record: Dictionary=archived.record
+	var basis: Dictionary=value.descriptor.basis
+	return {"kind":"verified-equipment-d3-entitlement-v1","version":1,"league":"equipment",
+		"from_tier":2,"to_tier":3,"lineage":basis.lineage,"ordinal":archived.head.ordinal,
+		"head":archived.head,"page":archived.page,"source_sha256":record.session_sha256,
+		"aggregate_sha256":record.aggregate_sha256,"credits":archived.aggregate.currency,
+		"projection":Archive._owner().Common.projection_from(archived.aggregate,basis)}
 
 
 static func equipment_d2_retry_parent(value: Dictionary,page: PackedByteArray) -> Dictionary:
