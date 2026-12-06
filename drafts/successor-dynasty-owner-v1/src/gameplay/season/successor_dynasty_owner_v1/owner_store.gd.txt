@@ -16809,8 +16809,11 @@ static func _installed_equipment_d2_source(body: PackedByteArray,value: Dictiona
 	return {"bytes":body,"pin":pins.back(),"pages":pages,"equipment_d2":value}
 
 static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
+	var held: bool=value.has("opening_held")
 	return {"state":"equipment_d2_draft","bytes":body,"picks":draft.picks.duplicate(),"offers":draft.offers(),
-		"credits":int(value.descriptor.credits),"cash":draft.cash(),"tier":2,"can_play":false}
+		"credits":int(value.descriptor.credits),"cash":draft.cash(),"tier":2,
+		"can_play":not held and not EquipmentBase.equipment_d2_opening_fixture(draft).is_empty(),
+		"opening_score":value.opening_held.slice(1,3) if held else []}
 
 static func _bound_installed_equipment_d2(expected: PackedByteArray) -> Dictionary:
 	if expected.is_empty() or expected!=_installed_equipment_d2_bound or not _installed_dugout_d1_lane(): return {}
@@ -16838,6 +16841,36 @@ static func pick_installed_equipment_d2(expected: PackedByteArray,id: String) ->
 	var value: Dictionary=source.equipment_d2.duplicate()
 	value.picks=source.draft.picks.duplicate()
 	return _write_installed_equipment_d2(source,expected,value,source.draft)
+
+static func _open_installed_equipment_d2_opener(app: Variant,expected: PackedByteArray) -> bool:
+	var source:=_bound_installed_equipment_d2(expected)
+	if source.is_empty() or source.equipment_d2.has("opening_held"): return false
+	var live: SeasonState=source.draft
+	var fixture:=EquipmentBase.equipment_d2_opening_fixture(live)
+	if fixture.is_empty(): return false
+	var state:=EquipmentBase.equipment_d2_opening_match(live)
+	var field: FieldDefinition=SeasonState.field_for_fixture(fixture,live)
+	if state==null or field==null or not state.stadium.is_empty() or not state.sure_shot.enable_current_evidence(): return false
+	app.season=live
+	app._fixture_id=0
+	app._result_recorded=false
+	app._result_saved=false
+	app._open_match(state,int(fixture.home)==0,true,field.id)
+	if not is_instance_valid(app.lab) or app.lab._match_state!=state or app.season!=live: return false
+	_installed_dugout_d1_play={"app":weakref(app),"bytes":expected.duplicate(),"season":live,"state":state,
+		"lab":weakref(app.lab),"field":field,"fixture":0,"equipment_d2_opening":true}
+	return installed_dugout_d1_match_bound(app)
+
+static func _save_installed_equipment_d2_opener(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not installed_dugout_d1_match_bound(app) or not _installed_dugout_d1_play.get("equipment_d2_opening",false): return {}
+	var source:=_bound_installed_equipment_d2(expected)
+	if source.is_empty() or source.equipment_d2.has("opening_held") \
+			or EquipmentBase.equipment_d2_opening_fixture(source.draft).is_empty(): return {}
+	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func(): return installed_dugout_d1_match_bound(app))
+	if human.size()!=13 or human[0]!=0 or not installed_dugout_d1_match_bound(app): return {}
+	var staged:=EarnedNamedBase.stage_equipment_d2_opening(source.equipment_d2,human)
+	if staged.is_empty() or not installed_dugout_d1_match_bound(app): return {}
+	return _write_installed_equipment_d2(source,expected,staged.value,staged.draft)
 
 static func _write_installed_equipment_d2(source: Dictionary,expected: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
 	var staged:=_native_materialize(value)
@@ -18621,6 +18654,8 @@ static func open_installed_dugout_d1_match(app: Variant) -> bool:
 	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 			or app.career_owner!=null or app.season!=null or is_instance_valid(app.lab): return false
 	var expected: PackedByteArray=app.saved_bytes
+	if app.installed_dugout_d1_draft.get("state")=="equipment_d2_draft":
+		return _open_installed_equipment_d2_opener(app,expected)
 	if app.installed_dugout_d1_draft.get("state")=="dugout_d4_retry_draft":
 		return _open_installed_dugout_d4_retry_opening(app,expected)
 	if app.installed_dugout_d1_draft.get("state")=="dugout_d4_retry_next_draft":
@@ -19077,6 +19112,7 @@ static func save_installed_dugout_d1_managed(app: Variant) -> Dictionary:
 	last_error=""
 	if not installed_dugout_d1_match_bound(app): return {}
 	var expected: PackedByteArray=app.saved_bytes
+	if _installed_dugout_d1_play.get("equipment_d2_opening",false): return _save_installed_equipment_d2_opener(app,expected)
 	if _installed_dugout_d1_play.get("d4_retry_semifinal",false): return _save_dugout_d4_retry_semifinal(app,expected)
 	if _installed_dugout_d1_play.get("carried_retry_opener",false): return _save_dugout_d4_retry_next_opening(app,expected)
 	if _installed_dugout_d1_play.get("dugout_d4_retry_opening",false): return _save_dugout_d4_retry_opening(app,expected)

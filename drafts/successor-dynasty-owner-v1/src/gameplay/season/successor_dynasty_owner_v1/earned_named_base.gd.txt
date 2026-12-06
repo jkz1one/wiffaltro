@@ -318,9 +318,13 @@ const INSTALLED_EQUIPMENT_D2_DRAFT: String="installed-verified-equipment-d2-draf
 # Compact carrier. The last immutable page holds the only archived D1
 # terminal image; the new top-level save does not duplicate that history.
 static func installed_equipment_d2_pins(value: Variant) -> Array:
-	if not Archive.C.keys(value,["kind","version","descriptor","picks"]) \
+	if not value is Dictionary: return []
+	var opening: bool=value.has("opening_held")
+	if not Archive.C.keys(value,["kind","version","descriptor","picks"]+(["opening_held"] if opening else [])) \
 			or value.kind!=INSTALLED_EQUIPMENT_D2_DRAFT or value.version!=1 \
 			or not value.picks is Array or value.picks.size()>4: return []
+	if opening and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
+			or value.opening_held[0]!=0): return []
 	var seen: Dictionary={}
 	for pick: Variant in value.picks:
 		if not pick is String or seen.has(pick) or not SeasonPlayerCatalog.ids().has(pick): return []
@@ -342,6 +346,14 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 # Only a Store lease or the strict archive reader may expose this
 # shape-only draft. Each pick is replayed against its original three offers.
 static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
+	var draft:=_equipment_d2_roster(value)
+	if draft==null or not value.has("opening_held"): return draft
+	var check:=_equipment_d2_roster(value)
+	if not Equipment.validate_equipment_d2_opening(check,value.opening_held): return null
+	draft.physical.pending={"human":value.opening_held.duplicate(true),"reports":[]}
+	return draft
+
+static func _equipment_d2_roster(value: Dictionary) -> SeasonState:
 	if installed_equipment_d2_pins(value).is_empty(): return null
 	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
 	var draft: SeasonState=runtime.create_equipment_d2_draft(value.descriptor.basis)
@@ -349,6 +361,21 @@ static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
 	for pick: String in value.picks:
 		if not draft.replay_equipment_d2_draft_pick(pick): return null
 	return draft
+
+# The just-captured human row can cross the JSON last-bit boundary.
+# Authenticate the original and its exact persisted representation through
+# the native projection; leave the descriptor, picks and all old bytes strict.
+static func stage_equipment_d2_opening(value: Dictionary,human: Array) -> Dictionary:
+	if value.has("opening_held") or not Archive.C.primitive(human): return {}
+	var original:=_equipment_d2_roster(value)
+	if not Equipment.validate_equipment_d2_opening(original,human): return {}
+	var canonical: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
+	if not canonical is Dictionary or not canonical.get("human") is Array or canonical.human.size()!=13 \
+			or not Archive.C.same(canonical.human.slice(0,3),human.slice(0,3)): return {}
+	var staged:=value.duplicate()
+	staged.opening_held=canonical.human
+	var verified:=local_equipment_d2_draft(staged)
+	return {} if verified==null else {"value":staged,"draft":verified}
 
 static func promote_bound_equipment_d2_preview(source: Dictionary,season: SeasonState,title_page: PackedByteArray) -> Dictionary:
 	if not _route_value(source) or not source.has("d2_preview"): return {}
