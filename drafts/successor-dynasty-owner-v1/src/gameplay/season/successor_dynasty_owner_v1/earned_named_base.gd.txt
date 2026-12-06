@@ -314,6 +314,41 @@ static func restore_equipment_d2_draft(descriptor: Dictionary,source: Dictionary
 	return staged if not staged.is_empty() and Archive.C.same(descriptor,staged.descriptor) else {}
 
 const INSTALLED_EQUIPMENT_D2_DRAFT: String="installed-verified-equipment-d2-draft-v1"
+const EQUIPMENT_D2_REGULAR_FIRST: int=2
+const EQUIPMENT_D2_REGULAR_LAST: int=8
+const EQUIPMENT_D2_LATER_MAX_BYTES: int=8*1024*1024
+
+# One ordered journal, never a new format for each date. Only the last row
+# may be unfinished; date 9 and postseason have their own future boundary.
+static func _equipment_d2_regular_rows(value: Variant) -> bool:
+	if not value is Array or value.is_empty() \
+			or value.size()>EQUIPMENT_D2_REGULAR_LAST-EQUIPMENT_D2_REGULAR_FIRST+1: return false
+	for i: int in value.size():
+		var row: Variant=value[i]
+		var date: int=EQUIPMENT_D2_REGULAR_FIRST+i
+		if not row is Dictionary or not Archive.C.whole(row.get("date"),date,date) \
+				or (i<value.size()-1 and not row.has("paid")): return false
+		var keys: Array=["date","shop"]
+		var human: bool=row.has("human")
+		var cpu: bool=row.has("cpu")
+		var paid: bool=row.has("paid")
+		if human: keys.append("human")
+		if cpu: keys.append("cpu")
+		if paid: keys.append("paid")
+		if not Archive.C.keys(row,keys) or not row.shop is Array or row.shop.size()==1 \
+				or row.shop.size()>Equipment.EQUIPMENT_D2_SHOP_CAP or (row.shop.is_empty() and not human): return false
+		if human and (not row.human is Array or row.human.size()!=13 or row.human[0]!=3*date): return false
+		if cpu and (not human or not row.cpu is Array or row.cpu.is_empty() or row.cpu.size()>2): return false
+		if paid and (not cpu or not row.paid is bool or not row.paid or row.cpu.size()!=2): return false
+	return true
+
+static func _replay_equipment_d2_shop(draft: SeasonState,commands: Array,date: int) -> bool:
+	for i: int in commands.size():
+		var command: Variant=commands[i]
+		if not command is Dictionary or (command.get("op")=="open")!=(i==0) \
+				or not Equipment.equipment_d2_shop_step(draft,command,date): return false
+	return true
+
 
 # Compact carrier. The last immutable page holds the only archived D1
 # terminal image; the new top-level save does not duplicate that history.
@@ -326,6 +361,7 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 	var second: bool=value.has("second_held")
 	var second_cpu: bool=value.has("second_cpu")
 	var second_paid: bool=value.has("second_paid")
+	var later: bool=value.has("later_dates")
 	var keys: Array=["kind","version","descriptor","picks"]
 	if opening: keys.append("opening_held")
 	if cpu: keys.append("opening_cpu")
@@ -334,6 +370,8 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 	if second: keys.append("second_held")
 	if second_cpu: keys.append("second_cpu")
 	if second_paid: keys.append("second_paid")
+	if later: keys.append("later_dates")
+	if later and (not second_paid or not _equipment_d2_regular_rows(value.later_dates)): return []
 	if second_cpu and (not second or not value.second_cpu is Array or value.second_cpu.is_empty() or value.second_cpu.size()>2): return []
 	if second_paid and (not second_cpu or not value.second_paid is bool or not value.second_paid or value.second_cpu.size()!=2): return []
 	if second and (not paid or not value.second_held is Array or value.second_held.size()!=13 or value.second_held[0]!=3): return []
@@ -367,6 +405,7 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 # Only a Store lease or the strict archive reader may expose this
 # shape-only draft. Each pick is replayed against its original three offers.
 static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
+	if value.has("later_dates"): return _local_equipment_d2_later(value)
 	if value.has("second_held"):
 		if installed_equipment_d2_pins(value).is_empty(): return null
 		var prefix:=value.duplicate()
@@ -388,14 +427,65 @@ static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
 	if projected.is_empty(): return null
 	if value.has("opening_paid"):
 		var paid: SeasonState=projected.candidate
-		if not value.has("first_shop"): return paid
-		for i: int in value.first_shop.size():
-			var command: Variant=value.first_shop[i]
-			if not command is Dictionary or (command.get("op")=="open")!=(i==0) \
-					or not Equipment.equipment_d2_shop_step(paid,command): return null
-		return paid
+		return paid if _replay_equipment_d2_shop(paid,value.get("first_shop",[]),1) else null
 	draft.physical.pending={"human":value.opening_held.duplicate(true),"reports":rows.duplicate(true)}
 	return draft
+
+# Rebuild paid dates in order. The final unpaid witness is checked using the
+# same projector but its resulting scores/rewards are never adopted.
+static func _local_equipment_d2_later(value: Dictionary) -> SeasonState:
+	if installed_equipment_d2_pins(value).is_empty(): return null
+	var prefix:=value.duplicate()
+	prefix.erase("later_dates")
+	var draft:=local_equipment_d2_draft(prefix)
+	if draft==null: return null
+	var dates: Array=value.later_dates
+	for index: int in dates.size():
+		var row: Dictionary=dates[index]
+		var date: int=int(row.date)
+		if not Equipment.equipment_d2_shop_boundary(draft,date) or not _replay_equipment_d2_shop(draft,row.shop,date): return null
+		if not row.has("human"): return draft
+		var reports: Array=row.get("cpu",[])
+		var checked:=Equipment.project_equipment_d2_regular(draft,date,row.human,reports)
+		if checked.is_empty(): return null
+		if not row.has("paid"):
+			var paid_rows: Array=dates.slice(0,index)
+			var ready: Dictionary=prefix.duplicate()
+			if not paid_rows.is_empty(): ready.later_dates=paid_rows
+			var held:=local_equipment_d2_draft(ready)
+			if held==null or not _replay_equipment_d2_shop(held,row.shop,date): return null
+			held.physical.pending={"human":row.human.duplicate(true),"reports":reports.duplicate(true)}
+			return held
+		draft=checked.candidate
+	return draft
+
+# Existing completed dates are immutable. Only the active date's exact native
+# shop can be opened, and the first transaction materializes a virtual visit.
+static func equipment_d2_later_shop(value: Dictionary,draft: SeasonState) -> Dictionary:
+	if draft==null or not value.has("second_paid"): return {}
+	var dates: Array=value.get("later_dates",[])
+	var last: Dictionary={} if dates.is_empty() else dates.back()
+	var active: bool=not last.is_empty() and not last.has("paid")
+	var date: int=EQUIPMENT_D2_REGULAR_FIRST+dates.size()-int(active)
+	if date>EQUIPMENT_D2_REGULAR_LAST or (active and last.has("human")) \
+			or not Equipment.equipment_d2_shop_boundary(draft,date): return {}
+	var entry:=_equipment_d2_open_visit(draft,last.get("shop",[]) if active else [],date)
+	if entry.is_empty(): return {}
+	entry.date=date
+	entry.replaces=active
+	return entry
+
+static func stage_equipment_d2_later_shop(value: Dictionary,detached: SeasonState,command: Dictionary) -> Dictionary:
+	if command.get("op")=="open" or not Archive.C.primitive(command): return {}
+	var entry:=equipment_d2_later_shop(value,detached)
+	if not _apply_equipment_d2_shop_command(entry,detached,command,int(entry.get("date",-1))): return {}
+	var dates: Array=value.get("later_dates",[]).duplicate()
+	var row: Dictionary={"date":entry.date,"shop":entry.journal}
+	if entry.replaces: dates[dates.size()-1]=row
+	else: dates.append(row)
+	var staged:=value.duplicate()
+	staged.later_dates=dates
+	return {"value":staged,"draft":detached} if _equipment_d2_regular_rows(dates) else {}
 
 static func equipment_d2_opening_plan(value: Dictionary) -> Dictionary:
 	if value.has("second_held") or not value.has("opening_held") or value.has("opening_paid"): return {}
@@ -473,7 +563,10 @@ static func stage_equipment_d2_opening(value: Dictionary,human: Array) -> Dictio
 # first purchase persists the exact open-and-command prefix atomically.
 static func equipment_d2_shop_entry(value: Dictionary,draft: SeasonState) -> Dictionary:
 	if value.has("second_held") or not value.has("opening_paid") or not Equipment.equipment_d2_shop_boundary(draft): return {}
-	var journal: Array=value.get("first_shop",[]).duplicate(true)
+	return _equipment_d2_open_visit(draft,value.get("first_shop",[]),1)
+
+static func _equipment_d2_open_visit(draft: SeasonState,commands: Array,date: int) -> Dictionary:
+	var journal: Array=commands.duplicate(true)
 	if journal.is_empty():
 		var rev: int=draft.build.revision()
 		var open: Dictionary={"id":"shop-open:%d"%rev,"rev":rev,"op":"open"}
@@ -483,21 +576,25 @@ static func equipment_d2_shop_entry(value: Dictionary,draft: SeasonState) -> Dic
 			var before: int=draft.build.revision()-1
 			open={"id":"shop-open:%d"%before,"rev":before,"op":"open"}
 			if not Archive.C.same(open,event): return {}
-		elif not Equipment.equipment_d2_shop_step(draft,open): return {}
+		elif not Equipment.equipment_d2_shop_step(draft,open,date): return {}
 		journal.append(open)
 	return {"session":draft,"journal":journal} if draft.build._visit.open else {}
 
 static func stage_equipment_d2_shop(value: Dictionary,detached: SeasonState,command: Dictionary) -> Dictionary:
 	if command.get("op")=="open" or not Archive.C.primitive(command): return {}
 	var entry:=equipment_d2_shop_entry(value,detached)
-	if entry.is_empty() or entry.journal.size()>=Equipment.EQUIPMENT_D2_SHOP_CAP: return {}
-	var canonical: Variant=Archive._owner()._bytes_value(Archive._wire(command))
-	if not canonical is Dictionary or not Archive.C.same(canonical,command) \
-			or not Equipment.equipment_d2_shop_step(detached,canonical): return {}
+	if not _apply_equipment_d2_shop_command(entry,detached,command,1): return {}
 	var staged:=value.duplicate()
-	entry.journal.append(canonical)
 	staged.first_shop=entry.journal
 	return {"value":staged,"draft":detached}
+
+static func _apply_equipment_d2_shop_command(entry: Dictionary,detached: SeasonState,command: Dictionary,date: int) -> bool:
+	if entry.is_empty() or entry.journal.size()>=Equipment.EQUIPMENT_D2_SHOP_CAP: return false
+	var canonical: Variant=Archive._owner()._bytes_value(Archive._wire(command))
+	if not canonical is Dictionary or not Archive.C.same(canonical,command) \
+			or not Equipment.equipment_d2_shop_step(detached,canonical,date): return false
+	entry.journal.append(canonical)
+	return true
 
 static func stage_equipment_d2_game_two(value: Dictionary,human: Array) -> Dictionary:
 	if not value.has("opening_paid") or value.has("second_held") or not Archive.C.primitive(human): return {}
