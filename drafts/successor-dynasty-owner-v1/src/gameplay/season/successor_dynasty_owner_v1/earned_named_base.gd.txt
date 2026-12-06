@@ -1136,12 +1136,16 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if held: keys.append("opening_held")
 	if has_cpu: keys.append("opening_cpu")
 	if paid: keys.append("opening_paid")
+	var market: bool=value is Dictionary and value.has("first_shop")
+	if market: keys.append("first_shop")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
 			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
 	if held and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
 			or value.opening_held[0]!=0 or not c.primitive(value.opening_held)): return []
 	if has_cpu and (not held or not value.opening_cpu is Array or value.opening_cpu.is_empty() or value.opening_cpu.size()>2): return []
 	if paid and (not has_cpu or value.opening_paid!=true or not value.opening_paid is bool or value.opening_cpu.size()!=2): return []
+	if market and (not paid or not value.first_shop is Array or value.first_shop.size()<2 \
+			or value.first_shop.size()>Equipment.EQUIPMENT_D2_SHOP_CAP): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","aggregate_sha256"]) \
 			or not d.head is Dictionary or not d.basis is Dictionary \
@@ -1166,7 +1170,12 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 	if equipment_d3_draft_pins(value).is_empty(): return null
 	var plan:=equipment_d3_opening_plan(value)
 	if plan.is_empty(): return null
-	if value.has("opening_paid"): return plan.candidate if not plan.has("fixture") else null
+	if value.has("opening_paid"):
+		if plan.has("fixture"): return null
+		var paid: SeasonState=plan.candidate
+		for command: Variant in value.get("first_shop",[]):
+			if not command is Dictionary or not Equipment.equipment_d3_shop_step(paid,command): return null
+		return paid
 	var draft:=_equipment_d3_roster(_equipment_d3_opening_roster_value(value))
 	if draft==null: return null
 	draft.physical.pending={"human":value.opening_held.duplicate(true),"reports":value.get("opening_cpu",[]).duplicate(true)}
@@ -1175,7 +1184,7 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 
 static func _equipment_d3_opening_roster_value(value: Dictionary) -> Dictionary:
 	var base:=value.duplicate()
-	for key: String in ["opening_held","opening_cpu","opening_paid"]: base.erase(key)
+	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop"]: base.erase(key)
 	return base
 
 
@@ -1199,6 +1208,33 @@ static func stage_equipment_d3_opening_cpu(value: Dictionary,fixture: int,reques
 	staged.opening_cpu=rows
 	var verified:=local_equipment_d3_draft(staged)
 	return {} if verified==null else {"value":staged,"draft":verified}
+
+
+# A shop preview is virtual. The first successful command installs the
+# exact open command and the reviewed operation in the same slot write.
+static func equipment_d3_shop_entry(value: Dictionary,draft: SeasonState) -> Dictionary:
+	if not value.has("opening_paid") or not Equipment.equipment_d3_shop_boundary(draft): return {}
+	var journal: Array=value.get("first_shop",[]).duplicate(true)
+	if journal.is_empty():
+		if draft.build._visit.open: return {}
+		var rev: int=draft.build.revision()
+		var opening: Dictionary={"id":"shop-open:%d"%rev,"rev":rev,"op":"open"}
+		if not Equipment.equipment_d3_shop_step(draft,opening): return {}
+		journal.append(opening)
+	return {"session":draft,"journal":journal} if draft.build._visit.open else {}
+
+
+static func stage_equipment_d3_shop(value: Dictionary,draft: SeasonState,command: Dictionary) -> Dictionary:
+	if command.is_empty() or command.get("op")=="open" or not Archive.C.primitive(command): return {}
+	var entry:=equipment_d3_shop_entry(value,draft)
+	if entry.is_empty() or entry.journal.size()>=Equipment.EQUIPMENT_D2_SHOP_CAP: return {}
+	var normalized: Variant=Archive._owner()._bytes_value(Archive._wire(command))
+	if not normalized is Dictionary or not Archive.C.same(normalized,command) \
+			or not Equipment.equipment_d3_shop_step(draft,normalized): return {}
+	entry.journal.append(normalized)
+	var next:=value.duplicate()
+	next.first_shop=entry.journal
+	return {"value":next,"draft":draft}
 
 
 static func settle_equipment_d3_opening(value: Dictionary) -> Dictionary:
