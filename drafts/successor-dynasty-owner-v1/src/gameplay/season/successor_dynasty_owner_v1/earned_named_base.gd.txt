@@ -994,19 +994,35 @@ static func replay_equipment_d2_managed_close(value: Dictionary,before: Dictiona
 	return season if not expected.is_empty() and Archive.C.same(expected,value) else null
 
 
+# The transition carrier is shared, but every parent close still has its
+# own native replay contract. An ambiguous or unclosed parent is not eligible.
+static func equipment_d2_rollover_dialect(value: Dictionary) -> String:
+	var missed: bool=value.has("missed_close")
+	var managed: bool=value.has("managed_close")
+	if missed==managed or installed_equipment_d2_pins(value).is_empty(): return ""
+	return "missed_close" if missed else "managed_close"
+
+
+static func _equipment_d2_rollover_record(value: Dictionary,receipt: Dictionary) -> Dictionary:
+	var ordinal: int=int(value.descriptor.basis.ordinal)
+	return {"reason":"complete","ordinal":ordinal,"id":receipt.id,"league":"equipment","tier":2,
+		"session_sha256":Life.digest(value),"native_session_sha256":receipt.terminal_sha256,
+		"aggregate_sha256":Life.digest(receipt.aggregate),"receipt":receipt.award}
+
+
 # Append the exact closed compact journal before creating the next draft.
 # Matching score history stays in the immutable page, not in the new head.
 static func stage_equipment_d2_retry(value: Dictionary,before: Dictionary) -> Dictionary:
-	var closed:=replay_equipment_d2_missed_close(value,before)
+	var dialect:=equipment_d2_rollover_dialect(value)
+	if dialect.is_empty(): return {}
+	var closed:=replay_equipment_d2_missed_close(value,before) if dialect=="missed_close" else replay_equipment_d2_managed_close(value,before)
 	if closed==null: return {}
 	var d: Dictionary=value.descriptor
-	var receipt: Dictionary=value.missed_close
+	var receipt: Dictionary=value[dialect]
 	var ordinal: int=int(d.basis.ordinal)+1
 	if ordinal>ClubCareer.MAX_RUNS or ordinal!=int(receipt.aggregate.closed)+1: return {}
-	var source_sha: String=Life.digest(value)
-	var record: Dictionary={"reason":"complete","ordinal":ordinal-1,"id":receipt.id,"league":"equipment","tier":2,
-		"session_sha256":source_sha,"native_session_sha256":receipt.terminal_sha256,
-		"aggregate_sha256":Life.digest(receipt.aggregate),"receipt":receipt.award}
+	var record:=_equipment_d2_rollover_record(value,receipt)
+	var source_sha: String=record.session_sha256
 	var linked:=Archive.make_page_and_head(Archive._wire(d.head),value,record)
 	if linked.is_empty(): return {}
 	var head:=Archive._head(linked.head)
@@ -1033,7 +1049,9 @@ static func equipment_d2_retry_parent(value: Dictionary,page: PackedByteArray) -
 	if pins.size()<4 or page.is_empty() or not Archive._owner().Adapter.OrdinaryRuntime.CommonStart.equipment_d2_retry(value.descriptor.basis) \
 			or Archive._hash(page)!=pins.back(): return {}
 	var archived:=Archive._page(page,value.descriptor.head,pins.size())
-	if archived.is_empty() or not archived.image.has("missed_close"): return {}
+	if archived.is_empty(): return {}
+	var dialect:=equipment_d2_rollover_dialect(archived.image)
+	if dialect.is_empty() or not Archive.C.same(archived.close,_equipment_d2_rollover_record(archived.image,archived.image[dialect])): return {}
 	var old_pins:=installed_equipment_d2_pins(archived.image)
 	return archived.image if Archive.C.same(old_pins,pins.slice(0,-1)) else {}
 
@@ -1043,7 +1061,7 @@ static func replay_equipment_d2_retry(value: Dictionary,page: PackedByteArray,be
 	if parent.is_empty(): return {}
 	var staged:=stage_equipment_d2_retry(parent,before_parent)
 	if staged.is_empty() or staged.page!=page or not Archive.C.same(value.descriptor,staged.value.descriptor): return {}
-	return parent.missed_close.aggregate
+	return parent[equipment_d2_rollover_dialect(parent)].aggregate
 
 
 static func verified_equipment_d2_opening_aggregate(value: Dictionary,pages: Array) -> Dictionary:
