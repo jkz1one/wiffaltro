@@ -364,6 +364,7 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 	var later: bool=value.has("later_dates")
 	var postseason: bool=value.has("cpu_playoffs")
 	var managed: bool=value.has("managed_semifinal")
+	var managed_final: bool=value.has("managed_final")
 	var closed: bool=value.has("missed_close")
 	var keys: Array=["kind","version","descriptor","picks"]
 	if opening: keys.append("opening_held")
@@ -384,6 +385,10 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 		keys.append("managed_semifinal")
 		if postseason or closed or not later or value.later_dates.back().date!=EQUIPMENT_D2_REGULAR_LAST \
 				or not value.later_dates.back().has("paid") or not _equipment_d2_managed_semifinal_shape(value.managed_semifinal): return []
+	if managed_final:
+		keys.append("managed_final")
+		if not managed or not value.managed_semifinal.has("paid") \
+				or value.managed_semifinal.reports.size()!=1 or not _equipment_d2_managed_final_shape(value.managed_final): return []
 	if closed:
 		keys.append("missed_close")
 		if not postseason or value.cpu_playoffs.size()!=3: return []
@@ -421,6 +426,9 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 # Only a Store lease or the strict archive reader may expose this
 # shape-only draft. Each pick is replayed against its original three offers.
 static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
+	if value.has("managed_final"):
+		var final_replay:=_equipment_d2_managed_final_replay(value)
+		return final_replay.get("draft")
 	if value.has("managed_semifinal"):
 		var replay:=_equipment_d2_managed_semifinal_replay(value)
 		return replay.get("draft")
@@ -658,6 +666,56 @@ static func settle_equipment_d2_managed_semifinal(value: Dictionary) -> Dictiona
 	staged.managed_semifinal=value.managed_semifinal.duplicate(true)
 	staged.managed_semifinal.paid=true
 	var checked:=_equipment_d2_managed_semifinal_replay(staged)
+	return {} if checked.is_empty() else {"value":staged,"draft":checked.draft}
+
+
+static func _equipment_d2_managed_final_shape(row: Variant) -> bool:
+	if not row is Dictionary: return false
+	var keys: Array=["human"]
+	if row.has("paid"): keys.append("paid")
+	return Archive.C.keys(row,keys) and row.human is Array and row.human.size()==13 \
+		and Archive.C.whole(row.human[0],32,32) and Archive.C.whole(row.human[1],0,9999) \
+		and Archive.C.whole(row.human[2],0,9999) and row.human[1]!=row.human[2] \
+		and (not row.has("paid") or (row.paid is bool and row.paid))
+
+
+static func equipment_d2_managed_final_fixture(value: Dictionary,draft: SeasonState) -> Dictionary:
+	if not value.get("managed_semifinal") is Dictionary or not value.managed_semifinal.has("paid") \
+			or value.has("managed_final") or value.has("cpu_playoffs") or value.has("missed_close"): return {}
+	return Archive._owner().Adapter.OrdinaryFixtures.equipment_d2_managed_final_fixture(draft)
+
+
+static func _equipment_d2_managed_final_replay(value: Dictionary) -> Dictionary:
+	if installed_equipment_d2_pins(value).is_empty() or not value.has("managed_final"): return {}
+	var prefix:=value.duplicate()
+	prefix.erase("managed_final")
+	var original:=local_equipment_d2_draft(prefix)
+	if equipment_d2_managed_final_fixture(prefix,original).is_empty(): return {}
+	var copy: SeasonState=original.call("_fork_equipment_d2_final_replay")
+	if copy==null: return {}
+	var attempt:=Equipment.project_equipment_d2_managed_final(copy,value.managed_final.human)
+	if attempt.is_empty(): return {}
+	return {"draft":attempt.candidate if value.managed_final.has("paid") else original}
+
+
+static func stage_equipment_d2_managed_final(value: Dictionary,human: Array) -> Dictionary:
+	if value.has("managed_final") or not value.get("managed_semifinal") is Dictionary \
+			or not value.managed_semifinal.has("paid") or not Archive.C.primitive(human): return {}
+	var encoded: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
+	if not encoded is Dictionary or not _equipment_d2_managed_final_shape(encoded) \
+			or not Archive.C.same(human.slice(0,3),encoded.human.slice(0,3)): return {}
+	var staged:=value.duplicate()
+	staged.managed_final=encoded
+	var checked:=_equipment_d2_managed_final_replay(staged)
+	return {} if checked.is_empty() else {"value":staged,"draft":checked.draft}
+
+
+static func settle_equipment_d2_managed_final(value: Dictionary) -> Dictionary:
+	if not value.get("managed_final") is Dictionary or value.managed_final.has("paid"): return {}
+	var staged:=value.duplicate()
+	staged.managed_final=value.managed_final.duplicate(true)
+	staged.managed_final.paid=true
+	var checked:=_equipment_d2_managed_final_replay(staged)
 	return {} if checked.is_empty() else {"value":staged,"draft":checked.draft}
 
 

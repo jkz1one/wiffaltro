@@ -16821,6 +16821,12 @@ static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary
 	var semifinal_ready: bool=not EarnedNamedBase.equipment_d2_managed_semifinal_fixture(value,draft).is_empty()
 	var semifinal_held: bool=not semis.is_empty() and not semis.has("paid")
 	var semifinal_paid: bool=semis.has("paid")
+	var final: Dictionary=value.get("managed_final",{})
+	var final_ready: bool=not EarnedNamedBase.equipment_d2_managed_final_fixture(value,draft).is_empty()
+	var final_held: bool=not final.is_empty() and not final.has("paid")
+	var final_paid: bool=final.has("paid")
+	var final_state: String="equipment_d2_final_ready" if final_ready else \
+		("equipment_d2_final_held" if final_held else ("equipment_d2_final_paid" if final_paid else ""))
 	var semifinal_state: String="equipment_d2_semifinal_ready" if semifinal_ready else \
 		("equipment_d2_semifinal_held" if semifinal_held else ("equipment_d2_semifinal_paid" if semifinal_paid else ""))
 	var cpu: Array=semis.get("reports",[])
@@ -16838,7 +16844,7 @@ static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary
 	var later_shop: bool=second_paid and not later_held and EquipmentBase.equipment_d2_shop_boundary(draft,draft.round_index)
 	var later_state: String="equipment_d2_later_held" if later_held else \
 		("equipment_d2_later_ready" if draft.round_index<=EarnedNamedBase.EQUIPMENT_D2_REGULAR_LAST else "equipment_d2_later_done")
-	return {"state":semifinal_state if not semifinal_state.is_empty() else (later_state if later else (("equipment_d2_game_two_paid" if second_paid else "equipment_d2_game_two_held") if second else ("equipment_d2_opening_paid" if paid else ("equipment_d2_opening_held" if held else "equipment_d2_draft")))),
+	return {"state":final_state if not final_state.is_empty() else (semifinal_state if not semifinal_state.is_empty() else (later_state if later else (("equipment_d2_game_two_paid" if second_paid else "equipment_d2_game_two_held") if second else ("equipment_d2_opening_paid" if paid else ("equipment_d2_opening_held" if held else "equipment_d2_draft"))))),
 		"bytes":body,"picks":draft.picks.duplicate(),"offers":draft.offers(),
 		"credits":int(value.missed_close.aggregate.currency if value.has("missed_close") else value.descriptor.credits),"cash":draft.cash(),"tier":2,
 		"close_available":semis.is_empty() and draft.phase==SeasonState.Phase.COMPLETE and draft.champion>0 and not value.has("missed_close"),
@@ -16846,7 +16852,7 @@ static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary
 		"equipment_d2_retry_available":value.has("missed_close") and int(value.descriptor.basis.ordinal)<ClubCareer.MAX_RUNS,
 		"opening_cpu_scores":_d4_round_two_cpu_scores(value.get("opening_cpu",[])),
 		"shop_available":later_shop or (paid and not second and EquipmentBase.equipment_d2_shop_boundary(draft)),
-		"date":draft.round_index,
+		"date":11 if final_ready else draft.round_index,
 		"can_play":not EarnedNamedBase.equipment_d2_later_fixture(value,draft).is_empty() if second_paid else \
 			(not second and (not EquipmentBase.equipment_d2_regular_fixture(draft,1).is_empty() if paid \
 				else (not held and not EquipmentBase.equipment_d2_opening_fixture(draft).is_empty()))),
@@ -16854,6 +16860,8 @@ static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary
 		"later_paid":last.get("paid",false),"later_cpu_scores":_d4_round_two_cpu_scores(last.get("cpu",[])),
 		"managed_semifinal_score":semi_scores,"managed_semifinal_cpu_scores":_d4_round_two_cpu_scores(cpu),
 		"managed_semifinal_jobs":semi_jobs,"managed_semifinal_won":club_won,"managed_final_fixture":draft.final_fixture.duplicate(true) if semifinal_paid else {},
+		"managed_final_score":final.human.slice(1,3) if not final.is_empty() else [],
+		"managed_final_champion":draft.champion if final_paid else -1,
 		"season_seeds":draft.playoff_seeds.duplicate() if later_state=="equipment_d2_later_done" else [],
 		"season_seed_yard":draft.playoff_seeds.find(0)+1 if later_state=="equipment_d2_later_done" else 0,
 		"playoff_scores":_d4_round_two_cpu_scores(value.get("cpu_playoffs",[])),
@@ -16892,6 +16900,7 @@ static func pick_installed_equipment_d2(expected: PackedByteArray,id: String) ->
 	return _write_installed_equipment_d2(source,expected,value,source.draft)
 
 static func _installed_equipment_d2_managed_fixture(value: Dictionary,draft: SeasonState,date: int) -> Dictionary:
+	if date==11: return EarnedNamedBase.equipment_d2_managed_final_fixture(value,draft)
 	if date==10: return EarnedNamedBase.equipment_d2_managed_semifinal_fixture(value,draft)
 	if date>=2:
 		var next:=EarnedNamedBase.equipment_d2_later_fixture(value,draft)
@@ -16931,10 +16940,11 @@ static func _save_installed_equipment_d2_game(app: Variant,expected: PackedByteA
 	if date>0 and not Codec.same(source.draft.build.to_data(),app.season.build.to_data()): return {}
 	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func(): return installed_dugout_d1_match_bound(app))
 	if human.size()!=13 or human[0]!=fixture.id or not installed_dugout_d1_match_bound(app): return {}
-	var staged:=EarnedNamedBase.stage_equipment_d2_managed_semifinal(source.equipment_d2,human) if date==10 else ( \
+	var staged:=EarnedNamedBase.stage_equipment_d2_managed_final(source.equipment_d2,human) if date==11 else ( \
+		EarnedNamedBase.stage_equipment_d2_managed_semifinal(source.equipment_d2,human) if date==10 else ( \
 		EarnedNamedBase.stage_equipment_d2_later_human(source.equipment_d2,human) if date>=2 else ( \
 		EarnedNamedBase.stage_equipment_d2_game_two(source.equipment_d2,human) if date==1 \
-		else EarnedNamedBase.stage_equipment_d2_opening(source.equipment_d2,human)))
+		else EarnedNamedBase.stage_equipment_d2_opening(source.equipment_d2,human))))
 	if staged.is_empty() or not installed_dugout_d1_match_bound(app): return {}
 	return _write_installed_equipment_d2(source,expected,staged.value,staged.draft)
 
@@ -18753,7 +18763,7 @@ static func open_installed_dugout_d1_match(app: Variant) -> bool:
 	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 			or app.career_owner!=null or app.season!=null or is_instance_valid(app.lab): return false
 	var expected: PackedByteArray=app.saved_bytes
-	if app.installed_dugout_d1_draft.get("state") in ["equipment_d2_draft","equipment_d2_opening_paid","equipment_d2_game_two_paid","equipment_d2_later_ready","equipment_d2_semifinal_ready"]:
+	if app.installed_dugout_d1_draft.get("state") in ["equipment_d2_draft","equipment_d2_opening_paid","equipment_d2_game_two_paid","equipment_d2_later_ready","equipment_d2_semifinal_ready","equipment_d2_final_ready"]:
 		return _open_installed_equipment_d2_game(app,expected,int(app.installed_dugout_d1_draft.get("date",-1)))
 	if app.installed_dugout_d1_draft.get("state")=="dugout_d4_retry_draft":
 		return _open_installed_dugout_d4_retry_opening(app,expected)
@@ -19549,7 +19559,7 @@ static func _installed_dugout_d1_project_pending(session: SeasonState) -> Dictio
 static func _installed_dugout_d1_round_app(app: Variant) -> bool:
 	return is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 		and app.career_owner==null and app.season==null and not is_instance_valid(app.lab) \
-		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_next_regular_held","dugout_d4_retry_next_game_two_held","dugout_d4_retry_next_opening_held","dugout_d4_retry_semifinals_paid","dugout_d4_retry_semifinal_held","dugout_d4_retry_semifinals_held","dugout_d4_retry_regular_held","dugout_d4_retry_game_two_held","dugout_d4_retry_opening_held","dugout_d4_opening_held","dugout_d4_round_two_held","dugout_d4_regular_held","dugout_d4_semifinal_held","dugout_d4_semifinals_held","dugout_d4_semifinals_paid","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","equipment_d1_held","equipment_d2_opening_held","equipment_d2_game_two_held","equipment_d2_later_held","equipment_d2_later_done","equipment_d2_semifinal_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
+		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_next_regular_held","dugout_d4_retry_next_game_two_held","dugout_d4_retry_next_opening_held","dugout_d4_retry_semifinals_paid","dugout_d4_retry_semifinal_held","dugout_d4_retry_semifinals_held","dugout_d4_retry_regular_held","dugout_d4_retry_game_two_held","dugout_d4_retry_opening_held","dugout_d4_opening_held","dugout_d4_round_two_held","dugout_d4_regular_held","dugout_d4_semifinal_held","dugout_d4_semifinals_held","dugout_d4_semifinals_paid","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","equipment_d1_held","equipment_d2_opening_held","equipment_d2_game_two_held","equipment_d2_later_held","equipment_d2_later_done","equipment_d2_semifinal_held","equipment_d2_final_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
 
 # Only the actual OrdinaryRunner's completion for the projected fixture can
 # append one receipt. No score/fixture selector or fallback save is exposed.
@@ -20725,6 +20735,12 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	var expected: PackedByteArray=app.saved_bytes
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_club_semifinals_held":
 		return _settle_installed_club_semifinals(expected)
+	if app.installed_dugout_d1_draft.get("state")=="equipment_d2_final_held":
+		if saving or _ticket!=null: return {}
+		var source:=_bound_installed_equipment_d2(expected)
+		if source.is_empty(): return {}
+		var exact_final:=EarnedNamedBase.settle_equipment_d2_managed_final(source.equipment_d2)
+		return {} if exact_final.is_empty() else _write_installed_equipment_d2(source,expected,exact_final.value,exact_final.draft)
 	var round_plan:=_installed_dugout_d1_pending(expected)
 	if round_plan.is_empty() or round_plan.projection.has("fixture"): return {}
 	if round_plan.get("equipment_d2_managed",false):
