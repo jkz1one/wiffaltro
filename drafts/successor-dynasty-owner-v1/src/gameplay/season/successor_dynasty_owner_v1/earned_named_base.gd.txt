@@ -1085,6 +1085,7 @@ static func _equipment_d3_entitlement_from_archive(value: Dictionary,archived: D
 
 const EQUIPMENT_D3_DRAFT: String="verified-equipment-d3-draft-v1"
 const EQUIPMENT_D3_OPENING_LIMIT: int=1048576
+const EQUIPMENT_D3_SECOND_LIMIT: int=2097152
 
 
 static func stage_equipment_d3_draft(value: Dictionary,pages: Array) -> Dictionary:
@@ -1140,6 +1141,8 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if market: keys.append("first_shop")
 	var scout: bool=value is Dictionary and value.has("second_scout")
 	if scout: keys.append("second_scout")
+	var second: bool=value is Dictionary and value.has("second_held")
+	if second: keys.append("second_held")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
 			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
 	if held and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
@@ -1151,6 +1154,7 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if scout and (not market or not c.keys(value.second_scout,["game","recipe"]) \
 			or not c.whole(value.second_scout.game,3,3) or not value.second_scout.recipe is String \
 			or value.second_scout.recipe.is_empty() or value.second_scout.recipe.length()>128): return []
+	if second and (not paid or not value.second_held is Array or value.second_held.size()!=13 or value.second_held[0]!=3 or not c.primitive(value.second_held)): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","aggregate_sha256"]) \
 			or not d.head is Dictionary or not d.basis is Dictionary \
@@ -1181,6 +1185,13 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 		for command: Variant in value.get("first_shop",[]):
 			if not command is Dictionary or not Equipment.equipment_d3_shop_step(paid,command): return null
 		if value.has("second_scout") and not _equipment_d3_apply_second_scout(paid,value.second_scout.recipe): return null
+		if value.has("second_held"):
+			if not Equipment.validate_equipment_d3_second(paid,value.second_held): return null
+			var prefix:=value.duplicate()
+			prefix.erase("second_held")
+			paid=local_equipment_d3_draft(prefix)
+			if paid==null: return null
+			paid.physical.pending={"human":value.second_held.duplicate(true),"reports":[]}
 		return paid
 	var draft:=_equipment_d3_roster(_equipment_d3_opening_roster_value(value))
 	if draft==null: return null
@@ -1190,7 +1201,7 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 
 static func _equipment_d3_opening_roster_value(value: Dictionary) -> Dictionary:
 	var base:=value.duplicate()
-	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout"]: base.erase(key)
+	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held"]: base.erase(key)
 	return base
 
 
@@ -1242,8 +1253,18 @@ static func stage_equipment_d3_second_scout(value: Dictionary,draft: SeasonState
 	return {"value":next,"draft":draft}
 
 
+static func stage_equipment_d3_second(value: Dictionary,human: Array) -> Dictionary:
+	if not value.has("opening_paid") or value.has("second_held") or not Archive.C.primitive(human): return {}
+	var normalized: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
+	if not normalized is Dictionary or not normalized.get("human") is Array or normalized.human.size()!=13 or not Archive.C.same(human.slice(0,3),normalized.human.slice(0,3)): return {}
+	var next:=value.duplicate()
+	next.second_held=normalized.human
+	var draft:=local_equipment_d3_draft(next)
+	return {} if draft==null else {"value":next,"draft":draft}
+
+
 static func equipment_d3_shop_entry(value: Dictionary,draft: SeasonState) -> Dictionary:
-	if value.has("second_scout") or not value.has("opening_paid") or not Equipment.equipment_d3_shop_boundary(draft): return {}
+	if value.has("second_held") or value.has("second_scout") or not value.has("opening_paid") or not Equipment.equipment_d3_shop_boundary(draft): return {}
 	var journal: Array=value.get("first_shop",[]).duplicate(true)
 	if journal.is_empty():
 		if draft.build._visit.open: return {}
