@@ -324,12 +324,18 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 	var paid: bool=value.has("opening_paid")
 	var shop: bool=value.has("first_shop")
 	var second: bool=value.has("second_held")
+	var second_cpu: bool=value.has("second_cpu")
+	var second_paid: bool=value.has("second_paid")
 	var keys: Array=["kind","version","descriptor","picks"]
 	if opening: keys.append("opening_held")
 	if cpu: keys.append("opening_cpu")
 	if paid: keys.append("opening_paid")
 	if shop: keys.append("first_shop")
 	if second: keys.append("second_held")
+	if second_cpu: keys.append("second_cpu")
+	if second_paid: keys.append("second_paid")
+	if second_cpu and (not second or not value.second_cpu is Array or value.second_cpu.is_empty() or value.second_cpu.size()>2): return []
+	if second_paid and (not second_cpu or not value.second_paid is bool or not value.second_paid or value.second_cpu.size()!=2): return []
 	if second and (not paid or not value.second_held is Array or value.second_held.size()!=13 or value.second_held[0]!=3): return []
 	if shop and (not paid or not value.first_shop is Array or value.first_shop.size()<2 \
 			or value.first_shop.size()>Equipment.EQUIPMENT_D2_SHOP_CAP): return []
@@ -364,12 +370,15 @@ static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
 	if value.has("second_held"):
 		if installed_equipment_d2_pins(value).is_empty(): return null
 		var prefix:=value.duplicate()
-		prefix.erase("second_held")
+		for key: String in ["second_held","second_cpu","second_paid"]: prefix.erase(key)
 		var check:=local_equipment_d2_draft(prefix)
-		if not Equipment.validate_equipment_d2_regular_human(check,1,value.second_held): return null
+		var rows: Array=value.get("second_cpu",[])
+		var projected:=Equipment.project_equipment_d2_regular(check,1,value.second_held,rows)
+		if projected.is_empty(): return null
+		if value.has("second_paid"): return projected.candidate
 		var held:=local_equipment_d2_draft(prefix)
 		if held==null: return null
-		held.physical.pending={"human":value.second_held.duplicate(true),"reports":[]}
+		held.physical.pending={"human":value.second_held.duplicate(true),"reports":rows.duplicate(true)}
 		return held
 	var draft:=_equipment_d2_roster(value)
 	if draft==null or not value.has("opening_held"): return draft
@@ -389,13 +398,22 @@ static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
 	return draft
 
 static func equipment_d2_opening_plan(value: Dictionary) -> Dictionary:
-	if not value.has("opening_held") or value.has("opening_paid"): return {}
+	if value.has("second_held") or not value.has("opening_held") or value.has("opening_paid"): return {}
 	var draft:=_equipment_d2_roster(value)
 	return Equipment.project_equipment_d2_opening(draft,value.opening_held,value.get("opening_cpu",[]))
 
+static func equipment_d2_second_plan(value: Dictionary) -> Dictionary:
+	if installed_equipment_d2_pins(value).is_empty() or not value.has("second_held") or value.has("second_paid"): return {}
+	var prefix:=value.duplicate()
+	for key: String in ["second_held","second_cpu"]: prefix.erase(key)
+	return Equipment.project_equipment_d2_regular(local_equipment_d2_draft(prefix),1,value.second_held,value.get("second_cpu",[]))
+
 static func stage_equipment_d2_opening_cpu(value: Dictionary,fixture: int,request: String,report: Dictionary) -> Dictionary:
-	if not Archive._digest(request) or not Archive.C.primitive(report): return {}
-	var first:=equipment_d2_opening_plan(value)
+	return stage_equipment_d2_cpu(value,0,fixture,request,report)
+
+static func stage_equipment_d2_cpu(value: Dictionary,date: int,fixture: int,request: String,report: Dictionary) -> Dictionary:
+	if date not in [0,1] or not Archive._digest(request) or not Archive.C.primitive(report): return {}
+	var first:=equipment_d2_second_plan(value) if date==1 else equipment_d2_opening_plan(value)
 	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
 	if first.is_empty() or not first.has("fixture") or first.fixture.get("id")!=fixture \
 			or fixtures.request_key(first.candidate,first.fixture)!=request: return {}
@@ -407,16 +425,23 @@ static func stage_equipment_d2_opening_cpu(value: Dictionary,fixture: int,reques
 	var canonical: Variant=Archive._owner()._bytes_value(Archive._wire(raw))
 	if not fixtures.envelope(canonical,catalog) or canonical.fixture!=fixture or canonical.request!=request: return {}
 	var staged:=value.duplicate()
-	var rows: Array=value.get("opening_cpu",[]).duplicate()
+	var key: String="second_cpu" if date==1 else "opening_cpu"
+	var rows: Array=value.get(key,[]).duplicate()
 	rows.append(canonical)
-	staged.opening_cpu=rows
+	staged[key]=rows
 	var verified:=local_equipment_d2_draft(staged)
 	return {} if verified==null else {"value":staged,"draft":verified}
 
 static func settle_equipment_d2_opening(value: Dictionary) -> Dictionary:
-	if value.has("opening_paid") or not value.get("opening_cpu") is Array or value.opening_cpu.size()!=2: return {}
+	return settle_equipment_d2_round(value,0)
+
+static func settle_equipment_d2_round(value: Dictionary,date: int) -> Dictionary:
+	if date not in [0,1]: return {}
+	var key: String="second_paid" if date==1 else "opening_paid"
+	var cpu: Variant=value.get("second_cpu" if date==1 else "opening_cpu")
+	if value.has(key) or not cpu is Array or cpu.size()!=2: return {}
 	var paid:=value.duplicate()
-	paid.opening_paid=true
+	paid[key]=true
 	var verified:=local_equipment_d2_draft(paid)
 	return {} if verified==null else {"value":paid,"draft":verified}
 

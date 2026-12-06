@@ -247,18 +247,40 @@ static func equipment_d2_regular_match(season: SeasonState,date: int) -> MatchSt
 	var fixture:=equipment_d2_regular_fixture(season,date)
 	return null if fixture.is_empty() else Archive._owner().Adapter.OrdinaryFixtures._match_materialized(season,fixture)
 
-static func validate_equipment_d2_regular_human(season: SeasonState,date: int,human: Array) -> bool:
+static func project_equipment_d2_regular(season: SeasonState,date: int,human: Array,reports: Array) -> Dictionary:
 	var fixture:=equipment_d2_regular_fixture(season,date)
-	if fixture.is_empty() or human.size()!=13 or human[0]!=fixture.id: return false
+	if date>=REGULAR_LIMIT-1 or fixture.is_empty() or human.size()!=13 or human[0]!=fixture.id or reports.size()>2: return {}
 	var api:=Archive._owner()
-	var witness: Dictionary={"human":human,"reports":[]}
-	if not api.Adapter.OrdinaryPending.Evidence.pending_shape(witness,season.league_rules,api.Adapter.Ordinary.Catalog.game_signature()): return false
+	var fixtures: Script=api.Adapter.OrdinaryFixtures
+	var catalog: String=api.Adapter.Ordinary.Catalog.game_signature()
+	var witness: Dictionary={"human":human,"reports":reports}
+	if not api.Adapter.OrdinaryPending.Evidence.pending_shape({"human":human,"reports":[]},season.league_rules,catalog): return {}
+	for i: int in reports.size():
+		if not fixtures.envelope(reports[i],catalog) or reports[i].fixture!=int(fixture.id)+i+1: return {}
+	var earlier: Array=season.results.duplicate(true)
+	var earlier_human: Array=season.player_results.duplicate(true)
+	var earlier_cpu: Array=season.physical.reports.duplicate(true)
 	season.set_meta("equipment_d2_regular_projection",date)
 	var projected: Dictionary=api.Adapter.OrdinaryPending.Original._project_candidate(season,witness)
+	if projected.has("error") or not Archive.C.same(season.results.slice(0,3*date),earlier) \
+			or not Archive.C.same(season.player_results.slice(0,date),earlier_human) \
+			or not Archive.C.same(season.physical.reports.slice(0,2*date),earlier_cpu): return {}
+	if reports.size()<2:
+		var next: Dictionary=projected.get("fixture",{})
+		return projected if next.get("id")==3*date+reports.size()+1 and fixtures._equipment_d2_projected_cpu(season,next,date) else {}
 	season.remove_meta("equipment_d2_regular_projection")
-	var next: Dictionary=projected.get("fixture",{})
-	return not projected.has("error") and next.get("id")==3*date+1 and season.physical.cursor==2*date \
-		and season.results.size()==3*date+1 and Archive.C.same(next,SeasonVenues.fixture_for_id(season,3*date+1))
+	if projected.has("fixture") or not _regular_boundary(season,date+1) or season.physical.projecting \
+			or season.physical.cursor!=2*(date+1) or not season.physical.pending.is_empty() \
+			or not Archive.C.same(season.physical.reports.slice(2*date),reports): return {}
+	var rewards: Dictionary={}
+	for index: int in season.results.size():
+		var row: Dictionary=season.results[index]
+		if row.get("id")!=index: return {}
+		if row.away==0 or row.home==0: rewards[str(index)]=SeasonState._winner(row)==0
+	return projected if Archive.C.same(season.build._bank.view().rewards,rewards) else {}
+
+static func validate_equipment_d2_regular_human(season: SeasonState,date: int,human: Array) -> bool:
+	return not project_equipment_d2_regular(season,date,human,[]).is_empty()
 
 # A bounded journal on the exact, already settled opening. This is a
 # detached replay helper, not generic shop or Store admission.
