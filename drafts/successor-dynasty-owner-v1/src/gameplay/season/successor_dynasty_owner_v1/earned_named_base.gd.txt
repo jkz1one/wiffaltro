@@ -313,6 +313,70 @@ static func restore_equipment_d2_draft(descriptor: Dictionary,source: Dictionary
 	var staged:=stage_equipment_d2_draft(source,pages)
 	return staged if not staged.is_empty() and Archive.C.same(descriptor,staged.descriptor) else {}
 
+const INSTALLED_EQUIPMENT_D2_DRAFT: String="installed-verified-equipment-d2-draft-v1"
+
+# Compact carrier. The last immutable page holds the only archived D1
+# terminal image; the new top-level save does not duplicate that history.
+static func installed_equipment_d2_pins(value: Variant) -> Array:
+	if not Archive.C.keys(value,["kind","version","descriptor","picks"]) \
+			or value.kind!=INSTALLED_EQUIPMENT_D2_DRAFT or value.version!=1 \
+			or not value.picks is Array or value.picks.size()>4: return []
+	var seen: Dictionary={}
+	for pick: Variant in value.picks:
+		if not pick is String or seen.has(pick) or not SeasonPlayerCatalog.ids().has(pick): return []
+		seen[pick]=true
+	var d: Variant=value.descriptor
+	if not Archive.C.keys(d,["kind","version","head","source_sha256","entitlement","basis","credits"]) \
+			or d.kind!="detached-equipment-d2-draft-v1" or d.version!=1 or not d.head is Dictionary \
+			or not d.entitlement is Dictionary or not d.basis is Dictionary or not Archive._digest(d.source_sha256) \
+			or not Archive.C.whole(d.credits,0,12288000000): return []
+	var head:=Archive._head(Archive._wire(d.head))
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	if head.is_empty() or head.pages.size()<3 or not starts.detached_equipment_d2_draft(d.basis) \
+			or not starts.valid(d.basis) or not Archive.C.same(head.pages,d.basis.archive_origin.ordered_sha256) \
+			or head.ordinal!=d.basis.ordinal or d.entitlement.get("league")!="equipment" \
+			or d.entitlement.get("from_tier")!=1 or d.entitlement.get("to_tier")!=2 \
+			or d.entitlement.get("aggregate_sha256")!=d.basis.common_sha256: return []
+	return head.pages
+
+# Only a Store lease or the strict archive reader may expose this
+# shape-only draft. Each pick is replayed against its original three offers.
+static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
+	if installed_equipment_d2_pins(value).is_empty(): return null
+	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
+	var draft: SeasonState=runtime.create_equipment_d2_draft(value.descriptor.basis)
+	if draft==null: return null
+	for pick: String in value.picks:
+		if not draft.replay_equipment_d2_draft_pick(pick): return null
+	return draft
+
+static func promote_bound_equipment_d2_preview(source: Dictionary,season: SeasonState,title_page: PackedByteArray) -> Dictionary:
+	if not _route_value(source) or not source.has("d2_preview"): return {}
+	var title:=source.duplicate()
+	title.erase("d2_preview")
+	var expected:=stage_bound_equipment_d2_preview(title,season,title_page)
+	if expected.is_empty() or not Archive.C.same(expected,source.d2_preview): return {}
+	var value: Dictionary={"kind":INSTALLED_EQUIPMENT_D2_DRAFT,"version":1,"descriptor":expected.descriptor,"picks":[]}
+	var draft:=local_equipment_d2_draft(value)
+	return {} if draft==null else {"value":value,"draft":draft}
+
+static func restore_installed_equipment_d2_draft(value: Dictionary,pages: Array) -> SeasonState:
+	var pins:=installed_equipment_d2_pins(value)
+	if pins.is_empty() or pins.size()!=pages.size(): return null
+	for i: int in range(pins.size()):
+		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return null
+	var last:=Archive._page(pages.back(),value.descriptor.head,pins.size())
+	if last.is_empty() or not _equipment_d1_title_terminal(last.image): return null
+	var checked:=replay(last.image,pages.slice(0,pins.size()-1))
+	if checked.is_empty(): return null
+	var sealed:=stage_bound_equipment_d1_title(last.image,checked.draft)
+	if sealed.is_empty() or sealed.page!=pages.back() or not Archive.C.same(sealed.record.head,value.descriptor.head): return null
+	var title: Dictionary=last.image.duplicate()
+	title.title_close=sealed.record
+	var staged:=_equipment_d2_from_title(title,checked.draft,pins,pages.back())
+	if staged.is_empty() or not Archive.C.same(staged.descriptor,value.descriptor): return null
+	return local_equipment_d2_draft(value)
+
 # The display keeps the original birth and terminal images unchanged.
 # An additional page links the authenticated loss and its one career award.
 static func missed_close_pins(value: Dictionary) -> Array:

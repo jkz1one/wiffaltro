@@ -106,6 +106,7 @@ const EquipmentBase = preload("earned_equipment_base.gd")
 const EarnedNamedBase = preload("earned_named_base.gd")
 static var _installed_equipment_bound: PackedByteArray
 static var _installed_named_base_bound: PackedByteArray
+static var _installed_equipment_d2_bound: PackedByteArray
 static var _installed_standard_d1_bound: PackedByteArray
 static var _installed_standard_d2_bound: PackedByteArray
 static var _installed_standard_d4_bound: PackedByteArray
@@ -725,6 +726,7 @@ static func _invalidate() -> void:
 	_installed_standard_d1_opening_labels={}
 	_installed_equipment_bound=PackedByteArray()
 	_installed_named_base_bound=PackedByteArray()
+	_installed_equipment_d2_bound=PackedByteArray()
 	_installed_dugout_d1_bound={}
 	_installed_dugout_d1_play={}
 	_installed_dugout_d1_cpu={}
@@ -3900,6 +3902,7 @@ static func _installed_named_base_view(body: PackedByteArray,value: Dictionary,d
 				and int(value.title_close.head.ordinal)<ClubCareer.MAX_RUNS
 			if value.has("d2_preview"):
 				view.equipment_d2_preview_offers=value.d2_preview.offers.duplicate()
+				view.equipment_d2_start_available=true
 	if EarnedNamedBase.equipment_d1_retry(value):
 		view.equipment_retry=true
 	if EarnedNamedBase.target(value)=="scramble":
@@ -4317,6 +4320,8 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 		return _installed_equipment_source(before,decoded)
 	if decoded is Dictionary and decoded.get("kind")==EarnedNamedBase.KIND:
 		return _installed_named_base_source(before,decoded)
+	if decoded is Dictionary and decoded.get("kind")==EarnedNamedBase.INSTALLED_EQUIPMENT_D2_DRAFT:
+		return _installed_equipment_d2_source(before,decoded)
 	var parts: Dictionary
 	var retry: Dictionary={}
 	var retry_opening: Array=[]
@@ -5963,6 +5968,9 @@ static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
 	return _installed_dugout_d1_view_with_reader(expected,null)
 
 static func _installed_dugout_d1_view_with_reader(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if not expected.is_empty() and expected==_installed_equipment_d2_bound:
+		var d2:=_bound_installed_equipment_d2(expected)
+		return {} if d2.is_empty() else _installed_equipment_d2_view(expected,d2.equipment_d2,d2.draft)
 	if not expected.is_empty() and expected==_installed_standard_scramble_bound:
 		var standard:=_installed_standard_scramble_draft_source()
 		if standard.is_empty() or standard.bytes!=expected or not _matches(expected): return {}
@@ -16303,6 +16311,12 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 			or not reader.verified_revision(expected): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.is_empty() or source.bytes!=expected: return {}
+	if source.has("equipment_d2"):
+		var d2:=EarnedNamedBase.local_equipment_d2_draft(source.equipment_d2)
+		if d2==null or not _matches(expected): return {}
+		_invalidate()
+		_installed_equipment_d2_bound=expected.duplicate()
+		return _installed_equipment_d2_view(expected,source.equipment_d2,d2)
 	if source.has("named_base"):
 		var paired: bool=EarnedNamedBase.target(source.named_base)=="doubleheader"
 		var named_draft:=EarnedNamedBase._verified_doubleheader_current(source.named_base) if paired else EarnedNamedBase.local_draft(source.named_base,true)
@@ -16781,6 +16795,68 @@ static func preview_installed_equipment_d2(app: Variant,expected: PackedByteArra
 	_invalidate()
 	_installed_named_base_bound=staged.bytes
 	return _installed_named_base_view(staged.bytes,staged.value,source.draft)
+
+static func _installed_equipment_d2_source(body: PackedByteArray,value: Dictionary) -> Dictionary:
+	var pins:=EarnedNamedBase.installed_equipment_d2_pins(value)
+	if body.is_empty() or pins.is_empty() or not _installed_dugout_d1_page_root(false): return {}
+	var pages: Array[PackedByteArray]=[]
+	for pin: String in pins:
+		var path:=_installed_dugout_d1_page_path(pin)
+		if path.is_empty() or not _base_archive_absent(path+".tmp"): return {}
+		var member:=_base_archive_member(path)
+		if member.is_empty() or not member.present or BaseArchive._hash(member.bytes)!=pin: return {}
+		pages.append(member.bytes)
+	return {"bytes":body,"pin":pins.back(),"pages":pages,"equipment_d2":value}
+
+static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
+	return {"state":"equipment_d2_draft","bytes":body,"picks":draft.picks.duplicate(),"offers":draft.offers(),
+		"credits":int(value.descriptor.credits),"cash":draft.cash(),"tier":2,"can_play":false}
+
+static func _bound_installed_equipment_d2(expected: PackedByteArray) -> Dictionary:
+	if expected.is_empty() or expected!=_installed_equipment_d2_bound or not _installed_dugout_d1_lane(): return {}
+	var source:=_installed_dugout_d1_source()
+	if source.is_empty() or not source.has("equipment_d2") or source.bytes!=expected: return {}
+	var draft:=EarnedNamedBase.local_equipment_d2_draft(source.equipment_d2)
+	if draft==null or not _matches(expected): return {}
+	source.draft=draft
+	return source
+
+static func start_installed_equipment_d2(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or app.saved_bytes!=expected \
+			or app.installed_dugout_d1_draft.get("state")!="equipment_d1_paid" \
+			or not app.installed_dugout_d1_draft.get("equipment_d2_start_available",false): return {}
+	var source:=_bound_installed_named_game(expected)
+	if source.is_empty() or not source.has("named_base") or not source.named_base.has("d2_preview") \
+			or source.pages.size()<3: return {}
+	var staged:=EarnedNamedBase.promote_bound_equipment_d2_preview(source.named_base,source.draft,source.pages.back())
+	return {} if staged.is_empty() else _write_installed_equipment_d2(source,expected,staged.value,staged.draft)
+
+static func pick_installed_equipment_d2(expected: PackedByteArray,id: String) -> Dictionary:
+	if saving or _ticket!=null: return {}
+	var source:=_bound_installed_equipment_d2(expected)
+	if source.is_empty() or not source.draft.replay_equipment_d2_draft_pick(id): return {}
+	var value: Dictionary=source.equipment_d2.duplicate()
+	value.picks=source.draft.picks.duplicate()
+	return _write_installed_equipment_d2(source,expected,value,source.draft)
+
+static func _write_installed_equipment_d2(source: Dictionary,expected: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
+	var staged:=_native_materialize(value)
+	if staged.is_empty() or not Codec.same(staged.value,value) or draft==null: return {}
+	var pins:=EarnedNamedBase.installed_equipment_d2_pins(staged.value)
+	if pins.size()!=source.pages.size() or not Codec.same(draft.picks,value.picks): return {}
+	for i: int in range(pins.size()):
+		if BaseArchive._hash(source.pages[i])!=pins[i]: return {}
+	var again:=_installed_dugout_d1_source()
+	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(staged.bytes,expected,false)
+	saving=false
+	if outcome!="saved":
+		if outcome=="renamed_unverified": _invalidate()
+		return {}
+	_invalidate()
+	_installed_equipment_d2_bound=staged.bytes
+	return _installed_equipment_d2_view(staged.bytes,staged.value,draft)
 
 # The existing verified menu lease is the only entry. Keep the previous
 # raw wrapper in .bak and do not rewrite either immutable title page.
