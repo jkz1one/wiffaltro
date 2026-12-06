@@ -114,49 +114,64 @@ static func stage(source: Dictionary, season: SeasonState, origin_page: PackedBy
 		"current":current,"aggregate":folded.aggregate,"receipt":folded.receipt}
 	return {"value":value,"draft":draft,"page":chain.page}
 
-# Detached third page only. The earlier admission receipt is retained as
-# data inside the terminal image, never reused as this season's award.
-# Store still owns leases and atomic publication; no writer uses this yet.
+# Preserve the original CP939 entry points and result shapes. A retry
+# championship remains a distinct terminal, never a missed-attempt page.
 static func seal_equipment_d1_title(value: Dictionary, previous_pages: Array) -> Dictionary:
-	if not _route_value(value) or value.offer.get("route")!=EQUIPMENT_TO_D1 \
-			or value.get("rounds",[]).size()!=Equipment.REGULAR_LIMIT \
-			or value.get("playoffs",[]).size()!=2 \
+	if target(value)!="equipment" or equipment_d1_retry(value): return {}
+	var sealed:=prove_equipment_d1_championship(value,previous_pages)
+	if sealed.is_empty(): return {}
+	sealed.erase("entitlement")
+	return sealed
+
+static func prove_equipment_d1_championship(value: Dictionary,previous_pages: Array) -> Dictionary:
+	if not _route_value(value) or target(value)!="equipment" or value.has("missed_close") \
+			or value.get("rounds",[]).size()!=Equipment.REGULAR_LIMIT or value.get("playoffs",[]).size()!=2 \
 			or not value.current.get("state") is Dictionary \
 			or value.current.state.get("phase")!=SeasonState.Phase.COMPLETE: return {}
 	var checked:=replay(value,previous_pages)
 	var season: SeasonState=checked.get("draft")
 	if season==null or Equipment.finish(season)!="final_champion": return {}
 	var basis: Dictionary=season.career.start_basis
-	var id: String="%s:3:close"%basis.get("lineage","")
-	var folded:=Progress.fold_installed_equipment_d1_champion(checked.aggregate,season,id)
-	if folded.is_empty() or folded.aggregate.closed!=3 \
+	var ordinal: int=previous_pages.size()+1
+	var id: String="%s:%d:close"%[basis.get("lineage",""),ordinal]
+	var folded: Dictionary=Progress.fold_installed_equipment_d1_retry_champion(checked.aggregate,season,id) \
+		if equipment_d1_retry(value) else Progress.fold_installed_equipment_d1_champion(checked.aggregate,season,id)
+	if folded.is_empty() or folded.aggregate.closed!=ordinal \
 			or folded.aggregate.titles!={"dugout:0":true,"equipment:0":true,"equipment:1":true}: return {}
 	var native_sha:=Life.digest(value.current)
 	var edge:=Progress.earned_next_tier(season,"equipment",2,id,native_sha,folded.receipt,folded.aggregate)
 	if edge.is_empty(): return {}
-	var head_bytes:=Archive._wire(value.head)
-	var record: Dictionary={"reason":"complete","ordinal":3,"id":id,"league":"equipment","tier":1,
+	var record: Dictionary={"reason":"complete","ordinal":ordinal,"id":id,"league":"equipment","tier":1,
 		"session_sha256":Life.digest(value),"native_session_sha256":native_sha,
 		"aggregate_sha256":edge.aggregate_sha256,"receipt":folded.receipt}
-	var chain:=Archive.make_page_and_head(head_bytes,value,record)
+	var chain:=Archive.make_page_and_head(Archive._wire(value.head),value,record)
 	if chain.is_empty(): return {}
-	return {"head":chain.head,"page":chain.page,"aggregate":folded.aggregate,"receipt":folded.receipt}
+	return {"head":chain.head,"page":chain.page,"aggregate":folded.aggregate,"receipt":folded.receipt,"entitlement":edge}
 
-# Exact cold reader: pins alone do not establish a title. Reconstruct from
-# the ordered input pages and compare both newly derived artifacts.
 static func restore_equipment_d1_title(head_bytes: PackedByteArray, pages: Array) -> Dictionary:
+	if pages.size()!=3: return {}
+	var restored:=verify_equipment_d1_championship(head_bytes,pages)
+	if restored.is_empty(): return {}
+	restored.erase("entitlement")
+	return restored
+
+# Pins alone do not establish a title. Reconstruct the exact native winner
+# from the ordered prefix, then compare both derived artifacts before exposing
+# this entitlement. No persistence or tier admission occurs here.
+static func verify_equipment_d1_championship(head_bytes: PackedByteArray,pages: Array) -> Dictionary:
+	var count: int=pages.size()
 	var head:=Archive._head(head_bytes)
-	if head.is_empty() or head.ordinal!=4 or pages.size()!=3: return {}
-	for index: int in range(3):
+	if head.is_empty() or count<3 or count>=ClubCareer.MAX_RUNS or head.ordinal!=count+1: return {}
+	for index: int in range(count):
 		var raw: Variant=pages[index]
 		if not raw is PackedByteArray or raw.is_empty() or raw.size()>Archive.MAX_PAGE \
 				or Archive._hash(raw)!=head.pages[index]: return {}
-	var last:=Archive._page(pages[2],head,3)
+	var last:=Archive._page(pages.back(),head,count)
 	if last.is_empty() or last.close.get("reason")!="complete" or last.close.get("league")!="equipment" \
 			or last.close.get("tier")!=1: return {}
-	var sealed:=seal_equipment_d1_title(last.image,pages.slice(0,2))
-	if sealed.is_empty() or sealed.head!=head_bytes or sealed.page!=pages[2]: return {}
-	return {"aggregate":sealed.aggregate,"receipt":sealed.receipt}
+	var sealed:=prove_equipment_d1_championship(last.image,pages.slice(0,count-1))
+	if sealed.is_empty() or sealed.head!=head_bytes or sealed.page!=pages.back(): return {}
+	return {"aggregate":sealed.aggregate,"receipt":sealed.receipt,"entitlement":sealed.entitlement}
 
 # The display keeps the original birth and terminal images unchanged.
 # An additional page links the authenticated loss and its one career award.
