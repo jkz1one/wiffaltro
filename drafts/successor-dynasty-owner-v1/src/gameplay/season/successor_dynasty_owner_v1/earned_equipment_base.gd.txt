@@ -173,15 +173,24 @@ static func named_runtime(season: SeasonState) -> bool:
 # The v17 roster remains detached from the ordinary game/codec. This
 # narrowly describes only the exact fresh managed opener, with no payout.
 static func equipment_d2_opening_fixture(draft: SeasonState) -> Dictionary:
+	return _equipment_opening_fixture(draft,2)
+
+static func equipment_d3_opening_fixture(draft: SeasonState) -> Dictionary:
+	return _equipment_opening_fixture(draft,3)
+
+static func _equipment_opening_fixture(draft: SeasonState,tier: int) -> Dictionary:
+	if tier not in [2,3]: return {}
 	if draft==null or draft.career==null or draft.opponents==null or draft.physical==null \
 			or draft.phase!=SeasonState.Phase.REGULAR or draft.round_index!=0 or draft.picks.size()!=4 \
 			or draft.opponents.clubs.size()!=5 or draft.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE \
-			or not Archive.C.same(draft.league_rules,LeagueRules.capture_tier("equipment",2)) \
+			or not Archive.C.same(draft.league_rules,LeagueRules.capture_tier("equipment",tier)) \
 			or not draft.results.is_empty() or not draft.physical.pending.is_empty() or not draft.physical.reports.is_empty() \
 			or not draft.physical.needed.is_empty() or draft.physical.projecting or draft.physical.cursor!=0 \
 			or not draft.home_property.is_empty() or not draft._league_home_context.is_empty(): return {}
 	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
-	if not starts.detached_equipment_d2_draft(draft.career.start_basis) or not starts.valid(draft.career.start_basis): return {}
+	if not (starts.detached_equipment_d3_draft(draft.career.start_basis) if tier==3 \
+			else starts.detached_equipment_d2_draft(draft.career.start_basis)) or not starts.valid(draft.career.start_basis): return {}
+	if tier==3 and (not draft.build.d3_sponsors_valid() or draft.build.d4_sponsors_valid()): return {}
 	var fixture:=draft.pending_fixture()
 	if fixture.get("id")!=0 or fixture.get("round")!=0 or (fixture.get("away")!=0 and fixture.get("home")!=0): return {}
 	return fixture
@@ -214,6 +223,19 @@ static func project_equipment_d2_opening(draft: SeasonState,human: Array,reports
 		and not draft.physical.projecting and draft.physical.cursor==2 \
 		and draft.results[0].get("id")==0 and draft.results[1].get("id")==1 and draft.results[2].get("id")==2 \
 		and Archive.C.same(rewards,{"0":SeasonState._winner(draft.results[0])==0}) else {}
+
+# This checkpoint stores the authentic human result only. The projected
+# CPU request must be valid, but cannot commit a CPU result or payout yet.
+static func validate_equipment_d3_opening(draft: SeasonState,human: Array) -> bool:
+	if equipment_d3_opening_fixture(draft).is_empty() or human.size()!=13 or human[0]!=0: return false
+	var api:=Archive._owner()
+	var witness: Dictionary={"human":human,"reports":[]}
+	var catalog: String=api.Adapter.Ordinary.Catalog.game_signature()
+	if not api.Adapter.OrdinaryPending.Evidence.pending_shape(witness,draft.league_rules,catalog): return false
+	draft.set_meta("equipment_d3_opening_projection",true)
+	var projected: Dictionary=api.Adapter.OrdinaryPending.Original._project_candidate(draft,witness)
+	var fixture: Dictionary=projected.get("fixture",{})
+	return not projected.has("error") and fixture.get("id")==1 and api.Adapter.OrdinaryFixtures.equipment_d3_opening_cpu(draft,fixture)
 
 static func validate_equipment_d2_opening(draft: SeasonState,human: Array) -> bool:
 	return not project_equipment_d2_opening(draft,human,[]).is_empty()

@@ -1084,6 +1084,7 @@ static func _equipment_d3_entitlement_from_archive(value: Dictionary,archived: D
 
 
 const EQUIPMENT_D3_DRAFT: String="verified-equipment-d3-draft-v1"
+const EQUIPMENT_D3_OPENING_LIMIT: int=524288
 
 
 static func stage_equipment_d3_draft(value: Dictionary,pages: Array) -> Dictionary:
@@ -1128,12 +1129,17 @@ static func _equipment_d3_draft_from_entitlement(grant: Dictionary) -> Dictionar
 # Shape only, never proof of earned title or save admission.
 static func equipment_d3_draft_pins(value: Variant) -> Array:
 	var c:=Archive.C
-	if not c.keys(value,["kind","version","descriptor","picks"]) or value.kind!=EQUIPMENT_D3_DRAFT \
+	var held: bool=value is Dictionary and value.has("opening_held")
+	var keys: Array=["kind","version","descriptor","picks"]
+	if held: keys.append("opening_held")
+	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
 			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
+	if held and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
+			or value.opening_held[0]!=0 or not c.primitive(value.opening_held)): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","aggregate_sha256"]) \
 			or not d.head is Dictionary or not d.basis is Dictionary \
-			or not c.whole(d.credits,0,2147483647) or not Archive._digest(d.source_sha256) \
+			or not c.whole(d.credits,0,12288000000) or not Archive._digest(d.source_sha256) \
 			or not Archive._digest(d.aggregate_sha256): return []
 	var h:=Archive._head(Archive._wire(d.head))
 	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
@@ -1150,7 +1156,32 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 
 
 static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
+	if not value.has("opening_held"): return _equipment_d3_roster(value)
 	if equipment_d3_draft_pins(value).is_empty(): return null
+	var base:=value.duplicate()
+	base.erase("opening_held")
+	var check:=_equipment_d3_roster(base)
+	if not Equipment.validate_equipment_d3_opening(check,value.opening_held): return null
+	var draft:=_equipment_d3_roster(base)
+	if draft==null: return null
+	draft.physical.pending={"human":value.opening_held.duplicate(true),"reports":[]}
+	return draft
+
+
+static func stage_equipment_d3_opening(value: Dictionary,human: Array) -> Dictionary:
+	if value.has("opening_held") or not Archive.C.primitive(human) \
+			or not Equipment.validate_equipment_d3_opening(_equipment_d3_roster(value),human): return {}
+	var materialized: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
+	if not materialized is Dictionary or not materialized.get("human") is Array \
+			or materialized.human.size()!=13 or not Archive.C.same(human.slice(0,3),materialized.human.slice(0,3)): return {}
+	var next:=value.duplicate()
+	next.opening_held=materialized.human
+	var draft:=local_equipment_d3_draft(next)
+	return {} if draft==null else {"value":next,"draft":draft}
+
+
+static func _equipment_d3_roster(value: Dictionary) -> SeasonState:
+	if equipment_d3_draft_pins(value).is_empty() or value.has("opening_held"): return null
 	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
 	var draft: SeasonState=runtime.create_equipment_d3_draft(value.descriptor.basis)
 	if draft==null: return null
