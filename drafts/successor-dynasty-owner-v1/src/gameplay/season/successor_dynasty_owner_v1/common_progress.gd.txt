@@ -139,6 +139,42 @@ static func _earned(build: SeasonBuild, side: String) -> Dictionary:
 		for receipt: Dictionary in build._abilities.learned[id]: result.ability_receipts.append({"player":id,"receipt":receipt.duplicate(true)})
 	result.lessons.sort();return result
 
+# A same-league tier edge must come from the caller's already authenticated
+# close, not a raw title flag. This projection does not admit a factory,
+# bank an award, reserve an offer, write a save or make a route playable.
+static func earned_next_tier(season: SeasonState, league: String, next_tier: int,
+		close_id: String, close_source: String, receipt: Dictionary, aggregate: Dictionary) -> Dictionary:
+	if season==null or season.career==null or not season.league_live or not league in ClubLeagueCareer.IDS \
+			or next_tier<1 or next_tier>4 or season.phase!=SeasonState.Phase.COMPLETE or season.champion!=0 \
+			or season.picks.size()!=4 or season.build==null or season.build.pack_pending() or season.physical==null \
+			or not season.physical.pending.is_empty() or not season.physical.needed.is_empty() \
+			or season.physical.projecting or season.physical.cursor!=season.physical.reports.size(): return {}
+	var tier: int=next_tier-1
+	var rule_seed: Variant=season.season_seed if league=="scramble" else null
+	var old_rules:=LeagueRules.capture_tier(league,tier,rule_seed)
+	var new_rules:=LeagueRules.capture_tier(league,next_tier,rule_seed)
+	if old_rules.is_empty() or new_rules.is_empty() or not C.same(season.league_rules,old_rules): return {}
+	var basis: Dictionary=season.career.start_basis
+	var lineage: Variant=basis.get("lineage")
+	var ordinal: Variant=basis.get("ordinal")
+	var sequence: Variant=basis.get("common_sequence")
+	if not lineage is String or lineage.is_empty() or not C.whole(ordinal,1,ClubCareer.MAX_RUNS-1) \
+			or not C.whole(sequence,0,ClubCareer.MAX_RUNS*2-1) \
+			or close_id!="%s:%d:close"%[lineage,int(ordinal)] or not _close_id(close_id) \
+			or not valid(aggregate) or aggregate.closed!=int(sequence)+1: return {}
+	var title: String=ClubLeagueCareer.title_key(league,tier)
+	var destination: String=ClubLeagueCareer.title_key(league,next_tier)
+	if not aggregate.titles.has(title) or aggregate.titles.has(destination): return {}
+	var life:=preload("lifecycle.gd")
+	var image:=Adapter.capture("ordinary",season)
+	if image.is_empty() or life.digest(image)!=close_source: return {}
+	var proof:=ClubSeasonRecord.capture(season)
+	if ClubSeasonRecord.analyze(proof).get("finish")!="champion" \
+			or not C.same(receipt,ClubSeasonRecord.receipt(proof,true,tier)): return {}
+	return {"source":close_source,"close":close_id,"lineage":lineage,"ordinal":ordinal,
+		"aggregate_sha256":life.digest(aggregate),"league":league,"from_tier":tier,"to_tier":next_tier}
+
+
 static func fold(before: Dictionary, side: String, season: SeasonState, close_id: String, fold_index: int, reason: String) -> Dictionary:
 	if not valid(before) or not Adapter.scope(side,season) or not _close_id(close_id) or fold_index!=before.closed+1 or reason not in ["complete","abandon"]: return {}
 	return _fold_native(before,side,season,close_id,fold_index,reason)
