@@ -408,7 +408,7 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 	if head.is_empty() or head.pages.size()<3 or not starts.detached_equipment_d2_draft(d.basis) \
 			or not starts.valid(d.basis) or not Archive.C.same(head.pages,d.basis.archive_origin.ordered_sha256) \
 			or head.ordinal!=d.basis.ordinal or d.entitlement.get("league")!="equipment" \
-			or d.entitlement.get("from_tier")!=1 or d.entitlement.get("to_tier")!=2 \
+			or d.entitlement.get("from_tier")!=(2 if starts.equipment_d2_retry(d.basis) else 1) or d.entitlement.get("to_tier")!=2 \
 			or d.entitlement.get("aggregate_sha256")!=d.basis.common_sha256: return []
 	if closed and not _equipment_d2_missed_close_shape(value): return []
 	return head.pages
@@ -775,11 +775,86 @@ static func replay_equipment_d2_missed_close(value: Dictionary,before: Dictionar
 	return season if Archive.C.same(replay,value) else null
 
 
+# Append the exact closed compact journal before creating the next draft.
+# Matching score history stays in the immutable page, not in the new head.
+static func stage_equipment_d2_retry(value: Dictionary,before: Dictionary) -> Dictionary:
+	var closed:=replay_equipment_d2_missed_close(value,before)
+	if closed==null: return {}
+	var d: Dictionary=value.descriptor
+	var receipt: Dictionary=value.missed_close
+	var ordinal: int=int(d.basis.ordinal)+1
+	if ordinal>ClubCareer.MAX_RUNS or ordinal!=int(receipt.aggregate.closed)+1: return {}
+	var source_sha: String=Life.digest(value)
+	var record: Dictionary={"reason":"complete","ordinal":ordinal-1,"id":receipt.id,"league":"equipment","tier":2,
+		"session_sha256":source_sha,"native_session_sha256":receipt.terminal_sha256,
+		"aggregate_sha256":Life.digest(receipt.aggregate),"receipt":receipt.award}
+	var linked:=Archive.make_page_and_head(Archive._wire(d.head),value,record)
+	if linked.is_empty(): return {}
+	var head:=Archive._head(linked.head)
+	if head.is_empty() or head.ordinal!=ordinal or not Archive.C.same(head.pages.slice(0,-1),d.head.pages): return {}
+	var api:=Archive._owner()
+	var starts: Script=api.Adapter.OrdinaryRuntime.CommonStart
+	var seed: int=("ordinary:%s:%d:nextseed"%[d.basis.lineage,ordinal]).hash() & 0x7fffffff
+	var projection: Dictionary=api.Common.projection_from(receipt.aggregate,d.basis)
+	var basis: Dictionary=starts.bind_equipment_d2_draft(
+		starts.make(seed,d.basis.lineage,ordinal,ordinal-1,record.aggregate_sha256,projection),head.pages,true)
+	if basis.is_empty(): return {}
+	var descriptor: Dictionary={"kind":"detached-equipment-d2-draft-v1","version":1,"head":head,
+		"source_sha256":source_sha,"entitlement":{"league":"equipment","from_tier":2,"to_tier":2,"aggregate_sha256":record.aggregate_sha256},
+		"basis":basis,"credits":receipt.aggregate.currency}
+	var next: Dictionary={"kind":INSTALLED_EQUIPMENT_D2_DRAFT,"version":1,"descriptor":descriptor,"picks":[]}
+	var draft:=local_equipment_d2_draft(next)
+	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or draft.cash()!=0 or not draft.results.is_empty() \
+			or draft.offers().size()!=3 or draft.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE: return {}
+	return {"value":next,"draft":draft,"page":linked.page}
+
+
+static func equipment_d2_retry_parent(value: Dictionary,page: PackedByteArray) -> Dictionary:
+	var pins:=installed_equipment_d2_pins(value)
+	if pins.size()<4 or page.is_empty() or not Archive._owner().Adapter.OrdinaryRuntime.CommonStart.equipment_d2_retry(value.descriptor.basis) \
+			or Archive._hash(page)!=pins.back(): return {}
+	var archived:=Archive._page(page,value.descriptor.head,pins.size())
+	if archived.is_empty() or not archived.image.has("missed_close"): return {}
+	var old_pins:=installed_equipment_d2_pins(archived.image)
+	return archived.image if Archive.C.same(old_pins,pins.slice(0,-1)) else {}
+
+
+static func replay_equipment_d2_retry(value: Dictionary,page: PackedByteArray,before_parent: Dictionary) -> Dictionary:
+	var parent:=equipment_d2_retry_parent(value,page)
+	if parent.is_empty(): return {}
+	var staged:=stage_equipment_d2_retry(parent,before_parent)
+	if staged.is_empty() or staged.page!=page or not Archive.C.same(value.descriptor,staged.value.descriptor): return {}
+	return parent.missed_close.aggregate
+
+
 static func verified_equipment_d2_opening_aggregate(value: Dictionary,pages: Array) -> Dictionary:
 	var pins:=installed_equipment_d2_pins(value)
 	if pins.is_empty() or pins.size()!=pages.size(): return {}
 	for i: int in range(pins.size()):
 		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return {}
+	# Walk back to the original D1 title without recursive stack growth,
+	# then fold the chronological D2 closes. No retry can stand in for a title.
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	var current: Dictionary=value
+	var index: int=pins.size()-1
+	var retries: Array[Dictionary]=[]
+	while starts.equipment_d2_retry(current.descriptor.basis):
+		if index<3: return {}
+		var parent:=equipment_d2_retry_parent(current,pages[index])
+		if parent.is_empty(): return {}
+		retries.append({"value":current,"page":pages[index]})
+		current=parent
+		index-=1
+	var aggregate:=_verified_equipment_d2_title_aggregate(current,pages.slice(0,index+1))
+	if aggregate.is_empty(): return {}
+	for i: int in range(retries.size()-1,-1,-1):
+		aggregate=replay_equipment_d2_retry(retries[i].value,retries[i].page,aggregate)
+		if aggregate.is_empty(): return {}
+	return aggregate
+
+
+static func _verified_equipment_d2_title_aggregate(value: Dictionary,pages: Array) -> Dictionary:
+	var pins: Array=value.descriptor.head.pages
 	var last:=Archive._page(pages.back(),value.descriptor.head,pins.size())
 	if last.is_empty() or not _equipment_d1_title_terminal(last.image): return {}
 	var checked:=replay(last.image,pages.slice(0,pins.size()-1))

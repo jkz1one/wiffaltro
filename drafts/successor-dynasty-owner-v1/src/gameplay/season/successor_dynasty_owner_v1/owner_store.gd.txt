@@ -16825,6 +16825,7 @@ static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary
 		"credits":int(value.missed_close.aggregate.currency if value.has("missed_close") else value.descriptor.credits),"cash":draft.cash(),"tier":2,
 		"close_available":draft.phase==SeasonState.Phase.COMPLETE and draft.champion>0 and not value.has("missed_close"),
 		"closed_award":int(value.missed_close.award.total) if value.has("missed_close") else 0,
+		"equipment_d2_retry_available":value.has("missed_close") and int(value.descriptor.basis.ordinal)<ClubCareer.MAX_RUNS,
 		"opening_cpu_scores":_d4_round_two_cpu_scores(value.get("opening_cpu",[])),
 		"shop_available":later_shop or (paid and not second and EquipmentBase.equipment_d2_shop_boundary(draft)),
 		"date":draft.round_index,
@@ -16928,18 +16929,37 @@ static func complete_installed_equipment_d2_missed(app: Variant) -> Dictionary:
 	return {} if value.is_empty() else _write_installed_equipment_d2(source,expected,value,source.draft)
 
 
-static func _write_installed_equipment_d2(source: Dictionary,expected: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
+static func start_installed_equipment_d2_retry(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or app.saved_bytes!=expected \
+			or not app.installed_dugout_d1_draft.get("equipment_d2_retry_available",false): return {}
+	# Recover the exact already-admitted source and its immutable title chain.
+	# The next draft replays the same closed journal before any mutation.
+	if expected.is_empty() or expected!=_installed_equipment_d2_bound or not _installed_dugout_d1_lane(): return {}
+	var source:=_installed_dugout_d1_source()
+	if source.is_empty() or source.bytes!=expected or not source.get("equipment_d2",{}).has("missed_close") or not _matches(expected): return {}
+	var before:=EarnedNamedBase.verified_equipment_d2_opening_aggregate(source.equipment_d2,source.pages)
+	if before.is_empty(): return {}
+	var ready:=EarnedNamedBase.stage_equipment_d2_retry(source.equipment_d2,before)
+	return {} if ready.is_empty() else _write_installed_equipment_d2(source,expected,ready.value,ready.draft,ready.page)
+
+
+static func _write_installed_equipment_d2(source: Dictionary,expected: PackedByteArray,value: Dictionary,draft: SeasonState,new_page: PackedByteArray=PackedByteArray()) -> Dictionary:
 	var staged:=_native_materialize(value)
 	if staged.is_empty() or not Codec.same(staged.value,value) or draft==null: return {}
 	if value.has("later_dates") and staged.bytes.size()>EarnedNamedBase.EQUIPMENT_D2_LATER_MAX_BYTES: return {}
 	var pins:=EarnedNamedBase.installed_equipment_d2_pins(staged.value)
-	if pins.size()!=source.pages.size() or not Codec.same(draft.picks,value.picks): return {}
-	for i: int in range(pins.size()):
+	var append: bool=not new_page.is_empty()
+	if pins.size()!=source.pages.size()+int(append) or not Codec.same(draft.picks,value.picks): return {}
+	if append and (BaseArchive._hash(new_page)!=pins.back() or not source.equipment_d2.has("missed_close") \
+			or not Codec.same(source.equipment_d2,EarnedNamedBase.equipment_d2_retry_parent(staged.value,new_page))): return {}
+	for i: int in range(source.pages.size()):
 		if BaseArchive._hash(source.pages[i])!=pins[i]: return {}
 	var again:=_installed_dugout_d1_source()
 	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
 	saving=true
-	var outcome:=_write_exact_result(staged.bytes,expected,false)
+	var outcome: String="not_saved"
+	if not append or _keep_installed_dugout_d1_page(new_page):
+		outcome=_write_exact_result(staged.bytes,expected,false)
 	saving=false
 	if outcome!="saved":
 		if outcome=="renamed_unverified": _invalidate()
