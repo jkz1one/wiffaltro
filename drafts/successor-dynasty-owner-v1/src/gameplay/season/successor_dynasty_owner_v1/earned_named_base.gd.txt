@@ -97,6 +97,50 @@ static func stage(source: Dictionary, season: SeasonState, origin_page: PackedBy
 		"current":current,"aggregate":folded.aggregate,"receipt":folded.receipt}
 	return {"value":value,"draft":draft,"page":chain.page}
 
+# Detached third page only. The earlier admission receipt is retained as
+# data inside the terminal image, never reused as this season's award.
+# Store still owns leases and atomic publication; no writer uses this yet.
+static func seal_equipment_d1_title(value: Dictionary, previous_pages: Array) -> Dictionary:
+	if not _route_value(value) or value.offer.get("route")!=EQUIPMENT_TO_D1 \
+			or value.get("rounds",[]).size()!=Equipment.REGULAR_LIMIT \
+			or value.get("playoffs",[]).size()!=2 \
+			or not value.current.get("state") is Dictionary \
+			or value.current.state.get("phase")!=SeasonState.Phase.COMPLETE: return {}
+	var checked:=replay(value,previous_pages)
+	var season: SeasonState=checked.get("draft")
+	if season==null or Equipment.finish(season)!="final_champion": return {}
+	var basis: Dictionary=season.career.start_basis
+	var id: String="%s:3:close"%basis.get("lineage","")
+	var folded:=Progress.fold_installed_equipment_d1_champion(checked.aggregate,season,id)
+	if folded.is_empty() or folded.aggregate.closed!=3 \
+			or folded.aggregate.titles!={"dugout:0":true,"equipment:0":true,"equipment:1":true}: return {}
+	var native_sha:=Life.digest(value.current)
+	var edge:=Progress.earned_next_tier(season,"equipment",2,id,native_sha,folded.receipt,folded.aggregate)
+	if edge.is_empty(): return {}
+	var head_bytes:=Archive._wire(value.head)
+	var record: Dictionary={"reason":"complete","ordinal":3,"id":id,"league":"equipment","tier":1,
+		"session_sha256":Life.digest(value),"native_session_sha256":native_sha,
+		"aggregate_sha256":edge.aggregate_sha256,"receipt":folded.receipt}
+	var chain:=Archive.make_page_and_head(head_bytes,value,record)
+	if chain.is_empty(): return {}
+	return {"head":chain.head,"page":chain.page,"aggregate":folded.aggregate,"receipt":folded.receipt}
+
+# Exact cold reader: pins alone do not establish a title. Reconstruct from
+# the ordered input pages and compare both newly derived artifacts.
+static func restore_equipment_d1_title(head_bytes: PackedByteArray, pages: Array) -> Dictionary:
+	var head:=Archive._head(head_bytes)
+	if head.is_empty() or head.ordinal!=4 or pages.size()!=3: return {}
+	for index: int in range(3):
+		var raw: Variant=pages[index]
+		if not raw is PackedByteArray or raw.is_empty() or raw.size()>Archive.MAX_PAGE \
+				or Archive._hash(raw)!=head.pages[index]: return {}
+	var last:=Archive._page(pages[2],head,3)
+	if last.is_empty() or last.close.get("reason")!="complete" or last.close.get("league")!="equipment" \
+			or last.close.get("tier")!=1: return {}
+	var sealed:=seal_equipment_d1_title(last.image,pages.slice(0,2))
+	if sealed.is_empty() or sealed.head!=head_bytes or sealed.page!=pages[2]: return {}
+	return {"aggregate":sealed.aggregate,"receipt":sealed.receipt}
+
 # D2's authenticated championship is already banked. Re-use the native
 # source verification from the same-league D3 route, without folding it again.
 static func stage_scramble(source: Dictionary, season: SeasonState, previous_pages: Array) -> Dictionary:
