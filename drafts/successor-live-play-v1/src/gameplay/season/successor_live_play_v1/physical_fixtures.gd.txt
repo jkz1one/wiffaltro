@@ -324,13 +324,13 @@ static func _dugout_d4_later_regular_cpu(season: SeasonState,fixture: Dictionary
 		and ClubCareer.same(SeasonVenues.fixture_for_id(season,id),fixture)
 
 
-# Only the disposable Equipment D2 Opening Day reducer can request a CPU
+# Only the disposable Equipment D2 regular-date reducer can request a CPU
 # match. The real installed carrier, generic codec and human lane stay closed.
 static func _equipment_d2_opening_cpu(season: SeasonState,fixture: Dictionary) -> bool:
 	return _equipment_d2_projected_cpu(season,fixture,0)
 
 static func _equipment_d2_projected_cpu(season: SeasonState,fixture: Dictionary,date: int) -> bool:
-	if date<0 or date>=9: return false
+	if date<0 or date>=10: return false
 	var managed: int=3*date
 	var first_report: int=2*date
 	if season==null or not OS.has_feature("wiffaltro_catalog_forward_v1") or season.career==null \
@@ -360,6 +360,50 @@ static func _equipment_d2_projected_cpu(season: SeasonState,fixture: Dictionary,
 		if season.results[i].get("id")!=i: return false
 	for i: int in p.reports.size():
 		if not p.reports[i] is Dictionary or p.reports[i].get("fixture")!=3*(i >> 1)+i%2+1: return false
+	return true
+
+
+# A complete natural ten-date prefix, before any playoff game. Native
+# standings are used again when inspecting the resulting exact seed state.
+static func equipment_d2_final_regular_complete(season: SeasonState) -> bool:
+	if season==null or not OS.has_feature("wiffaltro_catalog_forward_v1") or season.career==null \
+			or season.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/runtime.gd") \
+			or not preload("common_start.gd").detached_equipment_d2_draft(season.career.start_basis) \
+			or not ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",2)) \
+			or not season.league_live or not season.league_career or season.round_index!=10 \
+			or season.phase not in [SeasonState.Phase.REGULAR,SeasonState.Phase.SEMIFINAL] \
+			or season.schedule.size()!=30 or season.results.size()!=30 or season.player_results.size()!=10 \
+			or season.picks.size()!=4 or season.build==null or season.ownership==null or season.opponents==null \
+			or season.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE or season.opponents.clubs.size()!=5 \
+			or season.champion!=-1 or not season.final_fixture.is_empty() \
+			or not season.home_property.is_empty() or not season.npc_venues.is_empty() or not season.final_venue.is_empty() \
+			or not season.inventory_rules.is_empty() or not season._league_home_context.is_empty(): return false
+	var p: SeasonPhysicalFixtures=season.physical
+	if p==null or p.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd") \
+			or p.cursor!=20 or p.reports.size()!=20 or not p.pending.is_empty() \
+			or not p.needed.is_empty() or not p.error.is_empty(): return false
+	var assigned: Dictionary={}
+	for fixture: Dictionary in season.schedule:
+		if not SeasonOwnership._whole(fixture.get("id"),0,29) or assigned.has(int(fixture.id)): return false
+		assigned[int(fixture.id)]=fixture
+	for i: int in 30:
+		var result: Dictionary=season.results[i]
+		var authored: Dictionary=assigned[i]
+		if result.get("id")!=i or result.get("round")!=floori(i/3.0) or result.get("round")!=authored.get("round") \
+				or result.get("away")!=authored.get("away") or result.get("home")!=authored.get("home"): return false
+	for i: int in 10:
+		if season.player_results[i].get("id")!=3*i or not p.reports[2*i] is Dictionary or not p.reports[2*i+1] is Dictionary \
+				or p.reports[2*i].get("fixture")!=3*i+1 or p.reports[2*i+1].get("fixture")!=3*i+2: return false
+	return true
+
+static func equipment_d2_seeded(season: SeasonState) -> bool:
+	if not equipment_d2_final_regular_complete(season) or season.phase!=SeasonState.Phase.SEMIFINAL: return false
+	var ranked:=season.standings()
+	if ranked.size()!=6: return false
+	var seeds: Array=ranked.slice(0,4).map(func(row: Dictionary) -> int: return int(row.team))
+	if not ClubCareer.same(season.playoff_seeds,seeds) or season.semifinals.size()!=2: return false
+	for i: int in 2:
+		if not ClubCareer.same(season.semifinals[i],{"id":30+i,"round":10,"home":seeds[i],"away":seeds[3-i]}): return false
 	return true
 
 
