@@ -320,7 +320,15 @@ const INSTALLED_EQUIPMENT_D2_DRAFT: String="installed-verified-equipment-d2-draf
 static func installed_equipment_d2_pins(value: Variant) -> Array:
 	if not value is Dictionary: return []
 	var opening: bool=value.has("opening_held")
-	if not Archive.C.keys(value,["kind","version","descriptor","picks"]+(["opening_held"] if opening else [])) \
+	var cpu: bool=value.has("opening_cpu")
+	var paid: bool=value.has("opening_paid")
+	var keys: Array=["kind","version","descriptor","picks"]
+	if opening: keys.append("opening_held")
+	if cpu: keys.append("opening_cpu")
+	if paid: keys.append("opening_paid")
+	if cpu and (not opening or not value.opening_cpu is Array or value.opening_cpu.is_empty() or value.opening_cpu.size()>2): return []
+	if paid and (not cpu or value.opening_paid!=true or not value.opening_paid is bool or value.opening_cpu.size()!=2): return []
+	if not Archive.C.keys(value,keys) \
 			or value.kind!=INSTALLED_EQUIPMENT_D2_DRAFT or value.version!=1 \
 			or not value.picks is Array or value.picks.size()>4: return []
 	if opening and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
@@ -349,9 +357,44 @@ static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
 	var draft:=_equipment_d2_roster(value)
 	if draft==null or not value.has("opening_held"): return draft
 	var check:=_equipment_d2_roster(value)
-	if not Equipment.validate_equipment_d2_opening(check,value.opening_held): return null
-	draft.physical.pending={"human":value.opening_held.duplicate(true),"reports":[]}
+	var rows: Array=value.get("opening_cpu",[])
+	var projected:=Equipment.project_equipment_d2_opening(check,value.opening_held,rows)
+	if projected.is_empty(): return null
+	if value.has("opening_paid"): return projected.candidate
+	draft.physical.pending={"human":value.opening_held.duplicate(true),"reports":rows.duplicate(true)}
 	return draft
+
+static func equipment_d2_opening_plan(value: Dictionary) -> Dictionary:
+	if not value.has("opening_held") or value.has("opening_paid"): return {}
+	var draft:=_equipment_d2_roster(value)
+	return Equipment.project_equipment_d2_opening(draft,value.opening_held,value.get("opening_cpu",[]))
+
+static func stage_equipment_d2_opening_cpu(value: Dictionary,fixture: int,request: String,report: Dictionary) -> Dictionary:
+	if not Archive._digest(request) or not Archive.C.primitive(report): return {}
+	var first:=equipment_d2_opening_plan(value)
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	if first.is_empty() or not first.has("fixture") or first.fixture.get("id")!=fixture \
+			or fixtures.request_key(first.candidate,first.fixture)!=request: return {}
+	var raw: Dictionary={"fixture":fixture,"request":request,"report":report}
+	var catalog: String=fixtures.catalog_for(first.candidate)
+	if not fixtures.envelope(raw,catalog): return {}
+	# Normalize the new native report only, then validate the whole exact
+	# prefix via the physical reducer. Existing report bytes are never rewritten.
+	var canonical: Variant=Archive._owner()._bytes_value(Archive._wire(raw))
+	if not fixtures.envelope(canonical,catalog) or canonical.fixture!=fixture or canonical.request!=request: return {}
+	var staged:=value.duplicate()
+	var rows: Array=value.get("opening_cpu",[]).duplicate()
+	rows.append(canonical)
+	staged.opening_cpu=rows
+	var verified:=local_equipment_d2_draft(staged)
+	return {} if verified==null else {"value":staged,"draft":verified}
+
+static func settle_equipment_d2_opening(value: Dictionary) -> Dictionary:
+	if value.has("opening_paid") or not value.get("opening_cpu") is Array or value.opening_cpu.size()!=2: return {}
+	var paid:=value.duplicate()
+	paid.opening_paid=true
+	var verified:=local_equipment_d2_draft(paid)
+	return {} if verified==null else {"value":paid,"draft":verified}
 
 static func _equipment_d2_roster(value: Dictionary) -> SeasonState:
 	if installed_equipment_d2_pins(value).is_empty(): return null

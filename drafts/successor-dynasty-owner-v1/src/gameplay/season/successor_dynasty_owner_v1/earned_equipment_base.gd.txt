@@ -191,17 +191,32 @@ static func equipment_d2_opening_match(draft: SeasonState) -> MatchState:
 	if fixture.is_empty(): return null
 	return Archive._owner().Adapter.OrdinaryFixtures._match_materialized(draft,fixture)
 
-# Replay exactly the managed evidence to the first CPU request; this
-# consumes no CPU report, pays no Cash and accepts no saved validation flag.
-static func validate_equipment_d2_opening(draft: SeasonState,human: Array) -> bool:
-	if equipment_d2_opening_fixture(draft).is_empty() or human.size()!=13 or human[0]!=0: return false
+# Project only the exact authored opening witnesses on a disposable roster.
+# Missing fixtures are requests, not paid owner state.
+static func project_equipment_d2_opening(draft: SeasonState,human: Array,reports: Array) -> Dictionary:
+	if equipment_d2_opening_fixture(draft).is_empty() or human.size()!=13 or human[0]!=0 or reports.size()>2: return {}
 	var api:=Archive._owner()
-	var pending: Dictionary={"human":human,"reports":[]}
-	if not api.Adapter.OrdinaryPending.Evidence.pending_shape(pending,draft.league_rules,api.Adapter.Ordinary.Catalog.game_signature()): return false
+	var pending: Dictionary={"human":human,"reports":reports}
+	var fixtures: Script=api.Adapter.OrdinaryFixtures
+	var catalog: String=api.Adapter.Ordinary.Catalog.game_signature()
+	if not api.Adapter.OrdinaryPending.Evidence.pending_shape({"human":human,"reports":[]},draft.league_rules,catalog): return {}
+	for i: int in reports.size():
+		if not fixtures.envelope(reports[i],catalog) or reports[i].fixture!=i+1: return {}
 	draft.set_meta("equipment_d2_opening_projection",true)
 	var projected: Dictionary=api.Adapter.OrdinaryPending.Original._project_candidate(draft,pending)
+	if projected.has("error"): return {}
+	if reports.size()<2:
+		var fixture: Dictionary=projected.get("fixture",{})
+		return projected if fixture.get("id")==reports.size()+1 and fixtures._equipment_d2_opening_cpu(draft,fixture) else {}
 	draft.remove_meta("equipment_d2_opening_projection")
-	return not projected.has("error") and projected.get("fixture",{}).get("id")==1
+	var rewards: Dictionary=draft.build._bank.view().rewards
+	return projected if not projected.has("fixture") and _paid_opening(draft,pending) \
+		and not draft.physical.projecting and draft.physical.cursor==2 \
+		and draft.results[0].get("id")==0 and draft.results[1].get("id")==1 and draft.results[2].get("id")==2 \
+		and Archive.C.same(rewards,{"0":SeasonState._winner(draft.results[0])==0}) else {}
+
+static func validate_equipment_d2_opening(draft: SeasonState,human: Array) -> bool:
+	return not project_equipment_d2_opening(draft,human,[]).is_empty()
 
 # Authored fixture zero must be played; only its two native peer reports
 # can advance this held round to the one exact paid continuation.
