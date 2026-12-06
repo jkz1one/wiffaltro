@@ -402,7 +402,7 @@ func _exit_tree() -> void: cancel()
 
 static func _frame_limit(job: Dictionary) -> int:
 	if job.get("part")=="scramble": return Store.SCRAMBLE_ORIGIN_MAX+2048
-	if job.get("part")==EQUIPMENT_D2_READ: return Store.EQUIPMENT_D2_ORIGIN_MAX+2048
+	if job.get("part") in [EQUIPMENT_D2_READ,EQUIPMENT_D3_COLD]: return Store.EQUIPMENT_D2_ORIGIN_MAX+2048
 	return MAX_PAYOUT_FRAME if job.get("part") in [ROUND_ONE_BUY,ROUND_ONE_PAYOUT,ROUND_TWO_PAYOUT,ROUND_THREE_PAYOUT,REGULAR_PAYOUT,FINAL_REGULAR_PAYOUT,STANDARD_D1_RETRY,STANDARD_D2_OFFER,STANDARD_D2_COLD,STANDARD_D3_OFFER,STANDARD_D2_SCRAMBLE_PREVIEW,STANDARD_SCRAMBLE_DRAFT_BIRTH,STANDARD_SCRAMBLE_DRAFT_COLD,STANDARD_D4_OFFER,STANDARD_D4_COLD,STANDARD_D3_COLD,STANDARD_D4_PAYOUT,STANDARD_D4_ROUND_TWO_PAYOUT,STANDARD_D4_ROUND_THREE_PAYOUT,STANDARD_D4_ROUND_FOUR_PAYOUT,STANDARD_D4_ROUND_FIVE_PAYOUT,STANDARD_D4_ROUND_SIX_PAYOUT,STANDARD_D4_ROUND_SEVEN_PAYOUT,STANDARD_D4_ROUND_EIGHT_PAYOUT,STANDARD_D4_ROUND_NINE_PAYOUT,STANDARD_D4_ROUND_TEN_PAYOUT,STANDARD_D4_SEMIFINAL_PAYOUT,STANDARD_D4_FINAL_CLOSE,STANDARD_D3_PAYOUT,STANDARD_D3_ROUND_TWO_PAYOUT,STANDARD_D3_REGULAR_PAYOUT,STANDARD_D2_PAYOUT,STANDARD_D2_ROUND_TWO_PAYOUT,STANDARD_D2_REGULAR_PAYOUT,STANDARD_D2_SEMIFINAL_PAYOUT,STANDARD_D2_FINAL_CLOSE,STANDARD_D3_QUALIFIED_SEMIFINAL_PAYOUT,STANDARD_D3_MISSED_CLOSE,STANDARD_D3_FINAL_CLOSE,STANDARD_D3_RETRY,STANDARD_D4_SHOP,STANDARD_D3_SHOP,STANDARD_D2_SHOP,STANDARD_D2_USE] else MAX_FRAME
 
 static func _payout_limit(job: Dictionary) -> int:
@@ -588,9 +588,7 @@ static func _decode(bytes: PackedByteArray, job: Dictionary, code: int) -> Dicti
 		var pair:=proof.split(":")
 		if pair.size()!=2 or not Store.BaseArchive._digest(pair[0]) or not Store.BaseArchive._digest(pair[1]): return {}
 		return {"wallet_types":"","equipment_d3_birth_proof":proof}
-	if job.get("part")==EQUIPMENT_D3_COLD:
-		return {"wallet_types":""} if lines[1]==prefix else {}
-	if job.get("part")==EQUIPMENT_D2_READ:
+	if job.get("part") in [EQUIPMENT_D2_READ,EQUIPMENT_D3_COLD]:
 		if lines[1]==prefix: return {"wallet_types":""}
 		if not lines[1].begins_with(prefix+" strict-origin "): return {}
 		var wire:=lines[1].trim_prefix(prefix+" strict-origin ")
@@ -640,7 +638,8 @@ func _process(_delta: float) -> void:
 	if not witness.is_empty() and witness.get("part")=="scramble":
 		witness.scramble_strict=_children[0].reply.get("scramble_strict",false)
 		witness.scramble_origin_wire=_children[0].reply.get("scramble_origin_wire","")
-	if not witness.is_empty() and witness.get("part")==EQUIPMENT_D2_READ and source.has("equipment_d2"):
+	if not witness.is_empty() and ((witness.get("part")==EQUIPMENT_D2_READ and source.has("equipment_d2")) \
+			or (witness.get("part")==EQUIPMENT_D3_COLD and source.has("equipment_d3"))):
 		witness.equipment_d2_origin_wire=_children[0].reply.get("equipment_d2_origin_wire","")
 	if not witness.is_empty() and witness.get("part")==EQUIPMENT_D3_BIRTH:
 		witness.equipment_d3_birth_proof=_children[0].reply.get("equipment_d3_birth_proof","")
@@ -676,6 +675,9 @@ func equipment_d3_birth_proof(expected: PackedByteArray) -> String:
 
 func equipment_d3_cold_verified(expected: PackedByteArray) -> bool:
 	return _verified_archive_revision(expected,EQUIPMENT_D3_COLD)
+
+func equipment_d3_strict_origin_wire(expected: PackedByteArray) -> String:
+	return _verified.get("equipment_d2_origin_wire","") if equipment_d3_cold_verified(expected) else ""
 
 func equipment_d2_strict_origin_wire(expected: PackedByteArray) -> String:
 	return _verified.get("equipment_d2_origin_wire","") if _verified.get("part")==EQUIPMENT_D2_READ and verified_revision(expected) else ""
@@ -1143,8 +1145,10 @@ func worker(job: Dictionary) -> void:
 		if wallets.is_empty():
 			get_tree().quit(8); return
 	elif source.has("equipment_d3"):
-		if part!=EQUIPMENT_D3_COLD or not Store.worker_equipment_d3_cold(source):
+		var d3: Dictionary=Store.worker_equipment_d3_cold(source) if part==EQUIPMENT_D3_COLD else {}
+		if d3.is_empty():
 			get_tree().quit(8); return
+		if not d3.wire.is_empty(): wallets="strict-origin "+d3.wire
 	elif source.has("equipment_d2"):
 		var d2: Dictionary=Store.worker_installed_equipment_d2_read(source) if part==EQUIPMENT_D2_READ else {}
 		if d2.is_empty():

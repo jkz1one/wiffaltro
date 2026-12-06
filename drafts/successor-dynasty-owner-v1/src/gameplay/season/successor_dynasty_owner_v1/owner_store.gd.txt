@@ -3899,6 +3899,18 @@ static func worker_installed_equipment_d2_read(source: Dictionary) -> Dictionary
 static func _remember_equipment_d2_origin(source: Dictionary,wire: String) -> void:
 	if not _installed_dugout_d1_lane() or _installed_equipment_d2_bound!=source.bytes or not _matches(source.bytes): return
 	var chain:=EarnedNamedBase.equipment_d2_opening_chain(source.equipment_d2,source.pages)
+	_publish_equipment_d2_origin(source.bytes,chain,wire)
+
+# D3 obtains the same immutable D1 opening origin through its exact
+# source-bound reader. The later D2 closes and D3 journal are not cached.
+static func _remember_equipment_d3_origin(source: Dictionary,wire: String) -> void:
+	if not _installed_dugout_d1_lane() or _installed_equipment_d3_bound!=source.bytes or not _matches(source.bytes): return
+	var parent:=EarnedNamedBase.equipment_d3_draft_parent(source.equipment_d3,source.pages)
+	if parent.is_empty():return
+	var chain:=EarnedNamedBase.equipment_d2_opening_chain(parent,source.pages.slice(0,-1))
+	_publish_equipment_d2_origin(source.bytes,chain,wire)
+
+static func _publish_equipment_d2_origin(expected: PackedByteArray,chain: Dictionary,wire: String) -> void:
 	if _equipment_d2_origin_aggregate(chain,wire).is_empty():return
 	var message:=_equipment_d2_origin_message(chain,wire)
 	if message.is_empty():return
@@ -3920,7 +3932,7 @@ static func _remember_equipment_d2_origin(source: Dictionary,wire: String) -> vo
 		f.flush()
 		ok=f.get_error()==OK
 	f.close()
-	if ok and _matches(source.bytes) and not _installed_paths_blocked() and _doubleheader_private_file(path) and DirAccess.rename_absolute(tmp,path)==OK:return
+	if ok and _matches(expected) and not _installed_paths_blocked() and _doubleheader_private_file(path) and DirAccess.rename_absolute(tmp,path)==OK:return
 	DirAccess.remove_absolute(tmp)
 
 
@@ -16415,6 +16427,8 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		if d3==null or not _matches(expected): return {}
 		_invalidate()
 		_installed_equipment_d3_bound=expected.duplicate()
+		var strict_origin: String=reader.equipment_d3_strict_origin_wire(expected)
+		if not strict_origin.is_empty(): _remember_equipment_d3_origin(source,strict_origin)
 		return _installed_equipment_d3_view(expected,source.equipment_d3,d3)
 	if source.has("equipment_d2"):
 		var d2:=EarnedNamedBase.local_equipment_d2_draft(source.equipment_d2)
@@ -16954,12 +16968,19 @@ static func worker_equipment_d3_birth(source: Dictionary) -> String:
 	return Owner.Life.digest(staged.value)+":"+BaseArchive._hash(staged.page)
 
 
-static func worker_equipment_d3_cold(source: Dictionary) -> bool:
-	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d3"): return false
+static func worker_equipment_d3_cold(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d3"): return {}
 	var parent:=EarnedNamedBase.equipment_d3_draft_parent(source.equipment_d3,source.pages)
-	if parent.is_empty(): return false
-	var before:=_equipment_d3_opening_in_worker(parent,source.pages.slice(0,-1))
-	return not before.is_empty() and EarnedNamedBase.restore_equipment_d3_after_verified_opening(source.equipment_d3,source.pages,before)!=null
+	if parent.is_empty(): return {}
+	var chain:=EarnedNamedBase.equipment_d2_opening_chain(parent,source.pages.slice(0,-1))
+	if chain.is_empty(): return {}
+	var initial:=_equipment_d2_local_origin(chain)
+	var strict:=initial.is_empty()
+	if strict: initial=EarnedNamedBase._verified_equipment_d2_title_aggregate(chain.origin,chain.pages)
+	var before:=EarnedNamedBase.fold_equipment_d2_verified_opening(chain,initial)
+	if before.is_empty() or EarnedNamedBase.restore_equipment_d3_after_verified_opening(source.equipment_d3,source.pages,before)==null: return {}
+	var wire: String="typed:"+Marshalls.raw_to_base64(var_to_bytes(initial)) if strict else ""
+	return {"wire":wire if not _equipment_d2_origin_aggregate(chain,wire).is_empty() else ""}
 
 
 static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
