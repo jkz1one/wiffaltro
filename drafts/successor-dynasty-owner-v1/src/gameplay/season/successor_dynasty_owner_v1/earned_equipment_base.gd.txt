@@ -218,6 +218,48 @@ static func project_equipment_d2_opening(draft: SeasonState,human: Array,reports
 static func validate_equipment_d2_opening(draft: SeasonState,human: Array) -> bool:
 	return not project_equipment_d2_opening(draft,human,[]).is_empty()
 
+# Exact next managed regular date from an already replayed paid prefix.
+# The compact installed carrier currently grants only date 1 (Game 2).
+static func equipment_d2_regular_fixture(season: SeasonState,date: int) -> Dictionary:
+	if date<1 or date>=REGULAR_LIMIT or season==null or season.career==null or season.build==null \
+			or season.physical==null or season.opponents==null or not season.league_live \
+			or season.opponents.clubs.size()!=5 or season.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE \
+			or not Archive.C.same(season.league_rules,LeagueRules.capture_tier("equipment",2)) \
+			or not _regular_boundary(season,date) or not season.physical.pending.is_empty() \
+			or not season.physical.needed.is_empty() or not season.physical.error.is_empty() \
+			or season.physical.projecting or season.physical.cursor!=2*date or season.build._visit.number!=date \
+			or season.build.pack_pending() or not season.home_property.is_empty() \
+			or not season.npc_venues.is_empty() or not season.final_venue.is_empty() \
+			or not season.inventory_rules.is_empty() or not season._league_home_context.is_empty(): return {}
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	if not starts.detached_equipment_d2_draft(season.career.start_basis) or not starts.valid(season.career.start_basis): return {}
+	for i: int in 3*date:
+		if season.results[i].get("id")!=i: return {}
+	for i: int in date:
+		if season.player_results[i].get("id")!=3*i or season.physical.reports[2*i].get("fixture")!=3*i+1 \
+				or season.physical.reports[2*i+1].get("fixture")!=3*i+2: return {}
+	var fixture:=season.pending_fixture()
+	if fixture.get("id")!=3*date or fixture.get("round")!=date or (fixture.get("away")!=0 and fixture.get("home")!=0) \
+			or not Archive.C.same(fixture,SeasonVenues.fixture_for_id(season,3*date)): return {}
+	return fixture
+
+static func equipment_d2_regular_match(season: SeasonState,date: int) -> MatchState:
+	var fixture:=equipment_d2_regular_fixture(season,date)
+	return null if fixture.is_empty() else Archive._owner().Adapter.OrdinaryFixtures._match_materialized(season,fixture)
+
+static func validate_equipment_d2_regular_human(season: SeasonState,date: int,human: Array) -> bool:
+	var fixture:=equipment_d2_regular_fixture(season,date)
+	if fixture.is_empty() or human.size()!=13 or human[0]!=fixture.id: return false
+	var api:=Archive._owner()
+	var witness: Dictionary={"human":human,"reports":[]}
+	if not api.Adapter.OrdinaryPending.Evidence.pending_shape(witness,season.league_rules,api.Adapter.Ordinary.Catalog.game_signature()): return false
+	season.set_meta("equipment_d2_regular_projection",date)
+	var projected: Dictionary=api.Adapter.OrdinaryPending.Original._project_candidate(season,witness)
+	season.remove_meta("equipment_d2_regular_projection")
+	var next: Dictionary=projected.get("fixture",{})
+	return not projected.has("error") and next.get("id")==3*date+1 and season.physical.cursor==2*date \
+		and season.results.size()==3*date+1 and Archive.C.same(next,SeasonVenues.fixture_for_id(season,3*date+1))
+
 # A bounded journal on the exact, already settled opening. This is a
 # detached replay helper, not generic shop or Store admission.
 const EQUIPMENT_D2_SHOP_CAP: int=128
