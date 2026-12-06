@@ -1790,6 +1790,52 @@ func request_equipment_d2_retry(expected: PackedByteArray) -> void:
 	_lifecycle_dialog.popup_centered(Vector2i(640,240))
 	_lifecycle_dialog.get_cancel_button().grab_focus()
 
+func _equipment_d3_start_ready(expected: PackedByteArray) -> bool:
+	return _equipment_d2_retry_ready(expected) and installed_dugout_d1_draft.get("equipment_d3_available",false)
+
+func request_equipment_d3(expected: PackedByteArray) -> void:
+	if not _equipment_d3_start_ready(expected): return
+	_lifecycle_action="installed_equipment_d3_start"
+	_lifecycle_bytes=expected.duplicate()
+	_lifecycle_dialog.title="Draft Equipment D3?"
+	_lifecycle_dialog.dialog_text="Your D2 title, career history and Club Credits carry over. Start a new roster with zero Season Cash."
+	_lifecycle_dialog.popup_centered(Vector2i(640,240))
+	_lifecycle_dialog.get_cancel_button().grab_focus()
+
+func _begin_installed_equipment_d3(expected: PackedByteArray) -> void:
+	if not _equipment_d3_start_ready(expected): return
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_installed_equipment_d3.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking the banked D2 championship for Equipment D3. Nothing is being written."
+	show_season()
+	if not reader.start_equipment_d3_birth(expected):
+		_finish_installed_equipment_d3("refused",reader,_installed_dugout_d1_epoch,expected)
+
+func _finish_installed_equipment_d3(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var view: Dictionary={}
+	if outcome=="verified" and not _busy and saved_bytes==expected and menu!=null and menu.visible and menu.page=="home":
+		_busy=true
+		view=Store.start_installed_equipment_d3(self,expected,reader)
+		_busy=false
+	_drop_installed_dugout_d1()
+	if view.is_empty(): notice="The Equipment D3 draft was not confirmed. Use Continue to check the save."
+	else: _open_installed_dugout_d1(view)
+	show_season()
+
+func pick_installed_equipment_d3(id: String,expected: PackedByteArray) -> void:
+	if _busy or installed_dugout_d1_reading() or saved_bytes!=expected or menu==null \
+			or not menu.visible or menu.page!="home" or installed_dugout_d1_draft.get("state")!="equipment_d3_draft": return
+	_busy=true
+	var draft:=Store.pick_installed_equipment_d3(expected,id)
+	_busy=false
+	if draft.is_empty(): notice="That D3 pick was not saved. Use Continue before retrying."
+	else: _open_installed_dugout_d1(draft)
+	show_season()
+
 func request_equipment_d1_retry(expected: PackedByteArray) -> void:
 	if not _equipment_d1_retry_ready(expected): return
 	_lifecycle_action="installed_equipment_d1_retry"
@@ -1907,7 +1953,8 @@ func _continue_installed_dugout_d1() -> bool:
 	var equipment: bool=value.get("kind")==Store.EquipmentBase.DRAFT_KIND
 	var named: bool=value.get("kind")==Store.EarnedNamedBase.KIND
 	var equipment_d2: bool=value.get("kind")==Store.EarnedNamedBase.INSTALLED_EQUIPMENT_D2_DRAFT
-	if not equipment and not named and not equipment_d2 and value.get("kind")!=Store.INSTALLED_DUGOUT_D1_KIND: return false
+	var equipment_d3: bool=value.get("kind")==Store.EarnedNamedBase.EQUIPMENT_D3_DRAFT
+	if not equipment and not named and not equipment_d2 and not equipment_d3 and value.get("kind")!=Store.INSTALLED_DUGOUT_D1_KIND: return false
 	_installed_dugout_d1_epoch+=1
 	var reader:=InstalledD1Reader.new()
 	_installed_dugout_d1_reader=reader
@@ -1917,6 +1964,7 @@ func _continue_installed_dugout_d1() -> bool:
 	var tier: int=int(parts.get("tier",1))
 	if named: notice="Checking your earned %s season and its championship history. Nothing is being written."%Store.EarnedNamedBase.target(value).capitalize()
 	elif equipment_d2: notice="Checking your Equipment D2 draft and its championship history. Nothing is being written."
+	elif equipment_d3: notice="Checking your Equipment D3 draft and its championship history. Nothing is being written."
 	elif equipment: notice="Checking your Equipment draft and Dugout championship. Nothing is being written."
 	else: notice="Verifying your Dynasty season and Dugout career. Nothing is being written." if not parts.get("dynasty",{}).is_empty() or not Store._earned_dynasty_compact_head(value).is_empty() else \
 		"Verifying your Dugout D%d career in the background. Your save will not change."%tier
@@ -4585,6 +4633,11 @@ func _confirm_lifecycle() -> void:
 		if view.is_empty(): notice="Scramble could not start. Your banked Dugout season is unchanged."
 		else: _open_installed_dugout_d1(view)
 		show_season()
+		return
+	if action=="installed_equipment_d3_start":
+		var before:=_lifecycle_bytes.duplicate()
+		_cancel_lifecycle()
+		_begin_installed_equipment_d3(before)
 		return
 	if action=="installed_equipment_d2_retry":
 		var before:=_lifecycle_bytes.duplicate()

@@ -110,6 +110,7 @@ const EarnedNamedBase = preload("earned_named_base.gd")
 static var _installed_equipment_bound: PackedByteArray
 static var _installed_named_base_bound: PackedByteArray
 static var _installed_equipment_d2_bound: PackedByteArray
+static var _installed_equipment_d3_bound: PackedByteArray
 static var _installed_standard_d1_bound: PackedByteArray
 static var _installed_standard_d2_bound: PackedByteArray
 static var _installed_standard_d4_bound: PackedByteArray
@@ -730,6 +731,7 @@ static func _invalidate() -> void:
 	_installed_equipment_bound=PackedByteArray()
 	_installed_named_base_bound=PackedByteArray()
 	_installed_equipment_d2_bound=PackedByteArray()
+	_installed_equipment_d3_bound=PackedByteArray()
 	_installed_dugout_d1_bound={}
 	_installed_dugout_d1_play={}
 	_installed_dugout_d1_cpu={}
@@ -4413,6 +4415,8 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 		return _installed_named_base_source(before,decoded)
 	if decoded is Dictionary and decoded.get("kind")==EarnedNamedBase.INSTALLED_EQUIPMENT_D2_DRAFT:
 		return _installed_equipment_d2_source(before,decoded)
+	if decoded is Dictionary and decoded.get("kind")==EarnedNamedBase.EQUIPMENT_D3_DRAFT:
+		return _installed_equipment_d3_source(before,decoded)
 	var parts: Dictionary
 	var retry: Dictionary={}
 	var retry_opening: Array=[]
@@ -16402,6 +16406,13 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 			or not reader.verified_revision(expected): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.is_empty() or source.bytes!=expected: return {}
+	if source.has("equipment_d3"):
+		if not reader.equipment_d3_cold_verified(expected): return {}
+		var d3:=EarnedNamedBase.local_equipment_d3_draft(source.equipment_d3)
+		if d3==null or not _matches(expected): return {}
+		_invalidate()
+		_installed_equipment_d3_bound=expected.duplicate()
+		return _installed_equipment_d3_view(expected,source.equipment_d3,d3)
 	if source.has("equipment_d2"):
 		var d2:=EarnedNamedBase.local_equipment_d2_draft(source.equipment_d2)
 		if d2==null or not _matches(expected): return {}
@@ -16902,6 +16913,112 @@ static func _installed_equipment_d2_source(body: PackedByteArray,value: Dictiona
 		pages.append(member.bytes)
 	return {"bytes":body,"pin":pins.back(),"pages":pages,"equipment_d2":value}
 
+static func _installed_equipment_d3_source(body: PackedByteArray,value: Dictionary) -> Dictionary:
+	var pins:=EarnedNamedBase.equipment_d3_draft_pins(value)
+	if body.is_empty() or body.size()>65536 or pins.is_empty() or not _installed_dugout_d1_page_root(false): return {}
+	var pages: Array[PackedByteArray]=[]
+	for pin: String in pins:
+		var path:=_installed_dugout_d1_page_path(pin)
+		if path.is_empty() or not _base_archive_absent(path+".tmp"): return {}
+		var member:=_base_archive_member(path)
+		if member.is_empty() or not member.present or BaseArchive._hash(member.bytes)!=pin: return {}
+		pages.append(member.bytes)
+	return {"bytes":body,"pin":pins.back(),"pages":pages,"equipment_d3":value}
+
+
+static func _equipment_d3_title_seen(value: Dictionary) -> bool:
+	var dialect:=EarnedNamedBase.equipment_d2_rollover_dialect(value)
+	return not dialect.is_empty() and value[dialect].aggregate.get("titles",{}).get("equipment:2",false)==true \
+		and int(value.descriptor.basis.ordinal)<ClubCareer.MAX_RUNS
+
+
+static func _equipment_d3_opening_in_worker(parent: Dictionary,pages: Array) -> Dictionary:
+	var chain:=EarnedNamedBase.equipment_d2_opening_chain(parent,pages)
+	if chain.is_empty(): return {}
+	var initial:=_equipment_d2_local_origin(chain)
+	if initial.is_empty(): initial=EarnedNamedBase._verified_equipment_d2_title_aggregate(chain.origin,chain.pages)
+	return EarnedNamedBase.fold_equipment_d2_verified_opening(chain,initial)
+
+
+static func worker_equipment_d3_birth(source: Dictionary) -> String:
+	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d2") \
+			or not _equipment_d3_title_seen(source.equipment_d2): return ""
+	var value: Dictionary=source.equipment_d2
+	var before:=_equipment_d3_opening_in_worker(value,source.pages)
+	var staged:=EarnedNamedBase.stage_equipment_d3_after_verified_opening(value,before) if not before.is_empty() else {}
+	if staged.is_empty(): return ""
+	return Owner.Life.digest(staged.value)+":"+BaseArchive._hash(staged.page)
+
+
+static func worker_equipment_d3_cold(source: Dictionary) -> bool:
+	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d3"): return false
+	var parent:=EarnedNamedBase.equipment_d3_draft_parent(source.equipment_d3,source.pages)
+	if parent.is_empty(): return false
+	var before:=_equipment_d3_opening_in_worker(parent,source.pages.slice(0,-1))
+	return not before.is_empty() and EarnedNamedBase.restore_equipment_d3_after_verified_opening(source.equipment_d3,source.pages,before)!=null
+
+
+static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
+	return {"state":"equipment_d3_draft","bytes":body,"picks":draft.picks.duplicate(),
+		"offers":draft.offers(),"credits":int(value.descriptor.credits),"cash":draft.cash(),"tier":3}
+
+
+static func start_installed_equipment_d3(app: Variant,expected: PackedByteArray,reader: Node) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or saving or _ticket!=null or app.season!=null \
+			or expected.is_empty() or expected!=_installed_equipment_d2_bound or app.saved_bytes!=expected \
+			or not app.installed_dugout_d1_draft.get("equipment_d3_available",false) \
+			or not is_instance_valid(reader) or reader.get_script()!=load("installed_dugout_d1_reader.gd"): return {}
+	var proof: String=reader.equipment_d3_birth_proof(expected)
+	if proof.is_empty(): return {}
+	var source:=_installed_dugout_d1_source()
+	if source.is_empty() or source.bytes!=expected or not source.has("equipment_d2"): return {}
+	var staged:=EarnedNamedBase.project_worker_verified_equipment_d3(source.equipment_d2)
+	if staged.is_empty() or proof!=Owner.Life.digest(staged.value)+":"+BaseArchive._hash(staged.page): return {}
+	return _write_installed_equipment_d3(source,expected,staged.value,staged.draft,staged.page)
+
+
+static func pick_installed_equipment_d3(expected: PackedByteArray,id: String) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_equipment_d3_bound 			or not _installed_dugout_d1_lane(): return {}
+	var source:=_installed_dugout_d1_source()
+	if source.is_empty() or source.bytes!=expected or not source.has("equipment_d3"): return {}
+	var value: Dictionary=source.equipment_d3.duplicate(true)
+	var draft:=EarnedNamedBase.local_equipment_d3_draft(value)
+	if draft==null or not draft.replay_equipment_d3_draft_pick(id): return {}
+	value.picks=draft.picks.duplicate()
+	return _write_installed_equipment_d3(source,expected,value,draft)
+
+
+static func _write_installed_equipment_d3(source: Dictionary,expected: PackedByteArray,value: Dictionary,draft: SeasonState,new_page: PackedByteArray=PackedByteArray()) -> Dictionary:
+	var staged:=_native_materialize(value)
+	if staged.is_empty() or staged.bytes.size()>65536 or not Codec.same(staged.value,value) \
+			or draft==null or not Codec.same(draft.picks,value.picks): return {}
+	var pins:=EarnedNamedBase.equipment_d3_draft_pins(staged.value)
+	var append: bool=not new_page.is_empty()
+	if pins.is_empty() or pins.size()!=source.pages.size()+int(append): return {}
+	var pages: Array=source.pages.duplicate()
+	if append:
+		if not source.has("equipment_d2") or not value.picks.is_empty(): return {}
+		pages.append(new_page)
+		if not Codec.same(source.equipment_d2,EarnedNamedBase.equipment_d3_draft_parent(staged.value,pages)): return {}
+	elif not source.has("equipment_d3") or not Codec.same(source.equipment_d3.descriptor,value.descriptor) \
+			or not Codec.same(source.equipment_d3.picks,value.picks.slice(0,-1)): return {}
+	for i: int in range(pins.size()):
+		if BaseArchive._hash(pages[i])!=pins[i]: return {}
+	var again:=_installed_dugout_d1_source()
+	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
+	saving=true
+	var outcome: String="not_saved"
+	if not append or _keep_installed_dugout_d1_page(new_page):
+		outcome=_write_exact_result(staged.bytes,expected,false)
+	saving=false
+	if outcome!="saved":
+		if outcome=="renamed_unverified": _invalidate()
+		return {}
+	_invalidate()
+	_installed_equipment_d3_bound=staged.bytes.duplicate()
+	return _installed_equipment_d3_view(staged.bytes,staged.value,draft)
+
+
 static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
 	var held: bool=value.has("opening_held")
 	var paid: bool=value.has("opening_paid")
@@ -16945,6 +17062,7 @@ static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary
 			and (draft.champion>0 or final_paid),
 		"closed_award":int(career_close.award.total) if not career_close.is_empty() else 0,
 		"equipment_d2_retry_available":not career_close.is_empty() and int(value.descriptor.basis.ordinal)<ClubCareer.MAX_RUNS,
+		"equipment_d3_available":not career_close.is_empty() and _equipment_d3_title_seen(value),
 		"opening_cpu_scores":_d4_round_two_cpu_scores(value.get("opening_cpu",[])),
 		"shop_available":later_shop or (paid and not second and EquipmentBase.equipment_d2_shop_boundary(draft)),
 		"date":11 if final_ready else draft.round_index,
