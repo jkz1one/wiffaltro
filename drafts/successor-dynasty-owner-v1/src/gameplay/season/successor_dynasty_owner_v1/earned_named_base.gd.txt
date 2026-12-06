@@ -224,6 +224,48 @@ static func _replay_equipment_d1_title_close(value: Dictionary,pages: Array) -> 
 	if sealed.is_empty() or sealed.page!=pages.back() or not Archive.C.same(sealed.record,value.title_close): return {}
 	return {"draft":checked.draft,"aggregate":sealed.record.aggregate}
 
+# A closed title is required; callers cannot supply a title flag, tier,
+# aggregate or seeded draft as authority. Return a detached factory result
+# and its portable descriptor, not a Store write or installed route.
+static func stage_equipment_d2_draft(source: Dictionary,pages: Array) -> Dictionary:
+	if not _route_value(source) or not source.has("title_close") or source.has("missed_close"): return {}
+	var pins:=title_close_pins(source)
+	if pins.size()<3 or pins.size()>=ClubCareer.MAX_RUNS or pages.size()!=pins.size(): return {}
+	var checked:=_replay_equipment_d1_title_close(source,pages)
+	if checked.is_empty(): return {}
+	var season: SeasonState=checked.draft
+	var before: Dictionary=season.career.start_basis
+	var head: Dictionary=source.title_close.head
+	var close:=Archive._page(pages.back(),head,pins.size())
+	if close.is_empty(): return {}
+	var award: Dictionary=source.title_close.award
+	var aggregate: Dictionary=checked.aggregate
+	var edge:=Progress.earned_next_tier(season,"equipment",2,close.close.id,close.close.native_session_sha256,award,aggregate)
+	if edge.is_empty() or edge.aggregate_sha256!=close.close.aggregate_sha256: return {}
+	var api:=Archive._owner()
+	var ordinal: int=pins.size()+1
+	var seed: int=("ordinary:%s:%d:nextseed"%[before.lineage,ordinal]).hash() & 0x7fffffff
+	var runtime: Script=api.Adapter.OrdinaryRuntime
+	var start: Script=runtime.CommonStart
+	var basis: Dictionary=start.make(seed,before.lineage,ordinal,pins.size(),edge.aggregate_sha256,api.Common.projection_from(aggregate,before))
+	basis=start.bind_equipment_d2_draft(basis,pins)
+	var draft: SeasonState=null if basis.is_empty() else runtime.create_equipment_d2_draft(basis)
+	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() \
+			or draft.build.cash()!=0 or draft.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE \
+			or not Archive.C.same(draft.league_rules,LeagueRules.capture_tier("equipment",2)): return {}
+	var descriptor: Dictionary={"kind":"detached-equipment-d2-draft-v1","version":1,"head":head.duplicate(true),
+		"source_sha256":Life.digest(source),"entitlement":edge,"basis":basis,"credits":int(aggregate.currency)}
+	return {"descriptor":descriptor,"draft":draft}
+
+static func restore_equipment_d2_draft(descriptor: Dictionary,source: Dictionary,pages: Array) -> Dictionary:
+	if not Archive.C.keys(descriptor,["kind","version","head","source_sha256","entitlement","basis","credits"]) \
+			or descriptor.kind!="detached-equipment-d2-draft-v1" or descriptor.version!=1 \
+			or not descriptor.head is Dictionary or not descriptor.entitlement is Dictionary or not descriptor.basis is Dictionary \
+			or not _route_value(source) or not source.has("title_close") \
+			or descriptor.source_sha256!=Life.digest(source) or not Archive.C.same(descriptor.head,source.title_close.head): return {}
+	var staged:=stage_equipment_d2_draft(source,pages)
+	return staged if not staged.is_empty() and Archive.C.same(descriptor,staged.descriptor) else {}
+
 # The display keeps the original birth and terminal images unchanged.
 # An additional page links the authenticated loss and its one career award.
 static func missed_close_pins(value: Dictionary) -> Array:
