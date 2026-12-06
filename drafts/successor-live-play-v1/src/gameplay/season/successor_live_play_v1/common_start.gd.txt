@@ -13,6 +13,8 @@ const EQUIPMENT_D1_RETRY_VERSION: int=16
 const EQUIPMENT_D2_DRAFT: String="equipment-d1-title-to-equipment-d2-draft-v1"
 const EQUIPMENT_D2_RETRY: String="equipment-d2-missed-to-equipment-d2-draft-v1"
 const EQUIPMENT_D2_DRAFT_VERSION: int=17
+const EQUIPMENT_D3_DRAFT_VERSION: int=18
+const EQUIPMENT_D3_DRAFT: String="equipment-d2-title-to-equipment-d3-draft-v1"
 const SPONSOR_D1_CHAIN_ARCHIVED: String="standard-sponsorship-to-sponsorship-d1-chain-v1"
 const STANDARD_CHAIN: String="standard-base-third-archive-v1"
 const STANDARD_CHAIN_OPENING: String="standard-base-third-opening-v1"
@@ -67,11 +69,14 @@ static func valid(value: Variant) -> bool:
 	if not value is Dictionary or not Builds._primitive(value) or value.get("kind")!=KIND: return false
 	var archived: bool=value.has("archive_origin")
 	if not SeasonOwnership._keys(value,FIELDS+(["archive_origin"] if archived else [])) \
-		or not SeasonOwnership._whole(value.version,2 if archived else 1,EQUIPMENT_D2_DRAFT_VERSION if archived else 1): return false
+		or not SeasonOwnership._whole(value.version,2 if archived else 1,EQUIPMENT_D3_DRAFT_VERSION if archived else 1): return false
 	if archived:
 		var origin: Variant=value.archive_origin
 		if not origin is Dictionary: return false
-		if value.version==EQUIPMENT_D2_DRAFT_VERSION:
+		if value.version==EQUIPMENT_D3_DRAFT_VERSION:
+			if not SeasonOwnership._whole(value.ordinal,5,ClubCareer.MAX_RUNS) \
+					or not _equipment_ordered_origin(value,origin,EQUIPMENT_D3_DRAFT): return false
+		elif value.version==EQUIPMENT_D2_DRAFT_VERSION:
 			if not _equipment_ordered_origin(value,origin,EQUIPMENT_D2_DRAFT) \
 					and (not SeasonOwnership._whole(value.ordinal,5,ClubCareer.MAX_RUNS) or not _equipment_ordered_origin(value,origin,EQUIPMENT_D2_RETRY)): return false
 		elif value.version==EQUIPMENT_D1_RETRY_VERSION:
@@ -164,6 +169,18 @@ static func equipment_d1_retry(basis: Dictionary) -> bool:
 
 static func detached_equipment_d2_draft(basis: Dictionary) -> bool:
 	return basis.get("kind")==KIND and basis.get("version")==EQUIPMENT_D2_DRAFT_VERSION
+
+static func detached_equipment_d3_draft(basis: Dictionary) -> bool:
+	return basis.get("kind")==KIND and basis.get("version")==EQUIPMENT_D3_DRAFT_VERSION
+
+# Structural birth contract. The installed archive owner, not this binder,
+# decides whether the previous championship actually earned Equipment D3.
+static func bind_equipment_d3_draft(basis: Dictionary,pins: Array) -> Dictionary:
+	if not valid(basis) or basis.version!=1: return {}
+	var result: Dictionary=basis.duplicate(true)
+	result.version=EQUIPMENT_D3_DRAFT_VERSION
+	result.archive_origin={"kind":EQUIPMENT_D3_DRAFT,"ordered_sha256":pins.duplicate()}
+	return result if valid(result) else {}
 
 static func equipment_d2_retry(basis: Dictionary) -> bool:
 	return detached_equipment_d2_draft(basis) and basis.get("archive_origin",{}).get("kind")==EQUIPMENT_D2_RETRY
@@ -379,6 +396,9 @@ static func archive_origin_kind(league: Variant) -> String:
 
 static func _archive_target(basis: Dictionary,build: SeasonBuild) -> bool:
 	if not basis.has("archive_origin"): return true
+	if detached_equipment_d3_draft(basis):
+		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("equipment",3)) \
+			and build.d1_pricing_valid() and build.d3_sponsors_valid() and not build.d4_sponsors_valid()
 	if equipment_d1_retry(basis) or detached_equipment_d2_draft(basis):
 		var tier: int=2 if detached_equipment_d2_draft(basis) else 1
 		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("equipment",tier)) \
