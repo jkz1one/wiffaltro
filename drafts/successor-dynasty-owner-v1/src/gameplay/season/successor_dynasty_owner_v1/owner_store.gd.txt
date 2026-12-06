@@ -3645,7 +3645,9 @@ static func _installed_named_base_source(body: PackedByteArray,value: Dictionary
 	var count_allowed: bool=(count>=3 and count<ClubCareer.MAX_RUNS) if EarnedNamedBase.equipment_d1_retry(value) else count in [2,3]
 	if head.is_empty() or not count_allowed or head.ordinal!=count+1 \
 			or head.pages!=pins or BaseArchive._hash(head_bytes)!=value.offer.get("head_sha256"): return {}
-	var ordered: Array=EarnedNamedBase.missed_close_pins(value) if value.has("missed_close") else head.pages
+	var ordered: Array=head.pages
+	if value.has("missed_close"): ordered=EarnedNamedBase.missed_close_pins(value)
+	elif value.has("title_close"): ordered=EarnedNamedBase.title_close_pins(value)
 	if ordered.is_empty(): return {}
 	var pages: Array[PackedByteArray]=[]
 	for pin: String in ordered:
@@ -3887,6 +3889,13 @@ static func _installed_named_base_view(body: PackedByteArray,value: Dictionary,d
 			view.credits=int(value.missed_close.aggregate.currency)
 			view.equipment_missed_award=int(value.missed_close.award.total)
 			view.equipment_retry_available=true
+	if EarnedNamedBase.target(value)=="equipment" and view.finish=="final_champion":
+		var title_closed: bool=value.has("title_close")
+		view.title_close_available=not title_closed and draft.career.start_basis.get("ordinal",ClubCareer.MAX_RUNS)<ClubCareer.MAX_RUNS
+		view.close_available=view.title_close_available
+		if title_closed:
+			view.credits=int(value.title_close.aggregate.currency)
+			view.equipment_title_award=int(value.title_close.award.total)
 	if EarnedNamedBase.equipment_d1_retry(value):
 		view.equipment_retry=true
 	if EarnedNamedBase.target(value)=="scramble":
@@ -16705,20 +16714,29 @@ static func start_installed_equipment_d1_retry(app: Variant,expected: PackedByte
 # Keep the original D1 view and admission receipt; append the new award
 # only under the exact current head lease. Immutable pages go first.
 static func complete_installed_equipment_d1_missed(app: Variant) -> Dictionary:
-	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null \
+	return _complete_installed_equipment_d1(app,false)
+
+static func complete_installed_equipment_d1_title(app: Variant) -> Dictionary:
+	return _complete_installed_equipment_d1(app,true)
+
+static func _complete_installed_equipment_d1(app: Variant,title: bool) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or saving or _ticket!=null \
 			or app.installed_dugout_d1_draft.get("state")!="equipment_d1_paid" \
-			or not app.installed_dugout_d1_draft.get("close_available",false): return {}
+			or not app.installed_dugout_d1_draft.get("close_available",false) \
+			or app.installed_dugout_d1_draft.get("title_close_available",false)!=title: return {}
 	var expected: PackedByteArray=app.saved_bytes
 	var source:=_bound_installed_named_game(expected)
 	if source.is_empty() or not source.has("named_base") or EarnedNamedBase.target(source.named_base)!="equipment" \
-			or source.named_base.has("missed_close") \
+			or source.named_base.has("missed_close") or source.named_base.has("title_close") \
 			or source.pages.size()!=EarnedNamedBase.page_ids(source.named_base).size(): return {}
-	var sealed:=EarnedNamedBase.seal_equipment_d1_missed(source.named_base,source.draft)
+	var sealed: Dictionary=EarnedNamedBase.stage_bound_equipment_d1_title(source.named_base,source.draft) if title \
+		else EarnedNamedBase.seal_equipment_d1_missed(source.named_base,source.draft)
 	if sealed.is_empty(): return {}
+	var field: String="title_close" if title else "missed_close"
 	var value: Dictionary=source.named_base.duplicate()
-	value.missed_close=sealed.record
+	value[field]=sealed.record
 	var staged:=_native_materialize(value)
-	if staged.is_empty() or not Codec.same(staged.value.missed_close,sealed.record) or not EarnedNamedBase._route_value(staged.value): return {}
+	if staged.is_empty() or not Codec.same(staged.value.get(field),sealed.record) or not EarnedNamedBase._route_value(staged.value): return {}
 	var again:=_installed_dugout_d1_source()
 	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
 	saving=true
