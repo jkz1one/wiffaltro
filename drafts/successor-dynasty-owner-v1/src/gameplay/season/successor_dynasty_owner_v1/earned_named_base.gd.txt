@@ -35,7 +35,19 @@ static func page_ids(value: Dictionary) -> Array:
 	var goal:=target(value)
 	if goal.is_empty(): return []
 	var offer: Dictionary=value.offer
-	if equipment_d1_retry(value): return [offer.get("origin_page_sha256"),offer.get("prior_title_page_sha256"),offer.get("close_page_sha256")]
+	if equipment_d1_retry(value):
+		var first: Variant=offer.get("origin_page_sha256")
+		var second: Variant=offer.get("prior_title_page_sha256")
+		var last: Variant=offer.get("close_page_sha256")
+		var pins: Variant=offer.get("retry_pages",[first,second,last])
+		if not pins is Array or pins.size()<3 or pins.size()>=ClubCareer.MAX_RUNS \
+				or (offer.has("retry_pages") and pins.size()==3) \
+				or pins[0]!=first or pins[1]!=second or pins.back()!=last: return []
+		var seen: Dictionary={}
+		for pin: Variant in pins:
+			if not Archive._digest(pin) or seen.has(pin): return []
+			seen[pin]=true
+		return pins
 	if equipment_source_goal(goal) or goal=="doubleheader": return [offer.get("origin_page_sha256"),offer.get("close_page_sha256")]
 	return [offer.get("origin_page_sha256"),offer.get("prior_title_page_sha256"),offer.get("close_page_sha256")]
 
@@ -149,15 +161,17 @@ static func restore_equipment_d1_title(head_bytes: PackedByteArray, pages: Array
 # The display keeps the original birth and terminal images unchanged.
 # An additional page links the authenticated loss and its one career award.
 static func missed_close_pins(value: Dictionary) -> Array:
-	if target(value)!="equipment" or equipment_d1_retry(value) or not value.get("head") is Dictionary: return []
+	if target(value)!="equipment" or not value.get("head") is Dictionary: return []
 	var close: Variant=value.get("missed_close")
 	if not Archive.C.keys(close,["head","aggregate","award"]) or not close.head is Dictionary \
 			or not close.aggregate is Dictionary or not close.award is Dictionary \
 			or close.award.get("finish")!="missed" or close.award.get("version")!=2: return []
 	var older:=Archive._head(Archive._wire(value.head))
 	var next:=Archive._head(Archive._wire(close.head))
-	if older.is_empty() or older.ordinal!=3 or next.is_empty() or next.ordinal!=4 \
-			or next.root!=older.root or not Archive.C.same(next.pages.slice(0,2),page_ids(value)): return []
+	var prefix:=page_ids(value)
+	if prefix.is_empty() or older.is_empty() or not Archive.C.same(older.pages,prefix) \
+			or next.is_empty() or next.ordinal!=int(older.ordinal)+1 or next.root!=older.root \
+			or not Archive.C.same(next.pages.slice(0,prefix.size()),prefix): return []
 	return next.pages
 
 # Called only from the exact installed Store lease or a full cold replay.
@@ -167,11 +181,16 @@ static func seal_equipment_d1_missed(value: Dictionary, season: SeasonState) -> 
 			or value.get("rounds",[]).size()!=10 or value.has("playoffs") or season==null \
 			or Equipment.finish(season)!="missed" or not Archive.C.same(capture_current(value,season),value.current): return {}
 	var basis: Dictionary=season.career.start_basis
-	var id: String="%s:3:close"%basis.get("lineage","")
+	var ordinal: int=int(basis.get("ordinal",0))
+	var id: String="%s:%d:close"%[basis.get("lineage",""),ordinal]
+	var prefix:=page_ids(value)
+	var prior_head:=Archive._head(Archive._wire(value.head))
+	if prefix.is_empty() or prior_head.is_empty() or prior_head.ordinal!=ordinal \
+			or not Archive.C.same(prior_head.pages,prefix) or prefix.size()+1!=ordinal: return {}
 	var folded:=Progress.fold_installed_equipment_d1_missed(value.aggregate,season,id)
-	if folded.is_empty() or folded.aggregate.closed!=3 or folded.receipt.get("finish")!="missed" \
+	if folded.is_empty() or folded.aggregate.closed!=ordinal or folded.receipt.get("finish")!="missed" \
 			or not Archive.C.same(folded.aggregate.titles,value.aggregate.titles): return {}
-	var record: Dictionary={"reason":"complete","ordinal":3,"id":id,"league":"equipment","tier":1,
+	var record: Dictionary={"reason":"complete","ordinal":ordinal,"id":id,"league":"equipment","tier":1,
 		"session_sha256":Life.digest(value),"native_session_sha256":Life.digest(value.current),
 		"aggregate_sha256":Life.digest(folded.aggregate),"receipt":folded.receipt}
 	var chain:=Archive.make_page_and_head(Archive._wire(value.head),value,record)
@@ -182,38 +201,41 @@ static func seal_equipment_d1_missed(value: Dictionary, season: SeasonState) -> 
 
 static func _replay_equipment_d1_missed(value: Dictionary,pages: Array) -> Dictionary:
 	var pins:=missed_close_pins(value)
-	if pins.size()!=3 or pages.size()!=3 or not pages[2] is PackedByteArray or Archive._hash(pages[2])!=pins[2]: return {}
+	if pins.size()<3 or pages.size()!=pins.size() or not pages.back() is PackedByteArray \
+			or Archive._hash(pages.back())!=pins.back(): return {}
 	var old:=value.duplicate()
 	old.erase("missed_close")
-	var checked:=replay(old,pages.slice(0,2))
+	var checked:=replay(old,pages.slice(0,pins.size()-1))
 	if checked.is_empty(): return {}
 	var sealed:=seal_equipment_d1_missed(old,checked.draft)
-	if sealed.is_empty() or sealed.page!=pages[2] or not Archive.C.same(sealed.record,value.missed_close): return {}
+	if sealed.is_empty() or sealed.page!=pages.back() or not Archive.C.same(sealed.record,value.missed_close): return {}
 	return {"draft":checked.draft,"aggregate":sealed.record.aggregate}
 
 # Only use a banked source authenticated by the bound Store or rederived
 # from the immutable close in the cold reader. The new published head links
-# the same three files, without nesting the prior save into a new draft.
+# the ordered files, without nesting the prior save into a new draft.
 static func stage_equipment_d1_retry(source: Dictionary,terminal: SeasonState,page: PackedByteArray) -> Dictionary:
 	var pins:=missed_close_pins(source)
-	if pins.size()!=3 or Archive._hash(page)!=pins[2] or terminal==null or terminal.career==null \
+	if pins.size()<3 or Archive._hash(page)!=pins.back() or terminal==null or terminal.career==null \
 			or Equipment.finish(terminal)!="missed" or not Archive.C.same(capture_current(source,terminal),source.current): return {}
 	var closed: Dictionary=source.missed_close
 	var before: Dictionary=terminal.career.start_basis
 	var lineage: String=before.get("lineage","")
-	var close_id: String="%s:3:close"%lineage
-	var prior_id:=Archive._page(page,closed.head,3)
+	var ordinal: int=pins.size()
+	if before.get("ordinal")!=ordinal or before.get("common_sequence")!=ordinal-1: return {}
+	var close_id: String="%s:%d:close"%[lineage,ordinal]
+	var prior_id:=Archive._page(page,closed.head,ordinal)
 	if prior_id.is_empty() or prior_id.close.get("id")!=close_id or prior_id.close.get("tier")!=1 \
 			or prior_id.close.get("league")!="equipment" or prior_id.close.get("reason")!="complete" \
 			or prior_id.close.get("native_session_sha256")!=Life.digest(source.current) \
 			or not Archive.C.same(prior_id.close.get("receipt"),closed.award): return {}
 	var aggregate: Dictionary=closed.aggregate
-	if not Progress.valid(aggregate) or aggregate.closed!=3 or aggregate.titles!={"dugout:0":true,"equipment:0":true} \
+	if not Progress.valid(aggregate) or aggregate.closed!=ordinal or aggregate.titles!={"dugout:0":true,"equipment:0":true} \
 			or Life.digest(aggregate)!=prior_id.close.get("aggregate_sha256"): return {}
 	var api:=Archive._owner()
-	var seed: int=("ordinary:%s:4:nextseed"%lineage).hash() & 0x7fffffff
+	var seed: int=("ordinary:%s:%d:nextseed"%[lineage,ordinal+1]).hash() & 0x7fffffff
 	var starts: Script=api.Adapter.OrdinaryRuntime.CommonStart
-	var basis: Dictionary=starts.make(seed,lineage,4,3,Life.digest(aggregate),api.Common.projection_from(aggregate,before))
+	var basis: Dictionary=starts.make(seed,lineage,ordinal+1,ordinal,Life.digest(aggregate),api.Common.projection_from(aggregate,before))
 	basis=starts.bind_equipment_d1_retry(basis,pins)
 	var draft: SeasonState=null if basis.is_empty() else api.Adapter.OrdinaryRuntime.create_common(basis,"equipment")
 	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() or draft.build.cash()!=0 \
@@ -222,21 +244,47 @@ static func stage_equipment_d1_retry(source: Dictionary,terminal: SeasonState,pa
 	if current.is_empty(): return {}
 	var offer: Dictionary={"route":EQUIPMENT_D1_RETRY,"source_close":close_id,
 		"source_session_sha256":prior_id.close.native_session_sha256,"origin_page_sha256":pins[0],
-		"prior_title_page_sha256":pins[1],"close_page_sha256":pins[2],"head_sha256":Archive._hash(Archive._wire(closed.head)),
+		"prior_title_page_sha256":pins[1],"close_page_sha256":pins.back(),"head_sha256":Archive._hash(Archive._wire(closed.head)),
 		"basis_sha256":Life.digest(basis)}
+	if pins.size()>3: offer.retry_pages=pins.duplicate()
 	var value: Dictionary={"kind":KIND,"version":1,"offer":offer,"head":closed.head,
 		"aggregate":aggregate,"receipt":closed.award,"current":current}
 	return {"value":value,"draft":draft,"page":page}
 
-static func _replay_equipment_retry_birth(last: Dictionary,pages: Array) -> Dictionary:
-	if last.close.get("league")!="equipment" or last.close.get("tier")!=1: return {}
-	var checked:=replay(last.image,pages.slice(0,2))
-	if checked.is_empty(): return {}
-	var sealed:=seal_equipment_d1_missed(last.image,checked.draft)
-	if sealed.is_empty() or sealed.page!=pages[2]: return {}
-	var source: Dictionary=last.image.duplicate()
-	source.missed_close=sealed.record
-	return stage_equipment_d1_retry(source,checked.draft,pages[2])
+# Rebuild the first source once, then advance each distinct paid terminal
+# from its already proved birth. Do not recurse through prior attempts.
+static func _replay_equipment_retry_birth(head: Dictionary,pages: Array) -> Dictionary:
+	var birth: Dictionary={}
+	for index: int in range(2,pages.size()):
+		var last:=Archive._page(pages[index],head,index+1)
+		if last.is_empty() or last.close.get("league")!="equipment" or last.close.get("tier")!=1 \
+				or last.close.get("reason")!="complete" or not _route_value(last.image) \
+				or target(last.image)!="equipment" or last.image.has("missed_close"): return {}
+		var old: Dictionary=last.image
+		var checked: Dictionary
+		if index==2:
+			if old.offer.get("route")!=EQUIPMENT_TO_D1: return {}
+			checked=replay(old,pages.slice(0,2))
+		else:
+			if not equipment_d1_retry(old) or not Archive.C.same(old.head,birth.value.head): return {}
+			checked=_replay_equipment_retry_tail(old,birth)
+		if checked.is_empty(): return {}
+		var sealed:=seal_equipment_d1_missed(old,checked.draft)
+		if sealed.is_empty() or sealed.page!=pages[index]: return {}
+		var source: Dictionary=old.duplicate()
+		source.missed_close=sealed.record
+		birth=stage_equipment_d1_retry(source,checked.draft,pages[index])
+		if birth.is_empty(): return {}
+	return birth
+
+static func _replay_equipment_retry_tail(value: Dictionary,computed: Dictionary) -> Dictionary:
+	var state: Variant=value.current.get("state")
+	var picks: Variant=state.get("picks") if state is Dictionary else null
+	if not picks is Array or picks.size()>4: return {}
+	var draft: SeasonState=computed.draft
+	for pick: Variant in picks:
+		if not pick is String or not draft.choose_player(pick): return {}
+	return _replay_nonpaired_tail(value,computed,draft,value.get("rounds",[]))
 
 # D2's authenticated championship is already banked. Re-use the native
 # source verification from the same-league D3 route, without folding it again.
@@ -629,7 +677,8 @@ static func _local_draft(value: Variant,live: bool,verified_current: bool) -> Se
 	var retry:=equipment_d1_retry(value)
 	if value.receipt.get("finish")!=("missed" if retry else "champion"): return null
 	var goal:=target(value)
-	var closed: int=3 if goal=="scramble" or retry else 2
+	var closed: int=page_ids(value).size() if retry else (3 if goal=="scramble" else 2)
+	if retry and closed<3: return null
 	var titles: Dictionary={"dugout:0":true}
 	if equipment_source_goal(goal): titles["equipment:0"]=true
 	else: titles["dugout:1"]=true
@@ -748,7 +797,9 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 	if value.has("missed_close"): return _replay_equipment_d1_missed(value,pages)
 	var goal:=target(value)
 	var paired: bool=goal=="doubleheader"
-	var expected: int=3 if goal=="scramble" or equipment_d1_retry(value) else 2
+	var retry:=equipment_d1_retry(value)
+	var expected: int=page_ids(value).size() if retry else (3 if goal=="scramble" else 2)
+	if retry and expected<3: return {}
 	if pages.size()!=expected: return {}
 	var digests: Array=[]
 	for page: Variant in pages:
@@ -756,12 +807,13 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 		digests.append(Archive._hash(page))
 	var head:=Archive._head(Archive._wire(value.head))
 	if head.is_empty() or head.ordinal!=expected+1 or head.pages!=digests or digests!=page_ids(value): return {}
+	if retry:
+		var birth:=_replay_equipment_retry_birth(head,pages)
+		return {} if birth.is_empty() else _replay_equipment_retry_tail(value,birth)
 	var closing:=Archive._page(pages.back(),head,expected)
 	if closing.is_empty() or closing.close.get("reason")!="complete": return {}
 	var computed: Dictionary={}
-	if equipment_d1_retry(value):
-		computed=_replay_equipment_retry_birth(closing,pages)
-	elif equipment_source_goal(goal):
+	if equipment_source_goal(goal):
 		if closing.close.get("league")!="equipment" or closing.close.get("tier")!=0: return {}
 		var recognized:=Equipment.replay_draft(closing.image,pages[0])
 		if recognized.is_empty(): return {}

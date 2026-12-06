@@ -3641,7 +3641,9 @@ static func _installed_named_base_source(body: PackedByteArray,value: Dictionary
 	var head_bytes:=BaseArchive._wire(value.head)
 	var head:=BaseArchive._head(head_bytes)
 	var pins:=EarnedNamedBase.page_ids(value)
-	if head.is_empty() or pins.size() not in [2,3] or head.ordinal!=pins.size()+1 \
+	var count: int=pins.size()
+	var count_allowed: bool=(count>=3 and count<ClubCareer.MAX_RUNS) if EarnedNamedBase.equipment_d1_retry(value) else count in [2,3]
+	if head.is_empty() or not count_allowed or head.ordinal!=count+1 \
 			or head.pages!=pins or BaseArchive._hash(head_bytes)!=value.offer.get("head_sha256"): return {}
 	var ordered: Array=EarnedNamedBase.missed_close_pins(value) if value.has("missed_close") else head.pages
 	if ordered.is_empty(): return {}
@@ -3879,8 +3881,8 @@ static func _installed_named_base_view(body: PackedByteArray,value: Dictionary,d
 			"results":draft.results.duplicate(true)}
 	var view:=_installed_equipment_view(body,value,draft)
 	view.equipment_award=int(value.receipt.total)
-	if EarnedNamedBase.target(value)=="equipment" and not EarnedNamedBase.equipment_d1_retry(value) and view.finish=="missed":
-		view.close_available=not value.has("missed_close")
+	if EarnedNamedBase.target(value)=="equipment" and view.finish=="missed":
+		view.close_available=not value.has("missed_close") and draft.career.start_basis.get("ordinal",ClubCareer.MAX_RUNS)<ClubCareer.MAX_RUNS
 		if value.has("missed_close"):
 			view.credits=int(value.missed_close.aggregate.currency)
 			view.equipment_missed_award=int(value.missed_close.award.total)
@@ -16695,8 +16697,9 @@ static func start_installed_equipment_d1_retry(app: Variant,expected: PackedByte
 	if not _installed_dugout_d1_entry_app(app) or app.season!=null or app.saved_bytes!=expected \
 			or not app.installed_dugout_d1_draft.get("equipment_retry_available",false): return {}
 	var source:=_bound_installed_named_game(expected)
-	if source.is_empty() or not source.has("named_base") or source.pages.size()!=3: return {}
-	var staged:=EarnedNamedBase.stage_equipment_d1_retry(source.named_base,source.draft,source.pages[2])
+	if source.is_empty() or not source.has("named_base") or source.pages.size()<3 \
+			or not source.named_base.has("missed_close"): return {}
+	var staged:=EarnedNamedBase.stage_equipment_d1_retry(source.named_base,source.draft,source.pages.back())
 	return _commit_installed_named_base(staged,source,expected)
 
 # Keep the original D1 view and admission receipt; append the new award
@@ -16708,7 +16711,8 @@ static func complete_installed_equipment_d1_missed(app: Variant) -> Dictionary:
 	var expected: PackedByteArray=app.saved_bytes
 	var source:=_bound_installed_named_game(expected)
 	if source.is_empty() or not source.has("named_base") or EarnedNamedBase.target(source.named_base)!="equipment" \
-			or source.named_base.has("missed_close") or source.pages.size()!=2: return {}
+			or source.named_base.has("missed_close") \
+			or source.pages.size()!=EarnedNamedBase.page_ids(source.named_base).size(): return {}
 	var sealed:=EarnedNamedBase.seal_equipment_d1_missed(source.named_base,source.draft)
 	if sealed.is_empty(): return {}
 	var value: Dictionary=source.named_base.duplicate()
