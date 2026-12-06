@@ -365,7 +365,7 @@ static func _equipment_d2_projected_cpu(season: SeasonState,fixture: Dictionary,
 
 # A complete natural ten-date prefix, before any playoff game. Native
 # standings are used again when inspecting the resulting exact seed state.
-static func equipment_d2_final_regular_complete(season: SeasonState) -> bool:
+static func equipment_d2_final_regular_complete(season: SeasonState,managed_queue: bool=false) -> bool:
 	if season==null or not OS.has_feature("wiffaltro_catalog_forward_v1") or season.career==null \
 			or season.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/runtime.gd") \
 			or not preload("common_start.gd").detached_equipment_d2_draft(season.career.start_basis) \
@@ -380,8 +380,10 @@ static func equipment_d2_final_regular_complete(season: SeasonState) -> bool:
 			or not season.inventory_rules.is_empty() or not season._league_home_context.is_empty(): return false
 	var p: SeasonPhysicalFixtures=season.physical
 	if p==null or p.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd") \
-			or p.cursor!=20 or p.reports.size()!=20 or not p.pending.is_empty() \
+			or p.cursor!=20 or not p.pending.is_empty() \
 			or not p.needed.is_empty() or not p.error.is_empty(): return false
+	if p.reports.size()!=20 and (not managed_queue or not p.projecting or p.reports.size()<21 or p.reports.size()>22):
+		return false
 	return _equipment_d2_regular_fixture_prefix(season,p)
 
 
@@ -413,10 +415,16 @@ static func equipment_d2_seeded(season: SeasonState) -> bool:
 
 # The managed lane is separate from the three-CPU-game queue and accepts
 # only the rank-derived native bracket, not a caller-selected pairing.
-static func equipment_d2_managed_semifinal_pair(season: SeasonState) -> Dictionary:
-	if not equipment_d2_seeded(season) or season.physical.projecting: return {}
+static func equipment_d2_managed_semifinal_pair(season: SeasonState,queued: bool=false) -> Dictionary:
+	if not equipment_d2_final_regular_complete(season,queued) or season.phase!=SeasonState.Phase.SEMIFINAL \
+			or season.physical.projecting!=queued: return {}
+	if queued and not season.get_meta("equipment_d2_managed_playoff_projection",false): return {}
 	var pair:=_equipment_d2_managed_bracket(season)
-	return pair if not pair.is_empty() and ClubCareer.same(pair.club,season.pending_fixture()) else {}
+	if pair.is_empty() or not ClubCareer.same(pair.club,season.pending_fixture()): return {}
+	var reports: Array=season.physical.reports
+	if reports.size()>20 and (not reports[20] is Dictionary or reports[20].get("fixture")!=pair.sibling.id): return {}
+	if reports.size()>21 and (not reports[21] is Dictionary or reports[21].get("fixture")!=32): return {}
+	return pair
 
 
 static func _equipment_d2_managed_bracket(season: SeasonState) -> Dictionary:
