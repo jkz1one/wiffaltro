@@ -487,6 +487,49 @@ static func stage_equipment_d2_later_shop(value: Dictionary,detached: SeasonStat
 	staged.later_dates=dates
 	return {"value":staged,"draft":detached} if _equipment_d2_regular_rows(dates) else {}
 
+static func equipment_d2_later_fixture(value: Dictionary,draft: SeasonState) -> Dictionary:
+	if draft==null or not value.has("second_paid"): return {}
+	var dates: Array=value.get("later_dates",[])
+	var last: Dictionary={} if dates.is_empty() else dates.back()
+	var active: bool=not last.is_empty() and not last.has("paid")
+	var date: int=EQUIPMENT_D2_REGULAR_FIRST+dates.size()-int(active)
+	if date>EQUIPMENT_D2_REGULAR_LAST or (active and last.has("human")): return {}
+	return Equipment.equipment_d2_regular_fixture(draft,date)
+
+static func stage_equipment_d2_later_human(value: Dictionary,human: Array) -> Dictionary:
+	if not Archive.C.primitive(human): return {}
+	var original:=local_equipment_d2_draft(value)
+	var fixture:=equipment_d2_later_fixture(value,original)
+	if fixture.is_empty(): return {}
+	var date: int=int(fixture.round)
+	if not Equipment.validate_equipment_d2_regular_human(original,date,human): return {}
+	var canonical: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
+	if not canonical is Dictionary or not canonical.get("human") is Array or canonical.human.size()!=13 \
+			or not Archive.C.same(canonical.human.slice(0,3),human.slice(0,3)): return {}
+	var dates: Array=value.get("later_dates",[]).duplicate()
+	var last: Dictionary={} if dates.is_empty() else dates.back()
+	var active: bool=not last.is_empty() and not last.has("paid")
+	var row: Dictionary={"date":date,"shop":last.shop if active else [],"human":canonical.human}
+	if active: dates[dates.size()-1]=row
+	else: dates.append(row)
+	var staged:=value.duplicate()
+	staged.later_dates=dates
+	var verified:=local_equipment_d2_draft(staged)
+	return {} if verified==null else {"value":staged,"draft":verified}
+
+static func equipment_d2_later_plan(value: Dictionary) -> Dictionary:
+	if installed_equipment_d2_pins(value).is_empty() or not value.has("later_dates"): return {}
+	var dates: Array=value.later_dates
+	var row: Dictionary=dates.back()
+	if not row.has("human") or row.has("paid"): return {}
+	var previous:=value.duplicate()
+	if dates.size()==1: previous.erase("later_dates")
+	else: previous.later_dates=dates.slice(0,-1)
+	var draft:=local_equipment_d2_draft(previous)
+	var date: int=int(row.date)
+	if not Equipment.equipment_d2_shop_boundary(draft,date) or not _replay_equipment_d2_shop(draft,row.shop,date): return {}
+	return Equipment.project_equipment_d2_regular(draft,date,row.human,row.get("cpu",[]))
+
 static func equipment_d2_opening_plan(value: Dictionary) -> Dictionary:
 	if value.has("second_held") or not value.has("opening_held") or value.has("opening_paid"): return {}
 	var draft:=_equipment_d2_roster(value)
@@ -502,10 +545,11 @@ static func stage_equipment_d2_opening_cpu(value: Dictionary,fixture: int,reques
 	return stage_equipment_d2_cpu(value,0,fixture,request,report)
 
 static func stage_equipment_d2_cpu(value: Dictionary,date: int,fixture: int,request: String,report: Dictionary) -> Dictionary:
-	if date not in [0,1] or not Archive._digest(request) or not Archive.C.primitive(report): return {}
-	var first:=equipment_d2_second_plan(value) if date==1 else equipment_d2_opening_plan(value)
+	if date<0 or date>EQUIPMENT_D2_REGULAR_LAST or not Archive._digest(request) or not Archive.C.primitive(report): return {}
+	var first:=equipment_d2_later_plan(value) if date>=EQUIPMENT_D2_REGULAR_FIRST \
+		else (equipment_d2_second_plan(value) if date==1 else equipment_d2_opening_plan(value))
 	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
-	if first.is_empty() or not first.has("fixture") or first.fixture.get("id")!=fixture \
+	if first.is_empty() or not first.has("fixture") or first.fixture.get("id")!=fixture or first.fixture.get("round")!=date \
 			or fixtures.request_key(first.candidate,first.fixture)!=request: return {}
 	var raw: Dictionary={"fixture":fixture,"request":request,"report":report}
 	var catalog: String=fixtures.catalog_for(first.candidate)
@@ -515,10 +559,19 @@ static func stage_equipment_d2_cpu(value: Dictionary,date: int,fixture: int,requ
 	var canonical: Variant=Archive._owner()._bytes_value(Archive._wire(raw))
 	if not fixtures.envelope(canonical,catalog) or canonical.fixture!=fixture or canonical.request!=request: return {}
 	var staged:=value.duplicate()
-	var key: String="second_cpu" if date==1 else "opening_cpu"
-	var rows: Array=value.get(key,[]).duplicate()
-	rows.append(canonical)
-	staged[key]=rows
+	if date>=EQUIPMENT_D2_REGULAR_FIRST:
+		var dates: Array=value.later_dates.duplicate()
+		var latest: Dictionary=dates.back().duplicate()
+		var cpu: Array=latest.get("cpu",[]).duplicate()
+		cpu.append(canonical)
+		latest.cpu=cpu
+		dates[dates.size()-1]=latest
+		staged.later_dates=dates
+	else:
+		var key: String="second_cpu" if date==1 else "opening_cpu"
+		var rows: Array=value.get(key,[]).duplicate()
+		rows.append(canonical)
+		staged[key]=rows
 	var verified:=local_equipment_d2_draft(staged)
 	return {} if verified==null else {"value":staged,"draft":verified}
 
@@ -526,6 +579,17 @@ static func settle_equipment_d2_opening(value: Dictionary) -> Dictionary:
 	return settle_equipment_d2_round(value,0)
 
 static func settle_equipment_d2_round(value: Dictionary,date: int) -> Dictionary:
+	if date>=EQUIPMENT_D2_REGULAR_FIRST and date<=EQUIPMENT_D2_REGULAR_LAST:
+		if installed_equipment_d2_pins(value).is_empty() or not value.has("later_dates"): return {}
+		var dates: Array=value.later_dates.duplicate()
+		var row: Dictionary=dates.back().duplicate()
+		if row.date!=date or row.has("paid") or row.get("cpu",[]).size()!=2: return {}
+		row.paid=true
+		dates[dates.size()-1]=row
+		var next:=value.duplicate()
+		next.later_dates=dates
+		var replayed:=local_equipment_d2_draft(next)
+		return {} if replayed==null else {"value":next,"draft":replayed}
 	if date not in [0,1]: return {}
 	var key: String="second_paid" if date==1 else "opening_paid"
 	var cpu: Variant=value.get("second_cpu" if date==1 else "opening_cpu")
