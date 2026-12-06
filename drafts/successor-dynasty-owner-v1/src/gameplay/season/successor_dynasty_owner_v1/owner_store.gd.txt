@@ -3896,6 +3896,10 @@ static func _installed_named_base_view(body: PackedByteArray,value: Dictionary,d
 		if title_closed:
 			view.credits=int(value.title_close.aggregate.currency)
 			view.equipment_title_award=int(value.title_close.award.total)
+			view.equipment_d2_preview_available=not value.has("d2_preview") \
+				and int(value.title_close.head.ordinal)<ClubCareer.MAX_RUNS
+			if value.has("d2_preview"):
+				view.equipment_d2_preview_offers=value.d2_preview.offers.duplicate()
 	if EarnedNamedBase.equipment_d1_retry(value):
 		view.equipment_retry=true
 	if EarnedNamedBase.target(value)=="scramble":
@@ -16743,6 +16747,33 @@ static func _complete_installed_equipment_d1(app: Variant,title: bool) -> Dictio
 	var outcome: String="not_saved"
 	if _keep_installed_dugout_d1_page(sealed.page):
 		outcome=_write_exact_result(staged.bytes,expected,false)
+	saving=false
+	if outcome!="saved":
+		if outcome=="renamed_unverified": _invalidate()
+		return {}
+	_invalidate()
+	_installed_named_base_bound=staged.bytes
+	return _installed_named_base_view(staged.bytes,staged.value,source.draft)
+
+# Save the preview alongside the exact banked title. The live career
+# remains D1; this transaction neither consumes the title nor plays D2.
+static func preview_installed_equipment_d2(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null \
+			or app.saved_bytes!=expected or app.installed_dugout_d1_draft.get("state")!="equipment_d1_paid" \
+			or not app.installed_dugout_d1_draft.get("equipment_d2_preview_available",false): return {}
+	var source:=_bound_installed_named_game(expected)
+	if source.is_empty() or not source.has("named_base") or not source.named_base.has("title_close") \
+			or source.named_base.has("d2_preview") or source.pages.size()<3: return {}
+	var preview:=EarnedNamedBase.stage_bound_equipment_d2_preview(source.named_base,source.draft,source.pages.back())
+	if preview.is_empty(): return {}
+	var value: Dictionary=source.named_base.duplicate()
+	value.d2_preview=preview
+	var staged:=_native_materialize(value)
+	if staged.is_empty() or not EarnedNamedBase._route_value(staged.value) or not Codec.same(staged.value.d2_preview,preview): return {}
+	var again:=_installed_dugout_d1_source()
+	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(staged.bytes,expected,false)
 	saving=false
 	if outcome!="saved":
 		if outcome=="renamed_unverified": _invalidate()

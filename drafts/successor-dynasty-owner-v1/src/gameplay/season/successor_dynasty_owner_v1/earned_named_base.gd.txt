@@ -217,29 +217,76 @@ static func _replay_equipment_d1_title_close(value: Dictionary,pages: Array) -> 
 			or Archive._hash(pages.back())!=pins.back(): return {}
 	var old:=value.duplicate()
 	old.erase("title_close")
+	old.erase("d2_preview")
 	if not _equipment_d1_title_terminal(old): return {}
 	var checked:=replay(old,pages.slice(0,pins.size()-1))
 	if checked.is_empty() or not Archive.C.same(checked.aggregate,old.aggregate): return {}
 	var sealed:=stage_bound_equipment_d1_title(old,checked.draft)
 	if sealed.is_empty() or sealed.page!=pages.back() or not Archive.C.same(sealed.record,value.title_close): return {}
+	if value.has("d2_preview"):
+		var title:=value.duplicate()
+		title.erase("d2_preview")
+		var projected:=_equipment_d2_from_title(title,checked.draft,pins,pages.back())
+		if projected.is_empty() or not Archive.C.same(_equipment_d2_preview(projected),value.d2_preview): return {}
 	return {"draft":checked.draft,"aggregate":sealed.record.aggregate}
 
 # A closed title is required; callers cannot supply a title flag, tier,
 # aggregate or seeded draft as authority. Return a detached factory result
 # and its portable descriptor, not a Store write or installed route.
 static func stage_equipment_d2_draft(source: Dictionary,pages: Array) -> Dictionary:
-	if not _route_value(source) or not source.has("title_close") or source.has("missed_close"): return {}
+	if not _route_value(source) or not source.has("title_close") or source.has("d2_preview"): return {}
 	var pins:=title_close_pins(source)
 	if pins.size()<3 or pins.size()>=ClubCareer.MAX_RUNS or pages.size()!=pins.size(): return {}
 	var checked:=_replay_equipment_d1_title_close(source,pages)
-	if checked.is_empty(): return {}
-	var season: SeasonState=checked.draft
+	return {} if checked.is_empty() else _equipment_d2_from_title(source,checked.draft,pins,pages.back())
+
+# The Store may use a verified lease instead of replaying the entire
+# prefix again. Still rederive the exact championship page from its
+# already-admitted terminal before deriving a saved preview.
+static func stage_bound_equipment_d2_preview(source: Dictionary,season: SeasonState,title_page: PackedByteArray) -> Dictionary:
+	if not _route_value(source) or source.has("d2_preview"): return {}
+	var pins:=title_close_pins(source)
+	if pins.size()<3 or Archive._hash(title_page)!=pins.back(): return {}
+	var old:=source.duplicate()
+	old.erase("title_close")
+	var sealed:=stage_bound_equipment_d1_title(old,season)
+	if sealed.is_empty() or sealed.page!=title_page or not Archive.C.same(sealed.record,source.title_close): return {}
+	return _equipment_d2_preview(_equipment_d2_from_title(source,season,pins,title_page))
+
+static func _equipment_d2_preview(staged: Dictionary) -> Dictionary:
+	if staged.is_empty(): return {}
+	var draft: SeasonState=staged.draft
+	return {"descriptor":staged.descriptor,"offers":draft.offers()}
+
+static func equipment_d2_preview_valid(value: Dictionary) -> bool:
+	var pins:=title_close_pins(value)
+	var preview: Variant=value.get("d2_preview")
+	if pins.size()<3 or not Archive.C.keys(preview,["descriptor","offers"]) or not preview.offers is Array \
+			or preview.offers.size()!=3: return false
+	var seen: Dictionary={}
+	for id: Variant in preview.offers:
+		if not id is String or seen.has(id) or not SeasonPlayerCatalog.ids().has(id): return false
+		seen[id]=true
+	var d: Variant=preview.descriptor
+	if not Archive.C.keys(d,["kind","version","head","source_sha256","entitlement","basis","credits"]) \
+			or d.kind!="detached-equipment-d2-draft-v1" or d.version!=1 or not d.head is Dictionary \
+			or not d.entitlement is Dictionary or not d.basis is Dictionary: return false
+	var title:=value.duplicate()
+	title.erase("d2_preview")
+	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
+	var start: Script=runtime.CommonStart
+	return start.detached_equipment_d2_draft(d.basis) and start.valid(d.basis) \
+		and Archive.C.same(d.basis.archive_origin.ordered_sha256,pins) \
+		and Archive.C.same(d.head,value.title_close.head) and d.source_sha256==Life.digest(title) \
+		and d.credits==value.title_close.aggregate.currency
+
+static func _equipment_d2_from_title(source: Dictionary,season: SeasonState,pins: Array,title_page: PackedByteArray) -> Dictionary:
 	var before: Dictionary=season.career.start_basis
 	var head: Dictionary=source.title_close.head
-	var close:=Archive._page(pages.back(),head,pins.size())
+	var close:=Archive._page(title_page,head,pins.size())
 	if close.is_empty(): return {}
 	var award: Dictionary=source.title_close.award
-	var aggregate: Dictionary=checked.aggregate
+	var aggregate: Dictionary=source.title_close.aggregate
 	var edge:=Progress.earned_next_tier(season,"equipment",2,close.close.id,close.close.native_session_sha256,award,aggregate)
 	if edge.is_empty() or edge.aggregate_sha256!=close.close.aggregate_sha256: return {}
 	var api:=Archive._owner()
@@ -723,6 +770,9 @@ static func _route_value(value: Variant) -> bool:
 	if value.has("title_close"):
 		if title_close_pins(value).is_empty(): return false
 		fields.append("title_close")
+	if value.has("d2_preview"):
+		if not fields.has("title_close") or not equipment_d2_preview_valid(value): return false
+		fields.append("d2_preview")
 	if value.has("rounds"):
 		if not value.rounds is Array or value.rounds.is_empty() or value.rounds.size()>Equipment.REGULAR_LIMIT: return false
 		fields.append("rounds")
