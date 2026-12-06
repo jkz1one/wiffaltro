@@ -16818,6 +16818,7 @@ static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary
 	var last: Dictionary=value.later_dates.back() if later else {}
 	var later_held: bool=last.has("human") and not last.has("paid")
 	var semis: Dictionary=value.get("managed_semifinal",{})
+	var career_close: Dictionary=value.get("managed_close",value.get("missed_close",{}))
 	var semifinal_ready: bool=not EarnedNamedBase.equipment_d2_managed_semifinal_fixture(value,draft).is_empty()
 	var semifinal_held: bool=not semis.is_empty() and not semis.has("paid")
 	var semifinal_paid: bool=semis.has("paid")
@@ -16846,9 +16847,10 @@ static func _installed_equipment_d2_view(body: PackedByteArray,value: Dictionary
 		("equipment_d2_later_ready" if draft.round_index<=EarnedNamedBase.EQUIPMENT_D2_REGULAR_LAST else "equipment_d2_later_done")
 	return {"state":final_state if not final_state.is_empty() else (semifinal_state if not semifinal_state.is_empty() else (later_state if later else (("equipment_d2_game_two_paid" if second_paid else "equipment_d2_game_two_held") if second else ("equipment_d2_opening_paid" if paid else ("equipment_d2_opening_held" if held else "equipment_d2_draft"))))),
 		"bytes":body,"picks":draft.picks.duplicate(),"offers":draft.offers(),
-		"credits":int(value.missed_close.aggregate.currency if value.has("missed_close") else value.descriptor.credits),"cash":draft.cash(),"tier":2,
-		"close_available":semis.is_empty() and draft.phase==SeasonState.Phase.COMPLETE and draft.champion>0 and not value.has("missed_close"),
-		"closed_award":int(value.missed_close.award.total) if value.has("missed_close") else 0,
+		"credits":int(career_close.aggregate.currency if not career_close.is_empty() else value.descriptor.credits),"cash":draft.cash(),"tier":2,
+		"close_available":career_close.is_empty() and draft.phase==SeasonState.Phase.COMPLETE and draft.champion>=0 \
+			and (draft.champion>0 or final_paid),
+		"closed_award":int(career_close.award.total) if not career_close.is_empty() else 0,
 		"equipment_d2_retry_available":value.has("missed_close") and int(value.descriptor.basis.ordinal)<ClubCareer.MAX_RUNS,
 		"opening_cpu_scores":_d4_round_two_cpu_scores(value.get("opening_cpu",[])),
 		"shop_available":later_shop or (paid and not second and EquipmentBase.equipment_d2_shop_boundary(draft)),
@@ -16958,6 +16960,20 @@ static func complete_installed_equipment_d2_missed(app: Variant) -> Dictionary:
 	var before:=EarnedNamedBase.verified_equipment_d2_opening_aggregate(source.equipment_d2,source.pages)
 	if before.is_empty(): return {}
 	var value:=EarnedNamedBase.stage_bound_equipment_d2_missed_close(source.equipment_d2,source.draft,before)
+	return {} if value.is_empty() else _write_installed_equipment_d2(source,expected,value,source.draft)
+
+
+static func complete_installed_equipment_d2_managed(app: Variant) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null \
+			or app.installed_dugout_d1_draft.get("state") not in ["equipment_d2_semifinal_paid","equipment_d2_final_paid"] \
+			or not app.installed_dugout_d1_draft.get("close_available",false): return {}
+	var expected: PackedByteArray=app.saved_bytes
+	var source:=_bound_installed_equipment_d2(expected)
+	if source.is_empty() or source.equipment_d2.has("managed_close"): return {}
+	var before:=EarnedNamedBase.verified_equipment_d2_opening_aggregate(source.equipment_d2,source.pages)
+	if before.is_empty(): return {}
+	# The Store's exact bound replay supplied both terminal and journal.
+	var value:=EarnedNamedBase._seal_equipment_d2_managed_close(source.equipment_d2,source.draft,before)
 	return {} if value.is_empty() else _write_installed_equipment_d2(source,expected,value,source.draft)
 
 
