@@ -53,7 +53,7 @@ const SCRAMBLE_ORIGIN_RECORD := "user://.wiffaltro-scramble-origin-v1.local"
 const SCRAMBLE_ORIGIN_MAX := 262144
 const EQUIPMENT_D2_ORIGIN_MAX: int=262144
 const EQUIPMENT_D2_ORIGIN_KEY: String="user://wiffaltro-local-equipment-d2-origin-key-v1"
-const EQUIPMENT_D2_ORIGIN_RECORD: String="user://wiffaltro-local-equipment-d2-origin-v1"
+const EQUIPMENT_D2_ORIGIN_RECORD: String="user://wiffaltro-local-equipment-d2-origin-v2"
 const DOUBLEHEADER_PROOF_MODE := FileAccess.UNIX_READ_OWNER|FileAccess.UNIX_WRITE_OWNER
 const MAX_BYTES: int = 64 * 1024 * 1024
 const BASE_ARCHIVE_READER_FEATURE := "wiffaltro_base_archive_read_playtest"
@@ -3848,12 +3848,19 @@ static func _equipment_d2_origin_message(chain: Dictionary,wire: String) -> Pack
 	if not BaseArchive._digest(engine) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
 	var payload: PackedStringArray=[engine,pack,launcher,OS.get_user_data_dir().sha256_text(),
 		BaseArchive._hash(BaseArchive._wire(chain.title)),wire.sha256_text()]
-	return ("wiffaltro:local-verified-equipment-d2-origin:v1\n"+"\n".join(payload)).to_utf8_buffer()
+	return ("wiffaltro:local-verified-equipment-d2-origin:v2\n"+"\n".join(payload)).to_utf8_buffer()
 
 static func _equipment_d2_origin_aggregate(chain: Dictionary,wire: String) -> Dictionary:
 	if chain.is_empty() or wire.is_empty() or wire.to_utf8_buffer().size()>EQUIPMENT_D2_ORIGIN_MAX: return {}
-	var value: Variant=JSON.parse_string(wire)
-	if not EarnedNamedBase.Progress.valid(value) or BaseArchive._wire(value).get_string_from_utf8()!=wire \
+	# Save generation distinguishes Variant integers from floats. JSON
+	# parsing erased those types, even though the aggregate digest is the same.
+	# The private, package-bound record uses object-free native Variants only.
+	if not wire.begins_with("typed:"): return {}
+	var encoded:=wire.trim_prefix("typed:")
+	var payload:=Marshalls.base64_to_raw(encoded)
+	if payload.is_empty() or Marshalls.raw_to_base64(payload)!=encoded: return {}
+	var value: Variant=bytes_to_var(payload)
+	if not EarnedNamedBase.Progress.valid(value) or var_to_bytes(value)!=payload \
 			or EarnedNamedBase.Life.digest(value)!=chain.title.entitlement.aggregate_sha256: return {}
 	return value
 
@@ -3884,7 +3891,7 @@ static func worker_installed_equipment_d2_read(source: Dictionary) -> Dictionary
 	if strict: derived=EarnedNamedBase._verified_equipment_d2_title_aggregate(chain.origin,chain.pages)
 	var before:=EarnedNamedBase.fold_equipment_d2_verified_opening(chain,derived)
 	if EarnedNamedBase.restore_equipment_d2_after_verified_opening(value,before)==null: return {}
-	var wire: String=BaseArchive._wire(derived).get_string_from_utf8() if strict else ""
+	var wire: String="typed:"+Marshalls.raw_to_base64(var_to_bytes(derived)) if strict else ""
 	return {"wire":wire if not _equipment_d2_origin_aggregate(chain,wire).is_empty() else ""}
 
 static func _remember_equipment_d2_origin(source: Dictionary,wire: String) -> void:
@@ -17049,6 +17056,19 @@ static func complete_installed_equipment_d2_missed(app: Variant) -> Dictionary:
 	return {} if value.is_empty() else _write_installed_equipment_d2(source,expected,value,source.draft)
 
 
+# Reuse only the verified immutable D1 title for the exact installed revision.
+# Missing local proof still replays the title; every later D2 closure is folded.
+static func _installed_equipment_d2_verified_opening(source: Dictionary,expected: PackedByteArray) -> Dictionary:
+	if expected.is_empty() or expected!=_installed_equipment_d2_bound or source.get("bytes")!=expected \
+			or not source.has("equipment_d2") or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var chain:=EarnedNamedBase.equipment_d2_opening_chain(source.equipment_d2,source.pages)
+	if chain.is_empty(): return {}
+	var initial:=_equipment_d2_local_origin(chain)
+	if initial.is_empty(): initial=EarnedNamedBase._verified_equipment_d2_title_aggregate(chain.origin,chain.pages)
+	var verified:=EarnedNamedBase.fold_equipment_d2_verified_opening(chain,initial)
+	return verified if _matches(expected) else {}
+
+
 static func complete_installed_equipment_d2_managed(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null \
 			or app.installed_dugout_d1_draft.get("state") not in ["equipment_d2_semifinal_paid","equipment_d2_final_paid"] \
@@ -17056,7 +17076,7 @@ static func complete_installed_equipment_d2_managed(app: Variant) -> Dictionary:
 	var expected: PackedByteArray=app.saved_bytes
 	var source:=_bound_installed_equipment_d2(expected)
 	if source.is_empty() or source.equipment_d2.has("managed_close"): return {}
-	var before:=EarnedNamedBase.verified_equipment_d2_opening_aggregate(source.equipment_d2,source.pages)
+	var before:=_installed_equipment_d2_verified_opening(source,expected)
 	if before.is_empty(): return {}
 	# The Store's exact bound replay supplied both terminal and journal.
 	var value:=EarnedNamedBase._seal_equipment_d2_managed_close(source.equipment_d2,source.draft,before)
@@ -17072,7 +17092,7 @@ static func start_installed_equipment_d2_retry(app: Variant,expected: PackedByte
 	var source:=_installed_dugout_d1_source()
 	if source.is_empty() or source.bytes!=expected or EarnedNamedBase.equipment_d2_rollover_dialect(source.get("equipment_d2",{})).is_empty() \
 			or not _matches(expected): return {}
-	var before:=EarnedNamedBase.verified_equipment_d2_opening_aggregate(source.equipment_d2,source.pages)
+	var before:=_installed_equipment_d2_verified_opening(source,expected)
 	if before.is_empty(): return {}
 	var ready:=EarnedNamedBase.stage_equipment_d2_retry(source.equipment_d2,before)
 	return {} if ready.is_empty() else _write_installed_equipment_d2(source,expected,ready.value,ready.draft,ready.page)
