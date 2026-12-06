@@ -363,6 +363,7 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 	var second_paid: bool=value.has("second_paid")
 	var later: bool=value.has("later_dates")
 	var postseason: bool=value.has("cpu_playoffs")
+	var closed: bool=value.has("missed_close")
 	var keys: Array=["kind","version","descriptor","picks"]
 	if opening: keys.append("opening_held")
 	if cpu: keys.append("opening_cpu")
@@ -378,6 +379,9 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 		if not later or value.later_dates.back().date!=EQUIPMENT_D2_REGULAR_LAST \
 				or not value.later_dates.back().has("paid") or not value.cpu_playoffs is Array \
 				or value.cpu_playoffs.is_empty() or value.cpu_playoffs.size()>3: return []
+	if closed:
+		keys.append("missed_close")
+		if not postseason or value.cpu_playoffs.size()!=3: return []
 	if second_cpu and (not second or not value.second_cpu is Array or value.second_cpu.is_empty() or value.second_cpu.size()>2): return []
 	if second_paid and (not second_cpu or not value.second_paid is bool or not value.second_paid or value.second_cpu.size()!=2): return []
 	if second and (not paid or not value.second_held is Array or value.second_held.size()!=13 or value.second_held[0]!=3): return []
@@ -406,6 +410,7 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 			or head.ordinal!=d.basis.ordinal or d.entitlement.get("league")!="equipment" \
 			or d.entitlement.get("from_tier")!=1 or d.entitlement.get("to_tier")!=2 \
 			or d.entitlement.get("aggregate_sha256")!=d.basis.common_sha256: return []
+	if closed and not _equipment_d2_missed_close_shape(value): return []
 	return head.pages
 
 # Only a Store lease or the strict archive reader may expose this
@@ -727,22 +732,71 @@ static func promote_bound_equipment_d2_preview(source: Dictionary,season: Season
 	var draft:=local_equipment_d2_draft(value)
 	return {} if draft==null else {"value":value,"draft":draft}
 
-static func restore_installed_equipment_d2_draft(value: Dictionary,pages: Array) -> SeasonState:
+# Close carries a proof of the exact still-present terminal journal. The
+# immutable D1 origin pages and pre-close backup are never replaced here.
+static func _equipment_d2_missed_close_shape(value: Dictionary) -> bool:
+	var close: Variant=value.get("missed_close")
+	var d: Dictionary=value.descriptor
+	if not Archive.C.keys(close,["version","id","terminal_sha256","aggregate","award"]) \
+			or not Archive.C.whole(close.version,1,1) or not Archive._digest(close.terminal_sha256) \
+			or not Progress.valid(close.aggregate): return false
+	var basis: Dictionary=d.basis
+	if close.id!="%s:%d:close"%[basis.lineage,int(basis.ordinal)] or close.aggregate.closed!=basis.ordinal: return false
+	var a: Variant=close.award
+	if not Archive.C.keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
+			or a.version!=3 or a.finish!="missed" or not Archive.C.whole(a.wins,0,10) \
+			or a.finish_award!=38 or a.record_bonus!=int(15*int(a.wins)/10.0) or a.first_bonus!=0 \
+			or a.total!=38+int(a.record_bonus) or close.aggregate.currency!=int(d.credits)+int(a.total): return false
+	var open:=value.duplicate()
+	open.erase("missed_close")
+	return close.terminal_sha256==Life.digest(open)
+
+
+static func stage_bound_equipment_d2_missed_close(value: Dictionary,season: SeasonState,before: Dictionary) -> Dictionary:
+	if value.has("missed_close") or installed_equipment_d2_pins(value).is_empty() or value.get("cpu_playoffs",[]).size()!=3 \
+			or season==null or season.career==null or not Archive.C.same(value.descriptor.basis,season.career.start_basis) \
+			or not Archive.C.same(value.picks,season.picks) or value.descriptor.credits!=before.get("currency") \
+			or season.physical==null or not Archive.C.same(season.physical.reports.slice(20),value.cpu_playoffs): return {}
+	var basis: Dictionary=season.career.start_basis
+	var id: String="%s:%d:close"%[basis.lineage,int(basis.ordinal)]
+	var fold:=Progress.fold_installed_equipment_d2_missed(before,season,id)
+	if fold.is_empty() or not Archive.C.same(fold.aggregate.titles,before.titles): return {}
+	var out:=value.duplicate()
+	out.missed_close={"version":1,"id":id,"terminal_sha256":Life.digest(value),"aggregate":fold.aggregate,"award":fold.receipt}
+	return out if _equipment_d2_missed_close_shape(out) else {}
+
+
+static func replay_equipment_d2_missed_close(value: Dictionary,before: Dictionary) -> SeasonState:
+	if not value.has("missed_close") or installed_equipment_d2_pins(value).is_empty(): return null
+	var terminal:=value.duplicate()
+	terminal.erase("missed_close")
+	var season:=local_equipment_d2_draft(terminal)
+	var replay:=stage_bound_equipment_d2_missed_close(terminal,season,before)
+	return season if Archive.C.same(replay,value) else null
+
+
+static func verified_equipment_d2_opening_aggregate(value: Dictionary,pages: Array) -> Dictionary:
 	var pins:=installed_equipment_d2_pins(value)
-	if pins.is_empty() or pins.size()!=pages.size(): return null
+	if pins.is_empty() or pins.size()!=pages.size(): return {}
 	for i: int in range(pins.size()):
-		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return null
+		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return {}
 	var last:=Archive._page(pages.back(),value.descriptor.head,pins.size())
-	if last.is_empty() or not _equipment_d1_title_terminal(last.image): return null
+	if last.is_empty() or not _equipment_d1_title_terminal(last.image): return {}
 	var checked:=replay(last.image,pages.slice(0,pins.size()-1))
-	if checked.is_empty(): return null
+	if checked.is_empty(): return {}
 	var sealed:=stage_bound_equipment_d1_title(last.image,checked.draft)
-	if sealed.is_empty() or sealed.page!=pages.back() or not Archive.C.same(sealed.record.head,value.descriptor.head): return null
+	if sealed.is_empty() or sealed.page!=pages.back() or not Archive.C.same(sealed.record.head,value.descriptor.head): return {}
 	var title: Dictionary=last.image.duplicate()
 	title.title_close=sealed.record
 	var staged:=_equipment_d2_from_title(title,checked.draft,pins,pages.back())
-	if staged.is_empty() or not Archive.C.same(staged.descriptor,value.descriptor): return null
-	return local_equipment_d2_draft(value)
+	if staged.is_empty() or not Archive.C.same(staged.descriptor,value.descriptor): return {}
+	return sealed.record.aggregate
+
+
+static func restore_installed_equipment_d2_draft(value: Dictionary,pages: Array) -> SeasonState:
+	var before:=verified_equipment_d2_opening_aggregate(value,pages)
+	if before.is_empty(): return null
+	return replay_equipment_d2_missed_close(value,before) if value.has("missed_close") else local_equipment_d2_draft(value)
 
 # The display keeps the original birth and terminal images unchanged.
 # An additional page links the authenticated loss and its one career award.
