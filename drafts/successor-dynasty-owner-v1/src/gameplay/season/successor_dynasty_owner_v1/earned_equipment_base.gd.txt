@@ -224,18 +224,32 @@ static func project_equipment_d2_opening(draft: SeasonState,human: Array,reports
 		and draft.results[0].get("id")==0 and draft.results[1].get("id")==1 and draft.results[2].get("id")==2 \
 		and Archive.C.same(rewards,{"0":SeasonState._winner(draft.results[0])==0}) else {}
 
-# This checkpoint stores the authentic human result only. The projected
-# CPU request must be valid, but cannot commit a CPU result or payout yet.
-static func validate_equipment_d3_opening(draft: SeasonState,human: Array) -> bool:
-	if equipment_d3_opening_fixture(draft).is_empty() or human.size()!=13 or human[0]!=0: return false
+# D3's exact authored opening only. This reducer validates a disposable
+# candidate; it never writes durable CPU receipts or releases a payout.
+static func project_equipment_d3_opening(draft: SeasonState,human: Array,reports: Array) -> Dictionary:
+	if equipment_d3_opening_fixture(draft).is_empty() or human.size()!=13 or human[0]!=0 or reports.size()>2: return {}
 	var api:=Archive._owner()
-	var witness: Dictionary={"human":human,"reports":[]}
+	var witness: Dictionary={"human":human,"reports":reports}
 	var catalog: String=api.Adapter.Ordinary.Catalog.game_signature()
-	if not api.Adapter.OrdinaryPending.Evidence.pending_shape(witness,draft.league_rules,catalog): return false
+	if not api.Adapter.OrdinaryPending.Evidence.pending_shape({"human":human,"reports":[]},draft.league_rules,catalog): return {}
+	var fixtures: Script=api.Adapter.OrdinaryFixtures
+	for i: int in reports.size():
+		if not fixtures.envelope(reports[i],catalog) or reports[i].fixture!=i+1: return {}
 	draft.set_meta("equipment_d3_opening_projection",true)
 	var projected: Dictionary=api.Adapter.OrdinaryPending.Original._project_candidate(draft,witness)
-	var fixture: Dictionary=projected.get("fixture",{})
-	return not projected.has("error") and fixture.get("id")==1 and api.Adapter.OrdinaryFixtures.equipment_d3_opening_cpu(draft,fixture)
+	if projected.has("error"): return {}
+	if reports.size()<2:
+		var fixture: Dictionary=projected.get("fixture",{})
+		return projected if fixture.get("id")==reports.size()+1 and fixtures.equipment_d3_opening_cpu(draft,fixture) else {}
+	draft.remove_meta("equipment_d3_opening_projection")
+	if projected.has("fixture") or not _paid_opening(draft,witness) or draft.physical.projecting or draft.physical.cursor!=2: return {}
+	for i: int in 3:
+		if draft.results[i].get("id")!=i: return {}
+	return projected if Archive.C.same(draft.build._bank.view().rewards,{"0":SeasonState._winner(draft.results[0])==0}) else {}
+
+
+static func validate_equipment_d3_opening(draft: SeasonState,human: Array) -> bool:
+	return not project_equipment_d3_opening(draft,human,[]).is_empty()
 
 static func validate_equipment_d2_opening(draft: SeasonState,human: Array) -> bool:
 	return not project_equipment_d2_opening(draft,human,[]).is_empty()
