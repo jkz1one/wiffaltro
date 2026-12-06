@@ -322,10 +322,14 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 	var opening: bool=value.has("opening_held")
 	var cpu: bool=value.has("opening_cpu")
 	var paid: bool=value.has("opening_paid")
+	var shop: bool=value.has("first_shop")
 	var keys: Array=["kind","version","descriptor","picks"]
 	if opening: keys.append("opening_held")
 	if cpu: keys.append("opening_cpu")
 	if paid: keys.append("opening_paid")
+	if shop: keys.append("first_shop")
+	if shop and (not paid or not value.first_shop is Array or value.first_shop.size()<2 \
+			or value.first_shop.size()>Equipment.EQUIPMENT_D2_SHOP_CAP): return []
 	if cpu and (not opening or not value.opening_cpu is Array or value.opening_cpu.is_empty() or value.opening_cpu.size()>2): return []
 	if paid and (not cpu or value.opening_paid!=true or not value.opening_paid is bool or value.opening_cpu.size()!=2): return []
 	if not Archive.C.keys(value,keys) \
@@ -360,7 +364,14 @@ static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
 	var rows: Array=value.get("opening_cpu",[])
 	var projected:=Equipment.project_equipment_d2_opening(check,value.opening_held,rows)
 	if projected.is_empty(): return null
-	if value.has("opening_paid"): return projected.candidate
+	if value.has("opening_paid"):
+		var paid: SeasonState=projected.candidate
+		if not value.has("first_shop"): return paid
+		for i: int in value.first_shop.size():
+			var command: Variant=value.first_shop[i]
+			if not command is Dictionary or (command.get("op")=="open")!=(i==0) \
+					or not Equipment.equipment_d2_shop_step(paid,command): return null
+		return paid
 	draft.physical.pending={"human":value.opening_held.duplicate(true),"reports":rows.duplicate(true)}
 	return draft
 
@@ -419,6 +430,36 @@ static func stage_equipment_d2_opening(value: Dictionary,human: Array) -> Dictio
 	staged.opening_held=canonical.human
 	var verified:=local_equipment_d2_draft(staged)
 	return {} if verified==null else {"value":staged,"draft":verified}
+
+# Viewing a fresh shop opens a virtual visit. Back/cancel does not write; the
+# first purchase persists the exact open-and-command prefix atomically.
+static func equipment_d2_shop_entry(value: Dictionary,draft: SeasonState) -> Dictionary:
+	if not value.has("opening_paid") or not Equipment.equipment_d2_shop_boundary(draft): return {}
+	var journal: Array=value.get("first_shop",[]).duplicate(true)
+	if journal.is_empty():
+		var rev: int=draft.build.revision()
+		var open: Dictionary={"id":"shop-open:%d"%rev,"rev":rev,"op":"open"}
+		if draft.build._visit.open:
+			if draft.build._events.is_empty(): return {}
+			var event: Dictionary=draft.build._events.back()
+			var before: int=draft.build.revision()-1
+			open={"id":"shop-open:%d"%before,"rev":before,"op":"open"}
+			if not Archive.C.same(open,event): return {}
+		elif not Equipment.equipment_d2_shop_step(draft,open): return {}
+		journal.append(open)
+	return {"session":draft,"journal":journal} if draft.build._visit.open else {}
+
+static func stage_equipment_d2_shop(value: Dictionary,detached: SeasonState,command: Dictionary) -> Dictionary:
+	if command.get("op")=="open" or not Archive.C.primitive(command): return {}
+	var entry:=equipment_d2_shop_entry(value,detached)
+	if entry.is_empty() or entry.journal.size()>=Equipment.EQUIPMENT_D2_SHOP_CAP: return {}
+	var canonical: Variant=Archive._owner()._bytes_value(Archive._wire(command))
+	if not canonical is Dictionary or not Archive.C.same(canonical,command) \
+			or not Equipment.equipment_d2_shop_step(detached,canonical): return {}
+	var staged:=value.duplicate()
+	entry.journal.append(canonical)
+	staged.first_shop=entry.journal
+	return {"value":staged,"draft":detached}
 
 static func promote_bound_equipment_d2_preview(source: Dictionary,season: SeasonState,title_page: PackedByteArray) -> Dictionary:
 	if not _route_value(source) or not source.has("d2_preview"): return {}
