@@ -1060,6 +1060,10 @@ static func stage_equipment_d3_entitlement(value: Dictionary,pages: Array) -> Di
 	if equipment_d2_rollover_dialect(value).is_empty(): return {}
 	var before:=verified_equipment_d2_opening_aggregate(value,pages)
 	if before.is_empty(): return {}
+	return _equipment_d3_entitlement_after_verified_opening(value,before)
+
+
+static func _equipment_d3_entitlement_after_verified_opening(value: Dictionary,before: Dictionary) -> Dictionary:
 	var archived:=_equipment_d2_closed_archive(value,before)
 	if archived.is_empty() or archived.aggregate.titles.get("equipment:2")!=true: return {}
 	var record: Dictionary=archived.record
@@ -1069,6 +1073,111 @@ static func stage_equipment_d3_entitlement(value: Dictionary,pages: Array) -> Di
 		"head":archived.head,"page":archived.page,"source_sha256":record.session_sha256,
 		"aggregate_sha256":record.aggregate_sha256,"credits":archived.aggregate.currency,
 		"projection":Archive._owner().Common.projection_from(archived.aggregate,basis)}
+
+
+const EQUIPMENT_D3_DRAFT: String="verified-equipment-d3-draft-v1"
+
+
+static func stage_equipment_d3_draft(value: Dictionary,pages: Array) -> Dictionary:
+	return _equipment_d3_draft_from_entitlement(stage_equipment_d3_entitlement(value,pages))
+
+
+# Only the installed Store's exact verified opening (or an isolated proof
+# fixture) may supply 'before'. The closed D2 round journal still replays.
+# This returns a candidate and page; it never publishes either.
+static func stage_equipment_d3_after_verified_opening(value: Dictionary,before: Dictionary) -> Dictionary:
+	return _equipment_d3_draft_from_entitlement(_equipment_d3_entitlement_after_verified_opening(value,before))
+
+
+static func _equipment_d3_seed(lineage: String,ordinal: int) -> int:
+	return ("ordinary:%s:%d:nextseed"%[lineage,ordinal]).hash() & 0x7fffffff
+
+
+static func _equipment_d3_draft_from_entitlement(grant: Dictionary) -> Dictionary:
+	if grant.is_empty(): return {}
+	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
+	var starts: Script=runtime.CommonStart
+	var ordinal: int=int(grant.ordinal)
+	var basis: Dictionary=starts.make(_equipment_d3_seed(grant.lineage,ordinal),grant.lineage,
+		ordinal,ordinal-1,grant.aggregate_sha256,grant.projection)
+	basis=starts.bind_equipment_d3_draft(basis,grant.head.pages)
+	var desc: Dictionary={"head":grant.head,"basis":basis,"credits":int(grant.credits),
+		"source_sha256":grant.source_sha256,"aggregate_sha256":grant.aggregate_sha256}
+	var value: Dictionary={"kind":EQUIPMENT_D3_DRAFT,"version":1,"descriptor":desc,"picks":[]}
+	var draft:=local_equipment_d3_draft(value)
+	if draft==null or draft.cash()!=0 or draft.offers().size()!=3: return {}
+	return {"value":value,"draft":draft,"page":grant.page}
+
+
+# Shape only, never proof of earned title or save admission.
+static func equipment_d3_draft_pins(value: Variant) -> Array:
+	var c:=Archive.C
+	if not c.keys(value,["kind","version","descriptor","picks"]) or value.kind!=EQUIPMENT_D3_DRAFT \
+			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
+	var d: Variant=value.descriptor
+	if not c.keys(d,["head","basis","credits","source_sha256","aggregate_sha256"]) \
+			or not d.head is Dictionary or not d.basis is Dictionary \
+			or not c.whole(d.credits,0,2147483647) or not Archive._digest(d.source_sha256) \
+			or not Archive._digest(d.aggregate_sha256): return []
+	var h:=Archive._head(Archive._wire(d.head))
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	var b: Dictionary=d.basis
+	if h.is_empty() or not starts.detached_equipment_d3_draft(b) or not starts.valid(b) \
+			or b.ordinal!=h.ordinal or b.common_sha256!=d.aggregate_sha256 \
+			or b.seed!=_equipment_d3_seed(b.lineage,int(h.ordinal)) \
+			or not c.same(b.archive_origin.ordered_sha256,h.pages): return []
+	var seen: Dictionary={}
+	for id: Variant in value.picks:
+		if not id is String or seen.has(id) or not SeasonPlayerCatalog.ids().has(id): return []
+		seen[id]=true
+	return h.pages
+
+
+static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
+	if equipment_d3_draft_pins(value).is_empty(): return null
+	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
+	var draft: SeasonState=runtime.create_equipment_d3_draft(value.descriptor.basis)
+	if draft==null: return null
+	for id: String in value.picks:
+		if not draft.replay_equipment_d3_draft_pick(id): return null
+	return draft if draft.picks.size()==value.picks.size() and draft.results.is_empty() and draft.cash()==0 else null
+
+
+# Recover the exact narrow D2 predecessor before asking for a verified
+# opening. Shape and immutable page pins are never authority by themselves.
+static func equipment_d3_draft_parent(value: Dictionary,pages: Array) -> Dictionary:
+	var pins:=equipment_d3_draft_pins(value)
+	if pins.is_empty() or pages.size()!=pins.size(): return {}
+	for i: int in range(pins.size()):
+		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return {}
+	var prior:=Archive._page(pages.back(),value.descriptor.head,pins.size())
+	if prior.is_empty(): return {}
+	var dialect:=equipment_d2_rollover_dialect(prior.image)
+	if dialect.is_empty() or not Archive.C.same(prior.close,_equipment_d2_rollover_record(prior.image,prior.image[dialect])) \
+			or not Archive.C.same(installed_equipment_d2_pins(prior.image),pins.slice(0,-1)) \
+			or prior.close.session_sha256!=value.descriptor.source_sha256 \
+			or prior.close.aggregate_sha256!=value.descriptor.aggregate_sha256 \
+			or prior.image[dialect].aggregate.currency!=value.descriptor.credits: return {}
+	return prior.image
+
+
+static func restore_equipment_d3_draft(value: Dictionary,pages: Array) -> SeasonState:
+	var parent:=equipment_d3_draft_parent(value,pages)
+	if parent.is_empty(): return null
+	var staged:=stage_equipment_d3_draft(parent,pages.slice(0,-1))
+	return _restore_equipment_d3_from_staged(value,pages.back(),staged)
+
+
+static func restore_equipment_d3_after_verified_opening(value: Dictionary,pages: Array,before: Dictionary) -> SeasonState:
+	var parent:=equipment_d3_draft_parent(value,pages)
+	if parent.is_empty(): return null
+	var staged:=stage_equipment_d3_after_verified_opening(parent,before)
+	return _restore_equipment_d3_from_staged(value,pages.back(),staged)
+
+
+static func _restore_equipment_d3_from_staged(value: Dictionary,page: PackedByteArray,staged: Dictionary) -> SeasonState:
+	if staged.is_empty() or staged.page!=page or not Archive.C.same(staged.value.descriptor,value.descriptor): return null
+	return staged.draft if value.picks.is_empty() else local_equipment_d3_draft(value)
 
 
 static func equipment_d2_retry_parent(value: Dictionary,page: PackedByteArray) -> Dictionary:
