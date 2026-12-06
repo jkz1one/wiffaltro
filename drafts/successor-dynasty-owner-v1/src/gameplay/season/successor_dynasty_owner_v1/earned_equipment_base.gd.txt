@@ -280,6 +280,55 @@ static func project_equipment_d2_regular(season: SeasonState,date: int,human: Ar
 		if row.away==0 or row.home==0: rewards[str(index)]=SeasonState._winner(row)==0
 	return projected if Archive.C.same(season.build._bank.view().rewards,rewards) else {}
 
+# The caller owns this freshly reconstructed regular-season prefix. Only
+# native resolved outcomes enter the bracket, and only its clubs get paid.
+static func project_equipment_d2_cpu_playoffs(season: SeasonState,reports: Array) -> Dictionary:
+	var api:=Archive._owner()
+	var fixtures: Script=api.Adapter.OrdinaryFixtures
+	if not fixtures.equipment_d2_seeded(season) or season.playoff_seeds.has(0) \
+			or season.physical.projecting or reports.size()>3: return {}
+	var catalog: String=fixtures.catalog_for(season)
+	for i: int in reports.size():
+		if not fixtures.envelope(reports[i],catalog) or reports[i].fixture!=30+i: return {}
+	var bank: Dictionary=season.build._bank.view()
+	var p: SeasonPhysicalFixtures=season.physical
+	var playoffs: Script=preload("res://src/gameplay/season/successor_live_play_v1/playoffs.gd")
+	p.projecting=true
+	p.reports.append_array(reports.duplicate(true))
+	season.set_meta("equipment_d2_cpu_playoff_projection",true)
+	for i: int in reports.size():
+		var fixture: Dictionary=fixtures.equipment_d2_cpu_playoff_fixture(season)
+		if fixture.get("id")!=30+i: return {}
+		var result:=p.resolve(season,fixture)
+		if result.is_empty() or result.away_runs==result.home_runs or p.cursor!=21+i: return {}
+		season.results.append(result)
+		if i==1:
+			if not playoffs.seed_final(season): return {}
+			playoffs.settle_semifinals(season)
+		elif i==2:
+			season.opponents.settle([result],[])
+			season.champion=SeasonState._winner(result)
+			season.phase=SeasonState.Phase.COMPLETE
+	if not Archive.C.same(bank,season.build._bank.view()) or p.cursor!=20+reports.size(): return {}
+	# Validate every participant's exact reward, including the absence of
+	# rewards for eliminated or nonparticipating clubs.
+	for i: int in 3:
+		var game: String=str(30+i)
+		var settled: bool=i<reports.size() and reports.size()>=2
+		var result: Dictionary=season.results[30+i] if settled else {}
+		for club: int in range(1,6):
+			var rewards: Dictionary=season.opponents.clubs[str(club)].build._bank.view().rewards
+			var expected: bool=settled and club in [result.away,result.home]
+			if rewards.has(game)!=expected or (expected and rewards[game]!=(SeasonState._winner(result)==club)): return {}
+	var next: Dictionary=fixtures.equipment_d2_cpu_playoff_fixture(season)
+	if reports.size()<3:
+		if next.get("id")!=30+reports.size(): return {}
+		return {"candidate":season,"fixture":next}
+	p.projecting=false
+	season.remove_meta("equipment_d2_cpu_playoff_projection")
+	return {"candidate":season} if season.career.sync(season) else {}
+
+
 static func validate_equipment_d2_regular_human(season: SeasonState,date: int,human: Array) -> bool:
 	return not project_equipment_d2_regular(season,date,human,[]).is_empty()
 

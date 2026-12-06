@@ -362,6 +362,7 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 	var second_cpu: bool=value.has("second_cpu")
 	var second_paid: bool=value.has("second_paid")
 	var later: bool=value.has("later_dates")
+	var postseason: bool=value.has("cpu_playoffs")
 	var keys: Array=["kind","version","descriptor","picks"]
 	if opening: keys.append("opening_held")
 	if cpu: keys.append("opening_cpu")
@@ -372,6 +373,11 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 	if second_paid: keys.append("second_paid")
 	if later: keys.append("later_dates")
 	if later and (not second_paid or not _equipment_d2_regular_rows(value.later_dates)): return []
+	if postseason:
+		keys.append("cpu_playoffs")
+		if not later or value.later_dates.back().date!=EQUIPMENT_D2_REGULAR_LAST \
+				or not value.later_dates.back().has("paid") or not value.cpu_playoffs is Array \
+				or value.cpu_playoffs.is_empty() or value.cpu_playoffs.size()>3: return []
 	if second_cpu and (not second or not value.second_cpu is Array or value.second_cpu.is_empty() or value.second_cpu.size()>2): return []
 	if second_paid and (not second_cpu or not value.second_paid is bool or not value.second_paid or value.second_cpu.size()!=2): return []
 	if second and (not paid or not value.second_held is Array or value.second_held.size()!=13 or value.second_held[0]!=3): return []
@@ -405,6 +411,13 @@ static func installed_equipment_d2_pins(value: Variant) -> Array:
 # Only a Store lease or the strict archive reader may expose this
 # shape-only draft. Each pick is replayed against its original three offers.
 static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
+	if value.has("cpu_playoffs"):
+		var replay:=equipment_d2_cpu_playoff_plan(value)
+		var draft: SeasonState=replay.get("candidate")
+		if draft!=null and replay.has("fixture"):
+			draft.physical.projecting=false
+			draft.remove_meta("equipment_d2_cpu_playoff_projection")
+		return draft
 	if value.has("later_dates"): return _local_equipment_d2_later(value)
 	if value.has("second_held"):
 		if installed_equipment_d2_pins(value).is_empty(): return null
@@ -550,6 +563,28 @@ static func equipment_d2_second_plan(value: Dictionary) -> Dictionary:
 	var prefix:=value.duplicate()
 	for key: String in ["second_held","second_cpu"]: prefix.erase(key)
 	return Equipment.project_equipment_d2_regular(local_equipment_d2_draft(prefix),1,value.second_held,value.get("second_cpu",[]))
+
+static func equipment_d2_cpu_playoff_plan(value: Dictionary) -> Dictionary:
+	if installed_equipment_d2_pins(value).is_empty(): return {}
+	var regular:=value.duplicate()
+	regular.erase("cpu_playoffs")
+	return Equipment.project_equipment_d2_cpu_playoffs(local_equipment_d2_draft(regular),value.get("cpu_playoffs",[]))
+
+
+static func stage_equipment_d2_cpu_playoff(value: Dictionary,plan: Dictionary,request: String,report: Dictionary) -> Dictionary:
+	var fixture: Dictionary=plan.get("fixture",{})
+	if fixture.is_empty() or not Archive._digest(request) or not Archive.C.primitive(report): return {}
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	if fixtures.request_key(plan.candidate,fixture)!=request: return {}
+	var row: Variant=Archive._owner()._bytes_value(Archive._wire({"fixture":fixture.id,"request":request,"report":report}))
+	if not fixtures.envelope(row,fixtures.catalog_for(plan.candidate)): return {}
+	var staged:=value.duplicate()
+	var rows: Array=value.get("cpu_playoffs",[]).duplicate()
+	rows.append(row)
+	staged.cpu_playoffs=rows
+	var verified:=local_equipment_d2_draft(staged)
+	return {} if verified==null else {"value":staged,"draft":verified}
+
 
 static func stage_equipment_d2_opening_cpu(value: Dictionary,fixture: int,request: String,report: Dictionary) -> Dictionary:
 	return stage_equipment_d2_cpu(value,0,fixture,request,report)
