@@ -1084,7 +1084,7 @@ static func _equipment_d3_entitlement_from_archive(value: Dictionary,archived: D
 
 
 const EQUIPMENT_D3_DRAFT: String="verified-equipment-d3-draft-v1"
-const EQUIPMENT_D3_OPENING_LIMIT: int=524288
+const EQUIPMENT_D3_OPENING_LIMIT: int=1048576
 
 
 static func stage_equipment_d3_draft(value: Dictionary,pages: Array) -> Dictionary:
@@ -1131,11 +1131,17 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	var c:=Archive.C
 	var held: bool=value is Dictionary and value.has("opening_held")
 	var keys: Array=["kind","version","descriptor","picks"]
+	var has_cpu: bool=value is Dictionary and value.has("opening_cpu")
+	var paid: bool=value is Dictionary and value.has("opening_paid")
 	if held: keys.append("opening_held")
+	if has_cpu: keys.append("opening_cpu")
+	if paid: keys.append("opening_paid")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
 			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
 	if held and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
 			or value.opening_held[0]!=0 or not c.primitive(value.opening_held)): return []
+	if has_cpu and (not held or not value.opening_cpu is Array or value.opening_cpu.is_empty() or value.opening_cpu.size()>2): return []
+	if paid and (not has_cpu or value.opening_paid!=true or not value.opening_paid is bool or value.opening_cpu.size()!=2): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","aggregate_sha256"]) \
 			or not d.head is Dictionary or not d.basis is Dictionary \
@@ -1158,14 +1164,49 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 	if not value.has("opening_held"): return _equipment_d3_roster(value)
 	if equipment_d3_draft_pins(value).is_empty(): return null
-	var base:=value.duplicate()
-	base.erase("opening_held")
-	var check:=_equipment_d3_roster(base)
-	if not Equipment.validate_equipment_d3_opening(check,value.opening_held): return null
-	var draft:=_equipment_d3_roster(base)
+	var plan:=equipment_d3_opening_plan(value)
+	if plan.is_empty(): return null
+	if value.has("opening_paid"): return plan.candidate if not plan.has("fixture") else null
+	var draft:=_equipment_d3_roster(_equipment_d3_opening_roster_value(value))
 	if draft==null: return null
-	draft.physical.pending={"human":value.opening_held.duplicate(true),"reports":[]}
+	draft.physical.pending={"human":value.opening_held.duplicate(true),"reports":value.get("opening_cpu",[]).duplicate(true)}
 	return draft
+
+
+static func _equipment_d3_opening_roster_value(value: Dictionary) -> Dictionary:
+	var base:=value.duplicate()
+	for key: String in ["opening_held","opening_cpu","opening_paid"]: base.erase(key)
+	return base
+
+
+static func equipment_d3_opening_plan(value: Dictionary) -> Dictionary:
+	if equipment_d3_draft_pins(value).is_empty() or not value.has("opening_held"): return {}
+	return Equipment.project_equipment_d3_opening(_equipment_d3_roster(_equipment_d3_opening_roster_value(value)),
+		value.opening_held,value.get("opening_cpu",[]))
+
+
+static func stage_equipment_d3_opening_cpu(value: Dictionary,fixture: int,request: String,report: Dictionary) -> Dictionary:
+	if value.has("opening_paid") or not Archive._digest(request) or not Archive.C.primitive(report): return {}
+	var plan:=equipment_d3_opening_plan(value)
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	if plan.is_empty() or not plan.has("fixture") or plan.fixture.get("id")!=fixture \
+			or plan.fixture.get("round")!=0 or fixtures.request_key(plan.candidate,plan.fixture)!=request: return {}
+	var row: Variant=Archive._owner()._bytes_value(Archive._wire({"fixture":fixture,"request":request,"report":report}))
+	if not fixtures.envelope(row,fixtures.catalog_for(plan.candidate)) or row.fixture!=fixture or row.request!=request: return {}
+	var staged:=value.duplicate()
+	var rows: Array=value.get("opening_cpu",[]).duplicate()
+	rows.append(row)
+	staged.opening_cpu=rows
+	var verified:=local_equipment_d3_draft(staged)
+	return {} if verified==null else {"value":staged,"draft":verified}
+
+
+static func settle_equipment_d3_opening(value: Dictionary) -> Dictionary:
+	if value.has("opening_paid") or value.get("opening_cpu",[]).size()!=2: return {}
+	var paid:=value.duplicate()
+	paid.opening_paid=true
+	var draft:=local_equipment_d3_draft(paid)
+	return {} if draft==null else {"value":paid,"draft":draft}
 
 
 static func stage_equipment_d3_opening(value: Dictionary,human: Array) -> Dictionary:
