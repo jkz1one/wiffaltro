@@ -1064,7 +1064,9 @@ static func replay_equipment_d2_retry(value: Dictionary,page: PackedByteArray,be
 	return parent[equipment_d2_rollover_dialect(parent)].aggregate
 
 
-static func verified_equipment_d2_opening_aggregate(value: Dictionary,pages: Array) -> Dictionary:
+# Split the exact original title from later D2 closes. This only binds the
+# ordered journal shape; it is not evidence of an earned title by itself.
+static func equipment_d2_opening_chain(value: Dictionary,pages: Array) -> Dictionary:
 	var pins:=installed_equipment_d2_pins(value)
 	if pins.is_empty() or pins.size()!=pages.size(): return {}
 	for i: int in range(pins.size()):
@@ -1082,8 +1084,20 @@ static func verified_equipment_d2_opening_aggregate(value: Dictionary,pages: Arr
 		retries.append({"value":current,"page":pages[index]})
 		current=parent
 		index-=1
-	var aggregate:=_verified_equipment_d2_title_aggregate(current,pages.slice(0,index+1))
-	if aggregate.is_empty(): return {}
+	return {"title":current.descriptor,"origin":current,"pages":pages.slice(0,index+1),"retries":retries}
+
+
+static func verified_equipment_d2_opening_aggregate(value: Dictionary,pages: Array) -> Dictionary:
+	var chain:=equipment_d2_opening_chain(value,pages)
+	if chain.is_empty(): return {}
+	return fold_equipment_d2_verified_opening(chain,_verified_equipment_d2_title_aggregate(chain.origin,chain.pages))
+
+# Caller may only pass a newly replayed title or a runtime-local attestation
+# for this exact descriptor. Every later D2 close still replays normally.
+static func fold_equipment_d2_verified_opening(chain: Dictionary,aggregate: Dictionary) -> Dictionary:
+	if chain.is_empty() or not Progress.valid(aggregate) \
+			or Life.digest(aggregate)!=chain.title.entitlement.aggregate_sha256: return {}
+	var retries: Array=chain.retries
 	for i: int in range(retries.size()-1,-1,-1):
 		aggregate=replay_equipment_d2_retry(retries[i].value,retries[i].page,aggregate)
 		if aggregate.is_empty(): return {}
@@ -1106,7 +1120,9 @@ static func _verified_equipment_d2_title_aggregate(value: Dictionary,pages: Arra
 
 
 static func restore_installed_equipment_d2_draft(value: Dictionary,pages: Array) -> SeasonState:
-	var before:=verified_equipment_d2_opening_aggregate(value,pages)
+	return restore_equipment_d2_after_verified_opening(value,verified_equipment_d2_opening_aggregate(value,pages))
+
+static func restore_equipment_d2_after_verified_opening(value: Dictionary,before: Dictionary) -> SeasonState:
 	if before.is_empty(): return null
 	if value.has("managed_close"): return replay_equipment_d2_managed_close(value,before)
 	return replay_equipment_d2_missed_close(value,before) if value.has("missed_close") else local_equipment_d2_draft(value)

@@ -51,6 +51,9 @@ const SCRAMBLE_PROOF_KEY := "user://.wiffaltro-scramble-verified-v1.key"
 const SCRAMBLE_PROOF_TAG := "user://.wiffaltro-scramble-verified-v1.tag"
 const SCRAMBLE_ORIGIN_RECORD := "user://.wiffaltro-scramble-origin-v1.local"
 const SCRAMBLE_ORIGIN_MAX := 262144
+const EQUIPMENT_D2_ORIGIN_MAX: int=262144
+const EQUIPMENT_D2_ORIGIN_KEY: String="user://wiffaltro-local-equipment-d2-origin-key-v1"
+const EQUIPMENT_D2_ORIGIN_RECORD: String="user://wiffaltro-local-equipment-d2-origin-v1"
 const DOUBLEHEADER_PROOF_MODE := FileAccess.UNIX_READ_OWNER|FileAccess.UNIX_WRITE_OWNER
 const MAX_BYTES: int = 64 * 1024 * 1024
 const BASE_ARCHIVE_READER_FEATURE := "wiffaltro_base_archive_read_playtest"
@@ -3830,6 +3833,87 @@ static func _remember_verified_scramble(source: Dictionary) -> void:
 	var tag:=crypto.hmac_digest(HashingContext.HASH_SHA256,key,input)
 	if tag.size()==32:
 		_doubleheader_private_publish(SCRAMBLE_PROOF_TAG,tag,true)
+
+# Local D1-title attestation, separate from the player's save. Only the
+# current exact installed read completion can publish it. Later D2 rounds
+# and closes are deliberately outside this trust boundary.
+static func _equipment_d2_origin_message(chain: Dictionary,wire: String) -> PackedByteArray:
+	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+			or not OS.has_feature("wiffaltro_catalog_forward_v1") or _installed_paths_blocked() \
+			or chain.is_empty() or wire.is_empty() or wire.to_utf8_buffer().size()>EQUIPMENT_D2_ORIGIN_MAX: return PackedByteArray()
+	var executable:=OS.get_executable_path()
+	var engine:=FileAccess.get_sha256(executable)
+	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
+	var launcher:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
+	if not BaseArchive._digest(engine) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
+	var payload: PackedStringArray=[engine,pack,launcher,OS.get_user_data_dir().sha256_text(),
+		BaseArchive._hash(BaseArchive._wire(chain.title)),wire.sha256_text()]
+	return ("wiffaltro:local-verified-equipment-d2-origin:v1\n"+"\n".join(payload)).to_utf8_buffer()
+
+static func _equipment_d2_origin_aggregate(chain: Dictionary,wire: String) -> Dictionary:
+	if chain.is_empty() or wire.is_empty() or wire.to_utf8_buffer().size()>EQUIPMENT_D2_ORIGIN_MAX: return {}
+	var value: Variant=JSON.parse_string(wire)
+	if not EarnedNamedBase.Progress.valid(value) or BaseArchive._wire(value).get_string_from_utf8()!=wire \
+			or EarnedNamedBase.Life.digest(value)!=chain.title.entitlement.aggregate_sha256: return {}
+	return value
+
+static func _equipment_d2_local_origin(chain: Dictionary) -> Dictionary:
+	var path: String=EQUIPMENT_D2_ORIGIN_RECORD
+	if not _doubleheader_private_file(path) or not FileAccess.file_exists(path) \
+			or FileAccess.get_unix_permissions(path)!=DOUBLEHEADER_PROOF_MODE: return {}
+	var f:=FileAccess.open(path,FileAccess.READ)
+	if f==null or f.get_length()<67 or f.get_length()>EQUIPMENT_D2_ORIGIN_MAX+65: return {}
+	var tag:=f.get_line()
+	var wire:=f.get_buffer(f.get_length()-f.get_position()).get_string_from_utf8()
+	var key:=_doubleheader_private_read(EQUIPMENT_D2_ORIGIN_KEY)
+	var message:=_equipment_d2_origin_message(chain,wire)
+	if not BaseArchive._digest(tag) or key.size()!=32 or message.is_empty(): return {}
+	var crypto:=Crypto.new()
+	if not crypto.constant_time_compare(tag.hex_decode(),crypto.hmac_digest(HashingContext.HASH_SHA256,key,message)): return {}
+	return _equipment_d2_origin_aggregate(chain,wire)
+
+# Emit a cacheable aggregate only after strict verification of the title,
+# every intervening D2 close and the active journal. The child is read-only.
+static func worker_installed_equipment_d2_read(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d2"): return {}
+	var value: Dictionary=source.equipment_d2
+	var chain:=EarnedNamedBase.equipment_d2_opening_chain(value,source.pages)
+	if chain.is_empty(): return {}
+	var derived:=_equipment_d2_local_origin(chain)
+	var strict: bool=derived.is_empty()
+	if strict: derived=EarnedNamedBase._verified_equipment_d2_title_aggregate(chain.origin,chain.pages)
+	var before:=EarnedNamedBase.fold_equipment_d2_verified_opening(chain,derived)
+	if EarnedNamedBase.restore_equipment_d2_after_verified_opening(value,before)==null: return {}
+	var wire: String=BaseArchive._wire(derived).get_string_from_utf8() if strict else ""
+	return {"wire":wire if not _equipment_d2_origin_aggregate(chain,wire).is_empty() else ""}
+
+static func _remember_equipment_d2_origin(source: Dictionary,wire: String) -> void:
+	if not _installed_dugout_d1_lane() or _installed_equipment_d2_bound!=source.bytes or not _matches(source.bytes): return
+	var chain:=EarnedNamedBase.equipment_d2_opening_chain(source.equipment_d2,source.pages)
+	if _equipment_d2_origin_aggregate(chain,wire).is_empty():return
+	var message:=_equipment_d2_origin_message(chain,wire)
+	if message.is_empty():return
+	var crypto:=Crypto.new()
+	var key:=_doubleheader_private_read(EQUIPMENT_D2_ORIGIN_KEY)
+	if key.is_empty():
+		if not _doubleheader_private_publish(EQUIPMENT_D2_ORIGIN_KEY,crypto.generate_random_bytes(32),false):return
+		key=_doubleheader_private_read(EQUIPMENT_D2_ORIGIN_KEY)
+	if key.size()!=32:return
+	var path: String=EQUIPMENT_D2_ORIGIN_RECORD
+	var suffix:=crypto.generate_random_bytes(12)
+	var tmp:=path+".stage-"+suffix.hex_encode()
+	if suffix.size()!=12 or not _doubleheader_private_file(path) or not _doubleheader_private_file(tmp) or FileAccess.file_exists(tmp): return
+	var f:=FileAccess.open(tmp,FileAccess.WRITE)
+	if f==null:return
+	var tag:=crypto.hmac_digest(HashingContext.HASH_SHA256,key,message).hex_encode()
+	var ok: bool=tag.length()==64 and FileAccess.set_unix_permissions(tmp,DOUBLEHEADER_PROOF_MODE)==OK and f.store_string(tag+"\n"+wire)
+	if ok:
+		f.flush()
+		ok=f.get_error()==OK
+	f.close()
+	if ok and _matches(source.bytes) and not _installed_paths_blocked() and _doubleheader_private_file(path) and DirAccess.rename_absolute(tmp,path)==OK:return
+	DirAccess.remove_absolute(tmp)
+
 
 static func _installed_named_base_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
 	if EarnedNamedBase.target(value)=="doubleheader":
@@ -16316,6 +16400,8 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		if d2==null or not _matches(expected): return {}
 		_invalidate()
 		_installed_equipment_d2_bound=expected.duplicate()
+		var strict_origin: String=reader.equipment_d2_strict_origin_wire(expected)
+		if not strict_origin.is_empty(): _remember_equipment_d2_origin(source,strict_origin)
 		return _installed_equipment_d2_view(expected,source.equipment_d2,d2)
 	if source.has("named_base"):
 		var paired: bool=EarnedNamedBase.target(source.named_base)=="doubleheader"
