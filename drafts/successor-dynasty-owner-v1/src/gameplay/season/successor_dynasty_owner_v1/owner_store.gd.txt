@@ -3643,14 +3643,16 @@ static func _installed_named_base_source(body: PackedByteArray,value: Dictionary
 	var pins:=EarnedNamedBase.page_ids(value)
 	if head.is_empty() or pins.size() not in [2,3] or head.ordinal!=pins.size()+1 \
 			or head.pages!=pins or BaseArchive._hash(head_bytes)!=value.offer.get("head_sha256"): return {}
+	var ordered: Array=EarnedNamedBase.missed_close_pins(value) if value.has("missed_close") else head.pages
+	if ordered.is_empty(): return {}
 	var pages: Array[PackedByteArray]=[]
-	for pin: String in head.pages:
+	for pin: String in ordered:
 		var path:=_installed_dugout_d1_page_path(pin)
 		if path.is_empty() or not _base_archive_absent(path+".tmp"): return {}
 		var member:=_base_archive_member(path)
 		if member.is_empty() or not member.present or BaseArchive._hash(member.bytes)!=pin: return {}
 		pages.append(member.bytes)
-	return {"bytes":body,"pin":head.pages.back(),"pages":pages,"named_base":value}
+	return {"bytes":body,"pin":ordered.back(),"pages":pages,"named_base":value}
 
 # This is a local, disposable validation cache, not a portable save or an
 # anti-cheat key. The existing canonical save and its event history remain
@@ -3877,6 +3879,11 @@ static func _installed_named_base_view(body: PackedByteArray,value: Dictionary,d
 			"results":draft.results.duplicate(true)}
 	var view:=_installed_equipment_view(body,value,draft)
 	view.equipment_award=int(value.receipt.total)
+	if EarnedNamedBase.target(value)=="equipment" and view.finish=="missed":
+		view.close_available=not value.has("missed_close")
+		if value.has("missed_close"):
+			view.credits=int(value.missed_close.aggregate.currency)
+			view.equipment_missed_award=int(value.missed_close.award.total)
 	if EarnedNamedBase.target(value)=="scramble":
 		var ratings: Dictionary={}
 		for id: String in view.offers:
@@ -16678,6 +16685,36 @@ static func complete_installed_dugout_d1(app: Variant) -> Dictionary:
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":native}
 	return installed_dugout_d1_view(body)
+
+# Keep the original D1 view and admission receipt; append the new award
+# only under the exact current head lease. Immutable pages go first.
+static func complete_installed_equipment_d1_missed(app: Variant) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null \
+			or app.installed_dugout_d1_draft.get("state")!="equipment_d1_paid" \
+			or not app.installed_dugout_d1_draft.get("close_available",false): return {}
+	var expected: PackedByteArray=app.saved_bytes
+	var source:=_bound_installed_named_game(expected)
+	if source.is_empty() or not source.has("named_base") or EarnedNamedBase.target(source.named_base)!="equipment" \
+			or source.named_base.has("missed_close") or source.pages.size()!=2: return {}
+	var sealed:=EarnedNamedBase.seal_equipment_d1_missed(source.named_base,source.draft)
+	if sealed.is_empty(): return {}
+	var value: Dictionary=source.named_base.duplicate()
+	value.missed_close=sealed.record
+	var staged:=_native_materialize(value)
+	if staged.is_empty() or not Codec.same(staged.value.missed_close,sealed.record) or not EarnedNamedBase._route_value(staged.value): return {}
+	var again:=_installed_dugout_d1_source()
+	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
+	saving=true
+	var outcome: String="not_saved"
+	if _keep_installed_dugout_d1_page(sealed.page):
+		outcome=_write_exact_result(staged.bytes,expected,false)
+	saving=false
+	if outcome!="saved":
+		if outcome=="renamed_unverified": _invalidate()
+		return {}
+	_invalidate()
+	_installed_named_base_bound=staged.bytes
+	return _installed_named_base_view(staged.bytes,staged.value,source.draft)
 
 # The existing verified menu lease is the only entry. Keep the previous
 # raw wrapper in .bak and do not rewrite either immutable title page.

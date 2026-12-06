@@ -141,6 +141,51 @@ static func restore_equipment_d1_title(head_bytes: PackedByteArray, pages: Array
 	if sealed.is_empty() or sealed.head!=head_bytes or sealed.page!=pages[2]: return {}
 	return {"aggregate":sealed.aggregate,"receipt":sealed.receipt}
 
+# The display keeps the original birth and terminal images unchanged.
+# An additional page links the authenticated loss and its one career award.
+static func missed_close_pins(value: Dictionary) -> Array:
+	if target(value)!="equipment" or not value.get("head") is Dictionary: return []
+	var close: Variant=value.get("missed_close")
+	if not Archive.C.keys(close,["head","aggregate","award"]) or not close.head is Dictionary \
+			or not close.aggregate is Dictionary or not close.award is Dictionary \
+			or close.award.get("finish")!="missed" or close.award.get("version")!=2: return []
+	var older:=Archive._head(Archive._wire(value.head))
+	var next:=Archive._head(Archive._wire(close.head))
+	if older.is_empty() or older.ordinal!=3 or next.is_empty() or next.ordinal!=4 \
+			or next.root!=older.root or not Archive.C.same(next.pages.slice(0,2),page_ids(value)): return []
+	return next.pages
+
+# Called only from the exact installed Store lease or a full cold replay.
+# No caller-supplied receipt, aggregate or claimed champion is authority.
+static func seal_equipment_d1_missed(value: Dictionary, season: SeasonState) -> Dictionary:
+	if not _route_value(value) or target(value)!="equipment" or value.has("missed_close") \
+			or value.get("rounds",[]).size()!=10 or value.has("playoffs") or season==null \
+			or Equipment.finish(season)!="missed" or not Archive.C.same(capture_current(value,season),value.current): return {}
+	var basis: Dictionary=season.career.start_basis
+	var id: String="%s:3:close"%basis.get("lineage","")
+	var folded:=Progress.fold_installed_equipment_d1_missed(value.aggregate,season,id)
+	if folded.is_empty() or folded.aggregate.closed!=3 or folded.receipt.get("finish")!="missed" \
+			or not Archive.C.same(folded.aggregate.titles,value.aggregate.titles): return {}
+	var record: Dictionary={"reason":"complete","ordinal":3,"id":id,"league":"equipment","tier":1,
+		"session_sha256":Life.digest(value),"native_session_sha256":Life.digest(value.current),
+		"aggregate_sha256":Life.digest(folded.aggregate),"receipt":folded.receipt}
+	var chain:=Archive.make_page_and_head(Archive._wire(value.head),value,record)
+	if chain.is_empty(): return {}
+	var linked:=Archive._head(chain.head)
+	if linked.is_empty(): return {}
+	return {"record":{"head":linked,"aggregate":folded.aggregate,"award":folded.receipt},"page":chain.page}
+
+static func _replay_equipment_d1_missed(value: Dictionary,pages: Array) -> Dictionary:
+	var pins:=missed_close_pins(value)
+	if pins.size()!=3 or pages.size()!=3 or not pages[2] is PackedByteArray or Archive._hash(pages[2])!=pins[2]: return {}
+	var old:=value.duplicate()
+	old.erase("missed_close")
+	var checked:=replay(old,pages.slice(0,2))
+	if checked.is_empty(): return {}
+	var sealed:=seal_equipment_d1_missed(old,checked.draft)
+	if sealed.is_empty() or sealed.page!=pages[2] or not Archive.C.same(sealed.record,value.missed_close): return {}
+	return {"draft":checked.draft,"aggregate":sealed.record.aggregate}
+
 # D2's authenticated championship is already banked. Re-use the native
 # source verification from the same-league D3 route, without folding it again.
 static func stage_scramble(source: Dictionary, season: SeasonState, previous_pages: Array) -> Dictionary:
@@ -464,6 +509,9 @@ static func _route_value(value: Variant) -> bool:
 	if target(value)=="doubleheader" and (value.has("playoffs") \
 			or (value.has("rounds") and (not value.rounds is Array or value.rounds.is_empty() or value.rounds.size()>PAIRED_PAID_LIMIT))): return false
 	var fields: Array=["kind","version","head","offer","current","aggregate","receipt"]
+	if value.has("missed_close"):
+		if missed_close_pins(value).is_empty(): return false
+		fields.append("missed_close")
 	if value.has("rounds"):
 		if not value.rounds is Array or value.rounds.is_empty() or value.rounds.size()>Equipment.REGULAR_LIMIT: return false
 		fields.append("rounds")
@@ -643,6 +691,7 @@ static func _paired_replayed_paid_boundary(draft: SeasonState) -> SeasonState:
 # original picks. The supplied title, aggregate and page are never authority.
 static func replay(value: Variant, pages: Array, origin_output: Variant=null) -> Dictionary:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1") or not _route_value(value): return {}
+	if value.has("missed_close"): return _replay_equipment_d1_missed(value,pages)
 	var goal:=target(value)
 	var paired: bool=goal=="doubleheader"
 	var expected: int=3 if goal=="scramble" else 2
