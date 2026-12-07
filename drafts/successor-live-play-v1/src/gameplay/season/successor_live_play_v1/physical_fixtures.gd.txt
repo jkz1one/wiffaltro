@@ -694,7 +694,12 @@ static func request_key(season: SeasonState, fixture: Dictionary) -> String:
 	var field: FieldDefinition = SeasonState.field_for_fixture(fixture, season)
 	if field == null:
 		return ""
-	var state: MatchState = match_for(season, fixture)
+	return _request_key_from_match(season, fixture, field, match_for(season, fixture))
+
+
+# Compose from a native opening derived in this same synchronous operation.
+# The public entry point and resolver each derive their own opening.
+static func _request_key_from_match(season: SeasonState, fixture: Dictionary, field: FieldDefinition, state: MatchState) -> String:
 	if state == null:
 		return ""
 	var rows: Array = []
@@ -888,6 +893,8 @@ func _resolve(season: SeasonState, fixture: Dictionary, allow_reuse: bool = true
 	# No state or validity escapes this resolution.
 	var authored_return: Dictionary={}
 	var return_state: MatchState
+	var ordinary_state: MatchState
+	var reuse_ordinary: bool=reuse_current
 	var expected_request: String=""
 	if not header.is_empty() and row.fixture==fixture.id:
 		if season!=null and LeagueRules.doubleheader(season.league_rules):
@@ -899,7 +906,11 @@ func _resolve(season: SeasonState, fixture: Dictionary, allow_reuse: bool = true
 			if earlier or late_earned:
 				authored_return=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd").projected_npc_fixture(season,fixture)
 		if authored_return.is_empty():
-			expected_request=request_key(season,fixture)
+			if reuse_ordinary:
+				ordinary_state=match_for(season,fixture)
+				expected_request=_request_key_from_match(season,fixture,field,ordinary_state)
+			else:
+				expected_request=request_key(season,fixture)
 		else:
 			return_state=match_for(season,authored_return)
 			var authored_field: FieldDefinition=SeasonState.field_for_fixture(authored_return,season)
@@ -924,7 +935,9 @@ func _resolve(season: SeasonState, fixture: Dictionary, allow_reuse: bool = true
 				observed.merge({"cursor":cursor,"fixture":fixture.id,"saved":row.request,"expected":expected_request})
 		error = "Saved physical fixture does not match its scheduled clubs and committed build."
 		return {}
-	var state: MatchState = match_for(season, fixture) if authored_return.is_empty() else return_state
+	var state: MatchState = return_state
+	if authored_return.is_empty():
+		state=ordinary_state if reuse_ordinary else match_for(season,fixture)
 	if state == null:
 		error = "The immutable night policy could not reconstruct its scheduled field."
 		return {}
