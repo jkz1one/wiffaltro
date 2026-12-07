@@ -15666,8 +15666,64 @@ static func worker_standard_d2_cold(source: Dictionary) -> Dictionary:
 	var plan: Dictionary={"offer":offer,"draft_sha256":contract._slot_text(view).sha256_text()}
 	return plan if standard_d2_offer_plan_valid(plan) else {}
 
+# Closed Standard receipts share the same local checkpoint transport as
+# active career builds. This proof never replaces the canonical journal or
+# grants a successor; actions still use their original verified writer.
+const STANDARD_CLOSED_CHECKPOINT_DOMAIN: String="wiffaltro:standard-closed-checkpoint:v1"
+const STANDARD_CLOSED_CHECKPOINT_LIMIT: int=1024*1024
+
+static func _standard_d2_closed_checkpoint_receipt(source: Dictionary) -> Dictionary:
+	var head: Dictionary=source.get("value",{})
+	if not Codec.whole(head.get("version"),14,14): return {}
+	var row:=_standard_d2_latest_regular_row(head)
+	return row.final_close if _standard_d2_final_close_bound(row,head.offer) else {}
+
+static func standard_d2_checkpoint_pins(expected: PackedByteArray) -> PackedStringArray:
+	if expected.is_empty() or not _installed_dugout_d1_lane(): return PackedStringArray()
+	var source:=_installed_standard_d2_source()
+	if source.get("bytes")!=expected or _standard_d2_closed_checkpoint_receipt(source).is_empty(): return PackedStringArray()
+	return _standard_scramble_snapshot_inventory()
+
+static func _standard_closed_checkpoint_image(scope: String,head_pin: String,view: Dictionary,proof: String) -> PackedByteArray:
+	if scope.is_empty() or not BaseArchive._digest(head_pin) or not BaseArchive._digest(proof) \
+			or view.is_empty() or view.has("bytes") or not Codec.primitive(view): return PackedByteArray()
+	var contract=preload("standard_d1_transition.gd")
+	if contract._slot_text(view).sha256_text()!=proof: return PackedByteArray()
+	var data:=var_to_bytes({"scope":scope,"head_pin":head_pin,"view":view,"proof":proof})
+	return data if data.size()<=STANDARD_CLOSED_CHECKPOINT_LIMIT else PackedByteArray()
+
+static func _standard_d2_closed_view_bound(view: Dictionary,receipt: Dictionary) -> bool:
+	return not receipt.is_empty() and view.get("state")=="standard_d2_postseason_closed" \
+		and Codec.same(view.get("final_close"),receipt) and view.get("cash")==receipt.cash \
+		and view.get("credits")==receipt.closing_credits
+
+static func _standard_closed_d2_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+	return not saving and _ticket==null and _installed_standard_d2_bound==expected \
+		and _matches(expected) and standard_d2_checkpoint_pins(expected)==pins
+
+static func open_installed_standard_d2_checkpoint(expected: PackedByteArray,pins: PackedStringArray) -> Dictionary:
+	if saving or _ticket!=null or pins.is_empty() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
+	var source:=_installed_standard_d2_source()
+	if source.get("bytes")!=expected: return {}
+	var receipt:=_standard_d2_closed_checkpoint_receipt(source)
+	if receipt.is_empty() or _standard_d2_archived_source(source.value).is_empty(): return {}
+	var bytes:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,STANDARD_CLOSED_CHECKPOINT_DOMAIN,
+		STANDARD_CLOSED_CHECKPOINT_LIMIT,expected,pins)
+	if bytes.is_empty(): return {}
+	var proof: Variant=bytes_to_var(bytes)
+	if not Codec.keys(proof,["scope","head_pin","view","proof"]) or proof.scope!="standard_d2" \
+			or proof.head_pin!=source.pin or not proof.view is Dictionary or not BaseArchive._digest(proof.proof) \
+			or not _standard_d2_closed_view_bound(proof.view,receipt) \
+			or _standard_closed_checkpoint_image(proof.scope,proof.head_pin,proof.view,proof.proof)!=bytes \
+			or not _matches(expected) or standard_d2_checkpoint_pins(expected)!=pins: return {}
+	_invalidate()
+	_installed_standard_d2_bound=expected.duplicate()
+	var view: Dictionary=proof.view
+	view.bytes=expected.duplicate()
+	return view
+
 # No menu may use the head until the private child verifies source and picks.
-static func open_installed_standard_d2_draft(expected: PackedByteArray,reader: Node) -> Dictionary:
+static func open_installed_standard_d2_draft(expected: PackedByteArray,reader: Node,pins: PackedStringArray=PackedStringArray()) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or not is_instance_valid(reader) \
 			or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER) or not _matches(expected): return {}
 	var source:=_installed_standard_d2_source()
@@ -15688,6 +15744,11 @@ static func open_installed_standard_d2_draft(expected: PackedByteArray,reader: N
 		var pin: String=shop.regular_build_pin(materialized.session.build)
 		if not pin.is_empty():
 			_installed_standard_d2_regular_shop={"bytes":expected.duplicate(),"session":materialized.session,"pin":pin}
+	if not pins.is_empty() and _standard_d2_closed_view_bound(view,_standard_d2_closed_checkpoint_receipt(source)):
+		var image:=_standard_closed_checkpoint_image("standard_d2",source.pin,view,plan.draft_sha256)
+		if not image.is_empty():
+			_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,STANDARD_CLOSED_CHECKPOINT_DOMAIN,
+				STANDARD_CLOSED_CHECKPOINT_LIMIT,expected,pins,image,_standard_closed_d2_checkpoint_current.bind(expected,pins))
 	view.bytes=expected.duplicate()
 	var date:=_standard_d2_latest_regular_row(head)
 	view.state=("standard_d2_regular_paid" if not date.has("human_page") or date.has("settlement") else "standard_d2_regular_held") if head.has("regular_date") else "standard_d2_round_two_paid" if head.has("round_two_settlement") else "standard_d2_round_two_held" if head.has("round_two_human") else ("standard_d2_paid" if head.has("settlement") else ("standard_d2_held" if head.has("human") else "standard_d2_draft"))
