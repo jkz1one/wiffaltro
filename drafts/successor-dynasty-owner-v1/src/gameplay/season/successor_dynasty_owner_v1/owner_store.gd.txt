@@ -9286,70 +9286,83 @@ static func _standard_scramble_snapshot_inventory() -> PackedStringArray:
 static func _standard_scramble_snapshot_page_hash(files: PackedStringArray) -> String:
 	return "\n".join(files).sha256_text() if not files.is_empty() else ""
 
-static func _standard_scramble_snapshot_binding(body: PackedByteArray,files: PackedStringArray,image: PackedByteArray) -> PackedByteArray:
-	if body.is_empty() or files.is_empty() or image.is_empty(): return PackedByteArray()
+# Shared authenticated storage for disposable career checkpoints. It owns
+# no save lease and never decides what season state is admissible. Callers
+# must supply an exact binding and recheck their own lease before rename.
+static func _local_checkpoint_binding(domain: String,body: PackedByteArray,files: PackedStringArray,image: PackedByteArray) -> PackedByteArray:
+	if domain.is_empty() or domain.contains("\n") or body.is_empty() or files.is_empty() or image.is_empty(): return PackedByteArray()
 	var executable:=OS.get_executable_path()
 	var exe:=FileAccess.get_sha256(executable)
 	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
 	var launcher:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
 	if not BaseArchive._digest(exe) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
 	var pins:=PackedStringArray([exe,pack,launcher,OS.get_user_data_dir().sha256_text(),
-		Owner._hash(body),_standard_scramble_snapshot_page_hash(files),Owner._hash(image)])
-	return ("wiffaltro:standard-scramble-local-checkpoint:v1\n"+"\n".join(pins)).to_utf8_buffer()
+		Owner._hash(body),"\n".join(files).sha256_text(),Owner._hash(image)])
+	return (domain+"\n"+"\n".join(pins)).to_utf8_buffer()
 
-static func _read_standard_scramble_snapshot(body: PackedByteArray,files: PackedStringArray) -> SeasonState:
-	var path: String=STANDARD_SCRAMBLE_SNAPSHOT
+static func _read_local_checkpoint(path: String,key_path: String,domain: String,limit: int,body: PackedByteArray,files: PackedStringArray) -> PackedByteArray:
 	if files.is_empty() or not _doubleheader_private_file(path) or not FileAccess.file_exists(path) \
-		or FileAccess.get_unix_permissions(path)!=DOUBLEHEADER_PROOF_MODE: return null
+		or FileAccess.get_unix_permissions(path)!=DOUBLEHEADER_PROOF_MODE: return PackedByteArray()
 	var file:=FileAccess.open(path,FileAccess.READ)
-	if file==null or file.get_length()<=65 or file.get_length()>STANDARD_SCRAMBLE_SNAPSHOT_LIMIT+65: return null
+	if file==null or file.get_length()<=65 or file.get_length()>limit+65: return PackedByteArray()
 	var size:=file.get_length()
 	var head:=file.get_buffer(65)
 	var image:=file.get_buffer(size-65)
-	if head.size()!=65 or head[64]!=10 or image.size()!=size-65 or size!=file.get_length(): return null
+	if head.size()!=65 or head[64]!=10 or image.size()!=size-65 or size!=file.get_length(): return PackedByteArray()
 	var tag:=head.slice(0,64).get_string_from_ascii()
-	var key:=_doubleheader_private_read(STANDARD_SCRAMBLE_SNAPSHOT_KEY)
-	var input:=_standard_scramble_snapshot_binding(body,files,image)
+	var key:=_doubleheader_private_read(key_path)
+	var input:=_local_checkpoint_binding(domain,body,files,image)
 	var crypto:=Crypto.new()
 	if not BaseArchive._digest(tag) or key.size()!=32 or input.is_empty() \
-		or not crypto.constant_time_compare(tag.hex_decode(),crypto.hmac_digest(HashingContext.HASH_SHA256,key,input)): return null
-	return Adapter.restore("ordinary",Owner._bytes_value(image))
+		or not crypto.constant_time_compare(tag.hex_decode(),crypto.hmac_digest(HashingContext.HASH_SHA256,key,input)): return PackedByteArray()
+	return image
 
-# Called after the authoritative head was written and read back, or after
-# strict owner/worker agreement. There is no API to bless an imported image.
-static func _publish_standard_scramble_snapshot(body: PackedByteArray,draft: SeasonState,files: PackedStringArray) -> void:
-	var path: String=STANDARD_SCRAMBLE_SNAPSHOT
-	if body.is_empty() or body!=_installed_standard_scramble_bound or draft==null or files.is_empty() \
-		or not _installed_dugout_d1_lane() or not _matches(body) or not _doubleheader_private_file(path): return
-	var capture:=Adapter.capture("ordinary",draft)
-	if capture.is_empty(): return
-	var image:=_standard_scramble_draft_wire(capture)
-	if image.is_empty() or image.size()>STANDARD_SCRAMBLE_SNAPSHOT_LIMIT: return
-	var input:=_standard_scramble_snapshot_binding(body,files,image)
-	if input.is_empty(): return
+static func _publish_local_checkpoint(path: String,key_path: String,domain: String,limit: int,body: PackedByteArray,files: PackedStringArray,image: PackedByteArray,current: Callable) -> bool:
+	if image.is_empty() or image.size()>limit or not current.is_valid() or not _doubleheader_private_file(path): return false
+	var input:=_local_checkpoint_binding(domain,body,files,image)
+	if input.is_empty(): return false
 	var crypto:=Crypto.new()
-	var key:=_doubleheader_private_read(STANDARD_SCRAMBLE_SNAPSHOT_KEY)
+	var key:=_doubleheader_private_read(key_path)
 	if key.is_empty():
 		var fresh:=crypto.generate_random_bytes(32)
-		if not _doubleheader_private_publish(STANDARD_SCRAMBLE_SNAPSHOT_KEY,fresh,false): return
-		key=_doubleheader_private_read(STANDARD_SCRAMBLE_SNAPSHOT_KEY)
-	if key.size()!=32: return
+		if not _doubleheader_private_publish(key_path,fresh,false): return false
+		key=_doubleheader_private_read(key_path)
+	if key.size()!=32: return false
 	var nonce:=crypto.generate_random_bytes(12)
 	var tag:=crypto.hmac_digest(HashingContext.HASH_SHA256,key,input)
-	if nonce.size()!=12 or tag.size()!=32: return
+	if nonce.size()!=12 or tag.size()!=32: return false
 	var tmp:=path+".stage-"+nonce.hex_encode()
-	if not _doubleheader_private_file(tmp) or FileAccess.file_exists(tmp): return
+	if not _doubleheader_private_file(tmp) or FileAccess.file_exists(tmp): return false
 	var file:=FileAccess.open(tmp,FileAccess.WRITE)
-	if file==null: return
+	if file==null: return false
 	var ok: bool=FileAccess.set_unix_permissions(tmp,DOUBLEHEADER_PROOF_MODE)==OK \
 		and file.store_string(tag.hex_encode()+"\n") and file.store_buffer(image)
 	if ok:
 		file.flush()
 		ok=file.get_error()==OK
 	file.close()
-	if ok and _matches(body) and _doubleheader_private_file(path) \
-		and _standard_scramble_snapshot_inventory()==files and DirAccess.rename_absolute(tmp,path)==OK: return
+	if ok and current.call()==true and _doubleheader_private_file(path) \
+			and DirAccess.rename_absolute(tmp,path)==OK: return true
 	DirAccess.remove_absolute(tmp)
+	return false
+
+const STANDARD_SCRAMBLE_CHECKPOINT_DOMAIN: String="wiffaltro:standard-scramble-local-checkpoint:v1"
+
+static func _read_standard_scramble_snapshot(body: PackedByteArray,files: PackedStringArray) -> SeasonState:
+	var image:=_read_local_checkpoint(STANDARD_SCRAMBLE_SNAPSHOT,STANDARD_SCRAMBLE_SNAPSHOT_KEY,STANDARD_SCRAMBLE_CHECKPOINT_DOMAIN,STANDARD_SCRAMBLE_SNAPSHOT_LIMIT,body,files)
+	return null if image.is_empty() else Adapter.restore("ordinary",Owner._bytes_value(image))
+
+# Called after the authoritative head was written and read back, or after
+# strict owner/worker agreement. There is no API to bless an imported image.
+static func _publish_standard_scramble_snapshot(body: PackedByteArray,draft: SeasonState,files: PackedStringArray) -> void:
+	if body.is_empty() or body!=_installed_standard_scramble_bound or draft==null or files.is_empty() \
+			or not _installed_dugout_d1_lane() or not _matches(body) or not _doubleheader_private_file(STANDARD_SCRAMBLE_SNAPSHOT): return
+	var capture:=Adapter.capture("ordinary",draft)
+	if capture.is_empty(): return
+	var image:=_standard_scramble_draft_wire(capture)
+	_publish_local_checkpoint(STANDARD_SCRAMBLE_SNAPSHOT,STANDARD_SCRAMBLE_SNAPSHOT_KEY,STANDARD_SCRAMBLE_CHECKPOINT_DOMAIN,STANDARD_SCRAMBLE_SNAPSHOT_LIMIT,body,files,image,
+		func()->bool: return _matches(body) and _standard_scramble_snapshot_inventory()==files)
+
 
 # Never certify a write when a page from the preceding admission is gone.
 # Successful native operations may add immutable evidence, not replace it.
