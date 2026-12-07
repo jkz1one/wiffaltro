@@ -17243,7 +17243,7 @@ static func _remember_career_checkpoint(source: Dictionary,draft: SeasonState) -
 	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,source.bytes,route.pins,image,
 		_career_checkpoint_current.bind(source.bytes,route))
 
-# The compact paid carried Dynasty adapter has its own typed build codec.
+# The compact carried Dynasty adapter has its own typed build codec.
 # It shares the same authenticated checkpoint slot and atomic publisher.
 const DYNASTY_CHECKPOINT_DOMAIN: String="wiffaltro:dynasty-local-checkpoint:v1"
 const DYNASTY_CHECKPOINT_RAW_LIMIT: int=64*1024*1024
@@ -17264,7 +17264,8 @@ static func _dynasty_checkpoint_boundaries(source: Dictionary,base: SeasonState,
 	return base!=null and first!=null and second!=null and active!=null \
 		and not preload("earned_dugout_d1.gd").needs_wallet_types(base) \
 		and _earned_dynasty_close_boundary(first) and _earned_dynasty_close_boundary(second) \
-		and _earned_dynasty_regular_ready(active) and active.physical.pending.is_empty() \
+		and _earned_dynasty_regular_ready(active) \
+		and (active.physical.pending.is_empty() or _earned_dynasty_regular_pending(active.physical.pending,active.round_index)) \
 		and not _earned_dynasty_active_preceding_close(source).is_empty()
 
 
@@ -17280,7 +17281,7 @@ static func _dynasty_checkpoint_current(expected: PackedByteArray,pins: PackedSt
 	var current:=_installed_dugout_d1_source()
 	return current.get("bytes")==expected and _dynasty_checkpoint_pins(current)==pins
 
-# Only the exact revision-verified adoption below calls this publisher.
+# Called after exact revision-verified adoption or a verified regular-season write.
 static func _remember_dynasty_checkpoint(source: Dictionary) -> void:
 	var pins:=_dynasty_checkpoint_pins(source)
 	if pins.is_empty() or not _dynasty_checkpoint_current(source.bytes,pins): return
@@ -18170,7 +18171,14 @@ static func _write_installed_earned_dynasty_third_regular(source: Dictionary,exp
 	saving=true
 	var saved: bool=_write_exact_bytes(staged.bytes,expected)
 	saving=false
-	return _bind_installed_earned_dynasty_third(staged.bytes,prior,current) if saved else {}
+	if not saved: return {}
+	var view:=_bind_installed_earned_dynasty_third(staged.bytes,prior,current)
+	# Optional only: the durable save is already committed. The publisher
+	# independently verifies the exact new bound source and all typed state.
+	if playoffs==null and not view.is_empty():
+		var durable:=_installed_dugout_d1_source()
+		if durable.get("bytes")==staged.bytes: _remember_dynasty_checkpoint(durable)
+	return view
 
 # Bound warm champion only. Keep each previously verified page immutable;
 # write and reread the new page before rotating the sole installed primary.
