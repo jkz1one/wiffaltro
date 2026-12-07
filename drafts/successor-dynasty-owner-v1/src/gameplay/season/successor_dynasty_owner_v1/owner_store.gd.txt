@@ -21277,6 +21277,32 @@ static func _settle_installed_dugout_d4_later_regular(plan: Dictionary,expected:
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":held}
 	return installed_dugout_d1_view(body)
 
+# The authenticated snapshot is a detached held state from this exact
+# canonical journal and archive. Project the current witness once instead
+# of rebuilding the already-paid prefix twice. The canonical writer still
+# checks the allowed transition and re-reads the exact slot and pages.
+static func _settle_equipment_d3_checkpoint_round(expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_equipment_d3_bound or not _installed_dugout_d1_lane(): return {}
+	var source:=_installed_dugout_d1_source()
+	if source.get("bytes")!=expected or not source.has("equipment_d3"): return {}
+	var value: Dictionary=source.equipment_d3
+	var rows: Array=value.get("later_dates",[])
+	if rows.is_empty(): return {}
+	var row: Dictionary=rows.back()
+	if row.has("paid") or row.get("cpu",[]).size()!=2: return {}
+	var draft:=_read_equipment_d3_checkpoint(source)
+	if draft==null: return {} # Existing strict path owns misses/fallback.
+	var witness: Dictionary={"human":row.human,"reports":row.cpu}
+	if not Codec.same(draft.physical.pending,witness): return {"handled":true}
+	# A freshly hydrated image shares no live state with the owner or view.
+	draft.physical.pending={}
+	var plan:=EquipmentBase.project_equipment_d3_regular(draft,int(row.date),witness.human,witness.reports)
+	if plan.is_empty() or plan.has("fixture") or plan.get("candidate")!=draft: return {"handled":true}
+	var next:=value.duplicate(true)
+	next.later_dates.back().paid=true
+	return {"handled":true,"view":_write_installed_equipment_d3(source,expected,next,draft)}
+
+
 static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	if is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 			and app.installed_dugout_d1_draft.get("state")=="doubleheader_club_managed_final_held":
@@ -21291,6 +21317,9 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 		if source.is_empty(): return {}
 		var exact_final:=EarnedNamedBase.settle_equipment_d2_managed_final(source.equipment_d2)
 		return {} if exact_final.is_empty() else _write_installed_equipment_d2(source,expected,exact_final.value,exact_final.draft)
+	if app.installed_dugout_d1_draft.get("state")=="equipment_d3_later_held":
+		var checkpoint:=_settle_equipment_d3_checkpoint_round(expected)
+		if checkpoint.get("handled",false): return checkpoint.get("view",{})
 	var round_plan:=_installed_dugout_d1_pending(expected)
 	if round_plan.is_empty() or round_plan.projection.has("fixture"): return {}
 	if round_plan.get("equipment_d3_round",false):
