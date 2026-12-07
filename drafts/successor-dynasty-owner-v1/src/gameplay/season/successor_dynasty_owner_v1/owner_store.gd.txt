@@ -16541,6 +16541,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 			_remember_dugout_d4_ancestry(source,expected)
 		elif source.tier==3 and not source.dynasty_third.is_empty():
 			_remember_dynasty_d3_ancestry(source,expected)
+			_remember_dynasty_checkpoint(source)
 	return view
 
 # Called only by the installed bound App after its complete-only prompt.
@@ -17237,10 +17238,95 @@ static func _remember_career_checkpoint(source: Dictionary,draft: SeasonState) -
 	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,source.bytes,route.pins,image,
 		_career_checkpoint_current.bind(source.bytes,route))
 
+# The compact paid carried Dynasty adapter has its own typed build codec.
+# It shares the same authenticated checkpoint slot and atomic publisher.
+const DYNASTY_CHECKPOINT_DOMAIN: String="wiffaltro:dynasty-local-checkpoint:v1"
+const DYNASTY_CHECKPOINT_RAW_LIMIT: int=64*1024*1024
+
+static func _dynasty_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+	if OS.get_name()!="Linux" or source.get("tier")!=3 or source.get("dynasty_compact_ordinal")!=4 \
+			or source.get("dynasty_compact_history",[]).size()!=1 or source.get("dynasty",{}).is_empty() \
+			or source.get("dynasty_next",{}).is_empty() or source.get("dynasty_third",{}).is_empty(): return PackedStringArray()
+	var current: Dictionary=source.dynasty_third
+	if current.has("close") or current.has("playoffs") or current.get("regular",[]).is_empty(): return PackedStringArray()
+	var pins:=PackedStringArray(source.head.pages)
+	for link: Dictionary in source.dynasty_compact_history:
+		if not BaseArchive._digest(link.get("sha256")): return PackedStringArray()
+		pins.append(link.sha256)
+	return pins
+
+static func _dynasty_checkpoint_state(source: Dictionary,base: SeasonState,first: SeasonState,second: SeasonState,active: SeasonState) -> bool:
+	if base==null or first==null or second==null or active==null \
+			or preload("earned_dugout_d1.gd").needs_wallet_types(base) \
+			or not _earned_dynasty_close_boundary(first) or not _earned_dynasty_close_boundary(second) \
+			or not _earned_dynasty_regular_ready(active) or not active.physical.pending.is_empty() \
+			or _earned_dynasty_active_preceding_close(source).is_empty(): return false
+	return Codec.same(Adapter.Ordinary.capture(base),source.current.ordinary) \
+		and Codec.same(Adapter.capture("dynasty",first),source.dynasty) \
+		and Codec.same(Adapter.capture("dynasty",second),source.dynasty_next.season) \
+		and Codec.same(Adapter.capture("dynasty",active),source.dynasty_third.season)
+
+static func _dynasty_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+	if saving or _ticket!=null or _installed_dugout_d1_bound.get("bytes")!=expected or not _installed_dugout_d1_lane(): return false
+	var current:=_installed_dugout_d1_source()
+	return current.get("bytes")==expected and _dynasty_checkpoint_pins(current)==pins
+
+# Only the exact revision-verified adoption below calls this publisher.
+static func _remember_dynasty_checkpoint(source: Dictionary) -> void:
+	var pins:=_dynasty_checkpoint_pins(source)
+	if pins.is_empty() or not _dynasty_checkpoint_current(source.bytes,pins): return
+	var first: SeasonState=_installed_dugout_d1_bound.get("dynasty")
+	var second: SeasonState=_installed_dugout_d1_bound.get("dynasty_next")
+	var active: SeasonState=_installed_dugout_d1_bound.get("dynasty_third")
+	if not _dynasty_checkpoint_state(source,_installed_dugout_d1_bound.get("draft"),first,second,active): return
+	var image: Dictionary={"first":Adapter.Dynasty.capture_checkpoint_state(first),"second":Adapter.Dynasty.capture_checkpoint_state(second),"active":Adapter.Dynasty.capture_checkpoint_state(active)}
+	for data: Dictionary in image.values():
+		if data.is_empty(): return
+	var raw:=var_to_bytes(image)
+	if raw.is_empty() or raw.size()>DYNASTY_CHECKPOINT_RAW_LIMIT: return
+	var compressed:=raw.compress(FileAccess.COMPRESSION_ZSTD)
+	if compressed.is_empty(): return
+	var frame:=PackedByteArray()
+	frame.resize(4)
+	frame.encode_u32(0,raw.size())
+	frame.append_array(compressed)
+	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,DYNASTY_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,source.bytes,pins,frame,
+		_dynasty_checkpoint_current.bind(source.bytes,pins))
+
+static func _open_dynasty_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
+	var pins:=_dynasty_checkpoint_pins(source)
+	if pins.is_empty(): return {}
+	var frame:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,DYNASTY_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,expected,pins)
+	if frame.size()<=4: return {}
+	var length:=frame.decode_u32(0)
+	if length<=0 or length>DYNASTY_CHECKPOINT_RAW_LIMIT: return {}
+	var raw:=frame.slice(4).decompress(length,FileAccess.COMPRESSION_ZSTD)
+	if raw.size()!=length: return {}
+	var image: Variant=bytes_to_var(raw)
+	if not Codec.keys(image,["first","second","active"]) or not Codec.primitive(image): return {}
+	for key: String in ["first","second","active"]:
+		if not image[key] is Dictionary: return {}
+	var first:=Adapter.Dynasty.hydrate_checkpoint_state(image.first)
+	var second:=Adapter.Dynasty.hydrate_checkpoint_state(image.second)
+	var active:=Adapter.Dynasty.hydrate_checkpoint_state(image.active)
+	var base:=_installed_dugout_d3_local_draft(source.current.ordinary)
+	if not _dynasty_checkpoint_state(source,base,first,second,active) or not _matches(expected): return {}
+	var current:=_installed_dugout_d1_source()
+	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _dynasty_checkpoint_pins(current)!=pins: return {}
+	_invalidate()
+	_installed_dugout_d1_bound={"bytes":expected.duplicate(),"page":source.pin,"draft":base,
+		"dynasty":first,"dynasty_next":second,"dynasty_third":active}
+	var view:=installed_dugout_d1_view(expected)
+	if view.is_empty(): _invalidate()
+	return view
+
+
 static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or not _installed_dugout_d1_lane() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.get("bytes")!=expected: return {}
+	if not source.has("equipment_d2") and not source.has("equipment_d3"):
+		return _open_dynasty_checkpoint(expected,source)
 	var draft:=_read_equipment_checkpoint(source)
 	if draft==null or not _matches(expected): return {}
 	# Confirm the immutable archive did not change during typed hydration.

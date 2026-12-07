@@ -328,7 +328,17 @@ static func capture(season: SeasonState) -> Dictionary:
 	if not _structural_valid(season): return {}
 	return _payload(season)
 
+# Preserve native request types for locally authenticated checkpoints only.
+# Existing portable capture still normalizes through the original JSON path.
 static func _payload(season: SeasonState) -> Dictionary:
+	var data:=_typed_payload(season)
+	if data.is_empty(): return {}
+	var parser: JSON=JSON.new()
+	if parser.parse(JSON.stringify(data,"",true,true))!=OK or not parser.data is Dictionary or not primitive(parser.data): return {}
+	return parser.data
+
+
+static func _typed_payload(season: SeasonState) -> Dictionary:
 	var build: Dictionary = Builds.capture(season.build)
 	var bank: Dictionary = Builds.capture_bank(season.ownership)
 	if build.is_empty() or bank.is_empty(): return {}
@@ -342,13 +352,18 @@ static func _payload(season: SeasonState) -> Dictionary:
 		"state":data_fields(season,FIELDS),"ownership":bank,"build":build,"career":data_fields(season.career,CAREER_FIELDS),
 		"opponents":{"draft_order":season.opponents.draft_order.duplicate(),"draft_rule":season.opponents.draft_rule,"format":season.opponents._format,"clubs":clubs},
 		"physical":data_fields(season.physical,PHYSICAL_FIELDS)}
-	# One detached serialization boundary for all admitted primitive evidence.
-	# Match positions/stamina, authored draws and journal copies use the same
-	# JSON representation; never mutate live objects or relax numeric equality.
-	if not primitive(data): return {}
-	var parser: JSON = JSON.new()
-	if parser.parse(JSON.stringify(data,"",true,true)) != OK or not parser.data is Dictionary or not primitive(parser.data): return {}
-	return parser.data
+	return data if primitive(data) else {}
+
+
+static func capture_checkpoint_state(season: SeasonState) -> Dictionary:
+	return _typed_payload(season) if _structural_valid(season) else {}
+
+
+static func hydrate_checkpoint_state(value: Dictionary) -> SeasonState:
+	var restored:=_hydrate_current_checked(value,true)
+	var result: SeasonState=restored.get("season")
+	if result==null: return null
+	return result if var_to_bytes(restored.captured)==var_to_bytes(value) else null
 
 
 static func restore(value: Variant) -> SeasonState:
@@ -360,7 +375,7 @@ static func restore_legacy75(value: Variant) -> SeasonState:
 
 ## Same-call output only, never caller-supplied admission authority. The fresh
 ## canonical capture is detached from the hydrated runtime; no cross-call cache.
-static func _hydrate_current_checked(value: Variant) -> Dictionary:
+static func _hydrate_current_checked(value: Variant,typed_checkpoint: bool=false) -> Dictionary:
 	restore_calls += 1
 	var fields: Array = ["version","format","game_catalog","player_catalog","state","ownership","build","career","opponents","physical"]
 	fields.append("session")
@@ -391,7 +406,7 @@ static func _hydrate_current_checked(value: Variant) -> Dictionary:
 		club.build = Builds.restore(club.build)
 		if club.build == null: return {}
 		result.opponents.clubs[id] = club
-	var captured: Dictionary = capture(result)
+	var captured: Dictionary = capture_checkpoint_state(result) if typed_checkpoint else capture(result)
 	if captured.is_empty() or not same(captured,value): return {}
 	return {"season":result,"captured":captured}
 
