@@ -99,6 +99,11 @@ static func _capture_games(season: SeasonState) -> Dictionary:
 					or season.physical.reports[2*i+1].get("fixture")!=3*i+2: equipment_d3_regular=false
 			earned[str(3*i)]=SeasonState._winner(season.results[3*i])==0
 		equipment_d3_regular=equipment_d3_regular and ClubCareer.same(season.build._bank.view().rewards,earned)
+	var equipment_d3_postseason: bool=season.league_career and season.league_live \
+		and starts.detached_equipment_d3_draft(basis) and starts.valid(basis) \
+		and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",3)) \
+		and season.build.d3_sponsors_valid() and not season.build.d4_sponsors_valid() \
+		and _equipment_d3_postseason_counts_scope(season)
 	var sponsors: Dictionary
 	# The retry shop uses the authored D4 catalog, including development
 	# cards. Reuse the exact D4 reward/closure reducer once both round-two
@@ -108,7 +113,7 @@ static func _capture_games(season: SeasonState) -> Dictionary:
 	elif standard_d4 or dugout_d4_opening or dugout_d4_round_two or retry_preview:
 		sponsors=_empty_d4_early_sponsor_counts(season)
 	else:
-		sponsors=_sponsor_counts(season.build,standard_d3 or equipment_d3_draft or equipment_d3_opening or equipment_d3_regular)
+		sponsors=_sponsor_counts(season.build,standard_d3 or equipment_d3_draft or equipment_d3_opening or equipment_d3_regular or equipment_d3_postseason)
 	if sponsors.has("invalid"): return {}
 	var development: Dictionary = _current_development(season.build,basis)
 	if development.is_empty():
@@ -337,6 +342,38 @@ static func row(season: SeasonState) -> Dictionary:
 	if season.league_rules.is_empty(): result.erase("league_rules")
 	return result
 
+
+
+# This is only the D3 sponsor-count journal for a completed semifinal
+# projection, not CPU request admission or save authority.
+static func _equipment_d3_postseason_counts_scope(season: SeasonState) -> bool:
+	var p:=season.physical
+	var fixtures:=preload("physical_fixtures.gd")
+	if season.round_index!=10 or season.picks.size()!=4 or season.schedule.size()!=30 or season.player_results.size()!=11 \
+			or p==null or (p.projecting and not season.get_meta("equipment_d3_managed_playoff_projection",false)) \
+			or not p.pending.is_empty() or not p.needed.is_empty() or not p.error.is_empty() \
+			or p.cursor<21 or p.cursor>22 or p.reports.size()!=p.cursor or season.results.size()!=p.cursor+11 \
+			or not fixtures._equipment_d2_regular_fixture_prefix(season,p): return false
+	var pair:=fixtures._equipment_d2_managed_bracket(season)
+	if pair.is_empty() or not ClubCareer.same(season.results[30],season.player_results[10]) \
+			or not fixtures._dugout_d4_same_playoff_result(season.results[30],pair.club) \
+			or not fixtures._dugout_d4_same_playoff_result(season.results[31],pair.sibling) \
+			or not p.reports[20] is Dictionary or p.reports[20].get("fixture")!=pair.sibling.id: return false
+	var playoffs:=preload("playoffs.gd")
+	var winners:=playoffs.winners(season,playoffs.semifinal_results(season))
+	if winners.size()!=2: return false
+	winners.sort_custom(func(a: int,b: int)->bool:return season.playoff_seeds.find(a)<season.playoff_seeds.find(b))
+	var final: Dictionary={"id":32,"round":11,"home":winners[0],"away":winners[1],"neutral":true}
+	if not ClubCareer.same(final,season.final_fixture): return false
+	if winners.has(0):
+		if season.phase!=SeasonState.Phase.FINAL or p.cursor!=21 or season.champion!=-1 or not ClubCareer.same(final,season.pending_fixture()): return false
+	elif season.phase!=SeasonState.Phase.COMPLETE or p.cursor!=22 or not p.reports[21] is Dictionary or p.reports[21].get("fixture")!=32 \
+			or not fixtures._dugout_d4_same_playoff_result(season.results[32],final) \
+			or season.champion!=SeasonState._winner(season.results[32]): return false
+	var exact_rewards: Dictionary={}
+	for game: Dictionary in season.player_results:
+		exact_rewards[str(int(game.id))]=SeasonState._winner(game)==0
+	return season.build._bank!=null and ClubCareer.same(season.build._bank.view().rewards,exact_rewards)
 
 
 static func _dugout_d4_paid_regular_counts_scope(season: SeasonState) -> bool:
