@@ -18115,30 +18115,31 @@ static func _write_installed_earned_dynasty_third_opening(source: Dictionary,exp
 	if not saved: return {}
 	return _bind_installed_earned_dynasty_third(staged.bytes,prior,current)
 
-# The payment producer has already reconstructed the exact pending wire and
-# settled it independently of the live projection. For this single append we
-# can compare the staged materialization without replaying the same history
-# again in the writer. Cold admission always performs the complete replay.
-static func _verified_carried_round2_append(source: Dictionary,after: Dictionary,paid: SeasonState) -> SeasonState:
+# The settlement producer independently reconstructed the exact pending
+# wire and compared the results and all six wallets with the live projection.
+# Reuse that verified state only for an exact regular append. Cold admission
+# and every unsupported shape still take the complete replay.
+static func _verified_carried_regular_append(source: Dictionary,after: Dictionary,paid: SeasonState) -> SeasonState:
 	if paid==null or source.dynasty_compact_ordinal<4 or source.dynasty_compact_history.is_empty() \
-			or paid.round_index!=2 or paid.phase!=SeasonState.Phase.REGULAR: return null
+			or not _earned_dynasty_regular_ready(paid): return null
+	var round: int=paid.round_index-1
+	if round<1: return null
 	var before: Dictionary=source.dynasty_third
-	if not before.has("regular") or not before.regular.is_empty() or before.has("playoffs") \
-			or before.has("close") or not after.has("regular") or after.regular.size()!=1: return null
+	if not before.has("regular") or before.regular.size()!=round-1 or before.has("playoffs") \
+			or before.has("close") or not after.has("regular") or after.regular.size()!=round \
+			or not Codec.same(after.regular.slice(0,-1),before.regular): return null
 	var witness: Dictionary=before.season.physical.pending
-	var row: Variant=after.regular[0]
-	if witness.is_empty() or not witness.human is Array or witness.human.size()!=13 \
-			or witness.human[0]!=3 or not witness.reports is Array or witness.reports.size()!=2 \
+	var row: Variant=after.regular.back()
+	if not _earned_dynasty_regular_pending(witness,round) or witness.reports.size()!=2 \
 			or not Codec.keys(row,["human","cpu","shop"]) or not Codec.same(row.human,witness.human) \
-			or row.cpu!=2 or not row.shop is Array or not row.shop.is_empty(): return null
-	for i: int in 2:
-		var record: Variant=witness.reports[i]
-		if not record is Dictionary or record.get("fixture")!=4+i: return null
+			or not Codec.whole(row.cpu,2,2) or not row.shop is Array or not row.shop.is_empty(): return null
 	var unchanged: Dictionary=after.duplicate()
 	unchanged.season=before.season; unchanged.regular=before.regular
 	if not Codec.same(unchanged,before): return null
 	var image: Dictionary=after.season
-	if not image.physical.pending.is_empty() or before.season.physical.reports.size()!=2 \
+	if not paid.physical.pending.is_empty() or not image.physical.pending.is_empty() \
+			or not Codec.whole(before.season.state.round_index,round,round) \
+			or before.season.physical.reports.size()!=round*2 \
 			or not Codec.same(image.physical.reports,before.season.physical.reports+witness.reports): return null
 	var captured:=Adapter.capture("dynasty",paid)
 	return paid if not captured.is_empty() and Codec.same(captured,image) else null
@@ -18161,7 +18162,7 @@ static func _write_installed_earned_dynasty_third_regular(source: Dictionary,exp
 	var staged:=_native_materialize(value)
 	if staged.is_empty() or _earned_dynasty_compact_head(staged.value).is_empty(): return {}
 	var wire:=_earned_dynasty_compact_wire(staged.value)
-	var current:=_verified_carried_round2_append(source,wire,verified_paid)
+	var current:=_verified_carried_regular_append(source,wire,verified_paid)
 	if current==null:
 		var plan:=_earned_dynasty_native_active_plan(source,prior.dynasty,prior.dynasty_next)
 		current=_earned_dynasty_third_current(plan,wire)
