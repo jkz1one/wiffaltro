@@ -361,10 +361,14 @@ static func _ordinary_stored_names(value: Object, schemas: Variant) -> Variant:
 	# Production scopes are per-call in intact() and same(); explicit-null callers retain reflection.
 	if schemas == null:
 		return null
-	# This schema proof is specific to the reviewed engine, native class and selector state.
+	# Only the two reviewed native builds use this per-comparison name scratch.
+	# 4.6.3 BaseMaterial3D::_validate_property has the same covered selectors;
+	# additionally require the measured ordered storage schema for that build.
+	var engine_hash: String = Engine.get_version_info().get("hash", "")
+	var reviewed_46: bool = engine_hash == "7d41c59c457bd5a245092b4e7eb2d833e3b3f8c3"
 	if (
 		Engine.is_editor_hint()
-		or Engine.get_version_info().get("hash", "") != "ed1daf0bf001b61586d9930840f2f1394092c079"
+		or (not reviewed_46 and engine_hash != "ed1daf0bf001b61586d9930840f2f1394092c079")
 		or value.get_script() != null
 		or value.get_class() != "StandardMaterial3D"
 		or not value.get_meta_list().is_empty()
@@ -394,6 +398,13 @@ static func _ordinary_stored_names(value: Object, schemas: Variant) -> Variant:
 		for property: Dictionary in value.get_property_list():
 			if property.name != "script" and int(property.usage) & PROPERTY_USAGE_STORAGE != 0:
 				names.append(property.name)
+		if reviewed_46:
+			var proof: String = (
+				"16c76cef4075dd5bc677bc8b842fe167a0e9cbbbe6da8a2fcc9747671cacfd33" if physical
+				else "ba9c2412ac6b8f12b16f37ac9cc3f62541b5028c5366e506802db1a39efee838"
+			)
+			if JSON.stringify(names).sha256_text() != proof:
+				return null
 		names.make_read_only()
 		schemas[physical] = names
 	# Names are an entry-time snapshot only; every subsequent value getter remains fresh.
