@@ -16694,6 +16694,9 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		if not reader.equipment_d3_cold_verified(expected): return {}
 		var d3:=EarnedNamedBase.local_equipment_d3_draft(source.equipment_d3)
 		if d3==null or not _matches(expected): return {}
+		# The bound reader already proved the exact predecessor chain and start.
+		if source.equipment_d3.has("managed_close") and not EarnedNamedBase.verified_equipment_d3_managed_close(
+				source.equipment_d3,d3,_equipment_d3_verified_start_projection(source)): return {}
 		_invalidate()
 		_installed_equipment_d3_bound=expected.duplicate()
 		var strict_origin: String=reader.equipment_d3_strict_origin_wire(expected)
@@ -17258,6 +17261,32 @@ static func worker_equipment_d3_cold(source: Dictionary) -> Dictionary:
 	return {"wire":wire if not _equipment_d2_origin_aggregate(chain,wire).is_empty() else ""}
 
 
+# Only called after the reader admitted this exact head or from its bound
+# native close lease. A page shape alone never introduces earned progress.
+static func _equipment_d3_verified_start_projection(source: Dictionary) -> Dictionary:
+	var value: Dictionary=source.get("equipment_d3",{})
+	var parent:=EarnedNamedBase.equipment_d3_draft_parent(value,source.get("pages",[]))
+	if parent.is_empty(): return {}
+	var dialect:=EarnedNamedBase.equipment_d2_rollover_dialect(parent)
+	if dialect.is_empty(): return {}
+	var aggregate: Dictionary=parent[dialect].aggregate
+	return aggregate if Owner.Life.digest(aggregate)==value.descriptor.aggregate_sha256 and Codec.same(
+		value.descriptor.basis.common_sha256,value.descriptor.aggregate_sha256) else {}
+
+
+static func complete_installed_equipment_d3_managed(app: Variant) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or saving \
+			or app.installed_dugout_d1_draft.get("state") not in ["equipment_d3_semifinal_paid","equipment_d3_final_paid"] \
+			or not app.installed_dugout_d1_draft.get("close_available",false): return {}
+	var expected: PackedByteArray=app.saved_bytes
+	var source:=_bound_installed_equipment_d3(expected)
+	if source.is_empty() or source.equipment_d3.has("managed_close"): return {}
+	var before:=_equipment_d3_verified_start_projection(source)
+	if before.is_empty(): return {}
+	var next:=EarnedNamedBase.seal_equipment_d3_managed_close(source.equipment_d3,source.draft,before)
+	return {} if next.is_empty() else _write_installed_equipment_d3(source,expected,next,source.draft)
+
+
 static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
 	var held: bool=value.has("opening_held")
 	var paid: bool=value.has("opening_paid")
@@ -17290,16 +17319,19 @@ static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary
 	if not final_held.is_empty(): state="equipment_d3_final_paid" if final_paid else "equipment_d3_final_held"
 	var final: Dictionary=draft.final_fixture.duplicate(true) if final_paid else (draft.pending_fixture() if semi_paid and draft.phase==SeasonState.Phase.FINAL else {})
 	var can_play_final: bool=not EarnedNamedBase.equipment_d3_managed_final_fixture(value,draft).is_empty()
+	var close: Dictionary=value.get("managed_close",{})
+	if not close.is_empty(): state="equipment_d3_closed"
 	var final_field: FieldDefinition=SeasonState.field_for_fixture(final,draft) if not final.is_empty() else null
 	return {"state":state,"can_play_semifinal":not semifinal.is_empty() and semi_held.is_empty(),
 		"semifinal_cpu_scores":_d4_round_two_cpu_scores(semi_reports),"semifinal_jobs":1 if semi_won else 2,
+		"close_available":EarnedNamedBase.equipment_d3_managed_close_ready(value,draft),"season_close":close.duplicate(true),
 		"can_play_final":can_play_final,"final_score":final_held.slice(1,3),
 		"final_outcome":EquipmentBase.DugoutTitle.managed_final_destination(draft) if final_paid else "",
 		"semifinal_final":final,"semifinal_final_field":String(final_field.id) if final_field!=null else "",
 		"semifinal_final_away":str(draft.teams[int(final.away)].name) if not final.is_empty() else "",
 		"semifinal_final_home":str(draft.teams[int(final.home)].name) if not final.is_empty() else "",
 		"semifinal_score":semi_held.slice(1,3),"bytes":body,"picks":draft.picks.duplicate(),
-		"offers":draft.offers(),"credits":int(value.descriptor.credits),"cash":draft.cash(),"tier":3,
+		"offers":draft.offers(),"credits":int(value.descriptor.credits) if close.is_empty() else int(close.aggregate.currency),"cash":draft.cash(),"tier":3,
 		"can_play":not held and not EquipmentBase.equipment_d3_opening_fixture(draft).is_empty(),
 		"can_play_later":next_date>=2 and not EquipmentBase.equipment_d3_regular_fixture(draft,next_date).is_empty(),
 		"last_game":int(last.get("date",0))+1,"last_score":last.get("human",[]).slice(1,3),
@@ -17379,6 +17411,11 @@ static func _write_installed_equipment_d3(source: Dictionary,expected: PackedByt
 # Each transition is one exact addition to the same installed carrier.
 static func _equipment_d3_next(prior: Dictionary,value: Dictionary) -> bool:
 	if not Codec.same(prior.descriptor,value.descriptor): return false
+	if prior.has("managed_close"): return false
+	if value.has("managed_close"):
+		var terminal:=value.duplicate()
+		terminal.erase("managed_close")
+		return not EarnedNamedBase.equipment_d3_draft_pins(value).is_empty() and Codec.same(prior,terminal)
 	if value.has("final_paid"):
 		if prior.has("final_paid") or not prior.has("managed_final") or EarnedNamedBase.equipment_d3_draft_pins(value).is_empty(): return false
 		var base:=value.duplicate()
@@ -17510,6 +17547,10 @@ static func _equipment_checkpoint_shape(draft: SeasonState,value: Dictionary,tie
 				or draft.physical.reports.size()!=draft.physical.cursor or not Codec.same(draft.physical.reports.slice(20),semi_reports) \
 				or not Adapter.OrdinaryFixtures._equipment_d2_regular_fixture_prefix(draft,draft.physical): return false
 		if not Codec.same([draft.results[30].id,draft.results[30].away_runs,draft.results[30].home_runs],held.slice(0,3)):return false
+		if value.has("managed_close"):
+			var award: Dictionary=value.managed_close.award
+			var proof:=ClubSeasonRecord.capture(draft)
+			if not Codec.same(award,ClubSeasonRecord.receipt(proof,award.first_bonus>0,3)): return false
 		if final_paid:
 			var row: Dictionary=draft.player_results[11]
 			var final_check:=preload("res://src/gameplay/season/successor_live_play_v1/progress.gd")

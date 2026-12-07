@@ -1165,6 +1165,8 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if final: keys.append("managed_final")
 	var final_paid: bool=value is Dictionary and value.has("final_paid")
 	if final_paid: keys.append("final_paid")
+	var closed: bool=value is Dictionary and value.has("managed_close")
+	if closed: keys.append("managed_close")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
 			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
 	if held and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
@@ -1215,7 +1217,7 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	for id: Variant in value.picks:
 		if not id is String or seen.has(id) or not SeasonPlayerCatalog.ids().has(id): return []
 		seen[id]=true
-	return h.pages
+	return [] if closed and not _equipment_d3_managed_close_shape(value) else h.pages
 
 
 static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
@@ -1248,7 +1250,7 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 
 static func _equipment_d3_opening_roster_value(value: Dictionary) -> Dictionary:
 	var base:=value.duplicate()
-	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates","semifinal_scout","managed_semifinal","semifinal_reports","semifinal_paid","managed_final","final_paid"]: base.erase(key)
+	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates","semifinal_scout","managed_semifinal","semifinal_reports","semifinal_paid","managed_final","final_paid","managed_close"]: base.erase(key)
 	return base
 
 
@@ -1387,6 +1389,58 @@ static func settle_equipment_d3_managed_semifinal(value: Dictionary,plan: Dictio
 	var next:=value.duplicate()
 	next.semifinal_paid=true
 	return {"value":next,"draft":plan.candidate}
+
+
+static func _equipment_d3_managed_close_shape(value: Dictionary) -> bool:
+	var close: Variant=value.get("managed_close")
+	var d: Dictionary=value.descriptor
+	if not value.has("semifinal_paid") or (value.has("managed_final") and not value.has("final_paid")) \
+			or not Archive.C.keys(close,["version","id","terminal_sha256","aggregate","award"]) \
+			or not Archive.C.whole(close.version,1,1) or not Archive._digest(close.terminal_sha256) or not Progress.valid(close.aggregate): return false
+	var basis: Dictionary=d.basis
+	if close.id!="%s:%d:close"%[basis.lineage,int(basis.ordinal)] or close.aggregate.closed!=basis.ordinal: return false
+	var a: Variant=close.award
+	if not Archive.C.keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
+			or a.version!=4 or a.finish not in ["semifinal","runner_up","champion"] or not Archive.C.whole(a.wins,0,10) \
+			or a.finish_award!={"semifinal":74,"runner_up":109,"champion":207}[a.finish] \
+			or a.record_bonus!=int(15*int(a.wins)/10.0) or (a.first_bonus!=0 and (a.finish!="champion" or a.first_bonus!=25)) \
+			or a.total!=int(a.finish_award)+int(a.record_bonus)+int(a.first_bonus) or close.aggregate.currency!=int(d.credits)+int(a.total): return false
+	var terminal:=value.duplicate()
+	terminal.erase("managed_close")
+	return close.terminal_sha256==Life.digest(terminal)
+
+
+static func equipment_d3_managed_close_ready(value: Dictionary,season: SeasonState) -> bool:
+	if season==null or value.has("managed_close") or not value.has("semifinal_paid"): return false
+	if value.has("managed_final"):
+		return value.has("final_paid") and not Equipment.DugoutTitle.managed_final_destination(season).is_empty()
+	return Equipment.DugoutTitle.settled_semifinal(season)=="semifinal_exit"
+
+
+# Exact installed lease supplied both terminal journal and verified archive.
+static func seal_equipment_d3_managed_close(value: Dictionary,season: SeasonState,before: Dictionary) -> Dictionary:
+	if not equipment_d3_managed_close_ready(value,season) or equipment_d3_draft_pins(value).is_empty() \
+			or season.career==null or season.physical==null or not Archive.C.same(value.descriptor.basis,season.career.start_basis) \
+			or not Archive.C.same(value.picks,season.picks) or value.descriptor.credits!=before.get("currency") \
+			or not Archive.C.same(season.physical.reports.slice(20),value.semifinal_reports): return {}
+	var basis: Dictionary=season.career.start_basis
+	var id: String="%s:%d:close"%[basis.lineage,int(basis.ordinal)]
+	var fold:=Progress.fold_installed_equipment_d3_managed(before,season,id)
+	if fold.is_empty(): return {}
+	var titles: Dictionary=before.titles.duplicate()
+	if fold.receipt.finish=="champion": titles["equipment:3"]=true
+	if not Archive.C.same(titles,fold.aggregate.titles): return {}
+	var result:=value.duplicate()
+	result.managed_close={"version":1,"id":id,"terminal_sha256":Life.digest(value),"aggregate":fold.aggregate,"award":fold.receipt}
+	return result if _equipment_d3_managed_close_shape(result) else {}
+
+
+static func verified_equipment_d3_managed_close(value: Dictionary,season: SeasonState,before: Dictionary) -> bool:
+	if not value.has("managed_close") or not _equipment_d3_managed_close_shape(value): return false
+	var base:=value.duplicate()
+	base.erase("managed_close")
+	var exact:=seal_equipment_d3_managed_close(base,season,before)
+	return not exact.is_empty() and Archive.C.same(exact,value)
 
 
 static func equipment_d3_managed_final_fixture(value: Dictionary,draft: SeasonState) -> Dictionary:
