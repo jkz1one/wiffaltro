@@ -11850,7 +11850,7 @@ static func _bind_standard_d3_draft(bytes: PackedByteArray,view: Dictionary) -> 
 	return view
 
 # Stage the verified view through the shared career checkpoint. Opening
-# Round heads contain the exact results; later/journaled and retry paths
+# Round heads contain the exact results and visit-one purchases; later and retry paths
 # still take the original strict worker path.
 static func _standard_d3_pregame_head(head: Dictionary) -> bool:
 	return Codec.keys(head,["version","offer","archive","picks","stamp"]) \
@@ -11858,7 +11858,7 @@ static func _standard_d3_pregame_head(head: Dictionary) -> bool:
 
 # Only called on exact, parsed Standard D3 heads.
 static func _standard_d3_checkpoint_head(head: Dictionary) -> bool:
-	return Codec.whole(head.offer.get("version"),1,1) and Codec.whole(head.version,1,4)
+	return Codec.whole(head.offer.get("version"),1,1) and Codec.whole(head.version,1,5)
 
 static func standard_d3_checkpoint_pins(expected: PackedByteArray) -> PackedStringArray:
 	if expected.is_empty() or not _installed_dugout_d1_lane(): return PackedStringArray()
@@ -11875,8 +11875,10 @@ static func _standard_d3_checkpoint_view_bound(head: Dictionary,view: Dictionary
 	if not _standard_d3_checkpoint_head(head) or view.is_empty() or view.has("bytes") \
 			or view.get("credits")!=head.offer.credits or not Codec.same(view.get("picks"),head.picks): return false
 	if not head.has("settlement"): return view.get("cash")==0 and not view.has("round_index")
-	return view.get("cash")==head.settlement.cash and view.get("round_index")==head.settlement.round_index \
-		and Codec.same(view.get("scores"),head.settlement.scores)
+	var shop: Dictionary=head.get("shop",{})
+	return view.get("cash")==shop.get("cash",head.settlement.cash) and view.get("round_index")==head.settlement.round_index \
+		and Codec.same(view.get("scores"),head.settlement.scores) \
+		and (shop.is_empty() or (Codec.same(view.get("shop_items"),shop.items) and Codec.same(view.get("market"),shop.market)))
 
 static func _remember_standard_d3_checkpoint(body: PackedByteArray,head: Dictionary,view: Dictionary,files: PackedStringArray) -> void:
 	_standard_d3_pregame_pages=PackedStringArray()
@@ -11888,9 +11890,14 @@ static func _remember_standard_d3_checkpoint(body: PackedByteArray,head: Diction
 
 # A previous authenticated checkpoint can carry across a stock write.
 # Its absence never blocks the canonical game/CPU/payout result.
-static func _standard_d3_authenticated_write_files(expected: PackedByteArray) -> PackedStringArray:
+static func _standard_d3_authenticated_write_files(expected: PackedByteArray,prior_view: Dictionary={}) -> PackedStringArray:
 	var files:=standard_d3_checkpoint_pins(expected)
-	return files if not files.is_empty() and not _read_career_view_pin(expected,files).is_empty() else PackedStringArray()
+	if files.is_empty(): return PackedStringArray()
+	var proof:=_read_career_view_pin(expected,files)
+	if proof.is_empty(): return PackedStringArray()
+	if not prior_view.is_empty() and preload("standard_d1_transition.gd")._slot_text(prior_view).sha256_text()!=proof:
+		return PackedStringArray()
+	return files
 
 # Call only after exact canonical write/read-back. Refuse a cache refresh
 # if the new save or the same immutable archive is no longer current.
@@ -15589,15 +15596,18 @@ static func buy_installed_standard_d3(expected: PackedByteArray,offer: String,vi
 	for key: String in ["offer","archive","picks","human","reports","settlement"]:
 		if contract._slot_text(stage[key])!=contract._slot_text(head[key]): return {}
 	if not _matches(expected): return {}
+	# Before using the stock shop projection as a checkpoint, match its
+	# unadorned predecessor to the exact authenticated prior view.
+	var saved:=view.duplicate(true)
+	saved.erase("bytes")
+	saved.erase("state")
+	var files:=_standard_d3_authenticated_write_files(expected,saved)
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
 	saving=false
 	if outcome=="saved":
-		_installed_standard_d3_bound=bytes.duplicate()
-		var saved:=view.duplicate(true)
-		saved.bytes=bytes.duplicate()
 		_standard_d2_shop_view(saved,stage.shop)
-		return {"outcome":outcome,"view":saved}
+		return {"outcome":outcome,"view":_bind_standard_d3_checkpoint_write(bytes,stage,saved,files)}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
