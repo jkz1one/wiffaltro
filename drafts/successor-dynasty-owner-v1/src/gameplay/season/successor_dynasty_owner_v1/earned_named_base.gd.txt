@@ -1155,6 +1155,8 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if history: keys.append("later_dates")
 	var semifinal: bool=value is Dictionary and value.has("semifinal_scout")
 	if semifinal: keys.append("semifinal_scout")
+	var managed: bool=value is Dictionary and value.has("managed_semifinal")
+	if managed: keys.append("managed_semifinal")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
 			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
 	if held and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
@@ -1177,6 +1179,11 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 				or value.later_dates.back().get("paid")!=true or not c.keys(record,["game","recipe"]) \
 				or not c.whole(record.game,30,31) or not record.recipe is String \
 				or record.recipe.is_empty() or record.recipe.length()>128: return []
+	if managed:
+		var result: Variant=value.managed_semifinal
+		if not history or later or value.later_dates.size()!=EQUIPMENT_D3_LATER_LAST-1 \
+				or value.later_dates.back().get("paid")!=true or not result is Array or result.size()!=13 \
+				or not c.whole(result[0],30,31) or not c.primitive(result): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","aggregate_sha256"]) \
 			or not d.head is Dictionary or not d.basis is Dictionary \
@@ -1226,7 +1233,7 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 
 static func _equipment_d3_opening_roster_value(value: Dictionary) -> Dictionary:
 	var base:=value.duplicate()
-	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates","semifinal_scout"]: base.erase(key)
+	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates","semifinal_scout","managed_semifinal"]: base.erase(key)
 	return base
 
 
@@ -1288,10 +1295,7 @@ static func _equipment_d3_commit_scout(draft: SeasonState,managed: int,recipe: S
 # CPU sibling derives from the same native bracket, never from caller IDs.
 static func equipment_d3_semifinal_pair(draft: SeasonState) -> Dictionary:
 	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
-	if not fixtures.equipment_d3_seeded(draft): return {}
-	var opening=preload("res://src/gameplay/season/successor_live_play_v1/standard_d1_opening.gd")
-	var pair: Dictionary=opening.seeded_bracket(draft.playoff_seeds,draft.semifinals)
-	return pair if not pair.get("club",{}).is_empty() and Archive.C.same(pair.club,draft.pending_fixture()) else {}
+	return fixtures.equipment_d3_managed_semifinal_pair(draft)
 
 
 static func equipment_d3_semifinal_scout_choices(draft: SeasonState,pair: Dictionary) -> Array[String]:
@@ -1315,6 +1319,47 @@ static func stage_equipment_d3_semifinal_scout(value: Dictionary,draft: SeasonSt
 	if not _equipment_d3_apply_semifinal_scout(draft,pair,record): return {}
 	var next:=value.duplicate()
 	next.semifinal_scout=record
+	return {"value":next,"draft":draft}
+
+
+# Run the existing native player-result validation on a disposable
+# semifinal copy. The authoritative career remains exactly unpaid.
+static func _equipment_d3_hold_semifinal(draft: SeasonState,human: Array) -> bool:
+	var pair:=equipment_d3_semifinal_pair(draft)
+	if pair.is_empty() or human.size()!=13 or human[0]!=pair.club.id or human[1]==human[2]: return false
+	var api:=Archive._owner()
+	var fixtures: Script=api.Adapter.OrdinaryFixtures
+	var pending: Dictionary={"human":human,"reports":[]}
+	if not api.Adapter.OrdinaryPending.Evidence.pending_shape(pending,draft.league_rules,fixtures.catalog_for(draft)): return false
+	var copy: SeasonState=draft.call("_fork_equipment_d3_semifinal_replay")
+	if copy==null:return false
+	copy.set_meta("equipment_d3_managed_playoff_projection",true)
+	var projected: Dictionary=api.Adapter.OrdinaryPending.Original._project_candidate(copy,pending)
+	if projected.has("error") or not Archive.C.same(projected.get("fixture",{}),pair.sibling) \
+			or copy.results.size()!=31 or copy.player_results.size()!=11 \
+			or not Archive.C.same(copy.results.slice(0,30),draft.results) \
+			or not Archive.C.same(copy.player_results.slice(0,10),draft.player_results) \
+			or not Archive.C.same(copy.physical.reports,draft.physical.reports) or copy.physical.cursor!=20: return false
+	var played: Dictionary=copy.results[30]
+	if played.id!=pair.club.id or played.away!=pair.club.away or played.home!=pair.club.home \
+			or played.away_runs!=human[1] or played.home_runs!=human[2] \
+			or not Archive.C.same(played,copy.player_results[10]): return false
+	draft.physical.pending=pending.duplicate(true)
+	return true
+
+
+static func stage_equipment_d3_managed_semifinal(value: Dictionary,draft: SeasonState,human: Array) -> Dictionary:
+	if draft==null or value.has("managed_semifinal") or equipment_d3_later_ready_date(value)>=0 or not Archive.C.primitive(human): return {}
+	# Native match evidence can contain Godot value types that JSON normalizes.
+	# Check exact canonical bytes and score, then validate the normalized report
+	# against a disposable copy of the authored semifinal.
+	var wire:=Archive._wire({"human":human})
+	var normalized: Variant=Archive._owner()._bytes_value(wire)
+	if not normalized is Dictionary or not normalized.get("human") is Array or normalized.human.size()!=13 \
+			or not Archive.C.same(human.slice(0,3),normalized.human.slice(0,3)) \
+			or Archive._wire(normalized)!=wire or not _equipment_d3_hold_semifinal(draft,normalized.human): return {}
+	var next:=value.duplicate()
+	next.managed_semifinal=normalized.human
 	return {"value":next,"draft":draft}
 
 
@@ -1505,6 +1550,7 @@ static func _local_equipment_d3_later(value: Dictionary,draft: SeasonState) -> S
 		if plan.has("fixture"): return null
 		draft=plan.candidate
 	if value.has("semifinal_scout") and not _equipment_d3_apply_semifinal_scout(draft,equipment_d3_semifinal_pair(draft),value.semifinal_scout):return null
+	if value.has("managed_semifinal") and not _equipment_d3_hold_semifinal(draft,value.managed_semifinal):return null
 	return draft if not value.has("later_pregame") or _equipment_d3_replay_pregame(draft,value.later_pregame) else null
 
 

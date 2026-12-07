@@ -385,7 +385,7 @@ static func equipment_d3_final_regular_complete(season: SeasonState) -> bool:
 	return _equipment_final_regular_complete(season,3,false)
 
 
-static func _equipment_final_regular_complete(season: SeasonState,tier: int,managed_queue: bool) -> bool:
+static func _equipment_final_regular_complete(season: SeasonState,tier: int,managed_queue: bool,expected_pending: Dictionary={}) -> bool:
 	var starts:=preload("common_start.gd")
 	if season==null or not OS.has_feature("wiffaltro_catalog_forward_v1") or season.career==null \
 			or season.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/runtime.gd") \
@@ -401,7 +401,7 @@ static func _equipment_final_regular_complete(season: SeasonState,tier: int,mana
 			or not season.inventory_rules.is_empty() or not season._league_home_context.is_empty(): return false
 	var p: SeasonPhysicalFixtures=season.physical
 	if p==null or p.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd") \
-			or p.cursor!=20 or not p.pending.is_empty() \
+			or p.cursor!=20 or not ClubCareer.same(p.pending,expected_pending) \
 			or not p.needed.is_empty() or not p.error.is_empty(): return false
 	if p.reports.size()!=20 and (not managed_queue or not p.projecting or p.reports.size()<21 or p.reports.size()>22):
 		return false
@@ -444,6 +444,17 @@ static func _equipment_seeded(season: SeasonState) -> bool:
 
 # The managed lane is separate from the three-CPU-game queue and accepts
 # only the rank-derived native bracket, not a caller-selected pairing.
+# The first D3 playoff write is a held managed report, not a settled
+# result. Its private validation projection can request only the sibling.
+static func equipment_d3_managed_semifinal_pair(season: SeasonState,queued: bool=false,held: Array=[]) -> Dictionary:
+	var pending: Dictionary={} if held.is_empty() else {"human":held,"reports":[]}
+	if not _equipment_final_regular_complete(season,3,false,pending) or not _equipment_seeded(season) \
+			or season.physical.projecting!=queued or (queued and (not held.is_empty() or not season.get_meta("equipment_d3_managed_playoff_projection",false))): return {}
+	var pair:=_equipment_d2_managed_bracket(season)
+	if pair.is_empty() or not ClubCareer.same(pair.club,season.pending_fixture()): return {}
+	return pair if held.is_empty() or (held.size()==13 and held[0]==pair.club.id) else {}
+
+
 static func equipment_d2_managed_semifinal_pair(season: SeasonState,queued: bool=false) -> Dictionary:
 	if not equipment_d2_final_regular_complete(season,queued) or season.phase!=SeasonState.Phase.SEMIFINAL \
 			or season.physical.projecting!=queued: return {}
@@ -632,7 +643,12 @@ static func _match_materialized(season: SeasonState, fixture: Dictionary, stadiu
 		and (fixture.away == 0 or fixture.home == 0)
 	):
 		state.gear_usage.equipped = SeasonReclamation.receipts(season.build._bank.view())
-		if int(fixture.get("round",-1)) in range(1,10) and fixture.get("id")==3*int(fixture.round) and season.career!=null and preload("common_start.gd").detached_equipment_d3_draft(season.career.start_basis) and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",3)) and ClubCareer.same(fixture,season.pending_fixture()):
+		var d3_regular: bool=int(fixture.get("round",-1)) in range(1,10) and fixture.get("id")==3*int(fixture.round) \
+			and season.career!=null and preload("common_start.gd").detached_equipment_d3_draft(season.career.start_basis) \
+			and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",3)) and ClubCareer.same(fixture,season.pending_fixture())
+		var d3_semifinal: bool=int(fixture.get("round",-1))==10 \
+			and ClubCareer.same(fixture,equipment_d3_managed_semifinal_pair(season,season.physical.projecting).get("club",{}))
+		if d3_regular or d3_semifinal:
 			var club: TeamMatchState=home if fixture.home==0 else away
 			club.scouted_recipe=SeasonFilmRoom.target(season)
 	state.ai_tactical_quality = clampf(
