@@ -1161,6 +1161,8 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	var semi_paid: bool=value is Dictionary and value.has("semifinal_paid")
 	if replayed: keys.append("semifinal_reports")
 	if semi_paid: keys.append("semifinal_paid")
+	var final: bool=value is Dictionary and value.has("managed_final")
+	if final: keys.append("managed_final")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
 			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
 	if held and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
@@ -1192,6 +1194,8 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 		if not managed or not _equipment_d2_managed_semifinal_shape({"human":value.managed_semifinal,"reports":value.semifinal_reports}) \
 				or value.semifinal_reports.is_empty(): return []
 	if semi_paid and (not replayed or value.semifinal_paid!=true or not value.semifinal_paid is bool): return []
+	if final and (not semi_paid or value.semifinal_reports.size()!=1 or not value.managed_final is Array \
+			or not _equipment_d2_managed_final_shape({"human":value.managed_final}) or not c.primitive(value.managed_final)): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","aggregate_sha256"]) \
 			or not d.head is Dictionary or not d.basis is Dictionary \
@@ -1241,7 +1245,7 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 
 static func _equipment_d3_opening_roster_value(value: Dictionary) -> Dictionary:
 	var base:=value.duplicate()
-	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates","semifinal_scout","managed_semifinal","semifinal_reports","semifinal_paid"]: base.erase(key)
+	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates","semifinal_scout","managed_semifinal","semifinal_reports","semifinal_paid","managed_final"]: base.erase(key)
 	return base
 
 
@@ -1380,6 +1384,31 @@ static func settle_equipment_d3_managed_semifinal(value: Dictionary,plan: Dictio
 	var next:=value.duplicate()
 	next.semifinal_paid=true
 	return {"value":next,"draft":plan.candidate}
+
+
+static func equipment_d3_managed_final_fixture(value: Dictionary,draft: SeasonState) -> Dictionary:
+	if not value.has("semifinal_paid") or value.has("managed_final") or value.get("semifinal_reports",[]).size()!=1: return {}
+	return Archive._owner().Adapter.OrdinaryFixtures.equipment_d3_managed_final_fixture(draft)
+
+
+static func _hold_equipment_d3_managed_final(draft: SeasonState,human: Array) -> bool:
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	if fixtures.equipment_d3_managed_final_fixture(draft).is_empty(): return false
+	var copy: SeasonState=draft.call("_fork_materialized_live",load("res://src/gameplay/season/successor_live_play_v1/codec.gd"))
+	if copy==null or Equipment.project_equipment_d3_managed_final(copy,human).is_empty(): return false
+	draft.physical.pending={"human":human.duplicate(true),"reports":[]}
+	return true
+
+
+static func stage_equipment_d3_managed_final(value: Dictionary,draft: SeasonState,human: Array) -> Dictionary:
+	if equipment_d3_managed_final_fixture(value,draft).is_empty() or not Archive.C.primitive(human): return {}
+	var encoded: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
+	if not encoded is Dictionary or not _equipment_d2_managed_final_shape(encoded) \
+			or not Archive.C.same(human.slice(0,3),encoded.human.slice(0,3)) \
+			or not _hold_equipment_d3_managed_final(draft,encoded.human): return {}
+	var next:=value.duplicate()
+	next.managed_final=encoded.human
+	return {"value":next,"draft":draft}
 
 
 static func stage_equipment_d3_managed_semifinal(value: Dictionary,draft: SeasonState,human: Array) -> Dictionary:
@@ -1588,7 +1617,10 @@ static func _local_equipment_d3_later(value: Dictionary,draft: SeasonState) -> S
 		var semi:=_equipment_d3_semifinal_project(draft,value.managed_semifinal,[],reports)
 		if semi.is_empty():return null
 		if value.has("semifinal_paid"):
-			return null if semi.has("fixture") else semi.candidate
+			if semi.has("fixture"):return null
+			var paid: SeasonState=semi.candidate
+			if value.has("managed_final") and not _hold_equipment_d3_managed_final(paid,value.managed_final):return null
+			return paid
 		draft.physical.pending={"human":value.managed_semifinal.duplicate(true),"reports":reports.duplicate(true)}
 	return draft if not value.has("later_pregame") or _equipment_d3_replay_pregame(draft,value.later_pregame) else null
 
