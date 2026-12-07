@@ -11886,6 +11886,19 @@ static func _remember_standard_d3_checkpoint(body: PackedByteArray,head: Diction
 			and _standard_d3_pregame_head(head):
 		_standard_d3_pregame_pages=files
 
+# A previous authenticated checkpoint can carry across a stock write.
+# Its absence never blocks the canonical game/CPU/payout result.
+static func _standard_d3_authenticated_write_files(expected: PackedByteArray) -> PackedStringArray:
+	var files:=standard_d3_checkpoint_pins(expected)
+	return files if not files.is_empty() and not _read_career_view_pin(expected,files).is_empty() else PackedStringArray()
+
+# Call only after exact canonical write/read-back. Refuse a cache refresh
+# if the new save or the same immutable archive is no longer current.
+static func _bind_standard_d3_checkpoint_write(bytes: PackedByteArray,head: Dictionary,view: Dictionary,files: PackedStringArray) -> Dictionary:
+	_installed_standard_d3_bound=bytes.duplicate()
+	_remember_standard_d3_checkpoint(bytes,head,view,files)
+	return _bind_standard_d3_draft(bytes,view)
+
 static func open_installed_standard_d3_checkpoint(expected: PackedByteArray,files: PackedStringArray) -> Dictionary:
 	if saving or _ticket!=null or files.is_empty() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
 	var source:=_installed_standard_d3_source()
@@ -12294,12 +12307,13 @@ static func save_installed_standard_d3_opening(app: Variant) -> Dictionary:
 			or not Codec.same(stage.picks,head.picks): return {}
 	var view:=_standard_d3_draft_view(stage)
 	if view.is_empty() or not api.bound(app,lease.opening) or not _matches(expected): return {}
+	var files:=_standard_d3_authenticated_write_files(expected)
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
 	saving=false
 	if outcome=="saved":
 		retire_installed_standard_d1_match(app)
-		return _bind_standard_d3_draft(bytes,view)
+		return _bind_standard_d3_checkpoint_write(bytes,stage,view,files)
 	if outcome=="renamed_unverified":
 		_invalidate()
 		return {"bytes":bytes,"state":"standard_d3_recheck"}
@@ -12342,10 +12356,11 @@ static func write_installed_standard_d3_cpu(expected: PackedByteArray,runner: No
 		if not Codec.same(next[k],prior[k]): return {}
 	var view:=_standard_d3_draft_view(next)
 	if view.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected): return {}
+	var files:=_standard_d3_authenticated_write_files(expected)
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
 	saving=false
-	if outcome=="saved": return {"outcome":outcome,"view":_bind_standard_d3_draft(bytes,view)}
+	if outcome=="saved": return {"outcome":outcome,"view":_bind_standard_d3_checkpoint_write(bytes,next,view,files)}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
@@ -15753,20 +15768,11 @@ static func settle_installed_standard_d3(expected: PackedByteArray,reader: Node)
 		if not Codec.same(next[key],head[key]): return {}
 	var view:=_standard_d3_draft_view(next)
 	if view.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected): return {}
-	# Carry only the checkpoint for the exact admitted unpaid revision.
-	# Missing or damaged proof never prevents the authoritative payout.
-	var files:=standard_d3_checkpoint_pins(expected)
-	if not files.is_empty() and _read_career_view_pin(expected,files).is_empty():
-		files=PackedStringArray()
+	var files:=_standard_d3_authenticated_write_files(expected)
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
 	saving=false
-	if outcome=="saved":
-		_installed_standard_d3_bound=bytes.duplicate()
-		# The re-pinned view must still match the read-back save and the
-		# same immutable archive. A cache miss is safe after a valid write.
-		_remember_standard_d3_checkpoint(bytes,next,view,files)
-		return {"outcome":outcome,"view":_bind_standard_d3_draft(bytes,view)}
+	if outcome=="saved": return {"outcome":outcome,"view":_bind_standard_d3_checkpoint_write(bytes,next,view,files)}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
