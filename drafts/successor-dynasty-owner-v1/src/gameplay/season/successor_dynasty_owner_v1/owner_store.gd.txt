@@ -9346,6 +9346,14 @@ static func _publish_local_checkpoint(path: String,key_path: String,domain: Stri
 	DirAccess.remove_absolute(tmp)
 	return false
 
+# Shared slot for typed career images; the exact canonical slot and ordered
+# immutable pages are still authoritative. Legacy Scramble cache is preserved.
+const CAREER_CHECKPOINT_IMAGE: String="user://.wiffaltro-career-checkpoint-v1.local"
+const CAREER_CHECKPOINT_KEY: String="user://.wiffaltro-career-checkpoint-v1.key"
+const CAREER_CHECKPOINT_DOMAIN: String="wiffaltro:career-local-checkpoint:v1"
+const CAREER_CHECKPOINT_LIMIT: int=24*1024*1024
+const CareerCheckpointCodec=preload("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+
 const STANDARD_SCRAMBLE_CHECKPOINT_DOMAIN: String="wiffaltro:standard-scramble-local-checkpoint:v1"
 
 static func _read_standard_scramble_snapshot(body: PackedByteArray,files: PackedStringArray) -> SeasonState:
@@ -16442,6 +16450,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		_installed_equipment_d3_bound=expected.duplicate()
 		var strict_origin: String=reader.equipment_d3_strict_origin_wire(expected)
 		if not strict_origin.is_empty(): _remember_equipment_d3_origin(source,strict_origin)
+		_remember_career_checkpoint(source,d3)
 		return _installed_equipment_d3_view(expected,source.equipment_d3,d3)
 	if source.has("equipment_d2"):
 		var d2:=EarnedNamedBase.local_equipment_d2_draft(source.equipment_d2)
@@ -17086,6 +17095,7 @@ static func _write_installed_equipment_d3(source: Dictionary,expected: PackedByt
 		return {}
 	_invalidate()
 	_installed_equipment_d3_bound=staged.bytes.duplicate()
+	_remember_career_checkpoint({"bytes":staged.bytes,"equipment_d3":staged.value},draft)
 	return _installed_equipment_d3_view(staged.bytes,staged.value,draft)
 
 
@@ -17156,11 +17166,82 @@ static func _equipment_d3_next(prior: Dictionary,value: Dictionary) -> bool:
 	return before.size()<2 and after.size()==before.size()+1 and Codec.same(before,after.slice(0,-1))
 
 
+# Per-format boundary policy; serialization, proof and storage above are
+# shared. Only committed, four-player regular/seeded states are admitted.
+static func _equipment_d3_checkpoint_shape(draft: SeasonState,value: Dictionary) -> bool:
+	if draft==null or draft.career==null or draft.build==null or draft.ownership==null or draft.physical==null or draft.opponents==null \
+			or not value.has("opening_held") or not draft.league_live or not Codec.same(draft.picks,value.picks) or draft.picks.size()!=4 \
+			or not Codec.same(draft.career.start_basis,value.descriptor.basis) or not Codec.same(draft.league_rules,LeagueRules.capture_tier("equipment",3)) \
+			or draft.opponents.clubs.size()!=5 or draft.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE or draft.schedule.size()!=30 \
+			or draft.physical.projecting or not draft.physical.needed.is_empty() or not draft.physical.error.is_empty(): return false
+	var rows: Array=value.get("later_dates",[])
+	var completed: int=0
+	var pending: Dictionary={}
+	if value.has("opening_paid"):
+		completed=1
+		if value.has("second_paid"):
+			completed=2
+			for row: Dictionary in rows:
+				if row.has("paid"): completed+=1
+				else: pending={"human":row.human,"reports":row.get("cpu",[])}
+		elif value.has("second_held"):
+			pending={"human":value.second_held,"reports":value.get("second_cpu",[])}
+	else:
+		pending={"human":value.opening_held,"reports":value.get("opening_cpu",[])}
+	if draft.round_index!=completed or draft.results.size()!=3*completed or draft.player_results.size()!=completed \
+			or draft.physical.reports.size()!=2*completed or draft.physical.cursor!=2*completed \
+			or not Codec.same(draft.physical.pending,pending): return false
+	if completed==10: return Adapter.OrdinaryFixtures.equipment_d3_seeded(draft)
+	if draft.phase!=SeasonState.Phase.REGULAR: return false
+	for i: int in 3*completed:
+		if draft.results[i].get("id")!=i: return false
+	return true
+
+static func _equipment_d3_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+	if OS.get_name()!="Linux" or not source.has("equipment_d3") or not source.equipment_d3.has("opening_held"): return PackedStringArray()
+	return PackedStringArray(EarnedNamedBase.equipment_d3_draft_pins(source.equipment_d3))
+
+static func _read_equipment_d3_checkpoint(source: Dictionary) -> SeasonState:
+	var pins:=_equipment_d3_checkpoint_pins(source)
+	if pins.is_empty(): return null
+	var image:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,source.bytes,pins)
+	return CareerCheckpointCodec.hydrate_checkpoint_image(image,_equipment_d3_checkpoint_shape.bind(source.equipment_d3))
+
+static func _equipment_d3_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+	if saving or _ticket!=null or _installed_equipment_d3_bound!=expected or not _installed_dugout_d1_lane(): return false
+	var current:=_installed_dugout_d1_source()
+	return current.get("bytes")==expected and _equipment_d3_checkpoint_pins(current)==pins
+
+# Mint only from strict adoption or an exact native writer's committed state.
+# A failed optional checkpoint never rolls back the canonical successful save.
+static func _remember_career_checkpoint(source: Dictionary,draft: SeasonState) -> void:
+	var pins:=_equipment_d3_checkpoint_pins(source)
+	if pins.is_empty() or not _equipment_d3_checkpoint_current(source.bytes,pins): return
+	var image:=CareerCheckpointCodec.capture_checkpoint_image(draft,_equipment_d3_checkpoint_shape.bind(source.equipment_d3))
+	if image.is_empty(): return
+	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,source.bytes,pins,image,
+		_equipment_d3_checkpoint_current.bind(source.bytes,pins))
+
+static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or not _installed_dugout_d1_lane() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
+	var source:=_installed_dugout_d1_source()
+	if source.get("bytes")!=expected or not source.has("equipment_d3"): return {}
+	var draft:=_read_equipment_d3_checkpoint(source)
+	if draft==null or not _matches(expected): return {}
+	# Confirm the immutable archive did not change during typed hydration.
+	var current:=_installed_dugout_d1_source()
+	if current.get("bytes")!=expected or current.get("pages")!=source.pages: return {}
+	_invalidate()
+	_installed_equipment_d3_bound=expected.duplicate()
+	return _installed_equipment_d3_view(expected,source.equipment_d3,draft)
+
+
 static func _bound_installed_equipment_d3(expected: PackedByteArray) -> Dictionary:
 	if expected.is_empty() or expected!=_installed_equipment_d3_bound or not _installed_dugout_d1_lane(): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.is_empty() or not source.has("equipment_d3") or source.bytes!=expected: return {}
-	var draft:=EarnedNamedBase.local_equipment_d3_draft(source.equipment_d3)
+	var draft:=_read_equipment_d3_checkpoint(source)
+	if draft==null: draft=EarnedNamedBase.local_equipment_d3_draft(source.equipment_d3)
 	if draft==null or not _matches(expected): return {}
 	source.draft=draft
 	return source
