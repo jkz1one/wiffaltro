@@ -1133,13 +1133,20 @@ func _begin_standard_scramble_birth(expected: PackedByteArray) -> void:
 	if not _standard_scramble_birth_ready(expected): return
 	_start_standard_scramble_job(expected,true)
 
+# Checkpoint-capable careers use the same fast-load adoption step. Each
+# adapter still validates its own exact save and archive. A miss leaves its
+# existing strict reader in charge, with no change to either save slot.
+func _try_installed_resume_checkpoint(expected: PackedByteArray, opener: Callable) -> bool:
+	if expected.is_empty() or installed_dugout_d1_reading(): return false
+	var cached: Dictionary=opener.call(expected)
+	if cached.is_empty(): return false
+	_open_installed_dugout_d1(cached)
+	show_season()
+	return true
+
 func _begin_standard_scramble_draft_read(expected: PackedByteArray) -> bool:
 	if expected.is_empty() or installed_dugout_d1_reading(): return false
-	var cached:=Store.open_installed_standard_scramble_snapshot(expected)
-	if not cached.is_empty():
-		_open_installed_dugout_d1(cached)
-		show_season()
-		return true
+	if _try_installed_resume_checkpoint(expected,Store.open_installed_standard_scramble_snapshot): return true
 	return _start_standard_scramble_job(expected,false)
 
 func _start_standard_scramble_job(expected: PackedByteArray,birth: bool) -> bool:
@@ -1246,12 +1253,8 @@ func close_installed_standard_scramble(expected: PackedByteArray) -> void:
 func _begin_installed_standard_d2(expected: PackedByteArray) -> bool:
 	if expected.is_empty() or not Store.installed_standard_d2_header(expected) or installed_dugout_d1_reading(): return false
 	var pins:=Store.standard_d2_checkpoint_pins(expected)
-	if not pins.is_empty():
-		var cached:=Store.open_installed_standard_d2_checkpoint(expected,pins)
-		if not cached.is_empty():
-			_open_installed_dugout_d1(cached)
-			show_season()
-			return true
+	if not pins.is_empty() and _try_installed_resume_checkpoint(expected,
+			func(body: PackedByteArray) -> Dictionary: return Store.open_installed_standard_d2_checkpoint(body,pins)): return true
 	_installed_dugout_d1_epoch+=1
 	var reader:=InstalledD1Reader.new()
 	_installed_dugout_d1_reader=reader
@@ -2009,11 +2012,7 @@ func _continue_installed_dugout_d1() -> bool:
 	var equipment_d2: bool=value.get("kind")==Store.EarnedNamedBase.INSTALLED_EQUIPMENT_D2_DRAFT
 	var equipment_d3: bool=value.get("kind")==Store.EarnedNamedBase.EQUIPMENT_D3_DRAFT
 	if equipment_d2 or equipment_d3 or not Store._earned_dynasty_compact_head(value).is_empty():
-		var cached:=Store.open_installed_career_checkpoint(expected)
-		if not cached.is_empty():
-			_open_installed_dugout_d1(cached)
-			show_season()
-			return true
+		if _try_installed_resume_checkpoint(expected,Store.open_installed_career_checkpoint): return true
 	if not equipment and not named and not equipment_d2 and not equipment_d3 and value.get("kind")!=Store.INSTALLED_DUGOUT_D1_KIND: return false
 	_installed_dugout_d1_epoch+=1
 	var reader:=InstalledD1Reader.new()
@@ -2790,11 +2789,8 @@ func _finish_standard_d4_final_close(outcome: String,reader: Node,epoch: int,exp
 func _begin_installed_standard_d3(expected: PackedByteArray) -> bool:
 	if expected.is_empty() or installed_dugout_d1_reading(): return false
 	var files:=Store.standard_d3_checkpoint_pins(expected)
-	var cached:=Store.open_installed_standard_d3_checkpoint(expected,files)
-	if not cached.is_empty():
-		_open_installed_dugout_d1(cached)
-		show_season()
-		return true
+	if _try_installed_resume_checkpoint(expected,
+		func(body: PackedByteArray) -> Dictionary: return Store.open_installed_standard_d3_checkpoint(body,files)): return true
 	_installed_dugout_d1_epoch+=1
 	var reader:=InstalledD1Reader.new()
 	_installed_dugout_d1_reader=reader
