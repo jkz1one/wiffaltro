@@ -11850,15 +11850,15 @@ static func _bind_standard_d3_draft(bytes: PackedByteArray,view: Dictionary) -> 
 	return view
 
 # Stage the verified view through the shared career checkpoint. Opening
-# Round heads contain the exact results and visit-one purchases; later and retry paths
-# still take the original strict worker path.
+# Round heads through the second payout contain the exact results, including
+# visit-one purchases. Later and retry paths retain the original strict check.
 static func _standard_d3_pregame_head(head: Dictionary) -> bool:
 	return Codec.keys(head,["version","offer","archive","picks","stamp"]) \
 		and Codec.whole(head.version,1,1) and Codec.whole(head.offer.get("version"),1,1)
 
 # Only called on exact, parsed Standard D3 heads.
 static func _standard_d3_checkpoint_head(head: Dictionary) -> bool:
-	return Codec.whole(head.offer.get("version"),1,1) and Codec.whole(head.version,1,5)
+	return Codec.whole(head.offer.get("version"),1,1) and Codec.whole(head.version,1,8)
 
 static func standard_d3_checkpoint_pins(expected: PackedByteArray) -> PackedStringArray:
 	if expected.is_empty() or not _installed_dugout_d1_lane(): return PackedStringArray()
@@ -11876,9 +11876,22 @@ static func _standard_d3_checkpoint_view_bound(head: Dictionary,view: Dictionary
 			or view.get("credits")!=head.offer.credits or not Codec.same(view.get("picks"),head.picks): return false
 	if not head.has("settlement"): return view.get("cash")==0 and not view.has("round_index")
 	var shop: Dictionary=head.get("shop",{})
+	if not Codec.same(view.get("scores"),head.settlement.scores) \
+			or (not shop.is_empty() and not Codec.same(view.get("shop_items"),shop.items)): return false
+	var human: Dictionary=head.get("round_two_human",{})
+	if not human.is_empty():
+		if not Codec.same(view.get("round_two_score"),human.human.slice(1,3)) \
+				or not Codec.same(view.get("round_two_fixture"),human.fixture): return false
+		var cpu: Dictionary={}
+		_standard_d2_round_two_cpu_view(cpu,head.get("round_two_reports",[]))
+		if not Codec.same(view.get("round_two_cpu_scores"),cpu.round_two_cpu_scores): return false
+	var paid: Dictionary=head.get("round_two_settlement",{})
+	if not paid.is_empty():
+		return view.get("cash")==paid.cash and view.get("round_index")==paid.round_index \
+			and Codec.same(view.get("round_two_scores"),paid.scores) \
+			and view.get("local_legends_stamps")==paid.local_legends_stamps and not view.has("market")
 	return view.get("cash")==shop.get("cash",head.settlement.cash) and view.get("round_index")==head.settlement.round_index \
-		and Codec.same(view.get("scores"),head.settlement.scores) \
-		and (shop.is_empty() or (Codec.same(view.get("shop_items"),shop.items) and Codec.same(view.get("market"),shop.market)))
+		and (shop.is_empty() or Codec.same(view.get("market"),shop.market))
 
 static func _remember_standard_d3_checkpoint(body: PackedByteArray,head: Dictionary,view: Dictionary,files: PackedStringArray) -> void:
 	_standard_d3_pregame_pages=PackedStringArray()
@@ -12100,17 +12113,17 @@ static func save_installed_standard_d3_round_two(app: Variant) -> Dictionary:
 		if contract._slot_text(stage.get(key))!=contract._slot_text(head.get(key)): return {}
 	var view: Dictionary=app.installed_dugout_d1_draft.duplicate(true)
 	if view.get("bytes")!=expected or view.get("state")!="standard_d3_paid" or not api.bound(app,bind.opening) or not _matches(expected): return {}
+	view.erase("bytes")
+	view.erase("state")
+	var files:=_standard_d3_authenticated_write_files(expected,view)
 	_standard_d2_round_two_view(view,stage.round_two_human)
 	_standard_d2_round_two_cpu_view(view,[])
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
 	saving=false
 	if outcome=="saved":
-		_installed_standard_d3_bound=bytes.duplicate()
 		retire_installed_standard_d1_match(app)
-		view.bytes=bytes.duplicate()
-		view.state="standard_d3_round_two_held"
-		return view
+		return _bind_standard_d3_checkpoint_write(bytes,stage,view,files)
 	if outcome=="renamed_unverified":
 		_invalidate()
 		return {"bytes":bytes,"state":"standard_d3_recheck"}
@@ -12975,15 +12988,16 @@ static func write_installed_standard_d3_round_two_cpu(expected: PackedByteArray,
 	for key: String in ["offer","archive","picks","human","reports","settlement","shop","round_two_human"]:
 		if contract._slot_text(stage.get(key))!=contract._slot_text(prior.get(key)): return {}
 	if not _matches(expected): return {}
+	var saved:=view.duplicate(true)
+	saved.erase("bytes")
+	saved.erase("state")
+	var files:=_standard_d3_authenticated_write_files(expected,saved)
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
 	saving=false
 	if outcome=="saved":
-		_installed_standard_d3_bound=bytes.duplicate()
-		var saved:=view.duplicate(true)
-		saved.bytes=bytes.duplicate()
 		_standard_d2_round_two_cpu_view(saved,stage.round_two_reports)
-		return {"outcome":outcome,"view":saved}
+		return {"outcome":outcome,"view":_bind_standard_d3_checkpoint_write(bytes,stage,saved,files)}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
@@ -14415,16 +14429,16 @@ static func settle_installed_standard_d3_round_two(expected: PackedByteArray,vie
 	for key: String in ["offer","archive","picks","human","reports","settlement","shop","round_two_human","round_two_reports"]:
 		if contract._slot_text(stage.get(key))!=contract._slot_text(head.get(key)): return {}
 	if not _matches(expected): return {}
+	var saved:=view.duplicate(true)
+	saved.erase("bytes")
+	saved.erase("state")
+	var files:=_standard_d3_authenticated_write_files(expected,saved)
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
 	saving=false
 	if outcome=="saved":
-		_installed_standard_d3_bound=bytes.duplicate()
-		var saved:=view.duplicate(true)
-		saved.bytes=bytes.duplicate()
-		saved.state="standard_d3_round_two_paid"
 		_standard_d3_round_two_paid_view(saved,stage.round_two_settlement)
-		return {"outcome":outcome,"view":saved}
+		return {"outcome":outcome,"view":_bind_standard_d3_checkpoint_write(bytes,stage,saved,files)}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
