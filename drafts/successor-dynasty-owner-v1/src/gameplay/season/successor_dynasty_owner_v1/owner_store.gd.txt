@@ -6092,7 +6092,12 @@ static func _installed_dugout_d1_view_with_reader(expected: PackedByteArray,read
 		return _installed_named_base_view(expected,named.named_base,named.draft) if named.has("named_base") \
 			else _installed_equipment_view(expected,named.equipment,named.draft)
 	var source:=_bound_installed_dugout_d1(expected,true,true)
-	if source.is_empty(): return {}
+	return {} if source.is_empty() else _installed_dugout_proven_view(expected,source,reader)
+
+
+# Caller holds either the original fully checked binding or this same-call
+# authenticated and exactly recaptured checkpoint. Rendering grants no lease.
+static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dictionary,reader: Node=null) -> Dictionary:
 	if not source.d4_retry.is_empty():
 		if not source.d4_retry_opening.is_empty():
 			if source.d4_retry.has("regular"):
@@ -17255,13 +17260,17 @@ static func _dynasty_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 		pins.append(link.sha256)
 	return pins
 
+static func _dynasty_checkpoint_boundaries(source: Dictionary,base: SeasonState,first: SeasonState,second: SeasonState,active: SeasonState) -> bool:
+	return base!=null and first!=null and second!=null and active!=null \
+		and not preload("earned_dugout_d1.gd").needs_wallet_types(base) \
+		and _earned_dynasty_close_boundary(first) and _earned_dynasty_close_boundary(second) \
+		and _earned_dynasty_regular_ready(active) and active.physical.pending.is_empty() \
+		and not _earned_dynasty_active_preceding_close(source).is_empty()
+
+
 static func _dynasty_checkpoint_state(source: Dictionary,base: SeasonState,first: SeasonState,second: SeasonState,active: SeasonState) -> bool:
-	if base==null or first==null or second==null or active==null \
-			or preload("earned_dugout_d1.gd").needs_wallet_types(base) \
-			or not _earned_dynasty_close_boundary(first) or not _earned_dynasty_close_boundary(second) \
-			or not _earned_dynasty_regular_ready(active) or not active.physical.pending.is_empty() \
-			or _earned_dynasty_active_preceding_close(source).is_empty(): return false
-	return Codec.same(Adapter.Ordinary.capture(base),source.current.ordinary) \
+	return _dynasty_checkpoint_boundaries(source,base,first,second,active) \
+		and Codec.same(Adapter.Ordinary.capture(base),source.current.ordinary) \
 		and Codec.same(Adapter.capture("dynasty",first),source.dynasty) \
 		and Codec.same(Adapter.capture("dynasty",second),source.dynasty_next.season) \
 		and Codec.same(Adapter.capture("dynasty",active),source.dynasty_third.season)
@@ -17310,13 +17319,20 @@ static func _open_dynasty_checkpoint(expected: PackedByteArray,source: Dictionar
 	var second:=Adapter.Dynasty.hydrate_checkpoint_state(image.second)
 	var active:=Adapter.Dynasty.hydrate_checkpoint_state(image.active)
 	var base:=_installed_dugout_d3_local_draft(source.current.ordinary)
-	if not _dynasty_checkpoint_state(source,base,first,second,active) or not _matches(expected): return {}
+	# The ordinary helper already recaptured its canonical image. Each
+	# hydrated Dynasty image passed byte-exact typed recapture. Compare the
+	# portable proof from those exact typed values, without rewalking builds.
+	if not _dynasty_checkpoint_boundaries(source,base,first,second,active) \
+			or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(image.first),source.dynasty) \
+			or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(image.second),source.dynasty_next.season) \
+			or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(image.active),source.dynasty_third.season) \
+			or not _matches(expected): return {}
 	var current:=_installed_dugout_d1_source()
 	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _dynasty_checkpoint_pins(current)!=pins: return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":expected.duplicate(),"page":source.pin,"draft":base,
 		"dynasty":first,"dynasty_next":second,"dynasty_third":active}
-	var view:=installed_dugout_d1_view(expected)
+	var view:=_installed_dugout_proven_view(expected,current)
 	if view.is_empty(): _invalidate()
 	return view
 
