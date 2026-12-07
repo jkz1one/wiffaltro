@@ -1153,6 +1153,8 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if later: keys.append("later_pregame")
 	var history: bool=value is Dictionary and value.has("later_dates")
 	if history: keys.append("later_dates")
+	var semifinal: bool=value is Dictionary and value.has("semifinal_scout")
+	if semifinal: keys.append("semifinal_scout")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
 			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
 	if held and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
@@ -1169,6 +1171,12 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if second_paid and (not second_cpu or not value.second_paid is bool or not value.second_paid or value.second_cpu.size()!=2): return []
 	if history and (not second_paid or not _equipment_d3_later_dates_shape(value.later_dates)): return []
 	if later and (not second_paid or not _equipment_d3_later_pregame_shape(value.later_pregame,equipment_d3_later_ready_date(value))): return []
+	if semifinal:
+		var record: Variant=value.semifinal_scout
+		if not history or later or value.later_dates.size()!=EQUIPMENT_D3_LATER_LAST-1 \
+				or value.later_dates.back().get("paid")!=true or not c.keys(record,["game","recipe"]) \
+				or not c.whole(record.game,30,31) or not record.recipe is String \
+				or record.recipe.is_empty() or record.recipe.length()>128: return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","aggregate_sha256"]) \
 			or not d.head is Dictionary or not d.basis is Dictionary \
@@ -1218,7 +1226,7 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 
 static func _equipment_d3_opening_roster_value(value: Dictionary) -> Dictionary:
 	var base:=value.duplicate()
-	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates"]: base.erase(key)
+	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates","semifinal_scout"]: base.erase(key)
 	return base
 
 
@@ -1267,10 +1275,47 @@ static func _equipment_d3_apply_second_scout(draft: SeasonState,recipe: String) 
 
 static func _equipment_d3_apply_scout(draft: SeasonState,date: int,recipe: String) -> bool:
 	if not equipment_d3_scout_choices(draft,date).has(recipe): return false
+	return _equipment_d3_commit_scout(draft,3*date,recipe)
+
+
+static func _equipment_d3_commit_scout(draft: SeasonState,managed: int,recipe: String) -> bool:
 	var build: SeasonBuild=draft.build
-	var managed: int=3*date
 	var result:=build.commit({"id":"scout:%d"%managed,"rev":build.revision(),"op":"scout","game":managed,"recipe":recipe})
 	return result.get("ok",false) and SeasonFilmRoom.target(draft)==StringName(recipe)
+
+
+# Only the earned seeded fixture can authorize the playoff scout. The
+# CPU sibling derives from the same native bracket, never from caller IDs.
+static func equipment_d3_semifinal_pair(draft: SeasonState) -> Dictionary:
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	if not fixtures.equipment_d3_seeded(draft): return {}
+	var opening=preload("res://src/gameplay/season/successor_live_play_v1/standard_d1_opening.gd")
+	var pair: Dictionary=opening.seeded_bracket(draft.playoff_seeds,draft.semifinals)
+	return pair if not pair.get("club",{}).is_empty() and Archive.C.same(pair.club,draft.pending_fixture()) else {}
+
+
+static func equipment_d3_semifinal_scout_choices(draft: SeasonState,pair: Dictionary) -> Array[String]:
+	if pair.is_empty() or SeasonSchoolSponsors.active(draft.build,"J08").is_empty(): return []
+	var game:=str(int(pair.club.id))
+	if draft.build._scouts.has(game) or draft.build._pregames.has(game): return []
+	return SeasonFilmRoom.choices(draft,pair.club)
+
+
+static func _equipment_d3_apply_semifinal_scout(draft: SeasonState,pair: Dictionary,record: Dictionary) -> bool:
+	return not pair.is_empty() and int(pair.club.id)==int(record.game) \
+		and equipment_d3_semifinal_scout_choices(draft,pair).has(record.recipe) \
+		and _equipment_d3_commit_scout(draft,int(record.game),record.recipe)
+
+
+static func stage_equipment_d3_semifinal_scout(value: Dictionary,draft: SeasonState,recipe: String) -> Dictionary:
+	if value.has("semifinal_scout") or value.has("later_pregame") or equipment_d3_later_ready_date(value)>=0: return {}
+	var pair:=equipment_d3_semifinal_pair(draft)
+	if pair.is_empty(): return {}
+	var record: Dictionary={"game":int(pair.club.id),"recipe":recipe}
+	if not _equipment_d3_apply_semifinal_scout(draft,pair,record): return {}
+	var next:=value.duplicate()
+	next.semifinal_scout=record
+	return {"value":next,"draft":draft}
 
 
 # Current-date row; chronology of played later dates is admitted separately.
@@ -1459,6 +1504,7 @@ static func _local_equipment_d3_later(value: Dictionary,draft: SeasonState) -> S
 			return held
 		if plan.has("fixture"): return null
 		draft=plan.candidate
+	if value.has("semifinal_scout") and not _equipment_d3_apply_semifinal_scout(draft,equipment_d3_semifinal_pair(draft),value.semifinal_scout):return null
 	return draft if not value.has("later_pregame") or _equipment_d3_replay_pregame(draft,value.later_pregame) else null
 
 

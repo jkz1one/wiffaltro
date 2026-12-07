@@ -17269,6 +17269,14 @@ static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary
 	var active_held: bool=not last.is_empty() and not last.has("paid")
 	var next_date:=EarnedNamedBase.equipment_d3_later_ready_date(value)
 	var final_seeded: bool=later and draft.round_index==10 and Adapter.OrdinaryFixtures.equipment_d3_seeded(draft)
+	var semifinal:=EarnedNamedBase.equipment_d3_semifinal_pair(draft) if final_seeded else {}
+	var playoff: Dictionary={}
+	if not semifinal.is_empty():
+		var club: Dictionary=semifinal.club
+		var sibling: Dictionary=semifinal.sibling
+		playoff={"club":club,"sibling":sibling,"away_name":str(draft.teams[int(club.away)].name),
+			"home_name":str(draft.teams[int(club.home)].name),"sibling_away":str(draft.teams[int(sibling.away)].name),
+			"sibling_home":str(draft.teams[int(sibling.home)].name),"scout":str(value.get("semifinal_scout",{}).get("recipe",""))}
 	var state: String=("equipment_d3_game_two_paid" if value.has("second_paid") else "equipment_d3_game_two_held") if second else ("equipment_d3_opening_paid" if paid else ("equipment_d3_opening_held" if held else "equipment_d3_draft"))
 	if not history.is_empty(): state="equipment_d3_later_held" if active_held else "equipment_d3_later_paid"
 	return {"state":state,"bytes":body,"picks":draft.picks.duplicate(),
@@ -17278,7 +17286,7 @@ static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary
 		"last_game":int(last.get("date",0))+1,"last_score":last.get("human",[]).slice(1,3),
 		"last_cpu_scores":_d4_round_two_cpu_scores(last.get("cpu",[])),
 		"regular_seeded":final_seeded,"regular_seeds":draft.playoff_seeds.duplicate() if final_seeded else [],
-		"regular_bracket":draft.semifinals.duplicate(true) if final_seeded else [],
+		"regular_bracket":draft.semifinals.duplicate(true) if final_seeded else [],"semifinal_pregame":playoff,
 		"opening_score":value.opening_held.slice(1,3) if held else [],
 		"opening_cpu_scores":_d4_round_two_cpu_scores(value.get("opening_cpu",[])),
 		"can_play_second":paid and not second and not EquipmentBase.equipment_d3_second_fixture(draft).is_empty(),
@@ -17288,7 +17296,7 @@ static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary
 		"second_scout":str(value.get("second_scout",{}).get("recipe","")),
 		"later_scout":str(late_row.get("scout",{}).get("recipe","")),
 		"scout_game":draft.round_index+1 if later else 2,
-		"scout_choices":EarnedNamedBase.equipment_d3_scout_choices(draft,draft.round_index) if later and next_date>=2 and not late_row.has("scout") else (EarnedNamedBase.equipment_d3_second_scout_choices(draft) if paid and not second and not value.has("second_scout") else [])}
+		"scout_choices":EarnedNamedBase.equipment_d3_semifinal_scout_choices(draft,semifinal) if not semifinal.is_empty() else (EarnedNamedBase.equipment_d3_scout_choices(draft,draft.round_index) if later and next_date>=2 and not late_row.has("scout") else (EarnedNamedBase.equipment_d3_second_scout_choices(draft) if paid and not second and not value.has("second_scout") else []))}
 
 
 static func start_installed_equipment_d3(app: Variant,expected: PackedByteArray,reader: Node) -> Dictionary:
@@ -17352,6 +17360,12 @@ static func _write_installed_equipment_d3(source: Dictionary,expected: PackedByt
 # Each transition is one exact addition to the same installed carrier.
 static func _equipment_d3_next(prior: Dictionary,value: Dictionary) -> bool:
 	if not Codec.same(prior.descriptor,value.descriptor): return false
+	if prior.has("semifinal_scout"): return false
+	if value.has("semifinal_scout"):
+		var unchanged:=value.duplicate()
+		unchanged.erase("semifinal_scout")
+		return prior.has("second_paid") and EarnedNamedBase.equipment_d3_later_ready_date(prior)<0 \
+			and not EarnedNamedBase.equipment_d3_draft_pins(value).is_empty() and Codec.same(prior,unchanged)
 	if prior.has("second_paid"):
 		var prior_core:=prior.duplicate()
 		var next_core:=value.duplicate()
@@ -17441,6 +17455,12 @@ static func _equipment_checkpoint_shape(draft: SeasonState,value: Dictionary,tie
 	if draft.round_index!=completed or draft.results.size()!=3*completed or draft.player_results.size()!=completed \
 			or draft.physical.reports.size()!=2*completed or draft.physical.cursor!=2*completed \
 			or not Codec.same(draft.physical.pending,pending): return false
+	if value.has("semifinal_scout"):
+		if tier!=3 or completed!=10:return false
+		var pair:=EarnedNamedBase.equipment_d3_semifinal_pair(draft)
+		var record: Dictionary=value.semifinal_scout
+		if pair.is_empty() or int(record.game)!=int(pair.club.id) \
+				or SeasonFilmRoom.target(draft)!=StringName(record.recipe): return false
 	if completed==10:
 		return Adapter.OrdinaryFixtures.equipment_d2_seeded(draft) if tier==2 else Adapter.OrdinaryFixtures.equipment_d3_seeded(draft)
 	if draft.phase!=SeasonState.Phase.REGULAR: return false
@@ -17616,6 +17636,9 @@ static func lock_installed_equipment_d3_scout(app: Variant,expected: PackedByteA
 			or app.installed_dugout_d1_draft.get("state") not in ["equipment_d3_opening_paid","equipment_d3_game_two_paid","equipment_d3_later_paid"]: return {}
 	var source:=_bound_installed_equipment_d3(expected)
 	if source.is_empty(): return {}
+	if app.installed_dugout_d1_draft.get("regular_seeded",false):
+		var semifinal:=EarnedNamedBase.stage_equipment_d3_semifinal_scout(source.equipment_d3,source.draft,recipe)
+		return {} if semifinal.is_empty() else _write_installed_equipment_d3(source,expected,semifinal.value,semifinal.draft)
 	var staged:=EarnedNamedBase.stage_equipment_d3_later_scout(source.equipment_d3,source.draft,recipe) if source.equipment_d3.has("second_paid") \
 		else EarnedNamedBase.stage_equipment_d3_second_scout(source.equipment_d3,source.draft,recipe)
 	return {} if staged.is_empty() else _write_installed_equipment_d3(source,expected,staged.value,staged.draft)
