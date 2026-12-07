@@ -1120,7 +1120,7 @@ static func _equipment_d3_draft_from_entitlement(grant: Dictionary) -> Dictionar
 	var ordinal: int=int(grant.ordinal)
 	var basis: Dictionary=starts.make(_equipment_d3_seed(grant.lineage,ordinal),grant.lineage,
 		ordinal,ordinal-1,grant.aggregate_sha256,grant.projection)
-	basis=starts.bind_equipment_d3_draft(basis,grant.head.pages)
+	basis=starts.bind_equipment_d3_draft(basis,grant.head.pages,grant.from_tier==3)
 	var desc: Dictionary={"head":grant.head,"basis":basis,"credits":int(grant.credits),
 		"source_sha256":grant.source_sha256,"aggregate_sha256":grant.aggregate_sha256}
 	var value: Dictionary={"kind":EQUIPMENT_D3_DRAFT,"version":1,"descriptor":desc,"picks":[]}
@@ -1782,11 +1782,92 @@ static func _equipment_d3_roster(value: Dictionary) -> SeasonState:
 
 # Recover the exact narrow D2 predecessor before asking for a verified
 # opening. Shape and immutable page pins are never authority by themselves.
+static func _equipment_d3_rollover_record(value: Dictionary) -> Dictionary:
+	var close: Dictionary=value.managed_close
+	return {"reason":"complete","ordinal":int(value.descriptor.basis.ordinal),"id":close.id,"league":"equipment","tier":3,
+		"session_sha256":Life.digest(value),"native_session_sha256":close.terminal_sha256,
+		"aggregate_sha256":Life.digest(close.aggregate),"receipt":close.award}
+
+
+static func stage_equipment_d3_rollover(value: Dictionary,draft: SeasonState,before: Dictionary) -> Dictionary:
+	if not value.has("managed_close") or value.managed_close.aggregate.titles.get("equipment:2",false)!=true \
+			or not verified_equipment_d3_managed_close(value,draft,before): return {}
+	var ordinal: int=int(value.descriptor.basis.ordinal)+1
+	if ordinal>ClubCareer.MAX_RUNS or ordinal!=int(value.managed_close.aggregate.closed)+1: return {}
+	var record:=_equipment_d3_rollover_record(value)
+	var bundle:=Archive.make_page_and_head(Archive._wire(value.descriptor.head),value,record)
+	if bundle.is_empty(): return {}
+	var head:=Archive._head(bundle.head)
+	if head.is_empty() or head.ordinal!=ordinal or not Archive.C.same(head.pages.slice(0,-1),value.descriptor.head.pages): return {}
+	var raw: Dictionary=value.managed_close.aggregate
+	var basis: Dictionary=value.descriptor.basis
+	return _equipment_d3_draft_from_entitlement({"lineage":basis.lineage,"ordinal":ordinal,"head":head,"page":bundle.page,
+		"from_tier":3,"source_sha256":record.session_sha256,"aggregate_sha256":record.aggregate_sha256,"credits":raw.currency,
+		"projection":Archive._owner().Common.projection_from(raw,basis)})
+
+
+# Read only the pinned immediate D3 page. Earned history requires the
+# separate chronological fold below, not this shape/accessor.
+static func equipment_d3_retry_parent(value: Dictionary,page: PackedByteArray) -> Dictionary:
+	var pins:=equipment_d3_draft_pins(value)
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	if pins.size()<5 or not starts.equipment_d3_retry(value.descriptor.basis) or Archive._hash(page)!=pins.back(): return {}
+	var prior:=Archive._page(page,value.descriptor.head,pins.size())
+	if prior.is_empty() or not prior.image.has("managed_close") or not _equipment_d3_managed_close_shape(prior.image): return {}
+	if not Archive.C.same(equipment_d3_draft_pins(prior.image),pins.slice(0,-1)) \
+			or not Archive.C.same(prior.close,_equipment_d3_rollover_record(prior.image)) \
+			or prior.close.session_sha256!=value.descriptor.source_sha256 or prior.close.aggregate_sha256!=value.descriptor.aggregate_sha256 \
+			or prior.image.managed_close.aggregate.currency!=value.descriptor.credits: return {}
+	return prior.image
+
+
+# First earn D3 from the verified D2 archive, then fold each D3
+# rollover in chronological order. The active season is never replayed here.
+static func equipment_d3_opening_chain(value: Dictionary,pages: Array) -> Dictionary:
+	var pins:=equipment_d3_draft_pins(value)
+	if pins.is_empty() or pages.size()!=pins.size(): return {}
+	for i: int in pins.size():
+		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return {}
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	var current:=value
+	var i: int=pages.size()-1
+	var later: Array[Dictionary]=[]
+	while starts.equipment_d3_retry(current.descriptor.basis):
+		if i<4:return {}
+		var parent:=equipment_d3_retry_parent(current,pages[i])
+		if parent.is_empty():return {}
+		later.append({"parent":parent,"next":current,"page":pages[i]})
+		current=parent
+		i-=1
+	var ancestor:=equipment_d3_draft_parent(current,pages.slice(0,i+1))
+	if ancestor.is_empty(): return {}
+	var base_chain:=equipment_d2_opening_chain(ancestor,pages.slice(0,i))
+	if base_chain.is_empty(): return {}
+	later.reverse()
+	return {"base":base_chain,"ancestor":ancestor,"root":current,"root_page":pages[i],"later":later}
+
+
+static func fold_equipment_d3_verified_opening(chain: Dictionary,initial: Dictionary) -> Dictionary:
+	if chain.is_empty() or initial.is_empty(): return {}
+	var d2_before:=fold_equipment_d2_verified_opening(chain.base,initial)
+	var parent: Dictionary=chain.ancestor
+	if d2_before.is_empty() or not equipment_d3_verified_opening_matches(chain.root,parent,chain.root_page,d2_before): return {}
+	var before: Dictionary=parent[equipment_d2_rollover_dialect(parent)].aggregate
+	for step: Dictionary in chain.later:
+		var draft:=local_equipment_d3_draft(step.parent)
+		var staged:=stage_equipment_d3_rollover(step.parent,draft,before)
+		if not _equipment_d3_staged_opening_matches(step.next,step.page,staged): return {}
+		before=step.parent.managed_close.aggregate
+	return before
+
+
 static func equipment_d3_draft_parent(value: Dictionary,pages: Array) -> Dictionary:
 	var pins:=equipment_d3_draft_pins(value)
 	if pins.is_empty() or pages.size()!=pins.size(): return {}
 	for i: int in range(pins.size()):
 		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return {}
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	if starts.equipment_d3_retry(value.descriptor.basis): return equipment_d3_retry_parent(value,pages.back())
 	var prior:=Archive._page(pages.back(),value.descriptor.head,pins.size())
 	if prior.is_empty(): return {}
 	var dialect:=equipment_d2_rollover_dialect(prior.image)
@@ -1799,6 +1880,14 @@ static func equipment_d3_draft_parent(value: Dictionary,pages: Array) -> Diction
 
 
 static func restore_equipment_d3_draft(value: Dictionary,pages: Array) -> SeasonState:
+	if Archive._owner().Adapter.OrdinaryRuntime.CommonStart.equipment_d3_retry(value.get("descriptor",{}).get("basis",{})):
+		var chain:=equipment_d3_opening_chain(value,pages)
+		if chain.is_empty():return null
+		var before:=fold_equipment_d3_verified_opening(chain,_verified_equipment_d2_title_aggregate(chain.base.origin,chain.base.pages))
+		if before.is_empty(): return null
+		var draft:=local_equipment_d3_draft(value)
+		if value.has("managed_close") and not verified_equipment_d3_managed_close(value,draft,before):return null
+		return draft
 	var parent:=equipment_d3_draft_parent(value,pages)
 	if parent.is_empty(): return null
 	var staged:=stage_equipment_d3_draft(parent,pages.slice(0,-1))

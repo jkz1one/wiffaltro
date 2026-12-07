@@ -3907,10 +3907,8 @@ static func _remember_equipment_d2_origin(source: Dictionary,wire: String) -> vo
 # source-bound reader. The later D2 closes and D3 journal are not cached.
 static func _remember_equipment_d3_origin(source: Dictionary,wire: String) -> void:
 	if not _installed_dugout_d1_lane() or _installed_equipment_d3_bound!=source.bytes or not _matches(source.bytes): return
-	var parent:=EarnedNamedBase.equipment_d3_draft_parent(source.equipment_d3,source.pages)
-	if parent.is_empty():return
-	var chain:=EarnedNamedBase.equipment_d2_opening_chain(parent,source.pages.slice(0,-1))
-	_publish_equipment_d2_origin(source.bytes,chain,wire)
+	var family:=EarnedNamedBase.equipment_d3_opening_chain(source.equipment_d3,source.pages)
+	if not family.is_empty(): _publish_equipment_d2_origin(source.bytes,family.base,wire)
 
 static func _publish_equipment_d2_origin(expected: PackedByteArray,chain: Dictionary,wire: String) -> void:
 	if _equipment_d2_origin_aggregate(chain,wire).is_empty():return
@@ -17245,18 +17243,16 @@ static func worker_equipment_d3_birth(source: Dictionary) -> String:
 
 static func worker_equipment_d3_cold(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d3"): return {}
-	var parent:=EarnedNamedBase.equipment_d3_draft_parent(source.equipment_d3,source.pages)
-	if parent.is_empty(): return {}
-	var chain:=EarnedNamedBase.equipment_d2_opening_chain(parent,source.pages.slice(0,-1))
-	if chain.is_empty(): return {}
+	var family:=EarnedNamedBase.equipment_d3_opening_chain(source.equipment_d3,source.pages)
+	if family.is_empty():return {}
+	var chain: Dictionary=family.base
 	var initial:=_equipment_d2_local_origin(chain)
 	var strict:=initial.is_empty()
 	if strict: initial=EarnedNamedBase._verified_equipment_d2_title_aggregate(chain.origin,chain.pages)
-	var before:=EarnedNamedBase.fold_equipment_d2_verified_opening(chain,initial)
-	# This process proves the earned predecessor and exact opening. The
-	# current journal is replayed once by adoption from the same bound bytes
-	# and pages, before any view, save authority or cached origin is granted.
-	if before.is_empty() or not EarnedNamedBase.equipment_d3_verified_opening_matches(source.equipment_d3,parent,source.pages.back(),before): return {}
+	var before:=EarnedNamedBase.fold_equipment_d3_verified_opening(family,initial)
+	# Active play is still replayed once by adoption from the exact bound
+	# bytes; the worker proves only the complete archived lineage.
+	if before.is_empty(): return {}
 	var wire: String="typed:"+Marshalls.raw_to_base64(var_to_bytes(initial)) if strict else ""
 	return {"wire":wire if not _equipment_d2_origin_aggregate(chain,wire).is_empty() else ""}
 
@@ -17268,8 +17264,8 @@ static func _equipment_d3_verified_start_projection(source: Dictionary) -> Dicti
 	var parent:=EarnedNamedBase.equipment_d3_draft_parent(value,source.get("pages",[]))
 	if parent.is_empty(): return {}
 	var dialect:=EarnedNamedBase.equipment_d2_rollover_dialect(parent)
-	if dialect.is_empty(): return {}
-	var aggregate: Dictionary=parent[dialect].aggregate
+	var aggregate: Dictionary=parent.get("managed_close",{}).get("aggregate",{}) if Adapter.OrdinaryRuntime.CommonStart.equipment_d3_retry(value.descriptor.basis) \
+		else ({} if dialect.is_empty() else parent[dialect].aggregate)
 	return aggregate if Owner.Life.digest(aggregate)==value.descriptor.aggregate_sha256 and Codec.same(
 		value.descriptor.basis.common_sha256,value.descriptor.aggregate_sha256) else {}
 
@@ -17285,6 +17281,18 @@ static func complete_installed_equipment_d3_managed(app: Variant) -> Dictionary:
 	if before.is_empty(): return {}
 	var next:=EarnedNamedBase.seal_equipment_d3_managed_close(source.equipment_d3,source.draft,before)
 	return {} if next.is_empty() else _write_installed_equipment_d3(source,expected,next,source.draft)
+
+
+static func start_installed_equipment_d3_rollover(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or saving or app.saved_bytes!=expected \
+			or app.installed_dugout_d1_draft.get("state")!="equipment_d3_closed" \
+			or not app.installed_dugout_d1_draft.get("equipment_d3_rollover_available",false): return {}
+	var source:=_bound_installed_equipment_d3(expected)
+	if source.is_empty() or not source.equipment_d3.has("managed_close"):return {}
+	var before:=_equipment_d3_verified_start_projection(source)
+	if before.is_empty():return {}
+	var staged:=EarnedNamedBase.stage_equipment_d3_rollover(source.equipment_d3,source.draft,before)
+	return {} if staged.is_empty() else _write_installed_equipment_d3(source,expected,staged.value,staged.draft,staged.page)
 
 
 static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
@@ -17325,6 +17333,8 @@ static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary
 	return {"state":state,"can_play_semifinal":not semifinal.is_empty() and semi_held.is_empty(),
 		"semifinal_cpu_scores":_d4_round_two_cpu_scores(semi_reports),"semifinal_jobs":1 if semi_won else 2,
 		"close_available":EarnedNamedBase.equipment_d3_managed_close_ready(value,draft),"season_close":close.duplicate(true),
+		"equipment_d3_rollover_available":not close.is_empty() and int(close.aggregate.closed)<ClubCareer.MAX_RUNS,
+		"season_number":int(value.descriptor.basis.ordinal),
 		"can_play_final":can_play_final,"final_score":final_held.slice(1,3),
 		"final_outcome":EquipmentBase.DugoutTitle.managed_final_destination(draft) if final_paid else "",
 		"semifinal_final":final,"semifinal_final_field":String(final_field.id) if final_field!=null else "",
@@ -17386,9 +17396,10 @@ static func _write_installed_equipment_d3(source: Dictionary,expected: PackedByt
 	if pins.is_empty() or pins.size()!=source.pages.size()+int(append): return {}
 	var pages: Array=source.pages.duplicate()
 	if append:
-		if not source.has("equipment_d2") or not value.picks.is_empty(): return {}
+		var previous: Dictionary=source.get("equipment_d3",source.get("equipment_d2",{}))
+		if previous.is_empty() or not value.picks.is_empty(): return {}
 		pages.append(new_page)
-		if not Codec.same(source.equipment_d2,EarnedNamedBase.equipment_d3_draft_parent(staged.value,pages)): return {}
+		if not Codec.same(previous,EarnedNamedBase.equipment_d3_draft_parent(staged.value,pages)): return {}
 	elif not source.has("equipment_d3") or not _equipment_d3_next(source.equipment_d3,value): return {}
 	for i: int in range(pins.size()):
 		if BaseArchive._hash(pages[i])!=pins[i]: return {}
@@ -17515,7 +17526,23 @@ static func _equipment_d3_next(prior: Dictionary,value: Dictionary) -> bool:
 
 # Per-format boundary policy; serialization, proof and storage above are
 # shared. Only committed, four-player regular/seeded states are admitted.
+# The rollover draft is a new empty season; its image carries no match
+# report, active shop purchase or temporary equipment from the archive.
+static func _equipment_d3_retry_draft_shape(draft: SeasonState,value: Dictionary) -> bool:
+	if draft==null or draft.career==null or draft.physical==null or draft.build==null or draft.opponents==null \
+			or draft.build._bank==null or not Adapter.OrdinaryRuntime.CommonStart.equipment_d3_retry(value.descriptor.basis) \
+			or not Codec.same(draft.career.start_basis,value.descriptor.basis) or not Codec.same(draft.picks,value.picks) \
+			or not Codec.same(draft.league_rules,LeagueRules.capture_tier("equipment",3)) or not draft.league_live or not draft.league_career \
+			or draft.round_index!=0 or not draft.results.is_empty() or not draft.player_results.is_empty() or draft.champion!=-1 \
+			or draft.cash()!=0 or draft.build._bank.revision()!=0 or draft.physical.projecting or draft.physical.cursor!=0 \
+			or not draft.physical.pending.is_empty() or not draft.physical.reports.is_empty() \
+			or not draft.physical.needed.is_empty() or not draft.physical.error.is_empty(): return false
+	return draft.phase==SeasonState.Phase.REGULAR if draft.picks.size()==4 else draft.phase==SeasonState.Phase.DRAFT
+
+
 static func _equipment_checkpoint_shape(draft: SeasonState,value: Dictionary,tier: int) -> bool:
+	if tier==3 and not value.has("opening_held") and Adapter.OrdinaryRuntime.CommonStart.equipment_d3_retry(value.descriptor.basis):
+		return _equipment_d3_retry_draft_shape(draft,value)
 	if draft==null or draft.career==null or draft.build==null or draft.ownership==null or draft.physical==null or draft.opponents==null \
 			or not value.has("opening_held") or not draft.league_live or not Codec.same(draft.picks,value.picks) or draft.picks.size()!=4 \
 			or not Codec.same(draft.career.start_basis,value.descriptor.basis) or not Codec.same(draft.league_rules,LeagueRules.capture_tier("equipment",tier)) \
@@ -17585,7 +17612,7 @@ static func _equipment_checkpoint_shape(draft: SeasonState,value: Dictionary,tie
 # postseason results and career-close dialects on the existing strict route.
 static func _career_checkpoint_route(source: Dictionary) -> Dictionary:
 	if OS.get_name()!="Linux": return {}
-	if source.has("equipment_d3") and source.equipment_d3.has("opening_held"):
+	if source.has("equipment_d3") and (source.equipment_d3.has("opening_held") or Adapter.OrdinaryRuntime.CommonStart.equipment_d3_retry(source.equipment_d3.descriptor.basis)):
 		return {"tier":3,"kind":"equipment_d3","pins":PackedStringArray(EarnedNamedBase.equipment_d3_draft_pins(source.equipment_d3))}
 	if not source.has("equipment_d2"): return {}
 	var value: Dictionary=source.equipment_d2
