@@ -16459,6 +16459,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		_installed_equipment_d2_bound=expected.duplicate()
 		var strict_origin: String=reader.equipment_d2_strict_origin_wire(expected)
 		if not strict_origin.is_empty(): _remember_equipment_d2_origin(source,strict_origin)
+		_remember_career_checkpoint(source,d2)
 		return _installed_equipment_d2_view(expected,source.equipment_d2,d2)
 	if source.has("named_base"):
 		var paired: bool=EarnedNamedBase.target(source.named_base)=="doubleheader"
@@ -17168,10 +17169,10 @@ static func _equipment_d3_next(prior: Dictionary,value: Dictionary) -> bool:
 
 # Per-format boundary policy; serialization, proof and storage above are
 # shared. Only committed, four-player regular/seeded states are admitted.
-static func _equipment_d3_checkpoint_shape(draft: SeasonState,value: Dictionary) -> bool:
+static func _equipment_checkpoint_shape(draft: SeasonState,value: Dictionary,tier: int) -> bool:
 	if draft==null or draft.career==null or draft.build==null or draft.ownership==null or draft.physical==null or draft.opponents==null \
 			or not value.has("opening_held") or not draft.league_live or not Codec.same(draft.picks,value.picks) or draft.picks.size()!=4 \
-			or not Codec.same(draft.career.start_basis,value.descriptor.basis) or not Codec.same(draft.league_rules,LeagueRules.capture_tier("equipment",3)) \
+			or not Codec.same(draft.career.start_basis,value.descriptor.basis) or not Codec.same(draft.league_rules,LeagueRules.capture_tier("equipment",tier)) \
 			or draft.opponents.clubs.size()!=5 or draft.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE or draft.schedule.size()!=30 \
 			or draft.physical.projecting or not draft.physical.needed.is_empty() or not draft.physical.error.is_empty(): return false
 	var rows: Array=value.get("later_dates",[])
@@ -17183,7 +17184,7 @@ static func _equipment_d3_checkpoint_shape(draft: SeasonState,value: Dictionary)
 			completed=2
 			for row: Dictionary in rows:
 				if row.has("paid"): completed+=1
-				else: pending={"human":row.human,"reports":row.get("cpu",[])}
+				elif row.has("human"): pending={"human":row.human,"reports":row.get("cpu",[])}
 		elif value.has("second_held"):
 			pending={"human":value.second_held,"reports":value.get("second_cpu",[])}
 	else:
@@ -17191,47 +17192,64 @@ static func _equipment_d3_checkpoint_shape(draft: SeasonState,value: Dictionary)
 	if draft.round_index!=completed or draft.results.size()!=3*completed or draft.player_results.size()!=completed \
 			or draft.physical.reports.size()!=2*completed or draft.physical.cursor!=2*completed \
 			or not Codec.same(draft.physical.pending,pending): return false
-	if completed==10: return Adapter.OrdinaryFixtures.equipment_d3_seeded(draft)
+	if completed==10:
+		return Adapter.OrdinaryFixtures.equipment_d2_seeded(draft) if tier==2 else Adapter.OrdinaryFixtures.equipment_d3_seeded(draft)
 	if draft.phase!=SeasonState.Phase.REGULAR: return false
 	for i: int in 3*completed:
 		if draft.results[i].get("id")!=i: return false
 	return true
 
-static func _equipment_d3_checkpoint_pins(source: Dictionary) -> PackedStringArray:
-	if OS.get_name()!="Linux" or not source.has("equipment_d3") or not source.equipment_d3.has("opening_held"): return PackedStringArray()
-	return PackedStringArray(EarnedNamedBase.equipment_d3_draft_pins(source.equipment_d3))
+# Equipment journals share storage and image transport. Keep D2 retry,
+# postseason results and career-close dialects on the existing strict route.
+static func _career_checkpoint_route(source: Dictionary) -> Dictionary:
+	if OS.get_name()!="Linux": return {}
+	if source.has("equipment_d3") and source.equipment_d3.has("opening_held"):
+		return {"tier":3,"kind":"equipment_d3","pins":PackedStringArray(EarnedNamedBase.equipment_d3_draft_pins(source.equipment_d3))}
+	if not source.has("equipment_d2"): return {}
+	var value: Dictionary=source.equipment_d2
+	if not value.has("later_dates") or Adapter.OrdinaryRuntime.CommonStart.equipment_d2_retry(value.descriptor.basis): return {}
+	for field: String in ["managed_semifinal","managed_final","managed_close","missed_close","cpu_playoffs"]:
+		if value.has(field): return {}
+	return {"tier":2,"kind":"equipment_d2","pins":PackedStringArray(EarnedNamedBase.installed_equipment_d2_pins(value))}
+
+static func _read_equipment_checkpoint(source: Dictionary) -> SeasonState:
+	var route:=_career_checkpoint_route(source)
+	if route.is_empty() or route.pins.is_empty(): return null
+	var image:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,source.bytes,route.pins)
+	return CareerCheckpointCodec.hydrate_checkpoint_image(image,_equipment_checkpoint_shape.bind(source[route.kind],route.tier))
 
 static func _read_equipment_d3_checkpoint(source: Dictionary) -> SeasonState:
-	var pins:=_equipment_d3_checkpoint_pins(source)
-	if pins.is_empty(): return null
-	var image:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,source.bytes,pins)
-	return CareerCheckpointCodec.hydrate_checkpoint_image(image,_equipment_d3_checkpoint_shape.bind(source.equipment_d3))
+	return _read_equipment_checkpoint(source) if source.has("equipment_d3") else null
 
-static func _equipment_d3_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
-	if saving or _ticket!=null or _installed_equipment_d3_bound!=expected or not _installed_dugout_d1_lane(): return false
+static func _career_checkpoint_current(expected: PackedByteArray,route: Dictionary) -> bool:
+	var bound: PackedByteArray=_installed_equipment_d2_bound if route.tier==2 else _installed_equipment_d3_bound
+	if saving or _ticket!=null or bound!=expected or not _installed_dugout_d1_lane(): return false
 	var current:=_installed_dugout_d1_source()
-	return current.get("bytes")==expected and _equipment_d3_checkpoint_pins(current)==pins
+	return current.get("bytes")==expected and _career_checkpoint_route(current)==route
 
 # Mint only from strict adoption or an exact native writer's committed state.
 # A failed optional checkpoint never rolls back the canonical successful save.
 static func _remember_career_checkpoint(source: Dictionary,draft: SeasonState) -> void:
-	var pins:=_equipment_d3_checkpoint_pins(source)
-	if pins.is_empty() or not _equipment_d3_checkpoint_current(source.bytes,pins): return
-	var image:=CareerCheckpointCodec.capture_checkpoint_image(draft,_equipment_d3_checkpoint_shape.bind(source.equipment_d3))
+	var route:=_career_checkpoint_route(source)
+	if route.is_empty() or route.pins.is_empty() or not _career_checkpoint_current(source.bytes,route): return
+	var image:=CareerCheckpointCodec.capture_checkpoint_image(draft,_equipment_checkpoint_shape.bind(source[route.kind],route.tier))
 	if image.is_empty(): return
-	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,source.bytes,pins,image,
-		_equipment_d3_checkpoint_current.bind(source.bytes,pins))
+	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,source.bytes,route.pins,image,
+		_career_checkpoint_current.bind(source.bytes,route))
 
 static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or not _installed_dugout_d1_lane() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
 	var source:=_installed_dugout_d1_source()
-	if source.get("bytes")!=expected or not source.has("equipment_d3"): return {}
-	var draft:=_read_equipment_d3_checkpoint(source)
+	if source.get("bytes")!=expected: return {}
+	var draft:=_read_equipment_checkpoint(source)
 	if draft==null or not _matches(expected): return {}
 	# Confirm the immutable archive did not change during typed hydration.
 	var current:=_installed_dugout_d1_source()
 	if current.get("bytes")!=expected or current.get("pages")!=source.pages: return {}
 	_invalidate()
+	if source.has("equipment_d2"):
+		_installed_equipment_d2_bound=expected.duplicate()
+		return _installed_equipment_d2_view(expected,source.equipment_d2,draft)
 	_installed_equipment_d3_bound=expected.duplicate()
 	return _installed_equipment_d3_view(expected,source.equipment_d3,draft)
 
@@ -17369,7 +17387,8 @@ static func _bound_installed_equipment_d2(expected: PackedByteArray) -> Dictiona
 	if expected.is_empty() or expected!=_installed_equipment_d2_bound or not _installed_dugout_d1_lane(): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.is_empty() or not source.has("equipment_d2") or source.bytes!=expected: return {}
-	var draft:=EarnedNamedBase.local_equipment_d2_draft(source.equipment_d2)
+	var draft:=_read_equipment_checkpoint(source)
+	if draft==null: draft=EarnedNamedBase.local_equipment_d2_draft(source.equipment_d2)
 	if draft==null or not _matches(expected): return {}
 	source.draft=draft
 	return source
@@ -17519,6 +17538,7 @@ static func _write_installed_equipment_d2(source: Dictionary,expected: PackedByt
 		return {}
 	_invalidate()
 	_installed_equipment_d2_bound=staged.bytes
+	_remember_career_checkpoint({"bytes":staged.bytes,"equipment_d2":staged.value},draft)
 	return _installed_equipment_d2_view(staged.bytes,staged.value,draft)
 
 # The existing verified menu lease is the only entry. Keep the previous
