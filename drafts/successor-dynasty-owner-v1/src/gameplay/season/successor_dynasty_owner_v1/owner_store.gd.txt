@@ -17672,12 +17672,22 @@ static func _dynasty_checkpoint_boundaries(source: Dictionary,base: SeasonState,
 		and not _earned_dynasty_active_preceding_close(source).is_empty()
 
 
-static func _dynasty_checkpoint_state(source: Dictionary,base: SeasonState,first: SeasonState,second: SeasonState,active: SeasonState) -> bool:
-	return _dynasty_checkpoint_boundaries(source,base,first,second,active) \
-		and Codec.same(Adapter.Ordinary.capture(base),source.current.ordinary) \
-		and Codec.same(Adapter.capture("dynasty",first),source.dynasty) \
-		and Codec.same(Adapter.capture("dynasty",second),source.dynasty_next.season) \
-		and Codec.same(Adapter.capture("dynasty",active),source.dynasty_third.season)
+# The typed capture already performs the same structural check and payload
+# construction as the portable capture. Keep both comparisons, but normalize
+# this exact image instead of recapturing each already-checked state.
+static func _dynasty_checkpoint_images(source: Dictionary,base: SeasonState,first: SeasonState,second: SeasonState,active: SeasonState) -> Dictionary:
+	if not _dynasty_checkpoint_boundaries(source,base,first,second,active) \
+			or not Codec.same(Adapter.Ordinary.capture(base),source.current.ordinary): return {}
+	var image: Dictionary={}
+	var states: Dictionary={"first":first,"second":second,"active":active}
+	var expected: Dictionary={"first":source.dynasty,"second":source.dynasty_next.season,"active":source.dynasty_third.season}
+	for side: String in states:
+		var state: SeasonState=states[side]
+		if not Adapter.scope("dynasty",state): return {}
+		var typed:=Adapter.Dynasty.capture_checkpoint_state(state)
+		if typed.is_empty() or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(typed),expected[side]): return {}
+		image[side]=typed
+	return image
 
 static func _dynasty_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
 	if saving or _ticket!=null or _installed_dugout_d1_bound.get("bytes")!=expected or not _installed_dugout_d1_lane(): return false
@@ -17691,10 +17701,8 @@ static func _remember_dynasty_checkpoint(source: Dictionary) -> void:
 	var first: SeasonState=_installed_dugout_d1_bound.get("dynasty")
 	var second: SeasonState=_installed_dugout_d1_bound.get("dynasty_next")
 	var active: SeasonState=_installed_dugout_d1_bound.get("dynasty_third")
-	if not _dynasty_checkpoint_state(source,_installed_dugout_d1_bound.get("draft"),first,second,active): return
-	var image: Dictionary={"first":Adapter.Dynasty.capture_checkpoint_state(first),"second":Adapter.Dynasty.capture_checkpoint_state(second),"active":Adapter.Dynasty.capture_checkpoint_state(active)}
-	for data: Dictionary in image.values():
-		if data.is_empty(): return
+	var image:=_dynasty_checkpoint_images(source,_installed_dugout_d1_bound.get("draft"),first,second,active)
+	if image.is_empty(): return
 	var raw:=var_to_bytes(image)
 	if raw.is_empty() or raw.size()>DYNASTY_CHECKPOINT_RAW_LIMIT: return
 	var compressed:=raw.compress(FileAccess.COMPRESSION_ZSTD)
