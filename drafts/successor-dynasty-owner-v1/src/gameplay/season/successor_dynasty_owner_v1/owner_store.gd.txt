@@ -714,6 +714,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 
 static func _invalidate() -> void:
 	_standard_scramble_pregame_pages=PackedStringArray()
+	_standard_d3_pregame_pages=PackedStringArray()
 	_dugout_d4_verified_carried_basis={}
 	_installed_dugout_d4_shop={}
 	_installed_standard_scramble_bound=PackedByteArray()
@@ -9260,6 +9261,7 @@ const STANDARD_SCRAMBLE_SNAPSHOT_PAGE_LIMIT: int=384
 const STANDARD_SCRAMBLE_SNAPSHOT_ARCHIVE_LIMIT: int=192*1024*1024
 static var _standard_scramble_snapshot_pages: PackedStringArray
 static var _standard_scramble_pregame_pages: PackedStringArray
+static var _standard_d3_pregame_pages: PackedStringArray
 
 # Include every immutable installed page, including the Standard closure's
 # transitive dependencies. An interruption or incomplete archive is a miss.
@@ -9397,6 +9399,16 @@ static func _refresh_standard_scramble_snapshot(body: PackedByteArray,draft: Sea
 # draft locally and require the same fingerprint before binding actions.
 const STANDARD_PREGAME_CHECKPOINT_DOMAIN: String="wiffaltro:standard-pregame-checkpoint:v1"
 
+static func _publish_career_pregame_pin(expected: PackedByteArray,files: PackedStringArray,proof: String,current: Callable) -> bool:
+	return BaseArchive._digest(proof) and _publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,
+		STANDARD_PREGAME_CHECKPOINT_DOMAIN,64,expected,files,proof.to_ascii_buffer(),current)
+
+static func _read_career_pregame_pin(expected: PackedByteArray,files: PackedStringArray) -> String:
+	var image:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,STANDARD_PREGAME_CHECKPOINT_DOMAIN,64,expected,files)
+	var pin:=image.get_string_from_ascii()
+	return pin if image.size()==64 and BaseArchive._digest(pin) else ""
+
+
 static func _standard_scramble_pregame_value(value: Dictionary) -> bool:
 	return Codec.keys(value,["kind","version","origin","picks"]) \
 		and value.kind in [INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND,INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND]
@@ -9419,18 +9431,15 @@ static func _remember_standard_scramble_pregame(body: PackedByteArray,value: Dic
 			or not files.has(str(value.origin.source.source_sha256)+".json") \
 			or not _standard_scramble_pregame_current(body,files): return
 	var proof:=_standard_scramble_draft_fingerprint(draft)
-	if not BaseArchive._digest(proof): return
-	if _publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,STANDARD_PREGAME_CHECKPOINT_DOMAIN,
-			64,body,files,proof.to_ascii_buffer(),_standard_scramble_pregame_current.bind(body,files)):
+	if _publish_career_pregame_pin(body,files,proof,_standard_scramble_pregame_current.bind(body,files)):
 		_standard_scramble_pregame_pages=files
 
 static func _open_standard_scramble_pregame(source: Dictionary,expected: PackedByteArray) -> Dictionary:
 	if not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE) or not _standard_scramble_pregame_value(source.value): return {}
 	var files:=_standard_scramble_snapshot_inventory()
 	if not files.has(str(source.value.origin.source.source_sha256)+".json"): return {}
-	var image:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,STANDARD_PREGAME_CHECKPOINT_DOMAIN,64,expected,files)
-	var pin:=image.get_string_from_ascii()
-	if image.size()!=64 or not BaseArchive._digest(pin): return {}
+	var pin:=_read_career_pregame_pin(expected,files)
+	if pin.is_empty(): return {}
 	var draft:=_standard_scramble_draft_local(source.value)
 	if not _standard_scramble_pregame_state(source.value,draft) or _standard_scramble_draft_fingerprint(draft)!=pin \
 			or not _matches(expected) or _standard_scramble_snapshot_inventory()!=files: return {}
@@ -11840,7 +11849,49 @@ static func _bind_standard_d3_draft(bytes: PackedByteArray,view: Dictionary) -> 
 	view.state="standard_d3_regular_paid" if view.has("regular_paid_scores") else ("standard_d3_regular_held" if view.has("regular_score") else ("standard_d3_round_two_paid" if view.has("round_two_scores") else ("standard_d3_round_two_held" if view.has("round_two_score") else ("standard_d3_paid" if view.has("round_index") else ("standard_d3_held" if view.has("opening_score") else "standard_d3_draft")))))
 	return view
 
-static func open_installed_standard_d3_draft(expected: PackedByteArray,reader: Node) -> Dictionary:
+# Standard D3 and Scramble use the same pregame proof storage. D3
+# materializes only the exact original draft (no retakes or played dates).
+static func _standard_d3_pregame_head(head: Dictionary) -> bool:
+	return Codec.keys(head,["version","offer","archive","picks","stamp"]) \
+		and Codec.whole(head.version,1,1) and Codec.whole(head.offer.get("version"),1,1)
+
+static func standard_d3_checkpoint_pins(expected: PackedByteArray) -> PackedStringArray:
+	if expected.is_empty() or not _installed_dugout_d1_lane(): return PackedStringArray()
+	var source:=_installed_standard_d3_source()
+	if source.get("bytes")!=expected or not _standard_d3_pregame_head(source.value): return PackedStringArray()
+	var files:=_standard_scramble_snapshot_inventory()
+	return files if files.has(str(source.value.archive.source_sha256)+".json") else PackedStringArray()
+
+static func _standard_d3_pregame_current(body: PackedByteArray,files: PackedStringArray) -> bool:
+	return not saving and _ticket==null and _installed_standard_d3_bound==body and _matches(body) \
+		and standard_d3_checkpoint_pins(body)==files
+
+static func _standard_d3_pregame_view_bound(head: Dictionary,view: Dictionary) -> bool:
+	return _standard_d3_pregame_head(head) and not view.is_empty() and not view.has("bytes") \
+		and view.get("cash")==0 and view.get("credits")==head.offer.credits and Codec.same(view.get("picks"),head.picks)
+
+static func _remember_standard_d3_pregame(body: PackedByteArray,head: Dictionary,view: Dictionary,files: PackedStringArray) -> void:
+	_standard_d3_pregame_pages=PackedStringArray()
+	if files.is_empty() or not _standard_d3_pregame_view_bound(head,view) or not _standard_d3_pregame_current(body,files): return
+	var proof: String=preload("standard_d1_transition.gd")._slot_text(view).sha256_text()
+	if _publish_career_pregame_pin(body,files,proof,_standard_d3_pregame_current.bind(body,files)):
+		_standard_d3_pregame_pages=files
+
+static func open_installed_standard_d3_checkpoint(expected: PackedByteArray,files: PackedStringArray) -> Dictionary:
+	if saving or _ticket!=null or files.is_empty() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
+	var source:=_installed_standard_d3_source()
+	if source.get("bytes")!=expected or not _standard_d3_pregame_head(source.value) or _standard_d3_archive(source.value).is_empty(): return {}
+	var proof:=_read_career_pregame_pin(expected,files)
+	if proof.is_empty(): return {}
+	var view:=_standard_d3_draft_view(source.value)
+	if not _standard_d3_pregame_view_bound(source.value,view) \
+			or preload("standard_d1_transition.gd")._slot_text(view).sha256_text()!=proof \
+			or not _matches(expected) or standard_d3_checkpoint_pins(expected)!=files: return {}
+	_invalidate()
+	_standard_d3_pregame_pages=files
+	return _bind_standard_d3_draft(expected,view)
+
+static func open_installed_standard_d3_draft(expected: PackedByteArray,reader: Node,files: PackedStringArray=PackedStringArray()) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or not is_instance_valid(reader) \
 			or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER) or not _matches(expected): return {}
 	var source:=_installed_standard_d3_source()
@@ -11852,9 +11903,11 @@ static func open_installed_standard_d3_draft(expected: PackedByteArray,reader: N
 	var contract=preload("standard_d1_transition.gd")
 	if view.is_empty() or contract._slot_text(view).sha256_text()!=plan.view_sha256 or not _matches(expected): return {}
 	_invalidate()
+	_installed_standard_d3_bound=expected.duplicate()
+	_remember_standard_d3_pregame(expected,head,view,files)
 	return _bind_standard_d3_draft(expected,view)
 
-static func write_installed_standard_d3_birth(expected: PackedByteArray,reader: Node) -> Dictionary:
+static func write_installed_standard_d3_birth(expected: PackedByteArray,reader: Node,pins: PackedStringArray=PackedStringArray()) -> Dictionary:
 	# Reacquire a current worker lease even if the player previously previewed.
 	var offer:=checked_installed_standard_d3_offer(expected,reader)
 	if offer.is_empty(): return {}
@@ -11872,7 +11925,16 @@ static func write_installed_standard_d3_birth(expected: PackedByteArray,reader: 
 		outcome=_write_exact_result(bytes,expected,false)
 	saving=false
 	if outcome in ["saved","renamed_unverified"]: _invalidate()
-	if outcome=="saved": return {"outcome":outcome,"view":_bind_standard_d3_draft(bytes,view)}
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		if not pins.is_empty():
+			var files:=pins.duplicate()
+			var member:=str(archive.source_sha256)+".json"
+			if not files.has(member):
+				files.append(member)
+				files.sort()
+			_remember_standard_d3_pregame(bytes,head,view,files)
+		return {"outcome":outcome,"view":_bind_standard_d3_draft(bytes,view)}
 	return {"outcome":outcome}
 
 static func pick_installed_standard_d3(expected: PackedByteArray,id: String) -> Dictionary:
@@ -11888,10 +11950,15 @@ static func pick_installed_standard_d3(expected: PackedByteArray,id: String) -> 
 	if next.is_empty(): return {}
 	var view:=_standard_d3_draft_view(next)
 	if view.is_empty() or expected!=_installed_standard_d3_bound or not _matches(expected): return {}
+	var files:=_standard_d3_pregame_pages
+	if not files.is_empty() and not _standard_d3_pregame_current(expected,files): files=PackedStringArray()
 	saving=true
 	var outcome:=_write_exact_result(bytes,expected,false)
 	saving=false
-	if outcome=="saved": return {"outcome":outcome,"view":_bind_standard_d3_draft(bytes,view)}
+	if outcome=="saved":
+		_installed_standard_d3_bound=bytes.duplicate()
+		_remember_standard_d3_pregame(bytes,next,view,files)
+		return {"outcome":outcome,"view":_bind_standard_d3_draft(bytes,view)}
 	if outcome=="renamed_unverified": _invalidate()
 	return {"outcome":outcome}
 
