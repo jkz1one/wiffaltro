@@ -375,9 +375,17 @@ static func project_equipment_d2_regular(season: SeasonState,date: int,human: Ar
 # installed owner. A partial candidate only exposes its next CPU request.
 # The normal game reward path adjudicates both semifinals and the final.
 static func project_equipment_d2_managed_semifinal(season: SeasonState,human: Array,reports: Array) -> Dictionary:
+	return _project_equipment_managed_semifinal(season,human,reports,false)
+
+
+static func project_equipment_d3_managed_semifinal(season: SeasonState,human: Array,reports: Array) -> Dictionary:
+	return _project_equipment_managed_semifinal(season,human,reports,true)
+
+
+static func _project_equipment_managed_semifinal(season: SeasonState,human: Array,reports: Array,d3: bool) -> Dictionary:
 	var api:=Archive._owner()
 	var fixtures: Script=api.Adapter.OrdinaryFixtures
-	var bracket: Dictionary=fixtures.equipment_d2_managed_semifinal_pair(season)
+	var bracket: Dictionary=fixtures.equipment_d3_managed_semifinal_pair(season) if d3 else fixtures.equipment_d2_managed_semifinal_pair(season)
 	if bracket.is_empty() or human.size()!=13 or human[0]!=bracket.club.id: return {}
 	var catalog: String=fixtures.catalog_for(season)
 	if not api.Adapter.OrdinaryPending.Evidence.pending_shape({"human":human,"reports":[]},season.league_rules,catalog) \
@@ -390,20 +398,26 @@ static func project_equipment_d2_managed_semifinal(season: SeasonState,human: Ar
 	var prefix: Array=season.results.duplicate(true)
 	var managed: Array=season.player_results.duplicate(true)
 	var cpu: Array=season.physical.reports.duplicate(true)
-	season.set_meta("equipment_d2_managed_playoff_projection",true)
+	var marker: String="equipment_d3_managed_playoff_projection" if d3 else "equipment_d2_managed_playoff_projection"
+	season.set_meta(marker,true)
 	var projected: Dictionary=api.Adapter.OrdinaryPending.Original._project_candidate(season,{"human":human,"reports":reports})
 	if projected.has("error") or not Archive.C.same(season.results.slice(0,30),prefix) \
 			or not Archive.C.same(season.player_results.slice(0,10),managed) \
 			or not Archive.C.same(season.physical.reports,cpu+reports):
-		season.remove_meta("equipment_d2_managed_playoff_projection")
+		season.remove_meta(marker)
+		return {}
+	if d3 and (season.results.size()<31 or season.player_results.size()!=11 or not Archive.C.same(season.results[30],season.player_results[10]) \
+			or season.results[30].get("id")!=bracket.club.id or season.results[30].get("away")!=bracket.club.away or season.results[30].get("home")!=bracket.club.home \
+			or not Archive.C.same([season.results[30].get("away_runs"),season.results[30].get("home_runs")],human.slice(1,3))):
+		season.remove_meta(marker)
 		return {}
 	if reports.size()<required:
-		var next: Dictionary=fixtures.equipment_d2_managed_cpu_fixture(season)
+		var next: Dictionary=fixtures.equipment_d3_managed_cpu_fixture(season) if d3 else fixtures.equipment_d2_managed_cpu_fixture(season)
 		if not next.is_empty() and Archive.C.same(projected.get("fixture"),next):
 			return projected
-		season.remove_meta("equipment_d2_managed_playoff_projection")
+		season.remove_meta(marker)
 		return {}
-	season.remove_meta("equipment_d2_managed_playoff_projection")
+	season.remove_meta(marker)
 	if projected.has("fixture") or season.physical.projecting or season.physical.cursor!=20+required \
 			or DugoutTitle.settled_semifinal(season)!=("final_ready" if won else "semifinal_exit"): return {}
 	return projected
