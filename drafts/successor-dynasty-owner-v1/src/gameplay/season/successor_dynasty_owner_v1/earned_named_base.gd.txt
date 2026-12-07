@@ -456,7 +456,7 @@ static func local_equipment_d2_draft(value: Dictionary) -> SeasonState:
 	if value.has("second_held"):
 		if installed_equipment_d2_pins(value).is_empty(): return null
 		var prefix:=value.duplicate()
-		for key: String in ["second_held","second_cpu","second_paid"]: prefix.erase(key)
+		for key: String in ["second_held","second_cpu","second_paid","later_pregame","later_dates"]: prefix.erase(key)
 		var check:=local_equipment_d2_draft(prefix)
 		var rows: Array=value.get("second_cpu",[])
 		var projected:=Equipment.project_equipment_d2_regular(check,1,value.second_held,rows)
@@ -1086,6 +1086,8 @@ static func _equipment_d3_entitlement_from_archive(value: Dictionary,archived: D
 const EQUIPMENT_D3_DRAFT: String="verified-equipment-d3-draft-v1"
 const EQUIPMENT_D3_OPENING_LIMIT: int=1048576
 const EQUIPMENT_D3_SECOND_LIMIT: int=2097152
+const EQUIPMENT_D3_REGULAR_LIMIT: int=8388608
+const EQUIPMENT_D3_LATER_LAST: int=8
 
 
 static func stage_equipment_d3_draft(value: Dictionary,pages: Array) -> Dictionary:
@@ -1149,6 +1151,8 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if second_paid: keys.append("second_paid")
 	var later: bool=value is Dictionary and value.has("later_pregame")
 	if later: keys.append("later_pregame")
+	var history: bool=value is Dictionary and value.has("later_dates")
+	if history: keys.append("later_dates")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
 			or value.version!=1 or not value.picks is Array or value.picks.size()>4: return []
 	if held and (value.picks.size()!=4 or not value.opening_held is Array or value.opening_held.size()!=13 \
@@ -1163,7 +1167,8 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if second and (not paid or not value.second_held is Array or value.second_held.size()!=13 or value.second_held[0]!=3 or not c.primitive(value.second_held)): return []
 	if second_cpu and (not second or not value.second_cpu is Array or value.second_cpu.is_empty() or value.second_cpu.size()>2): return []
 	if second_paid and (not second_cpu or not value.second_paid is bool or not value.second_paid or value.second_cpu.size()!=2): return []
-	if later and (not second_paid or not _equipment_d3_later_pregame_shape(value.later_pregame,2)): return []
+	if history and (not second_paid or not _equipment_d3_later_dates_shape(value.later_dates)): return []
+	if later and (not second_paid or not _equipment_d3_later_pregame_shape(value.later_pregame,equipment_d3_later_ready_date(value))): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","aggregate_sha256"]) \
 			or not d.head is Dictionary or not d.basis is Dictionary \
@@ -1200,7 +1205,7 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 			if value.has("second_paid"):
 				if projected.has("fixture"): return null
 				var next: SeasonState=projected.candidate
-				return next if not value.has("later_pregame") or _equipment_d3_replay_pregame(next,value.later_pregame) else null
+				return _local_equipment_d3_later(value,next)
 			paid=local_equipment_d3_draft(_equipment_d3_second_prefix(value))
 			if paid==null: return null
 			paid.physical.pending={"human":value.second_held.duplicate(true),"reports":value.get("second_cpu",[]).duplicate(true)}
@@ -1213,7 +1218,7 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 
 static func _equipment_d3_opening_roster_value(value: Dictionary) -> Dictionary:
 	var base:=value.duplicate()
-	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame"]: base.erase(key)
+	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates"]: base.erase(key)
 	return base
 
 
@@ -1271,7 +1276,7 @@ static func _equipment_d3_apply_scout(draft: SeasonState,date: int,recipe: Strin
 # Current-date row; chronology of played later dates is admitted separately.
 # The same visit/scout reducer works by fixture ID, not a round-specific copy.
 static func _equipment_d3_later_pregame_shape(row: Variant,date: int) -> bool:
-	if not row is Dictionary: return false
+	if date<2 or date>EQUIPMENT_D3_LATER_LAST or not row is Dictionary: return false
 	var keys: Array=["date","shop"]
 	if row.has("scout"):keys.append("scout")
 	if not Archive.C.keys(row,keys) or not Archive.C.whole(row.date,date,date) or not row.shop is Array \
@@ -1289,7 +1294,7 @@ static func _equipment_d3_replay_pregame(draft: SeasonState,row: Dictionary) -> 
 
 
 static func equipment_d3_later_shop_entry(value: Dictionary,draft: SeasonState) -> Dictionary:
-	if not value.has("second_paid") or draft==null: return {}
+	if not value.has("second_paid") or draft==null or equipment_d3_later_ready_date(value)!=draft.round_index: return {}
 	var date: int=draft.round_index
 	var row: Dictionary=value.get("later_pregame",{})
 	if row.has("scout") or not Equipment.equipment_d3_shop_boundary(draft,date): return {}
@@ -1316,7 +1321,7 @@ static func stage_equipment_d3_later_shop(value: Dictionary,draft: SeasonState,c
 
 
 static func stage_equipment_d3_later_scout(value: Dictionary,draft: SeasonState,recipe: String) -> Dictionary:
-	if not value.has("second_paid") or draft==null: return {}
+	if not value.has("second_paid") or draft==null or equipment_d3_later_ready_date(value)!=draft.round_index: return {}
 	var date: int=draft.round_index
 	var row: Dictionary=value.get("later_pregame",{}).duplicate()
 	if row.has("scout") or not _equipment_d3_apply_scout(draft,date,recipe): return {}
@@ -1369,7 +1374,7 @@ static func stage_equipment_d3_shop(value: Dictionary,draft: SeasonState,command
 
 static func _equipment_d3_second_prefix(value: Dictionary) -> Dictionary:
 	var prefix:=value.duplicate()
-	for key: String in ["second_held","second_cpu","second_paid"]: prefix.erase(key)
+	for key: String in ["second_held","second_cpu","second_paid","later_pregame","later_dates"]: prefix.erase(key)
 	return prefix
 
 
@@ -1398,6 +1403,110 @@ static func settle_equipment_d3_second(value: Dictionary) -> Dictionary:
 	if not value.has("second_held") or value.has("second_paid") or value.get("second_cpu",[]).size()!=2: return {}
 	var next:=value.duplicate()
 	next.second_paid=true
+	var draft:=local_equipment_d3_draft(next)
+	return {} if draft==null else {"value":next,"draft":draft}
+
+
+static func equipment_d3_later_ready_date(value: Dictionary) -> int:
+	if not value.has("second_paid"): return -1
+	var rows: Array=value.get("later_dates",[])
+	if not rows.is_empty() and not rows.back().has("paid"): return -1
+	var date: int=2+rows.size()
+	return date if date<=EQUIPMENT_D3_LATER_LAST else -1
+
+
+static func _equipment_d3_later_dates_shape(rows: Variant) -> bool:
+	if not rows is Array or rows.is_empty() or rows.size()>EQUIPMENT_D3_LATER_LAST-1: return false
+	var c:=Archive.C
+	for i: int in rows.size():
+		var row: Variant=rows[i]
+		if not row is Dictionary: return false
+		var date: int=2+i
+		var keys: Array=["date","pregame","human"]
+		var has_cpu: bool=row.has("cpu")
+		var paid: bool=row.has("paid")
+		if has_cpu:keys.append("cpu")
+		if paid:keys.append("paid")
+		if not c.keys(row,keys) or not c.whole(row.date,date,date) or not row.pregame is Dictionary \
+				or (not row.pregame.is_empty() and not _equipment_d3_later_pregame_shape(row.pregame,date)) \
+				or not row.human is Array or row.human.size()!=13 or not c.whole(row.human[0],3*date,3*date) or not c.primitive(row.human): return false
+		if has_cpu and (not row.cpu is Array or row.cpu.is_empty() or row.cpu.size()>2): return false
+		if (not paid and i<rows.size()-1) or (paid and (not has_cpu or row.cpu.size()!=2 or not row.paid is bool or not row.paid)): return false
+	return true
+
+
+static func _equipment_d3_before_active(value: Dictionary) -> Dictionary:
+	var prefix:=value.duplicate()
+	prefix.erase("later_pregame")
+	var rows: Array=value.later_dates.slice(0,-1)
+	if rows.is_empty():prefix.erase("later_dates")
+	else:prefix.later_dates=rows
+	return prefix
+
+
+static func _local_equipment_d3_later(value: Dictionary,draft: SeasonState) -> SeasonState:
+	var rows: Array=value.get("later_dates",[])
+	for row: Dictionary in rows:
+		var date: int=int(row.date)
+		if draft.round_index!=date or (not row.pregame.is_empty() and not _equipment_d3_replay_pregame(draft,row.pregame)): return null
+		var reports: Array=row.get("cpu",[])
+		var plan:=Equipment.project_equipment_d3_regular(draft,date,row.human,reports)
+		if plan.is_empty():return null
+		if not row.has("paid"):
+			var held:=local_equipment_d3_draft(_equipment_d3_before_active(value))
+			if held==null or (not row.pregame.is_empty() and not _equipment_d3_replay_pregame(held,row.pregame)): return null
+			held.physical.pending={"human":row.human.duplicate(true),"reports":reports.duplicate(true)}
+			return held
+		if plan.has("fixture"): return null
+		draft=plan.candidate
+	return draft if not value.has("later_pregame") or _equipment_d3_replay_pregame(draft,value.later_pregame) else null
+
+
+static func stage_equipment_d3_later_game(value: Dictionary,human: Array) -> Dictionary:
+	var date:=equipment_d3_later_ready_date(value)
+	if date<2 or human.size()!=13 or human[0]!=3*date or not Archive.C.primitive(human): return {}
+	var normalized: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
+	if not normalized is Dictionary or not normalized.get("human") is Array or normalized.human.size()!=13 \
+			or not Archive.C.same(human.slice(0,3),normalized.human.slice(0,3)): return {}
+	var next:=value.duplicate()
+	var rows: Array=next.get("later_dates",[]).duplicate()
+	rows.append({"date":date,"pregame":next.get("later_pregame",{}),"human":normalized.human})
+	next.erase("later_pregame")
+	next.later_dates=rows
+	var draft:=local_equipment_d3_draft(next)
+	return {} if draft==null else {"value":next,"draft":draft}
+
+
+static func equipment_d3_later_plan(value: Dictionary) -> Dictionary:
+	if equipment_d3_draft_pins(value).is_empty() or not value.has("later_dates") or value.later_dates.back().has("paid"):return {}
+	var row: Dictionary=value.later_dates.back()
+	var draft:=local_equipment_d3_draft(_equipment_d3_before_active(value))
+	if draft==null or (not row.pregame.is_empty() and not _equipment_d3_replay_pregame(draft,row.pregame)):return {}
+	return Equipment.project_equipment_d3_regular(draft,int(row.date),row.human,row.get("cpu",[]))
+
+
+static func stage_equipment_d3_later_cpu(value: Dictionary,fixture: int,request: String,report: Dictionary) -> Dictionary:
+	if not Archive._digest(request) or not Archive.C.primitive(report):return {}
+	var plan:=equipment_d3_later_plan(value)
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	if not plan.has("fixture") or plan.fixture.id!=fixture or fixtures.request_key(plan.candidate,plan.fixture)!=request:return {}
+	var row: Variant=Archive._owner()._bytes_value(Archive._wire({"fixture":fixture,"request":request,"report":report}))
+	if not fixtures.envelope(row,fixtures.catalog_for(plan.candidate)) or row.fixture!=fixture or row.request!=request:return {}
+	var next:=value.duplicate(true)
+	var latest: Dictionary=next.later_dates.back()
+	var rows: Array=latest.get("cpu",[])
+	rows.append(row)
+	latest.cpu=rows
+	var draft:=local_equipment_d3_draft(next)
+	return {} if draft==null else {"value":next,"draft":draft}
+
+
+static func settle_equipment_d3_later(value: Dictionary) -> Dictionary:
+	if not value.has("later_dates") or value.later_dates.is_empty():return {}
+	var next:=value.duplicate(true)
+	var latest: Dictionary=next.later_dates.back()
+	if latest.has("paid") or latest.get("cpu",[]).size()!=2:return {}
+	latest.paid=true
 	var draft:=local_equipment_d3_draft(next)
 	return {} if draft==null else {"value":next,"draft":draft}
 
