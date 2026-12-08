@@ -1,0 +1,95 @@
+--- a/src/gameplay/season/successor_league_general_v2/exotic_eligibility.gd
++++ b/src/gameplay/season/successor_league_general_v2/exotic_eligibility.gd
+@@ -44,6 +44,7 @@
+ static func capture(season: SeasonState) -> Dictionary:
+ 	if season == null or not successor_build(season.build) or season.build._market != 0:
+ 		return {}
++	var memo: Dictionary = {}
+ 	var rewards: Array[Dictionary] = []
+ 	for event: Dictionary in season.build._events:
+ 		if event.get("op") == "reward":
+@@ -69,13 +70,13 @@
+ 			return {}
+ 		if game.has("pitching_current") and not ClubCareer.same(game.pitching_current, reward.pitching_current):
+ 			return {}
+-		var row: Dictionary = _capture_game(game)
++		var row: Dictionary = _capture_game_scoped(game, memo)
+ 		if row.is_empty():
+ 			return {}
+ 		games.append(row)
+ 	var result: Dictionary = {"version": VERSION, "catalog": Catalog.signature(),
+ 		"season": season.build._book._season_key, "games": games}
+-	return result if valid(result) else {}
++	return result if _valid_scoped(result, memo) else {}
+ 
+ 
+ static func current_proof_valid(value: Variant, legacy: Variant) -> bool:
+@@ -100,6 +101,10 @@
+ 
+ 
+ static func _capture_game(game: Dictionary) -> Dictionary:
++	return _capture_game_scoped(game, {})
++
++
++static func _capture_game_scoped(game: Dictionary, memo: Dictionary) -> Dictionary:
+ 	if not SeasonOwnership._whole(game.get("id"), 0, 32) \
+ 		or not game.get("pitching") is Dictionary or not game.get("performance") is Dictionary \
+ 		or not _roster(game.get("club_roster")):
+@@ -121,7 +126,7 @@
+ 			or not SeasonOwnership._whole(release.pa, 1, 99999) \
+ 			or not SeasonOwnership._whole(release.half, 0, 9999) \
+ 			or not release.player is String or not game.club_roster.has(release.player) \
+-			or not release.recipe is String or not Catalog.supports(release.recipe) \
++			or not release.recipe is String or not _memo_support(release.recipe, memo) \
+ 			or release.pa < previous:
+ 			return {}
+ 		if final.has(int(release.pa)) and (final[int(release.pa)].half != release.half \
+@@ -172,6 +177,10 @@
+ 
+ 
+ static func valid(value: Variant) -> bool:
++	return _valid_scoped(value, {})
++
++
++static func _valid_scoped(value: Variant, memo: Dictionary) -> bool:
+ 	if not value is Dictionary \
+ 		or not SeasonOwnership._keys(value, ["version", "catalog", "season", "games"]) \
+ 		or not SeasonOwnership._whole(value.version, VERSION, VERSION) \
+@@ -196,15 +205,15 @@
+ 			if not SeasonOwnership._whole(row.pa, 1, 99999) or row.pa <= previous_pa \
+ 				or not SeasonOwnership._whole(row.half, 0, 9999) \
+ 				or not row.pitcher is String or not game.roster.has(row.pitcher) \
+-				or not row.finish is String or not Catalog.supports(row.finish) \
++				or not row.finish is String or not _memo_support(row.finish, memo) \
+ 				or not row.sequence is Array or row.sequence.is_empty() \
+-				or row.sequence.size() > Catalog.known_ids().size() \
++				or row.sequence.size() > _memo_bound(memo) \
+ 				or not row.sequence.has(row.finish) or (row.called != null and not row.called is bool):
+ 				return false
+ 			previous_pa = int(row.pa)
+ 			var seen: Array = []
+ 			for id: Variant in row.sequence:
+-				if not id is String or not Catalog.supports(id) or seen.has(id):
++				if not id is String or not _memo_support(id, memo) or seen.has(id):
+ 					return false
+ 				seen.append(id)
+ 	return true
+@@ -275,3 +284,18 @@
+ 		if not "0123456789abcdef".contains(character):
+ 			return false
+ 	return true
++
++# Cache only exact stock answers within a single proof. Never retain mutable
++# recipe objects, infer aliases, or reuse answers in another proof.
++static func _memo_support(id: String, memo: Dictionary) -> bool:
++	var support: Dictionary = memo.get("support", {})
++	if not support.has(id):
++		support[id] = Catalog.supports(id)
++		memo.support = support
++	return support[id]
++
++
++static func _memo_bound(memo: Dictionary) -> int:
++	if not memo.has("bound"):
++		memo.bound = Catalog.known_ids().size()
++	return int(memo.bound)

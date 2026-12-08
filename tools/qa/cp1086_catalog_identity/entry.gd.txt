@@ -1,0 +1,95 @@
+extends Node
+
+const Stock = preload("res://src/gameplay/season/successor_league_general_v2/exotic_eligibility.gd")
+const Cat = Stock.Catalog
+const Dynasty = preload("res://src/gameplay/season/successor_dynasty_owner_v1/exotic_eligibility.gd")
+const Fast = "pitch.overhand_four_seam"
+const Former = "pitch.overhand_slow_curve"
+const Alias = "pitch.sidearm_switchback"
+const Exotic = "pitch.knuckle_drop"
+const Unknown = "pitch.synthetic_missing"
+const Drop = "pitch.drop"
+const Splitter = "pitch.overhand_splitter"
+
+func demand(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("PITCH_DIFF_FAILED ", label)
+		get_tree().quit(17)
+	return ok
+
+func game(roster: Array, sequences: Array, called: Array, proof: bool = true) -> Dictionary:
+	var pitching: Dictionary = {"releases": [], "calls": [], "strikeouts": []}
+	var called_rows: Array = []
+	for n: int in range(sequences.size()):
+		var row: Dictionary = {"pa": n + 1, "half": 1, "player": roster[0]}
+		for id: String in sequences[n]:
+			var release: Dictionary = row.duplicate()
+			release.recipe = id
+			pitching.releases.append(release)
+		pitching.strikeouts.append(row)
+		if called[n] == true:
+			called_rows.append(row)
+	var performance: Dictionary = {}
+	for n: int in range(roster.size()):
+		performance[roster[n]] = {"p_k": sequences.size() if n == 0 else 0}
+	var out: Dictionary = {"id": 0, "pitching": pitching, "club_roster": roster, "performance": performance}
+	if proof:
+		out.pitching_current = {"version": 2, "pitching": pitching, "called_strikeouts": called_rows}
+	return out
+
+func replace_path(proof: Dictionary, mode: int) -> Dictionary:
+	var p: Dictionary = proof.duplicate(true)
+	var row: Dictionary = p.games[0].strikeouts[0]
+	match mode:
+		0: row.sequence.append(row.finish)
+		1: row.sequence.erase(row.finish)
+		2: row.finish = Unknown
+		3: row.called = "true"
+		4: p.catalog = "1".repeat(64)
+		5: p.games[0].evidence_hash = ""
+	return p
+
+
+func _ready() -> void:
+	if not demand(OS.has_feature("wiffaltro_catalog_forward_v1") and not OS.has_feature("editor") and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-cp1086/"), "isolated QA export only"):
+		return
+	var roster: Array = SeasonPlayerCatalog.ROWS.keys().slice(0, 4)
+	var raw: Dictionary = game(roster, [[Fast, Former, Alias, Exotic, Alias], [Drop], [Drop], [Drop], [Drop], [Drop], [Drop],
+		[Fast, Splitter], [Fast, Splitter], [Fast, Splitter]], [false, true, true, true, false, false, false, false, false, false])
+	var row: Dictionary = Stock._capture_game(raw)
+	if not demand(not row.is_empty() and ClubCareer.same(row, Dynasty._capture_game(raw)), "public entry point and Dynasty inheritance"):
+		return
+	var proof: Dictionary = {"version": Stock.VERSION, "catalog": Cat.signature(), "season": "isolated-shape-test", "games": [row]}
+	var own_desc: Dictionary = Cat.descriptor()
+	if not demand(Stock.valid(proof) and Dynasty.valid(proof) and Cat.valid_descriptor(own_desc), "own signature"):
+		return
+	var ids: Array[String] = Stock.eligible_ids(proof)
+	if not demand(ids.size() == 3 and ids.has("pitch.trapdoor") and ids.has("pitch.gypsy_drop") and ids.has("pitch.forkball"), "three exact entitlements"):
+		return
+	for mode: int in range(6):
+		if not demand(not Stock.valid(replace_path(proof, mode)), "bad proof %d" % mode):
+			return
+	var invalid_game: Dictionary = raw.duplicate(true)
+	invalid_game.pitching.releases[0].recipe = Unknown
+	if not demand(Stock._capture_game(invalid_game).is_empty() and not Stock._capture_game(raw).is_empty(), "reject unknown with no poisoned retry"):
+		return
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	if not demand(args.size() in [1, 2] and args[0].begins_with("/tmp/wiffaltro-cp1086/"), "controlled QA file"):
+		return
+	if args.size() == 2:
+		if not demand(args[1].begins_with("/tmp/wiffaltro-cp1086/"), "controlled peer file"):
+			return
+		var before: String = FileAccess.get_sha256(args[1])
+		var peer: Variant = JSON.parse_string(FileAccess.get_file_as_string(args[1]))
+		if not demand(peer is Dictionary and peer.proof is Dictionary and peer.proof.catalog != proof.catalog
+			and not Stock.valid(peer.proof) and not Dynasty.valid(peer.proof) and not Cat.valid_descriptor(peer.descriptor)
+			and ClubCareer.same(peer.proof.games, proof.games) and ClubCareer.same(peer.ids, ids)
+			and before == FileAccess.get_sha256(args[1]), "foreign unchanged proof refused; independent same outcomes"):
+			return
+	var out := FileAccess.open(args[0], FileAccess.WRITE)
+	if not demand(out != null, "output"):
+		return
+	out.store_string(JSON.stringify({"proof": proof, "descriptor": own_desc, "ids": ids}, "", true, true))
+	out.close()
+	print("CATALOG_IDENTITY_QA_OK ", Cat.signature(), " ", row.evidence_hash, " cross=", args.size() == 2)
+	get_tree().quit()
