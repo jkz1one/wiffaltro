@@ -1,7 +1,12 @@
-# Native interrupted-career quarantine contract (WIP)
+# Native interrupted-career quarantine contract
 
-This is an isolated Linux filesystem component, not an enabled recovery
-button or an alternate save reader. It is not included in the game build yet.
+The filesystem tests below run without Godot. The installed forward Linux
+career also offers **Reopen Last Complete Save** after Continue verifies
+an eligible primary. This does not recover a missing or corrupt primary.
+Only the generic first Standard career is eligible; other installed and
+archived careers still refuse interrupted writes without changing them.
+The command is restricted to the installed game process holding the same
+profile lock. It has no independent user-facing command or path option.
 
 The committed primary remains authoritative. After a failed write we may have
 an incomplete primary stage, an incomplete backup stage, or both. A recovery
@@ -9,7 +14,7 @@ action must never promote their bytes, delete them, replace either committed
 slot, or use the previous slot as the new primary without a separate recovery
 policy. Test-derived saves must never be copied into a real profile.
 
-The future installed caller must hold the exact native profile writer lock,
+The installed caller must hold the exact native profile writer lock,
 strictly verify the exact primary and its archive using the normal authority,
 and require explicit player intent before moving anything. Recheck the pinned
 snapshot before each move. The native component accepts the already-open

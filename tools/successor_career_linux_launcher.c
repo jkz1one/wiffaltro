@@ -12,6 +12,9 @@
 #include <unistd.h>
 
 #ifdef WIFFALTRO_FORWARD_CATALOG
+#include <inttypes.h>
+#include <sys/random.h>
+#include "successor_career_recovery_linux.h"
 #define DATA_LEAF "WiffaltroCareerForwardQualification-v1"
 #define UNSAFE_LEAF_MODE 0077
 #else
@@ -49,16 +52,14 @@ static int open_data_leaf(const char *path) {
     return fd;
 }
 
-/* A worker is spawned only by the graphical owner and must never keep a
- * reference to its locked file description. Do not use LOCK_UN here. */
-static int installed_worker(char *game, char *arg, const char *path) {
-    const pid_t parent = getppid();
+/* Bind a child to the same directory and the live installed owner's lock. */
+static int parent_holds_lock(pid_t parent, const char *path) {
     struct stat inherited, target;
     if (parent <= 1 || fstat(LOCK_FD, &inherited) || lstat(path, &target) ||
         !S_ISDIR(inherited.st_mode) || inherited.st_dev != target.st_dev ||
-        inherited.st_ino != target.st_ino || inherited.st_uid != geteuid()) return 3;
+        inherited.st_ino != target.st_ino || inherited.st_uid != geteuid()) return 0;
     FILE *info = fopen("/proc/self/fdinfo/198", "re");
-    if (!info) return 3;
+    if (!info) return 0;
     char line[256];
     int has_lock = 0;
     for (int i = 0; i < 16 && fgets(line, sizeof(line), info); ++i) {
@@ -69,11 +70,88 @@ static int installed_worker(char *game, char *arg, const char *path) {
         }
     }
     fclose(info);
-    if (!has_lock || prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent || close(LOCK_FD)) return 3;
+    return has_lock;
+}
+
+/* A worker is spawned only by the graphical owner and must never keep a
+ * reference to its locked file description. Do not use LOCK_UN here. */
+static int installed_worker(char *game, char *arg, const char *path) {
+    const pid_t parent = getppid();
+    if (!parent_holds_lock(parent, path) || prctl(PR_SET_PDEATHSIG, SIGKILL) ||
+        getppid() != parent || close(LOCK_FD)) return 3;
     char *const launch[] = {game, "--headless", "--fixed-fps", "60", "--", arg, NULL};
     execv(game, launch);
     return 4;
 }
+
+#ifdef WIFFALTRO_FORWARD_CATALOG
+#define RECOVERY_PROBE "--career-recovery-probe-v1"
+#define RECOVERY_ARCHIVE "--career-recovery-archive-v1="
+#define RECOVERY_PIN_LIMIT 1024
+
+static bool recovery_pin(const struct wiff_recovery_set *set, char out[RECOVERY_PIN_LIMIT]) {
+    int count = snprintf(out, RECOVERY_PIN_LIMIT, "%ju:%ju",
+                         (uintmax_t)set->directory.st_dev, (uintmax_t)set->directory.st_ino);
+    if (count < 0 || count >= RECOVERY_PIN_LIMIT) return false;
+    size_t used = (size_t)count;
+    for (int i = 0; i < WIFF_SLOTS; ++i) {
+        const struct wiff_member *member = &set->slots[i];
+        const struct stat *st = &member->stamp;
+        size_t room = RECOVERY_PIN_LIMIT - used;
+        count = member->present ? snprintf(out + used, room,
+                ";%ju:%ju:%ju:%ju:%ju:%ju:%jd:%jd:%ld:%jd:%ld",
+                (uintmax_t)st->st_dev, (uintmax_t)st->st_ino, (uintmax_t)st->st_mode,
+                (uintmax_t)st->st_nlink, (uintmax_t)st->st_uid, (uintmax_t)st->st_gid,
+                (intmax_t)st->st_size, (intmax_t)st->st_mtim.tv_sec, st->st_mtim.tv_nsec,
+                (intmax_t)st->st_ctim.tv_sec, st->st_ctim.tv_nsec)
+                : snprintf(out + used, room, ";-");
+        if (count < 0 || (size_t)count >= room) return false;
+        used += (size_t)count;
+    }
+    return true;
+}
+
+static int installed_recovery(const char *game, const char *path, const char *expected) {
+    const pid_t parent = getppid();
+    char executable[64];
+    int length = snprintf(executable, sizeof executable, "/proc/%ld/exe", (long)parent);
+    struct stat caller, packaged;
+    if (length < 0 || (size_t)length >= sizeof executable || !parent_holds_lock(parent, path) ||
+        stat(executable, &caller) || lstat(game, &packaged) || !S_ISREG(packaged.st_mode) ||
+        caller.st_dev != packaged.st_dev || caller.st_ino != packaged.st_ino ||
+        prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) return 3;
+    struct wiff_recovery_set set;
+    char pin[RECOVERY_PIN_LIMIT];
+    if (!wiff_recovery_inspect(LOCK_FD, &set) ||
+        (!set.slots[WIFF_SAVE_STAGE].present && !set.slots[WIFF_BACKUP_STAGE].present) ||
+        !recovery_pin(&set, pin)) return 3;
+    if (!expected) {
+        puts(pin);
+        return 0;
+    }
+    if (strcmp(expected, pin)) return 3;
+    unsigned char random[WIFF_RECOVERY_TOKEN_LEN / 2];
+    if (getrandom(random, sizeof random, 0) != (ssize_t)sizeof random) return 3;
+    const char hex[] = "0123456789abcdef";
+    char token[WIFF_RECOVERY_TOKEN_LEN + 1] = {0};
+    for (size_t i = 0; i < sizeof random; ++i) {
+        token[2 * i] = hex[random[i] >> 4];
+        token[2 * i + 1] = hex[random[i] & 15];
+    }
+    bool moved = false;
+    for (enum wiff_slot slot = WIFF_SAVE_STAGE; slot <= WIFF_BACKUP_STAGE; ++slot) {
+        if (!set.slots[slot].present) continue;
+        if (getppid() != parent) return moved ? 6 : 3;
+        enum wiff_recovery_result result = wiff_recovery_quarantine_one(LOCK_FD, &set, slot, token);
+        if (result != WIFF_ARCHIVED) return moved || result == WIFF_ARCHIVED_UNVERIFIED ? 6 : 3;
+        moved = true;
+        set.slots[slot].present = false;
+    }
+    if (!moved || !wiff_recovery_pins(LOCK_FD, &set)) return 6;
+    puts("archived");
+    return 0;
+}
+#endif
 
 int main(int argc, char **argv) {
 #ifdef WIFFALTRO_FORWARD_CATALOG
@@ -90,10 +168,18 @@ int main(int argc, char **argv) {
     const int dynasty_worker = argc == 2 && strlen(argv[1]) <= 480 &&
                                !strncmp(argv[1], dynasty_arg, sizeof dynasty_arg - 1);
     const int worker = npc_worker || d1_worker || dynasty_worker;
+    const int recovery_probe = argc == 2 && !strcmp(argv[1], RECOVERY_PROBE);
+    const int recovery_archive = argc == 2 &&
+        strlen(argv[1]) < sizeof RECOVERY_ARCHIVE + RECOVERY_PIN_LIMIT &&
+        !strncmp(argv[1], RECOVERY_ARCHIVE, sizeof RECOVERY_ARCHIVE - 1);
 #else
     const int worker = npc_worker;
 #endif
-    if (argc != 1 && !worker) {
+    if (argc != 1 && !worker
+#ifdef WIFFALTRO_FORWARD_CATALOG
+        && !recovery_probe && !recovery_archive
+#endif
+    ) {
         fputs("Wiffaltro Career Qualification does not accept launch arguments.\n", stderr);
         return 3;
     }
@@ -111,6 +197,10 @@ int main(int argc, char **argv) {
     int n = data && *data ? snprintf(path, sizeof(path), "%s/" DATA_LEAF, data)
                          : home && *home ? snprintf(path, sizeof(path), "%s/.local/share/" DATA_LEAF, home) : -1;
     if (n < 0 || (size_t)n >= sizeof(path)) return 4;
+#ifdef WIFFALTRO_FORWARD_CATALOG
+    if (recovery_probe || recovery_archive)
+        return installed_recovery(game, path, recovery_archive ? argv[1] + sizeof RECOVERY_ARCHIVE - 1 : NULL);
+#endif
     if (worker) return installed_worker(game, argv[1], path);
     int fd = open_data_leaf(path);
     struct stat st;

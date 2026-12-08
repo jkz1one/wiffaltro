@@ -573,6 +573,21 @@ static func _read_common_slot(flat: bool, recovery_expected: PackedByteArray=Pac
 		if bytes.is_empty():
 			last_error="This file is not a verified installed career. No files were changed."
 			return null
+	var season: RefCounted=_checked_common_candidate(flat,bytes,recovery_expected)
+	if season==null: return null
+	var snapshot: Dictionary = RawGuard.capture(season)
+	if snapshot.is_empty() or raw() != bytes:
+		last_error = "The save changed during read or could not be admitted. No files were changed."
+		return null
+	_invalidate()
+	_owner = season; _owner_session = season.session; _owner_raw = snapshot; _owner_bytes = bytes.duplicate()
+	_paused = season.paused.duplicate(true); _active = season.active
+	_metadata = Codec.data_fields(season,Owner.META_FIELDS); _imported_sha256 = season.imported_sha256
+	return season
+
+# Shared semantic read. A recovery review uses this on the existing primary
+# without admitting it or bypassing the staged-file guard on normal Continue.
+static func _checked_common_candidate(flat: bool, bytes: PackedByteArray, recovery_expected: PackedByteArray=PackedByteArray()) -> RefCounted:
 	if not recovery_expected.is_empty() and bytes!=recovery_expected:
 		last_error="The replacement save does not match the pending Close. No files were changed."
 		return null
@@ -597,15 +612,93 @@ static func _read_common_slot(flat: bool, recovery_expected: PackedByteArray=Pac
 	if not recovery_expected.is_empty() and not Owner.MixedAppend.rollover_closed_complete_scope(season):
 		last_error="The replacement does not verify as a closed Season 6. No files were changed."
 		return null
-	var snapshot: Dictionary = RawGuard.capture(season)
-	if snapshot.is_empty() or raw() != bytes:
-		last_error = "The save changed during read or could not be admitted. No files were changed."
-		return null
-	_invalidate()
-	_owner = season; _owner_session = season.session; _owner_raw = snapshot; _owner_bytes = bytes.duplicate()
-	_paused = season.paused.duplicate(true); _active = season.active
-	_metadata = Codec.data_fields(season,Owner.META_FIELDS); _imported_sha256 = season.imported_sha256
 	return season
+
+static var _interrupted_pin: String=""
+static var _interrupted_primary: PackedByteArray=PackedByteArray()
+
+static func _recovery_profile() -> bool:
+	return OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) and LeagueAdmission.installed_career_owned()
+
+static func interrupted_career_present() -> bool:
+	if not _recovery_profile(): return false
+	var folder:=DirAccess.open("user://")
+	for suffix: String in [".tmp",INSTALLED_BACKUP_STAGE]:
+		var path: String=INSTALLED_PATH+suffix
+		if FileAccess.file_exists(path) or DirAccess.dir_exists_absolute(path) \
+				or (folder!=null and folder.is_link(path.get_file())): return true
+	return false
+
+static func _recovery_native(argument: String, output: Array) -> int:
+	if not _recovery_profile() or _starter_slot_linked(): return -1
+	var launcher: String=OS.get_executable_path().get_base_dir().path_join("Wiffaltro")
+	# Godot's blocking execute-with-output runs through a shell on Unix.
+	# The launcher instead has to see this exact game process as its parent.
+	var child:=OS.execute_with_pipe(launcher,PackedStringArray([argument]),false)
+	var pid: int=int(child.get("pid",-1))
+	var stream: FileAccess=child.get("stdio")
+	if pid<=0 or stream==null:
+		if pid>0 and OS.is_process_running(pid): OS.kill(pid)
+		return -1
+	var reply:=PackedByteArray()
+	var deadline: int=Time.get_ticks_msec()+1000
+	while OS.is_process_running(pid):
+		reply.append_array(stream.get_buffer(1025-reply.size()))
+		if reply.size()>1024 or Time.get_ticks_msec()>=deadline:
+			if OS.is_process_running(pid): OS.kill(pid)
+			return -1
+		OS.delay_usec(1000)
+	reply.append_array(stream.get_buffer(1025-reply.size()))
+	if reply.size()>1024: return -1
+	output.append(reply.get_string_from_ascii())
+	return OS.get_process_exit_code(pid)
+
+static func _recovery_pin() -> String:
+	var output: Array=[]
+	if _recovery_native("--career-recovery-probe-v1",output)!=0 or output.size()!=1: return ""
+	var value: String=str(output[0]).strip_edges()
+	if value.is_empty() or value.length()>=1024 or value.count(";")!=4: return ""
+	for i: int in value.length():
+		if value[i] not in "0123456789-:;": return ""
+	return value
+
+static func forget_interrupted_review() -> void:
+	_interrupted_pin=""
+	_interrupted_primary=PackedByteArray()
+
+static func review_interrupted_primary() -> String:
+	forget_interrupted_review()
+	if saving or _ticket!=null or _owner!=null or not interrupted_career_present(): return ""
+	var pin:=_recovery_pin()
+	if pin.is_empty(): return ""
+	var expected_bytes:=raw()
+	if expected_bytes.is_empty(): return ""
+	# Deliberately qualify only the generic first ordinary Standard save here.
+	# Specialized installed, paused, carried, and archive readers stay untouched.
+	var candidate: RefCounted=_checked_common_candidate(false,expected_bytes)
+	if candidate==null or not candidate.playable() or candidate.active!="ordinary" \
+			or candidate.current_ordinal()!=1 or not candidate.paused.is_empty() \
+			or not Owner._missing_dynasty(candidate) or not candidate.session.league_rules.is_empty() \
+			or not Codec.keys(candidate.ordinary_state,["last_close","last_transition","lineage","ordinal","proposal","start_basis_sha256","status"]) \
+			or candidate.ordinary_state.status!="active" or RawGuard.capture(candidate).is_empty() \
+			or _recovery_pin()!=pin or raw()!=expected_bytes:
+		return ""
+	_interrupted_pin=pin
+	_interrupted_primary=expected_bytes
+	return pin
+
+static func archive_interrupted_stage(approved: String) -> int:
+	var pin:=_interrupted_pin
+	var expected_bytes:=_interrupted_primary
+	forget_interrupted_review()
+	if approved.is_empty() or approved!=pin or expected_bytes.is_empty() or saving \
+			or _ticket!=null or _owner!=null or _recovery_pin()!=pin or raw()!=expected_bytes:
+		return 3
+	var output: Array=[]
+	var result:=_recovery_native("--career-recovery-archive-v1="+pin,output)
+	if result==3: return 3
+	if result!=0 or output!=["archived\n"]: return 6
+	return 6 if interrupted_career_present() or raw()!=expected_bytes else 0
 
 static func save(season: RefCounted, expected: PackedByteArray, expected_snapshot: Dictionary = {}) -> bool:
 	forget_projection()
