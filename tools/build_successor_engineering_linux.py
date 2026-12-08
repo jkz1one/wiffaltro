@@ -22,6 +22,9 @@ VERSION = '4.6.3.stable.official.7d41c59c4'
 EDITOR_SHA = 'f64d4ed19fc9df9440321653fcc80df8c6e365ba7b6de0a29e2cfa9fa71bfeb3'
 TEMPLATE_ARCHIVE_SHA = 'da606b61c10157844f8300172df374472665f95015495cb1a7cd132c40ede404faa96cc1016a4b9662db9909ddea69632c4948b2cd11163438dad4808881fb68'
 PROFILE_SHA = 'c519442994b2ec1f2defc18dac5534b5c74b1823493efc104fb6eda39e3199fe'
+# Forward career includes the retained-geometry change reviewed in 8498e6f2.
+# Only this exact 1,246-file profile is qualified; no broad stadium grant.
+FORWARD_PROFILE_SHA = '9e9f79194642376e50077c7f4f93b1d415fc5dd670150f2c777b73f485fd32ed'
 PINNED_CONFIG_SHA = '9650ccc2ce6957eda9f088663597bd754098dc05d42d0a00c9fa25c7085e35fd'
 TEMPLATE = 'templates/linux_release.x86_64'
 LINUX_RELEASE_SHA = '2c78919325d7f29fa7607287c7c1eeac367ea4c94e7b8b6f5f4c6b20492f73d0'
@@ -202,7 +205,8 @@ def qualify(repo, root, editor, templates, paid=None, backup=None, starter=False
     profile = json.loads(pins.read_bytes())
     reviewed = profile['reviewed']
     review_bytes = ''.join(f'{p}:{reviewed[p]}\n' for p in sorted(reviewed)).encode()
-    assert len(reviewed) == 1246 and hashlib.sha256(review_bytes).hexdigest() == PROFILE_SHA
+    profile_sha = FORWARD_PROFILE_SHA if career_forward else PROFILE_SHA
+    assert len(reviewed) == 1246 and hashlib.sha256(review_bytes).hexdigest() == profile_sha
     support = prune_tests(project, reviewed)
     # No class/import cache from the unpruned source may leak into the artifact.
     shutil.rmtree(project/'.godot')
@@ -377,7 +381,7 @@ binary_format/architecture="x86_64"
             empty,inspect_env,root/'pack-audit.log',f'PACKED_REVIEWED_PROFILE_AND_EARNED_SAVE_PASS {len(inventory)}')
         assert slot.read_bytes()==paid and bak.read_bytes()==backup and not slot.with_suffix('.json.tmp').exists()
     metadata={'engine':VERSION,'elf':digest(exe),'pck':digest(pack),'raw_files':len(inventory),
-              'reviewed_files':len(reviewed),'reviewed_profile_sha256':PROFILE_SHA,
+              'reviewed_files':len(reviewed),'reviewed_profile_sha256':profile_sha,
               'source_broad_sha256':profile['broad_sha256'],
               'pack_broad_sha256':re.search(r'PACK_BROAD_SHA256 ([0-9a-f]{64})',result)[1],
               'scope':'headless Linux engineering; no rendered input, native Mac, legacy worker or broad-stadium qualification'}
