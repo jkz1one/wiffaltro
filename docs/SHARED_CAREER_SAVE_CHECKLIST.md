@@ -11,7 +11,7 @@ for progress. This is not a new save format or a migration of existing slots.
 | Standard D2 | Banked championship head only. Other heads use strict Continue. |
 | Standard D3 | Initial-offer heads in the explicitly supported range. Retry and later dialects are not covered by this adapter. |
 | Standard Scramble | Installed drafts earned from Standard D2 and D4. See its snapshot guard for support by state. |
-| Equipment D2 | Eligible regular-season journals; not retry, playoff/close, or other omitted head shapes. |
+| Equipment D2 | Eligible regular-season journals and the first managed championship already banked. Unpaid and intermediate playoff states, retry, repeat titles and other close shapes keep strict Continue. |
 | Equipment D3 | Opening-hold and retry dialects accepted by the Equipment shape check; do not infer complete postseason or rollover coverage from regular-season tests. |
 | Carried Dynasty | One compact carried shape and supported regular-season states. Earlier/later carries, playoffs, and close are not covered by this adapter. |
 | Other installed routes | No coverage through these four adapters. Inventory their existing proof or strict-reader path before connecting them; no assumption that every planned mode is already installed. |

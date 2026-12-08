@@ -17549,6 +17549,34 @@ static func _equipment_d3_retry_draft_shape(draft: SeasonState,value: Dictionary
 	return draft.phase==SeasonState.Phase.REGULAR if draft.picks.size()==4 else draft.phase==SeasonState.Phase.DRAFT
 
 
+# The first earned D2 champion already passed the stock managed-close
+# fold. This is only the exact terminal shape of its authenticated image.
+# The snapshot cannot bank a title, pay a reward, or admit another dialect.
+static func _equipment_d2_banked_checkpoint_shape(draft: SeasonState,value: Dictionary) -> bool:
+	var close: Dictionary=value.get("managed_close",{})
+	var semi: Dictionary=value.get("managed_semifinal",{})
+	var final: Dictionary=value.get("managed_final",{})
+	if not EarnedNamedBase._equipment_d2_managed_close_shape(value) \
+			or close.award.finish!="champion" or close.award.first_bonus!=25 \
+			or close.aggregate.titles.get("equipment:2")!=true \
+			or not semi.get("paid",false) or not final.get("paid",false) \
+			or draft.phase!=SeasonState.Phase.COMPLETE or draft.champion!=0 \
+			or draft.round_index!=10 or not draft.physical.pending.is_empty() \
+			or draft.physical.cursor!=21 or draft.physical.reports.size()!=21 \
+			or not Codec.same(draft.physical.reports.slice(20),semi.reports) \
+			or draft.results.size()!=33 or draft.player_results.size()!=12 \
+			or not Adapter.OrdinaryFixtures._equipment_d2_regular_fixture_prefix(draft,draft.physical) \
+			or EquipmentBase.DugoutTitle.managed_final_destination(draft)!="final_champion": return false
+	for pair: Array in [[draft.player_results[10],semi.human],[draft.player_results[11],final.human]]:
+		var row: Dictionary=pair[0]
+		if not Codec.same([row.id,row.away_runs,row.home_runs],pair[1].slice(0,3)): return false
+	var rewards: Dictionary={}
+	for game: Dictionary in draft.player_results:
+		rewards[str(int(game.id))]=SeasonState._winner(game)==0
+	return draft.build._bank!=null and Codec.same(rewards,draft.build._bank.view().rewards) \
+		and Codec.same(close.award,ClubSeasonRecord.receipt(ClubSeasonRecord.capture(draft),true,2))
+
+
 static func _equipment_checkpoint_shape(draft: SeasonState,value: Dictionary,tier: int) -> bool:
 	if tier==3 and not value.has("opening_held") and Adapter.OrdinaryRuntime.CommonStart.equipment_d3_retry(value.descriptor.basis):
 		return _equipment_d3_retry_draft_shape(draft,value)
@@ -17571,6 +17599,8 @@ static func _equipment_checkpoint_shape(draft: SeasonState,value: Dictionary,tie
 			pending={"human":value.second_held,"reports":value.get("second_cpu",[])}
 	else:
 		pending={"human":value.opening_held,"reports":value.get("opening_cpu",[])}
+	if tier==2 and value.has("managed_close"):
+		return completed==10 and pending.is_empty() and _equipment_d2_banked_checkpoint_shape(draft,value)
 	var held: Array=value.get("managed_semifinal",[]) if tier==3 else []
 	var semi_reports: Array=value.get("semifinal_reports",[]) if tier==3 else []
 	if tier==3 and value.has("semifinal_paid"):
@@ -17617,8 +17647,9 @@ static func _equipment_checkpoint_shape(draft: SeasonState,value: Dictionary,tie
 		if draft.results[i].get("id")!=i: return false
 	return true
 
-# Equipment journals share storage and image transport. Keep D2 retry,
-# postseason results and career-close dialects on the existing strict route.
+# Equipment journals share storage and image transport. The exact first
+# D2 championship already banked may also reopen; all other D2 closes,
+# retry and intermediate postseason heads stay on the strict route.
 static func _career_checkpoint_route(source: Dictionary) -> Dictionary:
 	if OS.get_name()!="Linux": return {}
 	if source.has("equipment_d3") and (source.equipment_d3.has("opening_held") or Adapter.OrdinaryRuntime.CommonStart.equipment_d3_retry(source.equipment_d3.descriptor.basis)):
@@ -17626,8 +17657,14 @@ static func _career_checkpoint_route(source: Dictionary) -> Dictionary:
 	if not source.has("equipment_d2"): return {}
 	var value: Dictionary=source.equipment_d2
 	if not value.has("later_dates") or Adapter.OrdinaryRuntime.CommonStart.equipment_d2_retry(value.descriptor.basis): return {}
-	for field: String in ["managed_semifinal","managed_final","managed_close","missed_close","cpu_playoffs"]:
-		if value.has(field): return {}
+	if value.has("managed_close"):
+		if not value.has("managed_final") or not value.has("managed_semifinal") \
+				or value.has("missed_close") or value.has("cpu_playoffs") \
+				or value.managed_close.get("award",{}).get("finish")!="champion" \
+				or value.managed_close.award.get("first_bonus")!=25: return {}
+	else:
+		for field: String in ["managed_semifinal","managed_final","missed_close","cpu_playoffs"]:
+			if value.has(field): return {}
 	return {"tier":2,"kind":"equipment_d2","pins":PackedStringArray(EarnedNamedBase.installed_equipment_d2_pins(value))}
 
 static func _read_equipment_checkpoint(source: Dictionary) -> SeasonState:
