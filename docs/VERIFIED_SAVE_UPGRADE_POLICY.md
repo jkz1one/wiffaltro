@@ -28,3 +28,16 @@ recoverable. Also test jumping directly from A to C with no approval for that
 pair: it must choose strict verification. Use the same disposable backed-up
 profile and record which build the local proof actually binds. Linux results
 do not qualify a Mac package.
+
+## Portable QA input preflight
+
+Before starting a multi-minute installed synthetic replay, run
+`python3 tools/verify_successor_qa_bundle.py --help`. Supply the SHA-256
+of the independently verified ZIP, both exact committed slots and every
+required archive page from the existing custody record. The tool reads but
+never extracts or writes a bundle. It refuses a missing or mismatched member,
+an extra file, a duplicate, or an in-progress staged save. Do not substitute
+a different page from the same season. An optional receipt is informational;
+the preflight does not trust claims inside it, discover required pins or admit
+a save to the game. Passing it is not a release approval, game verification,
+or permission to transfer the archive.
