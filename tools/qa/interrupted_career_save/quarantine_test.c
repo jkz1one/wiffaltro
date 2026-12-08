@@ -1,0 +1,116 @@
+#define _GNU_SOURCE
+#include <assert.h>
+#include <string.h>
+#include <sys/file.h>
+#include "../../successor_career_recovery_linux.h"
+
+static const char token[] = "00112233445566778899aabbccddeeff";
+static const char qhead[] = "wiffaltro-recovery-00112233445566778899aabbccddeeff-primary.stage";
+static bool fail_directory_sync;
+int __real_fsync(int fd);
+int __wrap_fsync(int fd) {
+    struct stat st;
+    if (fail_directory_sync && fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
+        errno = EIO;
+        return -1;
+    }
+    return __real_fsync(fd);
+}
+
+static const char qback[] = "wiffaltro-recovery-00112233445566778899aabbccddeeff-backup.stage";
+
+static void write_exact(int dir, const char *name, const char *text) {
+    int fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    assert(fd >= 0);
+    assert(write(fd, text, strlen(text)) == (ssize_t)strlen(text));
+    assert(close(fd) == 0);
+}
+
+static void check_exact(int dir, const char *name, const char *wanted) {
+    char buffer[128];
+    int fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    assert(fd >= 0);
+    const size_t n = strlen(wanted);
+    assert(read(fd, buffer, sizeof buffer) == (ssize_t)n);
+    assert(memcmp(buffer, wanted, n) == 0);
+    assert(close(fd) == 0);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    int dir = open(argv[1], O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    assert(dir >= 0 && flock(dir, LOCK_EX | LOCK_NB) == 0);
+    const char *head = wiff_recovery_members[WIFF_PRIMARY];
+    const char *back = wiff_recovery_members[WIFF_PREVIOUS];
+    const char *temp = wiff_recovery_members[WIFF_SAVE_STAGE];
+    const char *btemp = wiff_recovery_members[WIFF_BACKUP_STAGE];
+    struct wiff_recovery_set set, fresh;
+
+    assert(!wiff_recovery_inspect(dir, &set));
+    write_exact(dir, head, "committed current result");
+    write_exact(dir, back, "committed previous result");
+    write_exact(dir, temp, "uncommitted");
+    write_exact(dir, btemp, "");
+    assert(wiff_recovery_inspect(dir, &set));
+    assert(wiff_recovery_quarantine_one(dir, &set, WIFF_PRIMARY, token) == WIFF_REFUSED);
+    assert(wiff_recovery_quarantine_one(dir, &set, WIFF_SAVE_STAGE, "../other") == WIFF_REFUSED);
+
+    /* An existing archive must never be clobbered. */
+    write_exact(dir, qhead, "older archived attempt");
+    assert(wiff_recovery_quarantine_one(dir, &set, WIFF_SAVE_STAGE, token) == WIFF_REFUSED);
+    check_exact(dir, qhead, "older archived attempt");
+    check_exact(dir, temp, "uncommitted");
+    assert(unlinkat(dir, qhead, 0) == 0);
+
+    /* A changed primary invalidates a previously reviewed plan. */
+    assert(renameat(dir, head, dir, "prior-head") == 0);
+    write_exact(dir, head, "different committed result");
+    assert(wiff_recovery_quarantine_one(dir, &set, WIFF_SAVE_STAGE, token) == WIFF_REFUSED);
+    assert(renameat(dir, "prior-head", dir, head) == 0);
+
+    assert(wiff_recovery_inspect(dir, &set));
+    assert(wiff_recovery_quarantine_one(dir, &set, WIFF_SAVE_STAGE, token) == WIFF_ARCHIVED);
+    assert(wiff_recovery_quarantine_one(dir, &set, WIFF_BACKUP_STAGE, token) == WIFF_REFUSED);
+    assert(wiff_recovery_inspect(dir, &fresh));
+    assert(!fresh.slots[WIFF_SAVE_STAGE].present && fresh.slots[WIFF_BACKUP_STAGE].present);
+    assert(wiff_recovery_quarantine_one(dir, &fresh, WIFF_BACKUP_STAGE, token) == WIFF_ARCHIVED);
+    check_exact(dir, qhead, "uncommitted");
+    check_exact(dir, qback, "");
+    check_exact(dir, head, "committed current result");
+    check_exact(dir, back, "committed previous result");
+    assert(wiff_recovery_inspect(dir, &fresh));
+    assert(!fresh.slots[WIFF_SAVE_STAGE].present && !fresh.slots[WIFF_BACKUP_STAGE].present);
+
+    assert(symlinkat(qhead, dir, temp) == 0);
+    assert(!wiff_recovery_inspect(dir, &set));
+    assert(unlinkat(dir, temp, 0) == 0);
+    assert(mkfifoat(dir, temp, 0600) == 0);
+    assert(!wiff_recovery_inspect(dir, &set));
+    assert(unlinkat(dir, temp, 0) == 0);
+    assert(linkat(dir, head, dir, temp, 0) == 0);
+    assert(!wiff_recovery_inspect(dir, &set));
+    assert(unlinkat(dir, temp, 0) == 0);
+    assert(mkdirat(dir, temp, 0700) == 0);
+    assert(!wiff_recovery_inspect(dir, &set));
+    assert(unlinkat(dir, temp, AT_REMOVEDIR) == 0);
+    int big = openat(dir, temp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    assert(big >= 0 && ftruncate(big, WIFF_RECOVERY_LIMIT + 1) == 0 && close(big) == 0);
+    assert(!wiff_recovery_inspect(dir, &set));
+    assert(unlinkat(dir, temp, 0) == 0);
+    assert(fchmod(dir, 0755) == 0 && !wiff_recovery_inspect(dir, &set));
+    assert(fchmod(dir, 0700) == 0 && wiff_recovery_inspect(dir, &set));
+
+    assert(unlinkat(dir, qhead, 0) == 0); /* Clear only this disposable QA archive. */
+    write_exact(dir, temp, "staged bytes despite sync error");
+    assert(wiff_recovery_inspect(dir, &set));
+    fail_directory_sync = true;
+    assert(wiff_recovery_quarantine_one(dir, &set, WIFF_SAVE_STAGE, token) == WIFF_ARCHIVED_UNVERIFIED);
+    fail_directory_sync = false;
+    check_exact(dir, qhead, "staged bytes despite sync error");
+    assert(wiff_recovery_quarantine_one(dir, &set, WIFF_SAVE_STAGE, token) == WIFF_REFUSED);
+    check_exact(dir, head, "committed current result");
+    check_exact(dir, back, "committed previous result");
+    assert(close(dir) == 0);
+    puts("WIFFALTRO_INTERRUPTED_SAVE_FILESYSTEM_PASS");
+    return 0;
+}

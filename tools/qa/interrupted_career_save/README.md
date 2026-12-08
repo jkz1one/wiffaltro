@@ -1,0 +1,46 @@
+# Native interrupted-career quarantine contract (WIP)
+
+This is an isolated Linux filesystem component, not an enabled recovery
+button or an alternate save reader. It is not included in the game build yet.
+
+The committed primary remains authoritative. After a failed write we may have
+an incomplete primary stage, an incomplete backup stage, or both. A recovery
+action must never promote their bytes, delete them, replace either committed
+slot, or use the previous slot as the new primary without a separate recovery
+policy. Test-derived saves must never be copied into a real profile.
+
+The future installed caller must hold the exact native profile writer lock,
+strictly verify the exact primary and its archive using the normal authority,
+and require explicit player intent before moving anything. Recheck the pinned
+snapshot before each move. The native component accepts the already-open
+private directory and fixed installed names only. It preserves a stage under
+a distinct, non-overwriting name and reports both “not moved” and “moved,
+not yet verified.” With two stages there can be a partial recovery; retain
+all evidence, refresh the pins, and never report Continue as restored until
+both stages clear and a normal read verifies. These checks assume cooperation
+by processes that write this profile; they do not guarantee protection
+against arbitrary concurrent writes by another process under the same account.
+
+Use [Linux renameat2](https://man7.org/linux/man-pages/man2/renameat2.2.html)
+for non-clobbering movement and [fsync](https://man7.org/linux/man-pages/man2/fsync.2.html)
+for the stage and its directory entry. Refuse unsupported filesystems; do
+not substitute an overwriting rename. The API remains Linux-specific until
+target Mac behavior is independently qualified. No actual power-loss behavior
+has been established.
+
+From the repository root, pass a new disposable fixture directory of mode
+0700 (not an installed game profile):
+
+```sh
+work=$(mktemp -d)
+mkdir -m 700 "$work/fixture"
+cc -std=c17 -Wall -Wextra -Werror -Wconversion -pedantic -O2 \
+  tools/qa/interrupted_career_save/quarantine_test.c -Wl,--wrap=fsync \
+  -o "$work/check"
+"$work/check" "$work/fixture"
+```
+
+The test covers invalid name, stale pins, collision, preservation of both
+committed slots, two independent stages, empty stages, nonregular and linked
+objects, oversize and nonprivate paths, and a simulated sync error after the
+rename. It does not exercise Godot admission, player UI or payout.
