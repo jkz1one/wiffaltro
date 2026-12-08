@@ -4,23 +4,36 @@ Use one checkpoint lifecycle across the installed game. Different league rules
 may supply typed state and validation, but must not introduce a separate authority
 for progress. This is not a new save format or a migration of existing slots.
 
-## What today's source actually routes
+## Current installed Linux coverage
 
-| Career route | Authenticated local Continue coverage |
-| --- | --- |
-| Standard D2 | Banked championship head only. Other heads use strict Continue. |
-| Standard D3 | Initial-offer heads in the explicitly supported range. Retry and later dialects are not covered by this adapter. |
-| Standard Scramble | Installed drafts earned from Standard D2 and D4. See its snapshot guard for support by state. |
-| Equipment D2 | Eligible regular-season journals and the first managed championship already banked. Unpaid and intermediate playoff states, retry, repeat titles and other close shapes keep strict Continue. |
-| Equipment D3 | Opening-hold and retry dialects accepted by the Equipment shape check; do not infer complete postseason or rollover coverage from regular-season tests. |
-| Carried Dynasty | One compact carried shape and supported regular-season states. Earlier/later carries, playoffs, and close are not covered by this adapter. |
-| Other installed routes | No coverage through these four adapters. Inventory their existing proof or strict-reader path before connecting them; no assumption that every planned mode is already installed. |
-| macOS | Not qualified. The installed career gate and checkpoint identity depend on the Linux launcher and package layout. |
+A shared Continue entry is not the same as shared storage on every route.
+The table distinguishes source eligibility from an actual restart tested on
+an isolated earned save. An unlisted shape uses its existing reader, not a
+new checkpoint adapter.
 
-The existing authenticated storage binds the image to the exact canonical save,
-archive, local profile and trusted package. Keep those checks and the original
-strict reader. A missing, bad or stale image must never block a valid save, pay
-out again, overwrite a backup, or become authoritative.
+| Career route | Current source route | Release evidence and gaps |
+| --- | --- | --- |
+| Standard Base, first ordinary season | Common career reader; explicit handling for interrupted staging beside a healthy primary. | Native draft, managed result saved unpaid, CPU results, one-time payout, Shop, earned development upgrade and next fixture verified. A stale recovery action left a newer valid primary and backup untouched. Fresh recovery preserved the upgrade. Missing or damaged primary is not recovered from an older backup. |
+| Standard D2 | Shared Continue for a valid banked championship head; other eligible D2 heads use their strict reader. | Verified banked title, fast reopen and safe fallback on a damaged optional image. Do not infer regular, unpaid or shop checkpoint coverage from this case. |
+| Standard D3 | Shared Continue for validated initial-offer v1 and head versions 1–8. | Verified Round 1 and Round 2 result and payout states and an earned Shop purchase. Retry and later report-page dialects need separate qualification. |
+| Standard D4 | Dedicated installed reader, including specific earned archive and Scramble handoff paths. | No shared banked-head adapter promoted. Keep the source-only candidate separate until an exact earned save, unlock handoff and fallback can be tested. |
+| Scramble earned from Standard D2 or D4 | Shared menu adoption of the existing bound pregame or paid snapshot; strict reader on miss. | Paid cold reopen and damaged-snapshot fallback verified for a selected earned path. Qualify later/held states and each origin separately. This is not the Dugout-origin named Scramble route. |
+| Equipment D2 | Shared storage for eligible regular journals and the exact first banked managed championship. | Selected regular and banked heads verified, including damage fallback. No extension to retries, repeat titles, unpaid postseason or interim playoff states. |
+| Equipment D3 | Shared storage for eligible opening-held journals (including later regular or supported postseason shapes) and exact eligible retry drafts. | Banked championship reopened with the same 33 scores and receipt and recovered after optional image damage. That fallback had an intact previously verified origin; it was not a true first import. Check every other retry or postseason shape on its own. |
+| Carried Dynasty | Shared storage for compact ordinal 4, one exact carried history link and supported regular-season states. | Round 6 payout, paid cold reopen and safe optional-image fallback verified. Earlier/later carries, playoffs and Season Close are not qualified through this adapter. |
+| Doubleheader | Dedicated named-base reader and existing exact proof tied to the same package, save and archive chain; falls back to stock replay. | Not on shared storage. Require an authentic installed paired checkpoint with all archive pins before integration. A historical private Common V4 pair is useful component evidence only. |
+| Other routes (including Standard D1, Dugout, Sponsorship, Academy, Earnings, Equipment Base/D1, and named Scramble) | Use their existing readers and progression gates. | No adoption by the listed shared adapters; this is not a claim that these modes or every difficulty have shipped. |
+| macOS | Not qualified. | Linux writer ownership, local package identity and test timings are not Mac evidence. |
+
+The authenticated image binds the exact canonical save, archive, local profile
+and trusted package. Keep those checks and the original strict reader. A
+missing, bad or stale optional image must not block an otherwise valid save,
+issue another reward, overwrite a backup, or become authoritative.
+
+A fast exact restart and first import are separate results. The current
+isolated pitch-check optimization returned the same proof rows and unlocks but
+changed the catalog identity. Do not enable it in the existing reader or
+relabel old evidence. See [the verified save upgrade policy](VERIFIED_SAVE_UPGRADE_POLICY.md).
 
 ## Order of work
 
