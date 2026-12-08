@@ -10,6 +10,7 @@ for progress. This is not a new save format or a migration of existing slots.
 | --- | --- |
 | Standard D2 | Banked championship head only. Other heads use strict Continue. |
 | Standard D3 | Initial-offer heads in the explicitly supported range. Retry and later dialects are not covered by this adapter. |
+| Standard D4 | Banked champion candidate only. The no-save shape test passed; an earned native fast Continue and exact Scramble proof still need qualification. Other D4 heads keep strict Continue. |
 | Standard Scramble | Installed drafts earned from Standard D2 and D4. See its snapshot guard for support by state. |
 | Equipment D2 | Eligible regular-season journals; not retry, playoff/close, or other omitted head shapes. |
 | Equipment D3 | Opening-hold and retry dialects accepted by the Equipment shape check; do not infer complete postseason or rollover coverage from regular-season tests. |
@@ -49,3 +50,9 @@ of menu adoption. In an isolated assembled engineering project, copy
 Run Godot 4.6.3 headlessly with isolated user-data and the test scene as its
 entry point. Do not include the QA scene in a distributable package. It does not
 test league-specific replay, durable writes, timings or native Mac.
+
+For Standard D4 the additional no-save fixture is `d4.gd.txt` and
+`d4.tscn.txt`, copied as `wiffaltro_d4_checkpoint_test.gd` and
+`wiffaltro_d4_checkpoint_test.tscn`. It checks malformed payload refusal
+and a missing local image. The fixture does not establish that a real title
+reopens or that the Scramble offer survives.

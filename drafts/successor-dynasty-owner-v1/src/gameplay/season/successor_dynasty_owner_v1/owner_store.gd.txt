@@ -10554,6 +10554,47 @@ static func prepared_installed_standard_d4_scramble_origin(expected: PackedByteA
 	var bytes: PackedByteArray=_installed_standard_d4_scramble_ready.bytes
 	return bytes.duplicate()
 
+# The banked-title route uses the same local image transport as the other
+# careers. Its one-shot worker result is reusable only for this exact head,
+# archive inventory, local profile and package, after owner-side checks.
+const STANDARD_D4_CHECKPOINT_DOMAIN: String="wiffaltro:standard-d4-closed-local-checkpoint:v1"
+
+static func _standard_d4_checkpoint_current(expected: PackedByteArray,files: PackedStringArray) -> bool:
+	return not saving and _ticket==null and _installed_standard_d4_bound==expected \
+		and _matches(expected) and _standard_scramble_snapshot_inventory()==files
+
+static func _standard_d4_checkpoint_plan(image: PackedByteArray) -> Dictionary:
+	if image.is_empty() or image.size()>STANDARD_CLOSED_CHECKPOINT_LIMIT: return {}
+	var plan: Variant=bytes_to_var(image)
+	if not plan is Dictionary or var_to_bytes(plan)!=image or not standard_d4_cold_valid(plan) \
+			or not plan.has("closed_view") or not plan.has("scramble_origin"): return {}
+	return plan
+
+static func open_installed_standard_d4_checkpoint(expected: PackedByteArray) -> Dictionary:
+	if expected.is_empty() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
+	var source:=_installed_standard_d4_source()
+	if source.get("bytes")!=expected: return {}
+	var head: Dictionary=source.value
+	if not Codec.whole(head.get("version"),38,38) or not _d4_final_close_bound(head) \
+			or not head.final_close.title or _standard_d4_archive(head).is_empty(): return {}
+	var files:=_standard_scramble_snapshot_inventory()
+	var image:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,STANDARD_D4_CHECKPOINT_DOMAIN,
+		STANDARD_CLOSED_CHECKPOINT_LIMIT,expected,files)
+	var plan:=_standard_d4_checkpoint_plan(image)
+	if plan.is_empty() or _standard_scramble_snapshot_page_hash(files)!=plan.archive_sha256: return {}
+	var view:=_standard_d4_closed_worker_view(head,plan)
+	if view.is_empty(): return {}
+	var origin:=_standard_d4_worker_origin(plan.scramble_origin,expected,head)
+	if origin.is_empty() or not _matches(expected) or _standard_scramble_snapshot_inventory()!=files: return {}
+	return _bind_verified_standard_d4_continue(expected,plan,view,origin)
+
+static func _bind_verified_standard_d4_continue(expected: PackedByteArray,plan: Dictionary,view: Dictionary,origin: PackedByteArray) -> Dictionary:
+	_invalidate()
+	if not origin.is_empty():
+		_installed_standard_d4_scramble_ready={"bytes":origin,"archive_sha256":plan.archive_sha256,"revision":Owner._hash(expected)}
+		view.d4_scramble_ready=true
+	return _bind_standard_d4_draft(expected,view)
+
 static func open_installed_standard_d4_draft(expected: PackedByteArray,reader: Node) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or not is_instance_valid(reader) \
 			or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER) or not _matches(expected): return {}
@@ -10576,11 +10617,15 @@ static func open_installed_standard_d4_draft(expected: PackedByteArray,reader: N
 	if plan.has("scramble_origin"):
 		origin=_standard_d4_worker_origin(plan.scramble_origin,expected,head)
 		if origin.is_empty(): return {}
-	_invalidate()
-	if not origin.is_empty():
-		_installed_standard_d4_scramble_ready={"bytes":origin,"archive_sha256":plan.archive_sha256,"revision":Owner._hash(expected)}
-		view.d4_scramble_ready=true
-	return _bind_standard_d4_draft(expected,view)
+	var result:=_bind_verified_standard_d4_continue(expected,plan,view,origin)
+	# No image is written for an unpaid, runner-up, or unbound title.
+	# The strict Continue remains successful if this optional refresh fails.
+	if not result.is_empty() and not origin.is_empty() and plan.has("closed_view"):
+		var files:=_standard_scramble_snapshot_inventory()
+		if not files.is_empty() and _standard_scramble_snapshot_page_hash(files)==plan.archive_sha256:
+			_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,STANDARD_D4_CHECKPOINT_DOMAIN,
+				STANDARD_CLOSED_CHECKPOINT_LIMIT,expected,files,var_to_bytes(plan),_standard_d4_checkpoint_current.bind(expected,files))
+	return result
 
 static func write_installed_standard_d4_birth(expected: PackedByteArray,reader: Node) -> Dictionary:
 	# Reacquire a current worker lease even if the player previously previewed.
