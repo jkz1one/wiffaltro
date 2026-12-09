@@ -1,0 +1,170 @@
+extends Node
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const SLOT=Store.INSTALLED_PATH
+const PREV=SLOT+".bak"
+const ORDER=["player.jules_moss","player.finley_brooks","player.emery_lane","player.ash_cole"]
+func _ready() -> void: call_deferred("run")
+
+func fail(why: String, app: Node=null) -> void:
+	print("BRACKET_QA_FAIL ",why," notice=",app.get("notice") if is_instance_valid(app) else ""," store=",Store.last_error)
+	get_tree().quit(5)
+
+func button(root: Node,label: String) -> Button:
+	if root is Button and not root.disabled and root.is_visible_in_tree() and root.text==label: return root
+	for child: Node in root.get_children():
+		var found:=button(child,label)
+		if found!=null: return found
+	return null
+
+func paid(s: SeasonState, r: int, money: int, scores: Array) -> bool:
+	return s!=null and s.physical.pending.is_empty() and ledger(s,r,money,scores)
+
+func ledger(s: SeasonState, r: int, money: int, scores: Array) -> bool:
+	var ahead:=scores.size()-3*r
+	var managed_playoff:=1 if ahead==2 else 0
+	if ahead not in [0,2]:
+		return false
+	if s==null or s.round_index!=r or s.results.size()!=3*r+ahead or s.player_results.size()!=r+managed_playoff or s.physical.reports.size()!=2*r+ahead-managed_playoff \
+			or s.cash()!=money or s.picks.size()!=4 or s.teams[0].roster!=ORDER \
+			or s.starter_index!=3 or s.fielder_index!=2 or int(s.build.player("player.emery_lane").stats.fielding)!=4 \
+			or s.league_rules.get("league")!="dugout" or int(s.league_rules.get("tier",-1))!=0:
+		return false
+	var seen: Dictionary={}
+	var rewards:Array=[{},{},{},{},{},{}]
+	for row: Dictionary in s.results:
+		var id:=int(row.id)
+		if id<0 or id>=scores.size() or seen.has(id) or not Store.Codec.same(scores[id],[row.away_runs,row.home_runs]): return false
+		seen[id]=true
+		rewards[int(row.away)][str(id)]=row.away_runs>row.home_runs
+		rewards[int(row.home)][str(id)]=row.home_runs>row.away_runs
+	if not Store.Codec.same(s.build._bank.view().rewards,rewards[0]): return false
+	for team:int in range(1,6):
+		if not Store.Codec.same(s.opponents.clubs[str(team)].build._bank.view().rewards,rewards[team]): return false
+	for entries:Dictionary in rewards:
+		var n:=0
+		for id:String in entries:
+			if int(id)<30: n+=1
+		if n!=r: return false
+	return true
+
+func hash_step(old: String) -> bool:
+	return FileAccess.get_sha256(SLOT)!=old and FileAccess.get_sha256(PREV)==old \
+		and not FileAccess.file_exists(SLOT+".tmp") and not FileAccess.file_exists(PREV+".tmp")
+
+func run() -> void:
+	var args:Variant=JSON.parse_string(OS.get_environment("W1116_EXPECT"))
+	var mode:=OS.get_environment("W1116_MODE")
+	var head:=FileAccess.get_sha256(SLOT)
+	var back:=FileAccess.get_sha256(PREV)
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or not args is Dictionary \
+			or head.length()!=64 or back.length()!=64 or head!=args.get("head") or back!=args.get("previous"):
+		fail("invalid isolated profile, configuration or save reference");return
+	var r:=int(args.get("round",-1))
+	var money:=int(args.get("cash",-1))
+	var scores:Variant=args.get("scores")
+	if money<0 or not scores is Array or mode not in ["settle","cold"] \
+			or r!=10 or (mode=="settle" and (scores.size()!=30 or money!=138)) \
+			or (mode=="cold" and (scores.size()!=32 or money!=156)):
+		fail("invalid expected regular-round bounds");return
+	var app:=get_tree().current_scene
+	for i:int in range(1200):
+		if app!=null and app.get("menu")!=null: break
+		await get_tree().process_frame
+		app=get_tree().current_scene
+	if app==null or app.get("menu")==null:
+		fail("no career menu");return
+	var cont:=button(app,"CONTINUE SAVED CAREER")
+	if cont==null:
+		fail("no continue",app);return
+	var clock:=Time.get_ticks_msec()
+	cont.pressed.emit()
+	await get_tree().process_frame
+	var reopen:=Time.get_ticks_msec()-clock
+	var s:SeasonState=app.get("season")
+	if s==null or FileAccess.get_sha256(SLOT)!=head or FileAccess.get_sha256(PREV)!=back:
+		fail("paid round did not reopen exactly",app);return
+	var win: Array=args.get("managed",[])
+	if not Store.Codec.same(win,[4,3]):
+		fail("exact semifinal input is required",app);return
+	if mode=="cold":
+		var terminal:=final_ready(s,app,scores)
+		if terminal.is_empty() or not Store.Codec.same(terminal,args.get("terminal",{})):
+			fail("earned final did not survive the cold reopen",app);return
+		print("BRACKET_QA_COLD ",JSON.stringify({"round":r,"cash":money,"scores":scores,"managed":win,"head":head,"previous":back,"continue_ms":reopen,"terminal":terminal}))
+		get_tree().quit(0);return
+	if not held(s,app,scores,win):
+		fail("exact unpaid managed semifinal did not reopen",app);return
+	var old_reports:Array=s.physical.reports.duplicate(true)
+	var old_human:Array=s.physical.pending.human.duplicate(true)
+	var original:Array=s.results.duplicate(true)
+	var action_ms:Array=[]
+	var next_report:Dictionary={}
+	scores.append(win)
+	for step:int in range(2):
+		head=FileAccess.get_sha256(SLOT)
+		var action:=button(app,"RESUME SAVED ROUND")
+		if action==null: action=button(app,"SETTLE SAVED SEMIFINAL")
+		if action==null: action=button(app,"SETTLE SAVED ROUND")
+		if action==null:
+			fail("no bound semifinal resume or settlement action",app);return
+		clock=Time.get_ticks_msec()
+		action.pressed.emit()
+		for frame:int in range(200000):
+			await get_tree().process_frame
+			if not app.get("_busy"): break
+		action_ms.append(Time.get_ticks_msec()-clock)
+		s=app.get("season")
+		if s==null or app.get("_busy") or not hash_step(head):
+			fail("semifinal action did not commit a revision",app);return
+		if s.physical.pending.is_empty():
+			if next_report.is_empty():
+				if s.results.size()!=32:
+					fail("early empty pending without exactly two semifinal results",app);return
+				var row:Dictionary=s.results[31]
+				scores.append([row.away_runs,row.home_runs])
+			break
+		if step!=0 or s.cash()!=138 or not Store.Codec.same(s.results,original) \
+				or not Store.Codec.same(s.physical.pending.human,old_human) or s.physical.pending.reports.size()!=1:
+			fail("sibling report altered the held semifinal",app);return
+		next_report=s.physical.pending.reports[0]
+		if int(next_report.get("fixture",-1))!=31 or not next_report.get("report",{}).has("physical"):
+			fail("wrong sibling semifinal report",app);return
+		scores.append([next_report.report.physical.away_runs,next_report.report.physical.home_runs])
+		print("BRACKET_QA_SIBLING ",JSON.stringify({"fixture":31,"score":scores[-1],"result_ms":action_ms[-1]}))
+	var terminal:=final_ready(s,app,scores)
+	if terminal.is_empty() or not Store.Codec.same(s.physical.reports.slice(0,20),old_reports) \
+			or not Store.Codec.same(s.results.slice(0,30),original) \
+			or (not next_report.is_empty() and not Store.Codec.same(next_report,s.physical.reports[20])):
+		fail("paid semifinal awards or real final failed verification",app);return
+	head=FileAccess.get_sha256(SLOT)
+	back=FileAccess.get_sha256(PREV)
+	app.resume_round()
+	await get_tree().process_frame
+	if FileAccess.get_sha256(SLOT)!=head or FileAccess.get_sha256(PREV)!=back or final_ready(app.get("season"),app,scores).is_empty():
+		fail("repeat resume modified the paid semifinal",app);return
+	print("BRACKET_QA_PAID ",JSON.stringify({"round":r,"cash":156,"scores":scores,"managed":win,"head":head,"previous":back,"continue_ms":reopen,"action_ms":action_ms,"terminal":terminal}))
+	get_tree().quit(0)
+
+
+func final_ready(s: SeasonState, app: Node, scores: Array) -> Dictionary:
+	if not paid(s,10,156,scores) or s.phase!=SeasonState.Phase.FINAL or s.champion!=-1 \
+			or not Store.Codec.same(s.playoff_seeds,[1,5,4,0]) or s.physical.reports[20].get("fixture")!=31 \
+			or button(app,"PLAY NEXT GAME")==null or button(app,"RESUME SAVED ROUND")!=null:
+		return {}
+	var semi:Dictionary=s.results[31]
+	if int(s.results[30].id)!=30 or int(s.results[30].away)!=0 or int(s.results[30].home)!=1 \
+			or int(semi.id)!=31 or int(semi.away)!=4 or int(semi.home)!=5 or int(semi.away_runs)==int(semi.home_runs):
+		return {}
+	var other:=int(semi.away) if int(semi.away_runs)>int(semi.home_runs) else int(semi.home)
+	var expected:Dictionary={"id":32,"round":11,"away":0,"home":other,"neutral":true}
+	return expected if Store.Codec.same(s.final_fixture,expected) and Store.Codec.same(s.pending_fixture(),expected) else {}
+
+
+func held(s: SeasonState, app: Node, scores: Array, managed: Array) -> bool:
+	if s==null or s.phase!=SeasonState.Phase.SEMIFINAL or s.champion!=-1 \
+			or not Store.Codec.same(s.playoff_seeds,[1,5,4,0]) or managed.size()!=2 \
+			or s.physical.pending.is_empty() or not s.physical.pending.reports.is_empty() \
+			or not Store.Codec.same(s.physical.pending.human.slice(0,3),[30,managed[0],managed[1]]) \
+			or button(app,"RESUME SAVED ROUND")==null or button(app,"PLAY NEXT GAME")!=null:
+		return false
+	return ledger(s,10,138,scores)

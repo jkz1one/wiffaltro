@@ -26,3 +26,18 @@ Game. Missing or wrong pins must refuse before accessing any career actions.
 
 This fixture-specific test does not qualify another playoff bracket, the
 Mac build, or rendered play. No save, cache or report belongs in Git.
+
+## Sibling, settlement and earned final
+Replace only the QA overlay script with `settle_driver.gd.txt`. Enable the
+same QA bootstrap (`W1107_MODE=round`) and set `W1116_MODE=settle`; the
+input receipt is the exact `SEMI_QA_HELD` JSON from the 4–3 managed win.
+Restore both pinned slots into a separate generated profile first. Verify
+that the sibling physical result is fixture 31 and that the pending managed
+result and historic scores do not change. Settle only through the installed
+career controls. Verify every played game's two club rewards, 156 Cash, the
+real neutral final awaiting the managed club, and no write on another resume.
+
+To qualify the paid state in a separate process, pass `BRACKET_QA_PAID`
+JSON as the expected receipt with `W1116_MODE=cold`. This check does not
+play the final or bank a championship. Keep both fixture-specific QA drivers
+out of shipped builds.
