@@ -3659,6 +3659,7 @@ static func write_installed_dugout_d1_birth(owner: RefCounted, expected: PackedB
 	if saved:
 		_invalidate()
 		_installed_dugout_d1_bound={"bytes":body,"page":staged.head.pages[0],"draft":draft}
+		_remember_dugout_d1_pregame(body,_installed_dugout_d1_source(),draft)
 	return saved
 
 # The real installed career remains the sole writer. The origin comes
@@ -9507,6 +9508,63 @@ static func _read_career_view_pin(expected: PackedByteArray,files: PackedStringA
 	var image:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,STANDARD_PREGAME_CHECKPOINT_DOMAIN,64,expected,files)
 	var pin:=image.get_string_from_ascii()
 	return pin if image.size()==64 and BaseArchive._digest(pin) else ""
+
+
+# Reuse the shared pregame pin. Only the first earned D1 draft and its
+# ready opener have no current-season gameplay history to validate here.
+static func _dugout_d1_pregame_pages(source: Dictionary,expected: PackedByteArray) -> PackedStringArray:
+	if expected.is_empty() or source.get("bytes")!=expected or source.get("tier")!=1 \
+			or source.get("closed",true) or not source.get("dynasty",{}).is_empty() \
+			or source.get("head",{}).get("ordinal")!=2 or source.get("pages",[]).size()!=1:
+		return PackedStringArray()
+	var head: Variant=Owner._bytes_value(expected)
+	if not head is Dictionary or head.get("kind")!=INSTALLED_DUGOUT_D1_KIND or head.get("version")!=1:
+		return PackedStringArray()
+	var pin: Variant=source.get("pin")
+	return PackedStringArray([pin]) if BaseArchive._digest(pin) and Codec.same(source.head.pages,[pin]) else PackedStringArray()
+
+
+static func _dugout_d1_pregame_proof(source: Dictionary,draft: SeasonState) -> String:
+	if draft==null or draft.round_index!=0 or draft.cash()!=0 or draft.picks.size()>4 \
+			or draft.phase!=(SeasonState.Phase.REGULAR if draft.picks.size()==4 else SeasonState.Phase.DRAFT) \
+			or not draft.results.is_empty() or not draft.player_results.is_empty() \
+			or not draft.physical.pending.is_empty() or not draft.physical.reports.is_empty() \
+			or not draft.physical.needed.is_empty() or draft.physical.cursor!=0 or draft.build.pack_pending():
+		return ""
+	var image:=Adapter.Ordinary.capture(draft)
+	if image.is_empty() or not Codec.same(image,source.current.ordinary): return ""
+	return ("dugout-d1-pregame-v1\n"+BaseArchive.Life.digest(image)).sha256_text()
+
+
+static func _dugout_d1_pregame_current(expected: PackedByteArray,pages: PackedStringArray) -> bool:
+	return not pages.is_empty() and _dugout_d1_pregame_pages(_installed_dugout_d1_source(),expected)==pages
+
+
+# Only successful fixed native writes and adoption of an actual strict
+# reader call this. The matched source verifies the immutable page bytes.
+static func _remember_dugout_d1_pregame(expected: PackedByteArray,source: Dictionary,draft: SeasonState) -> void:
+	if _installed_dugout_d1_bound.get("bytes")!=expected: return
+	var pages:=_dugout_d1_pregame_pages(source,expected)
+	if pages.is_empty(): return
+	var proof:=_dugout_d1_pregame_proof(source,draft)
+	if not proof.is_empty():
+		_publish_career_view_pin(expected,pages,proof,_dugout_d1_pregame_current.bind(expected,pages))
+
+
+static func open_installed_dugout_d1_pregame(expected: PackedByteArray) -> Dictionary:
+	if expected.is_empty() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
+	var source:=_installed_dugout_d1_source()
+	var pages:=_dugout_d1_pregame_pages(source,expected)
+	if pages.is_empty(): return {}
+	var proof:=_read_career_view_pin(expected,pages)
+	if proof.is_empty(): return {}
+	var draft:=_installed_dugout_d1_local_draft(source.current.ordinary)
+	if _dugout_d1_pregame_proof(source,draft)!=proof or not _dugout_d1_pregame_current(expected,pages): return {}
+	_invalidate()
+	_installed_dugout_d1_bound={"bytes":expected.duplicate(),"page":source.pin,"draft":draft}
+	var view:=_installed_dugout_proven_view(expected,source)
+	if view.is_empty(): _invalidate()
+	return view
 
 
 static func _standard_scramble_pregame_value(value: Dictionary) -> bool:
@@ -16886,6 +16944,8 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 	if live_carried!=null: _installed_dugout_d1_bound.dynasty_next=live_carried
 	if live_third!=null: _installed_dugout_d1_bound.dynasty_third=live_third
 	var view:=_installed_dugout_d1_view_with_reader(expected,reader)
+	if not view.is_empty() and reader.verified_revision(expected):
+		_remember_dugout_d1_pregame(expected,source,draft)
 	if not view.is_empty() and (source.tier==4 or (source.tier==3 and not source.dynasty_third.is_empty())) \
 			and reader.verified_revision(expected):
 		if source.tier==4:
@@ -18893,6 +18953,8 @@ static func pick_installed_dugout_d1(expected: PackedByteArray,id: String) -> Di
 	if not saved: return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":candidate}
+	if source.tier==1:
+		_remember_dugout_d1_pregame(body,_installed_dugout_d1_source(),native)
 	return installed_dugout_d1_view(body)
 
 static func _bound_installed_equipment(expected: PackedByteArray,allow_held: bool=false) -> Dictionary:
