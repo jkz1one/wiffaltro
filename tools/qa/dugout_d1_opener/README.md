@@ -47,3 +47,10 @@ and `managed` score pair. It checks all three prior results, each club's
 award, Indy Shaw’s new rating and the unpaid fixture 3 after cold Continue.
 No CPU game or Round 2 payout may appear. Use a fresh isolated copy for
 restore; never substitute a test-generated result for a played match.
+
+`round_two_settle` starts from that exact held pair and uses the visible
+CPU controls for fixtures 4 and 5, then the real round settlement. Supply
+both original slot hashes and the managed score. `round_two_paid` requires
+both new slot hashes and the emitted `scores` array. It verifies all six
+scores, four CPU reports, twelve club awards, retained coaching, and 18
+Cash. Duplicate settlement must not change the result or either slot.

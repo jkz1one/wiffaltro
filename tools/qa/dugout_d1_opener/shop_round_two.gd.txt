@@ -27,7 +27,7 @@ func run() -> void:
 	var mode:=OS.get_environment("W1122_MODE")
 	var input:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
 	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or not input is Dictionary \
-			or mode not in ["shop","shop_cold","live","round_two","round_two_cold"] or not Store.Codec.same(slots(),input.get("slots")):
+			or mode not in ["shop","shop_cold","live","round_two","round_two_cold","round_two_settle","round_two_paid"] or not Store.Codec.same(slots(),input.get("slots")):
 		fail("invalid isolated input or slot pins");return
 	var page:=FileAccess.get_sha256(PAGE)
 	if (mode=="missing" and not page.is_empty()) or (mode!="missing" and page!=PAGE.get_file().trim_suffix(".json")):
@@ -51,6 +51,16 @@ func run() -> void:
 	var continue_ms:=Time.get_ticks_msec()-clock
 	if app.installed_dugout_d1_reading() or not Store.Codec.same(slots(),input.slots) or FileAccess.get_sha256(PAGE)!=page:
 		fail("resume did not finish with exact slots and page",app);return
+	if mode=="round_two_settle":
+		if not held_exact(app,Store._installed_dugout_d1_bound.get("draft"),input.get("managed",[])):
+			fail("native settlement path did not start on exact held fixture 3",app);return
+		await settle_second(app,input.managed,continue_ms,strict)
+		return
+	if mode=="round_two_paid":
+		if not paid_second(app,input.get("scores",[])):
+			fail("Round 2 paid backup did not reopen exactly",app);return
+		print("CP1127_RESTORE ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"slots":slots(),"scores":input.scores,"page":page,"cash":18}))
+		get_tree().quit();return
 	if mode=="round_two_cold":
 		var held:SeasonState=Store._installed_dugout_d1_bound.get("draft")
 		if not held_exact(app,held,input.get("managed",[])):
@@ -207,11 +217,11 @@ func buy(app:Node,continue_ms:int,strict:bool,original:Array) -> void:
 	print("CP1125_PURCHASE ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"open_ms":open_ms,"buy_ms":buy_ms,"slots":final,"opened":opened,"original":original,"page":FileAccess.get_sha256(PAGE),"item":CARD,"price":COST,"cash":app.season.cash(),"player":player,"rating":[prior_rating,rating],"offer":offer_id,"request":request_id}))
 	get_tree().quit()
 
-func held_exact(app:Node,s:SeasonState,score:Array) -> bool:
-	if score.size()!=2 or int(score[0])==int(score[1]) or not exact_view(app,"unpaid",0) or not exact_paid(s,true) \
+func held_exact(app:Node,s:SeasonState,score:Array,reports:int=0) -> bool:
+	if score.size()!=2 or int(score[0])==int(score[1]) or not exact_view(app,"unpaid",reports) or not exact_paid(s,true) \
 			or s.cash()!=6 or int(s.build.player(ROSTER[0]).stats.pitching)!=3: return false
 	var pending:=s.physical.pending
-	return pending.get("reports",[]).is_empty() and pending.get("human",[]).size()==13 \
+	return pending.get("reports",[]).size()==reports and pending.get("human",[]).size()==13 \
 			and Store.Codec.same(pending.human.slice(0,3),[3,score[0],score[1]])
 
 func play_round_two(app:Node,lab:PitchBatLab,season:SeasonState,continue_ms:int,strict:bool,launch_ms:int) -> void:
@@ -256,4 +266,68 @@ func play_round_two(app:Node,lab:PitchBatLab,season:SeasonState,continue_ms:int,
 	print("CP1126_HELD ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"launch_ms":launch_ms,"play_ms":clock-start,
 		"save_ms":Time.get_ticks_msec()-clock,"slots":slots(),"before":before,"managed":managed,"plate_appearances":plate_appearances,
 		"page":FileAccess.get_sha256(PAGE),"field":field,"cash":6,"player":ROSTER[0],"rating":[2,3]}))
+	get_tree().quit()
+
+func paid_second(app:Node,scores:Array) -> bool:
+	var s:SeasonState=Store._installed_dugout_d1_bound.get("draft")
+	if s==null or not exact_view(app,"paid",0) or s.round_index!=2 or s.results.size()!=6 or s.player_results.size()!=2 \
+			or s.physical.reports.size()!=4 or not s.physical.pending.is_empty() or s.cash()!=18 \
+			or int(s.build.player(ROSTER[0]).stats.pitching)!=3: return false
+	var actual:Array=[]
+	var awards:Array=[{},{},{},{},{},{}]
+	for row:Dictionary in s.results:
+		var id:=int(row.id)
+		if id!=actual.size() or int(row.away_runs)==int(row.home_runs): return false
+		actual.append([id,row.away_runs,row.home_runs])
+		awards[int(row.away)][str(id)]=row.away_runs>row.home_runs
+		awards[int(row.home)][str(id)]=row.home_runs>row.away_runs
+	for i:int in range(1,6):
+		if not Store.Codec.same(s.opponents.clubs[str(i)].build._bank.view().rewards,awards[i]): return false
+	for i:int in range(4):
+		if int(s.physical.reports[i].get("fixture",-1))!=[1,2,4,5][i]: return false
+	return not awards[0].get("3",true) and Store.Codec.same(s.build._bank.view().rewards,awards[0]) \
+			and Store.Codec.same(s.results[0],s.player_results[0]) and Store.Codec.same(s.results[3],s.player_results[1]) \
+			and Store.Codec.same(actual,scores)
+
+func settle_second(app:Node,score:Array,continue_ms:int,strict:bool) -> void:
+	var scores:Array=[[0,8,10],[1,8,9],[2,13,14],[3,score[0],score[1]]]
+	var timings:Array=[]
+	var page:=FileAccess.get_sha256(PAGE)
+	for i:int in range(2):
+		var action:=button(app,"PLAY CPU GAME %d OF 2"%(i+1))
+		if action==null:
+			fail("native Round 2 computer action missing",app);return
+		var prior:=slots()
+		var start:=Time.get_ticks_msec()
+		action.pressed.emit()
+		await get_tree().process_frame
+		while app.get("_busy") and Time.get_ticks_msec()<start+300000: await get_tree().process_frame
+		var s:SeasonState=Store._installed_dugout_d1_bound.get("draft")
+		timings.append(Time.get_ticks_msec()-start)
+		if app.get("_busy") or not committed(prior) or not held_exact(app,s,score,i+1) or FileAccess.get_sha256(PAGE)!=page:
+			fail("native Round 2 computer result did not persist unpaid",app);return
+		var report:Dictionary=s.physical.pending.reports[i]
+		if int(report.get("fixture",-1))!=i+4 or not report.get("report",{}).has("physical"):
+			fail("Round 2 computer report is for the wrong fixture",app);return
+		var physical:Dictionary=report.report.physical
+		scores.append([i+4,physical.away_runs,physical.home_runs])
+		print("CP1127_CPU ",i+4," ",timings[-1])
+	var settle:=button(app,"SETTLE ROUND")
+	if settle==null:
+		fail("native Round 2 settle action not found",app);return
+	var prior:=slots()
+	var start:=Time.get_ticks_msec()
+	settle.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<start+180000: await get_tree().process_frame
+	var settlement_ms:=Time.get_ticks_msec()-start
+	if app.get("_busy") or not committed(prior) or not paid_second(app,scores) or FileAccess.get_sha256(PAGE)!=page:
+		fail("actual Round 2 settlement not durably paid exactly once",app);return
+	var paid:=slots()
+	app.settle_installed_dugout_d1(app.saved_bytes.duplicate())
+	await get_tree().process_frame
+	if not Store.Codec.same(slots(),paid) or not paid_second(app,scores) or FileAccess.get_sha256(PAGE)!=page:
+		fail("repeated Round 2 settlement wrote or paid again",app);return
+	print("CP1127_PAID ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"cpu_ms":timings,"settlement_ms":settlement_ms,
+		"slots":paid,"scores":scores,"page":page,"cash":18,"credits":211,"player":ROSTER[0],"rating":[2,3]}))
 	get_tree().quit()
