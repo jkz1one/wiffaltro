@@ -66,3 +66,16 @@ bank 211 Club Credits and open the eligible D1 entry; a second confirmation
 must not write or award anything. Preserve every completed score and payout.
 Cold mode consumes `CLOSE_QA_BANKED` as its receipt. This tests D1
 availability, not starting or playing the D1 draft.
+
+## Earned D1 draft birth
+Test with `d1_birth_driver.gd.txt`, `W1107_MODE=round`, `W1116_MODE=birth`
+and the exact independently backed `CLOSE_QA_BANKED` receipt. The real menu
+and confirmation must start a fresh D1 draft with 211 Club Credits, zero
+Season Cash, no new picks, and a single archive page for the closed Base
+season. Cancelling or confirming twice must not change the committed slots.
+
+Cold mode consumes `BIRTH_QA_DRAFT`. Wait for the strict installed reader
+before checking draft offers; its timing is separate from hot birth. The
+`missing` mode uses the same receipt on an isolated copy with only the
+required archive page removed. It must refuse without replacing either
+slot. Never remove a page from the origin or restored working copy.
