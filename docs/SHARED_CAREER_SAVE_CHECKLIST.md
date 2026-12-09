@@ -14,7 +14,7 @@ new checkpoint adapter.
 | Career route | Current source route | Release evidence and gaps |
 | --- | --- | --- |
 | Standard Base, first ordinary season | Common career reader; explicit handling for interrupted staging beside a healthy primary. | Native draft, managed result saved unpaid, CPU results, one-time payout, Shop, earned development upgrade and next fixture verified. Pregame batting order and defensive roles use the same bound writer on first installed Standard Base; existing contracts and paid results stay intact. A stale recovery action left a newer valid primary and backup untouched. Fresh recovery preserved the upgrade. Missing or damaged primary is not recovered from an older backup. |
-| Dugout Base, first installed season | Common career reader and bound pregame writer for the first native Dugout draft. | Standalone draft and pregame order and defensive roles are qualified on the installed Linux path. Later tiers and further career transitions are separate. |
+| Dugout Base, first installed season | Common career reader and bound pregame writer for the first native Dugout draft. | Installed Linux draft, batting order and defensive roles, managed Opening Day, two CPU results and one-time round awards verified. An earned development card was bought and applied once, cold Continue preserved the results and upgraded fielder, and the upgrade appeared in the next live fixture. Later tiers, playoffs and Season Close are not qualified by this case. |
 | Standard D2 | Shared Continue for a valid banked championship head; other eligible D2 heads use their strict reader. | Verified banked title, fast reopen and safe fallback on a damaged optional image. Do not infer regular, unpaid or shop checkpoint coverage from this case. |
 | Standard D3 | Shared Continue for validated initial-offer v1 and head versions 1–8. | Verified Round 1 and Round 2 result and payout states and an earned Shop purchase. Retry and later report-page dialects need separate qualification. |
 | Standard D4 | Dedicated installed reader, including specific earned archive and Scramble handoff paths. | No shared banked-head adapter promoted. Keep the source-only candidate separate until an exact earned save, unlock handoff and fallback can be tested. |
@@ -30,6 +30,18 @@ The authenticated image binds the exact canonical save, archive, local profile
 and trusted package. Keep those checks and the original strict reader. A
 missing, bad or stale optional image must not block an otherwise valid save,
 issue another reward, overwrite a backup, or become authoritative.
+
+A healthy primary plus interrupted staging is a different recovery case from a
+missing or corrupt primary. An explicit recovery action must not automatically
+promote an older backup. Where a shared adapter exists, optional checkpoint
+damage is another distinct case: discard or rebuild the derived checkpoint,
+not the committed save.
+
+The installed Linux first-season Standard and Dugout readers also reject an
+ownership Cash total that conflicts with its event journal. That validation
+checks the managed build and the other five clubs before admission, without
+writing either save slot. This is not qualification of other ownership stores
+or approval to bypass their existing readers.
 
 A fast exact restart and first import are separate results. The current
 isolated pitch-check optimization returned the same proof rows and unlocks but
