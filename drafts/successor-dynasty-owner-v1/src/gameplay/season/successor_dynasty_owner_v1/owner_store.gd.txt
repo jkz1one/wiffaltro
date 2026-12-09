@@ -16946,7 +16946,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 	var view:=_installed_dugout_d1_view_with_reader(expected,reader)
 	if not view.is_empty() and reader.verified_revision(expected):
 		_remember_dugout_d1_pregame(expected,source,draft)
-		_remember_dugout_d1_opening_checkpoint(expected,source,draft)
+		_remember_dugout_d1_regular_checkpoint(expected,source,draft)
 	if not view.is_empty() and (source.tier==4 or (source.tier==3 and not source.dynasty_third.is_empty())) \
 			and reader.verified_revision(expected):
 		if source.tier==4:
@@ -17821,58 +17821,60 @@ static func _career_checkpoint_route(source: Dictionary) -> Dictionary:
 			if value.has(field): return {}
 	return {"tier":2,"kind":"equipment_d2","pins":PackedStringArray(EarnedNamedBase.installed_equipment_d2_pins(value))}
 
-# Same authenticated career store, narrowly admitted first-round D1
-# journals. Their typed image retains the live wallet/request numbers.
-static func _dugout_d1_opening_checkpoint_shape(draft: SeasonState,source: Dictionary) -> bool:
+# Use the same authenticated career store for ordinary regular D1 rounds.
+# The last regular round can add playoff CPU reports; it stays on strict Continue.
+static func _dugout_d1_regular_checkpoint_shape(draft: SeasonState,source: Dictionary) -> bool:
 	if draft==null or draft.career==null or draft.physical==null or draft.build==null or draft.opponents==null \
 			or draft.picks.size()!=4 or not draft.league_live or not _installed_dugout_d1_history_shape(draft) \
 			or not Codec.same(draft.league_rules,LeagueRules.capture_tier("dugout",1)) \
 			or not Adapter.OrdinaryRuntime.CommonStart.detached_earned_dugout_d1(draft.career.start_basis) \
 			or draft.physical.projecting or not draft.physical.needed.is_empty() or not draft.physical.error.is_empty() \
-			or draft.build.pack_pending() or not Codec.same(Adapter.Ordinary.capture(draft),source.current.ordinary):
+			or draft.build.pack_pending():
 		return false
+	var played: int=draft.round_index
+	var limit: int=_installed_dugout_d1_regular_limit()
 	var p: SeasonPhysicalFixtures=draft.physical
-	if draft.round_index==0:
-		var pending: Dictionary=p.pending
-		if draft.cash()!=0 or p.cursor!=0 or not p.reports.is_empty() \
-				or not Owner.Common._starter_dugout_rewards_match(draft) \
-				or not Codec.keys(pending,["human","reports"]) or not pending.human is Array \
-				or pending.human.size()!=13 or pending.human[0]!=0 or not pending.reports is Array \
+	var pending: Dictionary=p.pending
+	if played>=limit or p.cursor!=2*played or (played==0 and (pending.is_empty() or draft.cash()!=0)):
+		return false
+	if not pending.is_empty():
+		if played>=limit-1 or not Codec.keys(pending,["human","reports"]) or not pending.human is Array \
+				or pending.human.size()!=13 or pending.human[0]!=3*played or not pending.reports is Array \
 				or pending.reports.size()>2: return false
 		for i: int in pending.reports.size():
-			if not pending.reports[i] is Dictionary or pending.reports[i].get("fixture")!=i+1: return false
-		return true
-	if draft.round_index!=1 or not p.pending.is_empty() or p.cursor!=2 or p.reports.size()!=2 \
-			or not Codec.same(draft.results[0],draft.player_results[0]) \
-			or not Owner.Common._starter_dugout_rewards_match(draft): return false
-	for i: int in 3:
-		if draft.results[i].get("id")!=i: return false
-	for i: int in 2:
-		if p.reports[i].get("fixture")!=i+1: return false
-	return true
+			if not pending.reports[i] is Dictionary or pending.reports[i].get("fixture")!=3*played+i+1: return false
+	for round_index: int in played:
+		var first: int=3*round_index
+		if not Codec.same(draft.results[first],draft.player_results[round_index]): return false
+		for i: int in 3:
+			if draft.results[first+i].get("id")!=first+i: return false
+		for i: int in 2:
+			if p.reports[2*round_index+i].get("fixture")!=first+i+1: return false
+	return Owner.Common._starter_dugout_rewards_match(draft) \
+		and Codec.same(Adapter.Ordinary.capture(draft),source.current.ordinary)
 
 
-static func _read_dugout_d1_opening_checkpoint(source: Dictionary) -> SeasonState:
+static func _read_dugout_d1_regular_checkpoint(source: Dictionary) -> SeasonState:
 	var pages:=_dugout_d1_pregame_pages(source,source.get("bytes",PackedByteArray()))
 	if pages.is_empty(): return null
 	var wire:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,
 		CAREER_CHECKPOINT_LIMIT,source.bytes,pages)
-	return CareerCheckpointCodec.hydrate_checkpoint_image(wire,_dugout_d1_opening_checkpoint_shape.bind(source))
+	return CareerCheckpointCodec.hydrate_checkpoint_image(wire,_dugout_d1_regular_checkpoint_shape.bind(source))
 
 
-static func _remember_dugout_d1_opening_checkpoint(expected: PackedByteArray,source: Dictionary,draft: SeasonState) -> void:
+static func _remember_dugout_d1_regular_checkpoint(expected: PackedByteArray,source: Dictionary,draft: SeasonState) -> void:
 	if OS.get_name()!="Linux" or _installed_dugout_d1_bound.get("bytes")!=expected: return
 	var pages:=_dugout_d1_pregame_pages(source,expected)
 	if pages.is_empty() or not _dugout_d1_pregame_current(expected,pages): return
-	var wire:=CareerCheckpointCodec.capture_checkpoint_image(draft,_dugout_d1_opening_checkpoint_shape.bind(source))
+	var wire:=CareerCheckpointCodec.capture_checkpoint_image(draft,_dugout_d1_regular_checkpoint_shape.bind(source))
 	if not wire.is_empty():
 		_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,
 			CAREER_CHECKPOINT_LIMIT,expected,pages,wire,_dugout_d1_pregame_current.bind(expected,pages))
 
 
-static func _open_dugout_d1_opening_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
+static func _open_dugout_d1_regular_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
 	if OS.get_name()!="Linux": return {}
-	var draft:=_read_dugout_d1_opening_checkpoint(source)
+	var draft:=_read_dugout_d1_regular_checkpoint(source)
 	if draft==null: return {}
 	var pages:=_dugout_d1_pregame_pages(source,expected)
 	if not _dugout_d1_pregame_current(expected,pages): return {}
@@ -18028,7 +18030,7 @@ static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dicti
 	var source:=_installed_dugout_d1_source()
 	if source.get("bytes")!=expected: return {}
 	if not source.has("equipment_d2") and not source.has("equipment_d3"):
-		if source.get("tier")==1: return _open_dugout_d1_opening_checkpoint(expected,source)
+		if source.get("tier")==1: return _open_dugout_d1_regular_checkpoint(expected,source)
 		return _open_dynasty_checkpoint(expected,source)
 	var draft:=_read_equipment_checkpoint(source)
 	if draft==null or not _matches(expected): return {}
@@ -20672,7 +20674,7 @@ static func _write_installed_dugout_d1_opening(source: Dictionary,expected: Pack
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":native}
 	if source.tier==1:
-		_remember_dugout_d1_opening_checkpoint(body,_installed_dugout_d1_source(),native)
+		_remember_dugout_d1_regular_checkpoint(body,_installed_dugout_d1_source(),native)
 	return installed_dugout_d1_view(body)
 
 
