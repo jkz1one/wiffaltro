@@ -35,3 +35,23 @@ Fielding 4, not every lineup or mode.
    committed. Inspect that revision and use the appropriate pending-round
    path; do not retry the match, discard real results or pay a round twice.
    This template does not authorize shipping on Linux or macOS.
+
+## Final regular fixture and real postseason admission
+
+The ordinary driver intentionally stops before Round 10. For that boundary,
+use `final_driver.gd.txt` instead of `driver.gd.txt` in the throwaway QA
+assembly. Use the same isolated bootstrap and environment variables. Use the exact paid Round 9
+backup as input. Never restart the final game because a QA assertion failed;
+inspect the last committed managed result or CPU report first.
+
+The final variant binds the same roster and ledger, drives the actual last
+fixture and each native pending CPU result, and verifies all 30 regular
+results and 60 regular awards. If the managed club earned a playoff berth it
+expects the real semifinal against the standings-derived seeds. If it missed,
+the reader expects the actual three CPU playoff results and the regular
+season's terminal Close action instead. A separate cold Continue must match
+the result, ranked seeds, destination and both slots without a write. The
+driver does not play the managed semifinal or submit Season Close.
+
+Linux QA has exercised the earned managed-semifinal outcome. The eliminated
+outcome checks are included but are not evidence of a completed elimination test.
