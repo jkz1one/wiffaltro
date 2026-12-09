@@ -41,3 +41,18 @@ To qualify the paid state in a separate process, pass `BRACKET_QA_PAID`
 JSON as the expected receipt with `W1116_MODE=cold`. This check does not
 play the final or bank a championship. Keep both fixture-specific QA drivers
 out of shipped builds.
+
+## Earned neutral final
+Use `final_driver.gd.txt` as the QA overlay with `W1107_MODE=round`,
+`W1116_MODE=play` and a `BRACKET_QA_PAID` receipt from the verified native
+semifinal settlement. The test plays the real neutral Yard Club–Comets final
+with existing match input automation. It prints `FINAL_QA_HELD` only after
+the stock end-screen save. It then invokes the stock settlement action once,
+checks the winner, all 33 game scores and all 66 club rewards, and rejects a
+second payout.
+
+Pass the `FINAL_QA_PAID` JSON with `W1116_MODE=cold` into a separate
+process to verify both save slots and the available season-close action. A
+ready season-close action does not qualify the close, the title fold or the
+next tier. A test interrupted after a save must inspect the two slots; do not
+replay a final whose score has already been committed.
