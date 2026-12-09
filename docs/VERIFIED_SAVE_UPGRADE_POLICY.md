@@ -34,10 +34,21 @@ do not qualify a Mac package.
 Before starting a multi-minute installed synthetic replay, run
 `python3 tools/verify_successor_qa_bundle.py --help`. Supply the SHA-256
 of the independently verified ZIP, both exact committed slots and every
-required archive page from the existing custody record. The tool reads but
+required archive page from the existing custody record. The default check reads but
 never extracts or writes a bundle. It refuses a missing or mismatched member,
 an extra file, a duplicate, or an in-progress staged save. Do not substitute
 a different page from the same season. An optional receipt is informational;
 the preflight does not trust claims inside it, discover required pins or admit
 a save to the game. Passing it is not a release approval, game verification,
 or permission to transfer the archive.
+
+
+After the exact pins are confirmed, the optional `--make-isolated-profile`
+stages just the two slots and pinned pages in a new private Linux QA data
+root. Receipts are never installed. Pass the returned
+`isolated_xdg_data_home` as `XDG_DATA_HOME` only to the isolated Forward
+qualification launcher; the helper cannot target an existing profile.
+It removes the fresh output on a detected error. Original bundle bytes
+and any previously used profile are unchanged. Successful staging is not
+game validation. Remove the disposable profile after keeping authorized
+test evidence; use the normal installed Continue flow for the check.

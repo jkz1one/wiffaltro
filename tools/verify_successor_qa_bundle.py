@@ -6,11 +6,15 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
+import tempfile
+from contextlib import nullcontext
 import zipfile
 
 SLOT = "wiffaltro-installed-career-v1.json"
 PAGES = "wiffaltro-installed-dugout-d1-pages-v1"
+FORWARD_PROFILE = "WiffaltroCareerForwardQualification-v1"
 LIMIT = 64 * 1024 * 1024
 TOTAL_LIMIT = 512 * 1024 * 1024
 HASH = re.compile(r"[0-9a-f]{64}")
@@ -22,8 +26,10 @@ def parse_digest(value):
     return value
 
 
-def check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages):
-    """Verify byte custody only; never extract, modify, or grant game admission."""
+def _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, profile):
+    for digest in (archive_sha256, primary_sha256, backup_sha256, *pages):
+        if not HASH.fullmatch(digest):
+            raise ValueError("invalid SHA-256 pin")
     if len(set(pages)) != len(pages) or len(pages) > 128:
         raise ValueError("duplicate required page or too many required pages")
     expected = {SLOT: primary_sha256, SLOT + ".bak": backup_sha256}
@@ -60,8 +66,21 @@ def check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages):
                         or item.flag_bits & 1
                         or item.compress_type not in {zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED}):
                     raise ValueError("unsupported ZIP member")
-                with archive.open(item) as member:
-                    digest = hashlib.file_digest(member, "sha256").hexdigest()
+                output = None
+                if profile is not None and item.filename in expected:
+                    target = profile / item.filename
+                    if target.parent != profile:
+                        target.parent.mkdir(mode=0o700, exist_ok=True)
+                    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                 0o600)
+                    output = os.fdopen(fd, "wb")
+                with output if output is not None else nullcontext(), archive.open(item) as member:
+                    sha256 = hashlib.sha256()
+                    for block in iter(lambda: member.read(128 * 1024), b""):
+                        sha256.update(block)
+                        if output is not None:
+                            output.write(block)
+                    digest = sha256.hexdigest()
                 # Receipts are informational. Only separately recorded pins
                 # identify committed slots and immutable archive pages.
                 if item.filename in expected and digest != expected[item.filename]:
@@ -73,6 +92,24 @@ def check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages):
             "scope": "byte custody only; game verification still required"}
 
 
+def check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages):
+    """Verify byte custody only. Do not create a profile or grant game admission."""
+    return _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, None)
+
+
+def make_isolated_profile(path, archive_sha256, primary_sha256, backup_sha256, pages):
+    """Copy only pinned members into a new private Linux QA data root."""
+    root = Path(tempfile.mkdtemp(prefix="wiffaltro-qa-data-", dir="/tmp"))
+    try:
+        profile = root / FORWARD_PROFILE
+        profile.mkdir(mode=0o700)
+        report = _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, profile)
+    except BaseException:
+        shutil.rmtree(root)
+        raise
+    return {**report, "isolated_xdg_data_home": str(root)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
@@ -82,9 +119,12 @@ def main():
     parser.add_argument("--backup-sha256", required=True, type=parse_digest)
     parser.add_argument("--page", action="append", default=[], type=parse_digest,
                         help="repeat for each required archived page digest, from the independent custody record")
+    parser.add_argument("--make-isolated-profile", action="store_true",
+                        help="copy only verified members to a new private Linux QA data root")
     args = parser.parse_args()
     try:
-        result = check_bundle(
+        prepare = make_isolated_profile if args.make_isolated_profile else check_bundle
+        result = prepare(
             args.bundle, args.zip_sha256, args.head_sha256, args.backup_sha256, args.page)
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as err:
         parser.exit(2, f"Bundle preflight failed: {err}\n")
