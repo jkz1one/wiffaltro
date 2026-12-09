@@ -1,0 +1,215 @@
+extends Node
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const SLOT=Store.INSTALLED_PATH
+const PREV=SLOT+".bak"
+const PIN=Store.CAREER_CHECKPOINT_IMAGE
+const PAGE=Store.INSTALLED_DUGOUT_D1_PAGES+"/584ab2fd1d18b67247c169b78640949cf88edb41cd7442233b8027394886e163.json"
+func _ready() -> void: call_deferred("run")
+
+func fail(why:String,app:Node=null) -> void:
+	print("OPENER_QA_FAIL ",why," notice=",app.get("notice") if is_instance_valid(app) else "")
+	get_tree().quit(5)
+
+func button(root:Node,label:String) -> Button:
+	if root is Button and root.is_visible_in_tree() and not root.disabled and root.text==label: return root
+	for child:Node in root.get_children():
+		var found:=button(child,label)
+		if found!=null: return found
+	return null
+
+func slots() -> Array:
+	return [FileAccess.get_sha256(SLOT),FileAccess.get_sha256(PREV)]
+
+const ROSTER=["player.indy_shaw","player.jo_lane","player.tess_vale","player.river_blake"]
+
+func run() -> void:
+	var mode:=OS.get_environment("W1122_MODE")
+	var input:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or not input is Dictionary \
+			or mode not in ["open","cold","settle"] or not Store.Codec.same(slots(),input.get("slots")):
+		fail("invalid isolated input or slot pins");return
+	var page:=FileAccess.get_sha256(PAGE)
+	if page!=PAGE.get_file().trim_suffix(".json"):
+		fail("wrong fixture page state");return
+	var app:=get_tree().current_scene
+	for frame:int in range(1200):
+		if app!=null and app.get("menu")!=null: break
+		await get_tree().process_frame
+		app=get_tree().current_scene
+	if app==null or app.get("menu")==null:
+		fail("no installed career menu");return
+	var cont:=button(app,"CONTINUE SAVED CAREER")
+	if cont==null:
+		fail("no saved career action",app);return
+	var clock:=Time.get_ticks_msec()
+	cont.pressed.emit()
+	var strict:bool=app.installed_dugout_d1_reading()
+	var stop:=clock+735000
+	while app.installed_dugout_d1_reading() and Time.get_ticks_msec()<stop:
+		await get_tree().process_frame
+	var continue_ms:=Time.get_ticks_msec()-clock
+	if app.installed_dugout_d1_reading() or not Store.Codec.same(slots(),input.slots) or FileAccess.get_sha256(PAGE)!=page:
+		fail("resume did not finish with exact slots and page",app);return
+	if mode=="cold":
+		var state:=str(input.get("state","unpaid"))
+		var count:=int(input.get("reports",0))
+		if not exact_view(app,state,count) or not held_or_paid(state,input.get("managed",[]),count):
+			fail("postgame checkpoint did not reopen exactly",app);return
+		print("OPENER_QA_COLD ",JSON.stringify({"state":state,"reports":count,"slots":slots(),"managed":input.managed,
+			"page":page,"continue_ms":continue_ms,"strict":strict,"view":summary(app)}))
+		get_tree().quit(0);return
+	if mode=="settle":
+		if not exact_view(app,"unpaid",0) or not held_or_paid("unpaid",input.get("managed",[]),0):
+			fail("settlement requires exact unpaid fixture zero",app);return
+		await settle(app,input.managed,continue_ms)
+		return
+	if not exact_view(app,"ready",0) or button(app,"PLAY OPENING GAME")==null:
+		fail("exact earned D1 Opening Day not ready",app);return
+	var fixture_id:=0
+	clock=Time.get_ticks_msec()
+	button(app,"PLAY OPENING GAME").pressed.emit()
+	await get_tree().process_frame
+	var launch_ms:=Time.get_ticks_msec()-clock
+	var lab:PitchBatLab=app.lab
+	var s:SeasonState=app.get("season")
+	if s==null or not is_instance_valid(lab) or not lab._managed_match or lab._match_state==null or app._fixture_id!=fixture_id:
+		fail("actual installed fixture did not start",app);return
+	var fixture:Dictionary=s.pending_fixture()
+	var team:TeamMatchState=lab._match_state.home_team if int(fixture.home)==0 else lab._match_state.away_team
+	var actual:Array=[]
+	for player:Variant in team.roster: actual.append(String(player.definition.id))
+	if int(fixture.id)!=0 or not Store.Codec.same(s.picks,ROSTER) or not Store.Codec.same(actual,ROSTER) \
+			or s.league_rules.get("league")!="dugout" or int(s.league_rules.get("tier",-1))!=1:
+		fail("live D1 roster or tier mismatch",app);return
+	for frame:int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if lab._match_presentation_director.blocks_gameplay():
+		fail("intro did not finish",app);return
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=s.seed
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	print("OPENER_QA_LIVE ",fixture_id," ",lab._field_id)
+	var done:=false
+	for frame:int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			done=true;break
+		if frame>0 and frame%18000==0: print("OPENER_QA_LIVE_FRAME ",frame," ",lab._match_state.plate_appearance_number)
+	for frame:int in range(120):
+		if done and app._continue.visible and not app._continue.disabled: break
+		await get_tree().process_frame
+	if not done or not app._continue.visible or app._continue.disabled:
+		fail("end-screen save not available",app);return
+	var managed:Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+
+	var before:=slots()
+	var field:=String(lab._field_id)
+	clock=Time.get_ticks_msec()
+	app._continue.pressed.emit()
+	await get_tree().process_frame
+	stop=clock+120000
+	while app.get("_busy") and Time.get_ticks_msec()<stop: await get_tree().process_frame
+	var save_ms:=Time.get_ticks_msec()-clock
+	if app.get("_busy") or is_instance_valid(app.lab) or not commit_from(before) \
+			or not exact_view(app,"unpaid",0) or not held_or_paid("unpaid",managed,0) or FileAccess.get_sha256(PAGE)!=page:
+		fail("native managed result did not save unpaid",app);return
+	print("OPENER_QA_HELD ",JSON.stringify({"state":"unpaid","reports":0,"slots":slots(),"managed":managed,"field":field,
+		"home":int(fixture.home)==0,"page":page,"continue_ms":continue_ms,"strict":strict,"launch_ms":launch_ms,"save_ms":save_ms}))
+	get_tree().quit(0)
+
+
+func commit_from(prior:Array) -> bool:
+	var now:=slots()
+	return now[0].length()==64 and now[0]!=prior[0] and now[1]==prior[0] \
+		and not FileAccess.file_exists(SLOT+".tmp") and not FileAccess.file_exists(PREV+".tmp")
+
+
+func summary(app:Node) -> Dictionary:
+	var v:Dictionary=app.get("installed_dugout_d1_draft")
+	return {"state":v.get("state"),"cash":v.get("cash"),"credits":v.get("credits"),"reports":v.get("cpu_reports"),"scores":v.get("scores")}
+
+
+func exact_view(app:Node,state:String,reports:int) -> bool:
+	var v:Dictionary=app.get("installed_dugout_d1_draft")
+	return v.get("state")==state and int(v.get("credits",-1))==211 and int(v.get("tier",-1))==1 \
+		and Store.Codec.same(v.get("picks"),ROSTER) and int(v.get("cpu_reports",-1))==reports \
+		and (state=="paid" or int(v.get("cash",-1))==0) and not v.get("closed",true)
+
+
+func held_or_paid(state:String,managed:Array,reports:int) -> bool:
+	var s:SeasonState=Store._installed_dugout_d1_bound.get("draft")
+	if s==null or managed.size()!=2 or s.phase!=SeasonState.Phase.REGULAR: return false
+	if state=="unpaid":
+		var p:=s.physical.pending
+		return s.round_index==0 and s.results.is_empty() and s.player_results.is_empty() and s.physical.reports.is_empty() \
+			and s.cash()==0 and s.build._bank.view().rewards.is_empty() and not p.is_empty() \
+			and Store.Codec.same(p.human.slice(0,3),[0,managed[0],managed[1]]) and p.reports.size()==reports
+	if state=="paid":
+		if s.round_index!=1 or not s.physical.pending.is_empty() or s.results.size()!=3 or s.player_results.size()!=1 \
+				or s.physical.reports.size()!=2 or not Store.Codec.same(s.player_results[0],s.results[0]) \
+				or not Store.Codec.same(managed,[s.results[0].away_runs,s.results[0].home_runs]): return false
+		var found:Array=[{},{},{},{},{},{}]
+		for i:int in range(3):
+			var row:Dictionary=s.results[i]
+			if int(row.id)!=i or int(row.away_runs)==int(row.home_runs): return false
+			found[int(row.away)][str(i)]=row.away_runs>row.home_runs
+			found[int(row.home)][str(i)]=row.home_runs>row.away_runs
+		for i:int in range(1,6):
+			if not Store.Codec.same(s.opponents.clubs[str(i)].build._bank.view().rewards,found[i]): return false
+		return Store.Codec.same(s.build._bank.view().rewards,found[0]) and s.cash()==(18 if found[0].get("0",false) else 12)
+	return false
+
+
+func settle(app:Node,managed:Array,continue_ms:int) -> void:
+	var timings:Array=[]
+	var page:=FileAccess.get_sha256(PAGE)
+	var scores:Array=[managed]
+	for i:int in range(2):
+		var action:=button(app,"PLAY CPU GAME %d OF 2"%(i+1))
+		if action==null:
+			fail("actual CPU action is missing",app);return
+		var prior:=slots()
+		var start:=Time.get_ticks_msec()
+		action.pressed.emit()
+		await get_tree().process_frame
+		while app.get("_busy") and Time.get_ticks_msec()<start+300000: await get_tree().process_frame
+		timings.append(Time.get_ticks_msec()-start)
+		if app.get("_busy") or not commit_from(prior) or not exact_view(app,"unpaid",i+1) \
+				or not held_or_paid("unpaid",managed,i+1) or FileAccess.get_sha256(PAGE)!=page:
+			fail("native CPU result did not persist unpaid",app);return
+		var s:SeasonState=Store._installed_dugout_d1_bound.draft
+		var report:Dictionary=s.physical.pending.reports[i]
+		if int(report.fixture)!=i+1 or not report.get("report",{}).has("physical"):
+			fail("wrong native CPU evidence",app);return
+		scores.append([report.report.physical.away_runs,report.report.physical.home_runs])
+		print("OPENER_QA_CPU ",JSON.stringify({"id":i+1,"scores":scores,"slots":slots(),"ms":timings[-1]}))
+	var action:=button(app,"SETTLE ROUND")
+	if action==null:
+		fail("actual settle action is missing",app);return
+	var prior:=slots()
+	var start:=Time.get_ticks_msec()
+	action.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<start+180000: await get_tree().process_frame
+	var settle_ms:=Time.get_ticks_msec()-start
+	if app.get("_busy") or not commit_from(prior) or not exact_view(app,"paid",0) \
+			or not held_or_paid("paid",managed,0) or FileAccess.get_sha256(PAGE)!=page:
+		fail("native opening round failed settlement",app);return
+	var exact:Array=[]
+	for i:int in range(3): exact.append([i,scores[i][0],scores[i][1]])
+	if not Store.Codec.same(summary(app).scores,exact):
+		fail("settlement changed a physical score",app);return
+	prior=slots()
+	var saved:PackedByteArray=app.saved_bytes.duplicate()
+	app.settle_installed_dugout_d1(saved)
+	await get_tree().process_frame
+	if not Store.Codec.same(slots(),prior) or not held_or_paid("paid",managed,0):
+		fail("repeated settlement wrote or paid again",app);return
+	print("OPENER_QA_PAID ",JSON.stringify({"state":"paid","reports":0,"slots":slots(),"managed":managed,"page":page,
+		"continue_ms":continue_ms,"cpu_ms":timings,"settle_ms":settle_ms,"view":summary(app)}))
+	get_tree().quit(0)
