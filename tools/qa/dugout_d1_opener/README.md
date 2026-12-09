@@ -39,3 +39,11 @@ launch the normal Round 2 fixture and check the same four-player roster,
 including the new pitching-derived control and stamina on the recipient. Continue, launch,
 and strict verification timings are separate. This does not certify the
 completion of Round 2, other league rules, Mac or rendered play.
+
+`round_two` continues the exact backed coaching receipt, plays fixture 3
+through the installed match's normal input automation, and saves the actual
+score at its end screen. `round_two_cold` takes the resulting slot hashes
+and `managed` score pair. It checks all three prior results, each club's
+award, Indy Shaw’s new rating and the unpaid fixture 3 after cold Continue.
+No CPU game or Round 2 payout may appear. Use a fresh isolated copy for
+restore; never substitute a test-generated result for a played match.

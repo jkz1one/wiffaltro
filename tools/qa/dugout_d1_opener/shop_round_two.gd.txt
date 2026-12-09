@@ -27,7 +27,7 @@ func run() -> void:
 	var mode:=OS.get_environment("W1122_MODE")
 	var input:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
 	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or not input is Dictionary \
-			or mode not in ["shop","shop_cold","live"] or not Store.Codec.same(slots(),input.get("slots")):
+			or mode not in ["shop","shop_cold","live","round_two","round_two_cold"] or not Store.Codec.same(slots(),input.get("slots")):
 		fail("invalid isolated input or slot pins");return
 	var page:=FileAccess.get_sha256(PAGE)
 	if (mode=="missing" and not page.is_empty()) or (mode!="missing" and page!=PAGE.get_file().trim_suffix(".json")):
@@ -51,6 +51,12 @@ func run() -> void:
 	var continue_ms:=Time.get_ticks_msec()-clock
 	if app.installed_dugout_d1_reading() or not Store.Codec.same(slots(),input.slots) or FileAccess.get_sha256(PAGE)!=page:
 		fail("resume did not finish with exact slots and page",app);return
+	if mode=="round_two_cold":
+		var held:SeasonState=Store._installed_dugout_d1_bound.get("draft")
+		if not held_exact(app,held,input.get("managed",[])):
+			fail("Round 2 held backup did not reopen with exact history and rating",app);return
+		print("CP1126_RESTORE ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"slots":slots(),"managed":input.managed,"page":page,"cash":held.cash()}))
+		get_tree().quit();return
 	if not exact_view(app,"paid",0):
 		fail("earned D1 shop requires a paid round",app);return
 	var paid:SeasonState=Store._installed_dugout_d1_bound.get("draft")
@@ -97,7 +103,11 @@ func run() -> void:
 	if not Store.Codec.same(roster,ROSTER) or live_rating!=int(rating[1]) \
 			or int(season.build.player(player).stats.pitching)!=live_rating:
 		fail("Round 2 live roster or the applied coaching differs",app);return
-	print("CP1125_LIVE ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"launch_ms":Time.get_ticks_msec()-clock,"fixture":app._fixture_id,"field":lab._field_id,"roster":roster,"slots":slots(),"player":player,"rating":live_rating,"cash":season.cash()}))
+	var launch_ms:=Time.get_ticks_msec()-clock
+	if mode=="round_two":
+		await play_round_two(app,lab,season,continue_ms,strict,launch_ms)
+		return
+	print("CP1125_LIVE ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"launch_ms":launch_ms,"fixture":app._fixture_id,"field":lab._field_id,"roster":roster,"slots":slots(),"player":player,"rating":live_rating,"cash":season.cash()}))
 
 	get_tree().quit()
 
@@ -105,8 +115,8 @@ func exact_view(app:Node,state:String,reports:int) -> bool:
 	var v:Dictionary=app.get("installed_dugout_d1_draft")
 	return v.get("state")==state and int(v.get("credits",-1))==211 and int(v.get("tier",-1))==1 and Store.Codec.same(v.get("picks"),ROSTER) and int(v.get("cpu_reports",-1))==reports and not v.get("closed",true)
 
-func exact_paid(s:SeasonState) -> bool:
-	if s==null or s.round_index!=1 or s.results.size()!=3 or s.player_results.size()!=1 or s.physical.reports.size()!=2 or not s.physical.pending.is_empty(): return false
+func exact_paid(s:SeasonState,held:bool=false) -> bool:
+	if s==null or s.round_index!=1 or s.results.size()!=3 or s.player_results.size()!=1 or s.physical.reports.size()!=2 or (not held and not s.physical.pending.is_empty()): return false
 	var scores:Array=[]
 	var found:Array=[{},{},{},{},{},{}]
 	for row:Dictionary in s.results:
@@ -195,4 +205,55 @@ func buy(app:Node,continue_ms:int,strict:bool,original:Array) -> void:
 	if not Store.Codec.same(slots(),final):
 		fail("stale duplicate changed save",app);return
 	print("CP1125_PURCHASE ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"open_ms":open_ms,"buy_ms":buy_ms,"slots":final,"opened":opened,"original":original,"page":FileAccess.get_sha256(PAGE),"item":CARD,"price":COST,"cash":app.season.cash(),"player":player,"rating":[prior_rating,rating],"offer":offer_id,"request":request_id}))
+	get_tree().quit()
+
+func held_exact(app:Node,s:SeasonState,score:Array) -> bool:
+	if score.size()!=2 or int(score[0])==int(score[1]) or not exact_view(app,"unpaid",0) or not exact_paid(s,true) \
+			or s.cash()!=6 or int(s.build.player(ROSTER[0]).stats.pitching)!=3: return false
+	var pending:=s.physical.pending
+	return pending.get("reports",[]).is_empty() and pending.get("human",[]).size()==13 \
+			and Store.Codec.same(pending.human.slice(0,3),[3,score[0],score[1]])
+
+func play_round_two(app:Node,lab:PitchBatLab,season:SeasonState,continue_ms:int,strict:bool,launch_ms:int) -> void:
+	for frame:int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if lab._match_presentation_director.blocks_gameplay():
+		fail("Round 2 intro did not finish",app);return
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=season.seed
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	print("CP1126_STARTED ",app._fixture_id," ",lab._field_id)
+	var start:=Time.get_ticks_msec()
+	var played:=false
+	for frame:int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			played=true;break
+		if Time.get_ticks_msec()-start>240000: break
+		if frame>0 and frame%18000==0: print("CP1126_FRAME ",frame," ",lab._match_state.plate_appearance_number)
+	for frame:int in range(120):
+		if played and app._continue.visible and not app._continue.disabled: break
+		await get_tree().process_frame
+	if not played or not app._continue.visible or app._continue.disabled:
+		fail("Round 2 never exposed actual end-screen save",app);return
+	var managed:Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	var field:=String(lab._field_id)
+	var plate_appearances:=int(lab._match_state.plate_appearance_number)
+	var before:=slots()
+	var clock:=Time.get_ticks_msec()
+	app._continue.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<clock+120000: await get_tree().process_frame
+	if app.get("_busy") or not committed(before) or is_instance_valid(app.lab) \
+			or not held_exact(app,Store._installed_dugout_d1_bound.get("draft"),managed) \
+			or FileAccess.get_sha256(PAGE)!=PAGE.get_file().trim_suffix(".json"):
+		fail("real Round 2 result failed to save exactly unpaid",app);return
+	print("CP1126_HELD ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"launch_ms":launch_ms,"play_ms":clock-start,
+		"save_ms":Time.get_ticks_msec()-clock,"slots":slots(),"before":before,"managed":managed,"plate_appearances":plate_appearances,
+		"page":FileAccess.get_sha256(PAGE),"field":field,"cash":6,"player":ROSTER[0],"rating":[2,3]}))
 	get_tree().quit()
