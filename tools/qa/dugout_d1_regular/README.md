@@ -22,3 +22,15 @@ Set `W1122_MODE=held` and use the new both-slot pins and original
 the emitted receipt. Use a fresh isolated restoration. Continue must
 not write either authoritative slot or change the required archive.
 This does not certify the last regular round, playoffs, or Mac.
+
+`settle` consumes that exact held receipt after strict verification
+has generated the local quick Continue checkpoint in the same isolated
+profile. Use the two live CPU controls and the player's actual settlement
+control. Each successful write must refresh quick Continue. Verify the
+resulting score order, both teams' awards for every game, and one earned
+payout; duplicate settlement writes nothing.
+
+`paid` takes the new slot hashes, `round_index` after payment, exact
+`scores` and `cash` from the emitted paid receipt. It verifies the save
+without starting another fixture. This same data can be used for `play`
+when the next ordinary round falls within its scope.

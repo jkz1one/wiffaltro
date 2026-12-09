@@ -4,6 +4,7 @@ const PAGE="584ab2fd1d18b67247c169b78640949cf88edb41cd7442233b8027394886e163"
 const PAGE_PATH=Store.INSTALLED_DUGOUT_D1_PAGES+"/"+PAGE+".json"
 const ROSTER=["player.indy_shaw","player.jo_lane","player.tess_vale","player.river_blake"]
 const SLOT=Store.INSTALLED_PATH
+const PIN=Store.CAREER_CHECKPOINT_IMAGE
 
 func _ready() -> void: call_deferred("run")
 
@@ -37,22 +38,22 @@ func same_history(s:SeasonState,expected:Dictionary) -> bool:
 			if int(s.physical.reports[2*(id/3)+id%3-1].get("fixture",-1))!=id: return false
 	return true
 
-func held_result(s:SeasonState,expected:Dictionary) -> bool:
+func held_result(s:SeasonState,expected:Dictionary,count:int=0) -> bool:
 	if not same_history(s,expected) or not expected.get("managed") is Array or expected.managed.size()!=2: return false
 	var pending:Dictionary=s.physical.pending
-	return pending.get("reports",[]).is_empty() and pending.get("human",[]).size()==13 \
+	return pending.get("reports",[]).size()==count and pending.get("human",[]).size()==13 \
 		and Store.Codec.same(pending.human.slice(0,3),[int(expected.round_index)*3,expected.managed[0],expected.managed[1]])
 
-func career_view(app:Node,state:String) -> bool:
+func career_view(app:Node,state:String,reports:int=0) -> bool:
 	var v:Dictionary=app.get("installed_dugout_d1_draft")
 	return v.get("state")==state and int(v.get("credits",-1))==211 and int(v.get("tier",-1))==1 \
-		and int(v.get("cpu_reports",-1))==0 and not v.get("closed",true)
+		and int(v.get("cpu_reports",-1))==reports and not v.get("closed",true)
 
 func run() -> void:
 	var mode:=OS.get_environment("W1122_MODE")
 	var expected:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
-	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or mode not in ["play","held"] \
-			or not expected is Dictionary or not Store.Codec.whole(expected.get("round_index"),2,8) \
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or mode not in ["play","held","settle","paid"] \
+			or not expected is Dictionary or not Store.Codec.whole(expected.get("round_index"),2,9 if mode=="paid" else 8) \
 			or not expected.get("scores") is Array or expected.scores.size()!=3*int(expected.round_index) \
 			or not Store.Codec.whole(expected.get("cash"),0,100000) or not Store.Codec.same(expected.get("slots"),slots()) \
 			or FileAccess.get_sha256(PAGE_PATH)!=PAGE:
@@ -76,6 +77,16 @@ func run() -> void:
 	if app.installed_dugout_d1_reading() or FileAccess.get_sha256(PAGE_PATH)!=PAGE or not Store.Codec.same(slots(),expected.slots):
 		failed("Continue changed the exact source or could not finish",app);return
 	var s:SeasonState=Store._installed_dugout_d1_bound.get("draft")
+	if mode=="paid":
+		if not career_view(app,"paid") or not same_history(s,expected) or not s.physical.pending.is_empty():
+			failed("paid tier, results, awards or coaching did not restore",app);return
+		print("D1_REGULAR_PAID_RESTORE ",JSON.stringify({"round_index":expected.round_index,"slots":slots(),"page":PAGE,"scores":expected.scores,"cash":s.cash(),"continue_ms":continue_ms,"strict":strict}))
+		get_tree().quit();return
+	if mode=="settle":
+		if strict or not career_view(app,"unpaid") or not held_result(s,expected):
+			failed("settlement requires verified fast resume of exact held inputs",app);return
+		await settle(app,s,expected,continue_ms)
+		return
 	if mode=="held":
 		if not career_view(app,"unpaid") or not held_result(s,expected):
 			failed("held match and earlier results did not restore",app);return
@@ -150,4 +161,74 @@ func play(app:Node,bound:SeasonState,expected:Dictionary,continue_ms:int,strict:
 			or not held_result(Store._installed_dugout_d1_bound.get("draft"),wanted):
 		failed("actual match result was not saved exactly unpaid",app);return
 	print("D1_REGULAR_HELD ",JSON.stringify({"round_index":int(expected.round_index),"slots":next_slots,"page":PAGE,"scores":expected.scores,"managed":result,"cash":expected.cash,"continue_ms":continue_ms,"strict":strict,"fixture":id,"away":int(game.away),"home":int(game.home),"field":field,"plate_appearances":plate_appearances,"play_ms":clock-start,"save_ms":Time.get_ticks_msec()-clock,"launch_ms":launch_ms}))
+	get_tree().quit()
+
+func committed(prior:Array) -> bool:
+	var next:=slots()
+	return next[0].length()==64 and next[0]!=prior[0] and next[1]==prior[0] \
+		and not FileAccess.file_exists(SLOT+".tmp") and not FileAccess.file_exists(SLOT+".bak.tmp")
+
+func refreshed(old_pin:String) -> bool:
+	var next:=FileAccess.get_sha256(PIN)
+	return old_pin.length()==64 and next.length()==64 and old_pin!=next and FileAccess.get_sha256(PAGE_PATH)==PAGE
+
+func settle(app:Node,s:SeasonState,expected:Dictionary,continue_ms:int) -> void:
+	var paid:=int(expected.round_index)
+	var first:=3*paid
+	var fixture:Dictionary=s.pending_fixture()
+	var is_home:=int(fixture.get("home",-1))==0
+	var is_away:=int(fixture.get("away",-1))==0
+	if int(fixture.get("id",-1))!=first or is_home==is_away:
+		failed("wrong scheduled managed side",app);return
+	var away_runs:=int(expected.managed[0])
+	var home_runs:=int(expected.managed[1])
+	if away_runs==home_runs:
+		failed("round cannot award a tie",app);return
+	var delta:=18 if ((home_runs>away_runs) if is_home else (away_runs>home_runs)) else 12
+	var scores:Array=expected.scores.duplicate(true)
+	scores.append([first,away_runs,home_runs])
+	var timings:Array=[]
+	for i:int in range(2):
+		var label:="PLAY CPU GAME %d OF 2"%(i+1)
+		var next:=button(app,label)
+		if next==null:
+			failed("native CPU game button is not available",app);return
+		var prior:=slots()
+		var proof:=FileAccess.get_sha256(PIN)
+		var clock:=Time.get_ticks_msec()
+		next.pressed.emit()
+		await get_tree().process_frame
+		while app.get("_busy") and Time.get_ticks_msec()<clock+300000: await get_tree().process_frame
+		timings.append(Time.get_ticks_msec()-clock)
+		s=Store._installed_dugout_d1_bound.get("draft")
+		if app.get("_busy") or not committed(prior) or not refreshed(proof) or not career_view(app,"unpaid",i+1) \
+				or not held_result(s,expected,i+1):
+			failed("CPU write did not preserve holds and prior rewards or refresh checkpoint",app);return
+		var item:Dictionary=s.physical.pending.reports[i]
+		if int(item.get("fixture",-1))!=first+i+1 or not item.get("report",{}).has("physical"):
+			failed("wrong actual CPU report",app);return
+		var row:Dictionary=item.report.physical
+		scores.append([first+i+1,row.away_runs,row.home_runs])
+	var settle_button:=button(app,"SETTLE ROUND")
+	if settle_button==null:
+		failed("native settlement button is not available",app);return
+	var prior:=slots()
+	var proof:=FileAccess.get_sha256(PIN)
+	var clock:=Time.get_ticks_msec()
+	var after:Dictionary={"round_index":paid+1,"cash":int(expected.cash)+delta,"scores":scores}
+	settle_button.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<clock+180000: await get_tree().process_frame
+	var save_ms:=Time.get_ticks_msec()-clock
+	s=Store._installed_dugout_d1_bound.get("draft")
+	if app.get("_busy") or not committed(prior) or not refreshed(proof) or not career_view(app,"paid") \
+			or not same_history(s,after) or not s.physical.pending.is_empty():
+		failed("actual settlement did not save the exact score and full award history",app);return
+	var final:=slots()
+	app.settle_installed_dugout_d1(app.saved_bytes.duplicate())
+	await get_tree().process_frame
+	if not Store.Codec.same(slots(),final) or not same_history(s,after):
+		failed("duplicate settlement changed the paid state",app);return
+	print("D1_REGULAR_PAID ",JSON.stringify({"round_index":paid+1,"slots":final,"page":PAGE,"scores":scores,"cash":s.cash(),"delta":delta,
+		"continue_ms":continue_ms,"strict":false,"cpu_ms":timings,"settlement_ms":save_ms,"credits":211}))
 	get_tree().quit()
