@@ -56,3 +56,13 @@ process to verify both save slots and the available season-close action. A
 ready season-close action does not qualify the close, the title fold or the
 next tier. A test interrupted after a save must inspect the two slots; do not
 replay a final whose score has already been committed.
+
+## Championship close and D1 availability
+Use `close_driver.gd.txt` in the QA overlay with `W1107_MODE=round` and
+`W1116_MODE=close`. Supply the exact `FINAL_QA_PAID` JSON from the installed
+6–2 championship, not a score fixture. The actual Close Completed Season
+confirmation must be cancelable without revision changes. Confirm once to
+bank 211 Club Credits and open the eligible D1 entry; a second confirmation
+must not write or award anything. Preserve every completed score and payout.
+Cold mode consumes `CLOSE_QA_BANKED` as its receipt. This tests D1
+availability, not starting or playing the D1 draft.

@@ -1,0 +1,158 @@
+extends Node
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const SLOT=Store.INSTALLED_PATH
+const PREV=SLOT+".bak"
+const ORDER=["player.jules_moss","player.finley_brooks","player.emery_lane","player.ash_cole"]
+func _ready() -> void: call_deferred("run")
+
+func fail(why: String, app: Node=null) -> void:
+	print("CLOSE_QA_FAIL ",why," notice=",app.get("notice") if is_instance_valid(app) else ""," store=",Store.last_error)
+	get_tree().quit(5)
+
+func button(root: Node,label: String) -> Button:
+	if root is Button and not root.disabled and root.is_visible_in_tree() and root.text==label: return root
+	for child: Node in root.get_children():
+		var found:=button(child,label)
+		if found!=null: return found
+	return null
+
+func paid(s: SeasonState, r: int, money: int, scores: Array) -> bool:
+	return s!=null and s.physical.pending.is_empty() and ledger(s,r,money,scores)
+
+func ledger(s: SeasonState, r: int, money: int, scores: Array) -> bool:
+	var ahead:=scores.size()-3*r
+	var managed_playoff:=ahead-1
+	if ahead not in [2,3]:
+		return false
+	if s==null or s.round_index!=r or s.results.size()!=3*r+ahead or s.player_results.size()!=r+managed_playoff or s.physical.reports.size()!=21 \
+			or s.cash()!=money or s.picks.size()!=4 or s.teams[0].roster!=ORDER \
+			or s.starter_index!=3 or s.fielder_index!=2 or int(s.build.player("player.emery_lane").stats.fielding)!=4 \
+			or s.league_rules.get("league")!="dugout" or int(s.league_rules.get("tier",-1))!=0:
+		return false
+	var seen: Dictionary={}
+	var rewards:Array=[{},{},{},{},{},{}]
+	for row: Dictionary in s.results:
+		var id:=int(row.id)
+		if id<0 or id>=scores.size() or seen.has(id) or not Store.Codec.same(scores[id],[row.away_runs,row.home_runs]): return false
+		seen[id]=true
+		rewards[int(row.away)][str(id)]=row.away_runs>row.home_runs
+		rewards[int(row.home)][str(id)]=row.home_runs>row.away_runs
+	if not Store.Codec.same(s.build._bank.view().rewards,rewards[0]): return false
+	for team:int in range(1,6):
+		if not Store.Codec.same(s.opponents.clubs[str(team)].build._bank.view().rewards,rewards[team]): return false
+	for entries:Dictionary in rewards:
+		var n:=0
+		for id:String in entries:
+			if int(id)<30: n+=1
+		if n!=r: return false
+	return true
+
+func hash_step(old: String) -> bool:
+	return FileAccess.get_sha256(SLOT)!=old and FileAccess.get_sha256(PREV)==old \
+		and not FileAccess.file_exists(SLOT+".tmp") and not FileAccess.file_exists(PREV+".tmp")
+
+func run() -> void:
+	var args:Variant=JSON.parse_string(OS.get_environment("W1116_EXPECT"))
+	var mode:=OS.get_environment("W1116_MODE")
+	var head:=FileAccess.get_sha256(SLOT)
+	var back:=FileAccess.get_sha256(PREV)
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or not args is Dictionary \
+			or head.length()!=64 or back.length()!=64 or head!=args.get("head") or back!=args.get("previous"):
+		fail("invalid isolated profile, configuration or save reference");return
+	var r:=int(args.get("round",-1))
+	var money:=int(args.get("cash",-1))
+	var scores:Variant=args.get("scores")
+	if not scores is Array or mode not in ["close","cold"] or r!=10 or scores.size()!=33 or money!=174:
+		fail("invalid exact championship input bounds");return
+	var app:=get_tree().current_scene
+	for i:int in range(1200):
+		if app!=null and app.get("menu")!=null: break
+		await get_tree().process_frame
+		app=get_tree().current_scene
+	if app==null or app.get("menu")==null:
+		fail("no career menu");return
+	var cont:=button(app,"CONTINUE SAVED CAREER")
+	if cont==null:
+		fail("no continue",app);return
+	var clock:=Time.get_ticks_msec()
+	cont.pressed.emit()
+	await get_tree().process_frame
+	var reopen:=Time.get_ticks_msec()-clock
+	var s:SeasonState=app.get("season")
+	if s==null or FileAccess.get_sha256(SLOT)!=head or FileAccess.get_sha256(PREV)!=back:
+		fail("paid round did not reopen exactly",app);return
+	if not championship(s,scores):
+		fail("baseline championship did not restore exactly",app);return
+	if mode=="cold":
+		var note:=closed(app)
+		if note.is_empty() or not Store.Codec.same(note,args.get("career",{})):
+			fail("banked title or D1 entry failed cold restore",app);return
+		print("CLOSE_QA_COLD ",JSON.stringify({"round":r,"cash":money,"scores":scores,"head":head,"previous":back,"continue_ms":reopen,"career":note}))
+		get_tree().quit(0);return
+	var owner: RefCounted=app.get("career_owner")
+	if owner==null or owner.current_ordinal()!=1 or owner.lifecycle_status()!="active" \
+			or owner.common.sequence!=0 or owner.common.aggregate.currency!=0 \
+			or owner.common.aggregate.titles.get("dugout:0",false) or app.installed_dugout_d1_available():
+		fail("expected unbanked first title with D1 still locked",app);return
+	var before:Array=s.results.duplicate(true)
+	var reports:Array=s.physical.reports.duplicate(true)
+	var action:=button(app,"CLOSE COMPLETED SEASON")
+	if action==null: action=button(app,"CLOSE COMPLETED SEASON…")
+	if action==null:
+		fail("no actual close button",app);return
+	action.pressed.emit()
+	await get_tree().process_frame
+	var dialog:ConfirmationDialog=app.get("_lifecycle_dialog")
+	if dialog==null or not dialog.visible or not String(app.get("_lifecycle_action")).ends_with("complete"):
+		fail("actual close confirmation did not open",app);return
+	dialog.canceled.emit()
+	await get_tree().process_frame
+	if dialog.visible or FileAccess.get_sha256(SLOT)!=head or FileAccess.get_sha256(PREV)!=back or app.get("career_owner")!=owner:
+		fail("cancel introduced a write or owner change",app);return
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not dialog.visible:
+		fail("no confirmation after cancel",app);return
+	clock=Time.get_ticks_msec()
+	dialog.confirmed.emit()
+	for f:int in range(200000):
+		await get_tree().process_frame
+		if not app.get("_busy"): break
+	var close_ms:=Time.get_ticks_msec()-clock
+	s=app.get("season")
+	var note:=closed(app)
+	if not hash_step(head) or not championship(s,scores) or note.is_empty() \
+			or not Store.Codec.same(s.results,before) or not Store.Codec.same(s.physical.reports,reports):
+		fail("banked title, D1 admission or exact history did not match",app);return
+	head=FileAccess.get_sha256(SLOT)
+	back=FileAccess.get_sha256(PREV)
+	dialog.confirmed.emit()
+	await get_tree().process_frame
+	if FileAccess.get_sha256(SLOT)!=head or FileAccess.get_sha256(PREV)!=back or not Store.Codec.same(closed(app),note):
+		fail("repeated confirmation changed the banked title",app);return
+	print("CLOSE_QA_BANKED ",JSON.stringify({"round":r,"cash":money,"scores":scores,"head":head,"previous":back,"continue_ms":reopen,"close_ms":close_ms,"career":note}))
+	get_tree().quit(0)
+
+
+func championship(s: SeasonState, scores: Array) -> bool:
+	return paid(s,10,174,scores) and s.phase==SeasonState.Phase.COMPLETE and s.champion==0 \
+		and Store.Codec.same(s.final_fixture,{"id":32,"round":11,"away":0,"home":4,"neutral":true}) \
+		and Store.Codec.same(scores[-1],[6,2]) and not s.build.pack_pending() and s.pending_fixture().is_empty()
+
+
+func closed(app: Node) -> Dictionary:
+	var owner: RefCounted=app.get("career_owner")
+	if owner==null or owner.current_ordinal()!=1 or owner.lifecycle_status()!="closed" \
+			or owner.lifecycle_reason()!="complete" or owner.common.sequence!=1 \
+			or owner.common.aggregate.currency!=211 or owner.common.aggregate.closed!=1 \
+			or not owner.common.aggregate.titles.get("dugout:0",false) \
+			or not app.installed_dugout_d1_available() or button(app,"START DUGOUT D1…")==null:
+		return {}
+	var proof: Dictionary=owner.ordinary_state.get("last_close",{})
+	var award: Dictionary=proof.get("receipt",{})
+	if proof.get("first_title")!=true or proof.get("league")!="dugout" or int(proof.get("tier",-1))!=0 \
+			or award.get("finish")!="champion" or int(award.get("finish_award",-1))!=180 \
+			or int(award.get("wins",-1))!=4 or int(award.get("record_bonus",-1))!=6 \
+			or int(award.get("first_bonus",-1))!=25 or int(award.get("total",-1))!=211:
+		return {}
+	return {"champion":0,"closed":1,"credits":211,"dugout_d1_available":true,"award":award}
