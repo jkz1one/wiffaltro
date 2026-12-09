@@ -12,8 +12,8 @@ for the actual end screen and triggers the real save control. It must print
 head, the preceding ready slot, and the existing immutable Base archive.
 
 `W1122_MODE=cold` consumes the audited held or paid receipt. Wait for the
-installed reader; these postgame saves are not eligible for the pregame
-fast path. The driver checks slots, roster, archive, held evidence or the
+installed reader on a fresh profile; first-round postgame saves may use the
+same shared checkpoint on an unchanged repeat. The driver checks slots, roster, archive, held evidence or the
 paid results and independent club rewards. No read-only run may write.
 
 `W1122_MODE=settle` consumes the exact backed held receipt. It uses the
@@ -22,3 +22,20 @@ clubs' rewards, and checks that a repeated settlement writes nothing.
 Publish or back up only audited evidence for each step, not the test
 profile, derived pins, player saves or reports. This test does not qualify
 higher tiers, a named league, Mac, or rendered input.
+
+## Paid opener to Round 2
+
+For the earned D1 paid opener, substitute `shop_round_two.gd.txt` for
+the same isolated Linux QA bootstrap driver. Keep the stock owner and worker
+paths; the QA copy must not ship. Set `W1122_MODE=shop` and pass the exact
+audited paid slots in `W1122_EXPECT.slots`. The fixture starts with all
+three exact scores, six club rewards, unopened visit and 12 Cash.
+It selects an actual Bullpen Coach offer and an eligible player using the real Shop controls;
+the canceled quote and duplicate confirmation must be no-ops.
+
+Use the exact reported post-purchase slots, player and rating in
+`W1122_EXPECT` with `shop_cold` on a new process. Then run `live` to
+launch the normal Round 2 fixture and check the same four-player roster,
+including the new pitching-derived control and stamina on the recipient. Continue, launch,
+and strict verification timings are separate. This does not certify the
+completion of Round 2, other league rules, Mac or rendered play.

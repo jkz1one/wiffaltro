@@ -1,0 +1,198 @@
+extends Node
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const SLOT=Store.INSTALLED_PATH
+const PREV=SLOT+".bak"
+const CARD="development.pitching"
+const COST=6
+const PAGE=Store.INSTALLED_DUGOUT_D1_PAGES+"/584ab2fd1d18b67247c169b78640949cf88edb41cd7442233b8027394886e163.json"
+func _ready() -> void: call_deferred("run")
+
+func fail(why:String,app:Node=null) -> void:
+	print("OPENER_QA_FAIL ",why," notice=",app.get("notice") if is_instance_valid(app) else "")
+	get_tree().quit(5)
+
+func button(root:Node,label:String) -> Button:
+	if root is Button and root.is_visible_in_tree() and not root.disabled and root.text==label: return root
+	for child:Node in root.get_children():
+		var found:=button(child,label)
+		if found!=null: return found
+	return null
+
+func slots() -> Array:
+	return [FileAccess.get_sha256(SLOT),FileAccess.get_sha256(PREV)]
+
+const ROSTER=["player.indy_shaw","player.jo_lane","player.tess_vale","player.river_blake"]
+
+func run() -> void:
+	var mode:=OS.get_environment("W1122_MODE")
+	var input:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or not input is Dictionary \
+			or mode not in ["shop","shop_cold","live"] or not Store.Codec.same(slots(),input.get("slots")):
+		fail("invalid isolated input or slot pins");return
+	var page:=FileAccess.get_sha256(PAGE)
+	if (mode=="missing" and not page.is_empty()) or (mode!="missing" and page!=PAGE.get_file().trim_suffix(".json")):
+		fail("wrong fixture page state");return
+	var app:=get_tree().current_scene
+	for frame:int in range(1200):
+		if app!=null and app.get("menu")!=null: break
+		await get_tree().process_frame
+		app=get_tree().current_scene
+	if app==null or app.get("menu")==null:
+		fail("no installed career menu");return
+	var cont:=button(app,"CONTINUE SAVED CAREER")
+	if cont==null:
+		fail("no saved career action",app);return
+	var clock:=Time.get_ticks_msec()
+	cont.pressed.emit()
+	var strict:bool=app.installed_dugout_d1_reading()
+	var stop:=clock+735000
+	while app.installed_dugout_d1_reading() and Time.get_ticks_msec()<stop:
+		await get_tree().process_frame
+	var continue_ms:=Time.get_ticks_msec()-clock
+	if app.installed_dugout_d1_reading() or not Store.Codec.same(slots(),input.slots) or FileAccess.get_sha256(PAGE)!=page:
+		fail("resume did not finish with exact slots and page",app);return
+	if not exact_view(app,"paid",0):
+		fail("earned D1 shop requires a paid round",app);return
+	var paid:SeasonState=Store._installed_dugout_d1_bound.get("draft")
+	if not exact_paid(paid):
+		fail("paid results or six-club reward ledger differ",app);return
+	if mode=="shop":
+		if paid.cash()!=12 or paid.build._visit.open:
+			fail("expected unopened visit and 12 earned cash",app);return
+		await buy(app,continue_ms,strict,input.slots)
+		return
+	var player:=str(input.get("player",""))
+	var rating:Variant=input.get("rating",[])
+	if player not in ROSTER or not rating is Array or rating.size()!=2 or int(rating[1])-int(rating[0])!=1 \
+			or paid.cash()!=12-COST or int(paid.build.player(player).stats.pitching)!=int(rating[1]):
+		fail("verified coaching did not survive exact reopen",app);return
+	if mode=="shop_cold":
+		print("CP1125_REOPEN ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"slots":slots(),"player":player,"rating":rating,"cash":paid.cash(),"page":page}))
+		get_tree().quit();return
+	var launch:=button(app,"PLAY NEXT GAME")
+	if launch==null: launch=button(app,"PLAY ROUND 2")
+	if launch==null:
+		fail("Round 2 control missing",app);return
+	clock=Time.get_ticks_msec()
+	launch.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<clock+120000: await get_tree().process_frame
+	var lab:PitchBatLab=app.lab
+	var season:SeasonState=app.season
+	if not is_instance_valid(lab) or not lab._managed_match or season==null or lab._match_state==null or app._fixture_id!=3:
+		fail("real Round 2 fixture did not launch",app);return
+	if not Store.Codec.same(slots(),input.slots) or FileAccess.get_sha256(PAGE)!=page or not exact_paid(season):
+		fail("Round 2 lost the round one ledger",app);return
+	var fixture:Dictionary=season.pending_fixture()
+	var team:TeamMatchState=lab._match_state.home_team if int(fixture.home)==0 else lab._match_state.away_team
+	var roster:Array=[]
+	var live_rating:=-1
+	for actual:Variant in team.roster:
+		var id:=String(actual.definition.id)
+		roster.append(id)
+		if id==player:
+			live_rating=int(actual.definition.control)
+			if live_rating!=int(actual.definition.stamina):
+				fail("live control and stamina do not reflect the same coaching level",app);return
+	if not Store.Codec.same(roster,ROSTER) or live_rating!=int(rating[1]) \
+			or int(season.build.player(player).stats.pitching)!=live_rating:
+		fail("Round 2 live roster or the applied coaching differs",app);return
+	print("CP1125_LIVE ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"launch_ms":Time.get_ticks_msec()-clock,"fixture":app._fixture_id,"field":lab._field_id,"roster":roster,"slots":slots(),"player":player,"rating":live_rating,"cash":season.cash()}))
+
+	get_tree().quit()
+
+func exact_view(app:Node,state:String,reports:int) -> bool:
+	var v:Dictionary=app.get("installed_dugout_d1_draft")
+	return v.get("state")==state and int(v.get("credits",-1))==211 and int(v.get("tier",-1))==1 and Store.Codec.same(v.get("picks"),ROSTER) and int(v.get("cpu_reports",-1))==reports and not v.get("closed",true)
+
+func exact_paid(s:SeasonState) -> bool:
+	if s==null or s.round_index!=1 or s.results.size()!=3 or s.player_results.size()!=1 or s.physical.reports.size()!=2 or not s.physical.pending.is_empty(): return false
+	var scores:Array=[]
+	var found:Array=[{},{},{},{},{},{}]
+	for row:Dictionary in s.results:
+		scores.append([row.id,row.away_runs,row.home_runs])
+		found[int(row.away)][str(int(row.id))]=row.away_runs>row.home_runs
+		found[int(row.home)][str(int(row.id))]=row.home_runs>row.away_runs
+	for i:int in range(1,6):
+		if not Store.Codec.same(s.opponents.clubs[str(i)].build._bank.view().rewards,found[i]): return false
+	return Store.Codec.same(scores,[[0,8,10],[1,8,9],[2,13,14]]) and Store.Codec.same(s.build._bank.view().rewards,found[0])
+
+func meta_buttons(root:Node,key:String) -> Array[Button]:
+	var result:Array[Button]=[]
+	if root is Button and root.is_visible_in_tree() and not root.disabled and root.has_meta(key): result.append(root)
+	for child:Node in root.get_children(): result.append_array(meta_buttons(child,key))
+	return result
+
+func committed(prior:Array) -> bool:
+	var now:=slots()
+	return now[0].length()==64 and now[0]!=prior[0] and now[1]==prior[0] and not FileAccess.file_exists(SLOT+".tmp") and not FileAccess.file_exists(PREV+".tmp")
+
+func buy(app:Node,continue_ms:int,strict:bool,original:Array) -> void:
+	var open:=button(app,"OPEN SHOP")
+	if open==null:
+		fail("no actual OPEN SHOP control",app);return
+	var clock:=Time.get_ticks_msec()
+	open.pressed.emit()
+	await get_tree().process_frame
+	var shop:SeasonShopWindow=app.get("_installed_dugout_d1_shop")
+	if not is_instance_valid(shop) or not shop.visible or not committed(original) or not exact_paid(app.season) or app.season.cash()!=12:
+		fail("shop open failed or touched the earned ledger",app);return
+	var open_ms:=Time.get_ticks_msec()-clock
+	var opened:=slots()
+	var view:Dictionary=app.season.build.view()
+	var offer_button:Button
+	var offer_id:=""
+	for control:Button in meta_buttons(shop,"offer"):
+		var offer:=str(control.get_meta("offer"))
+		if control.text=="BUY AND USE" and view.shop.offers.get(offer)==CARD:
+			offer_button=control;offer_id=offer;break
+	if offer_button==null or int(DevelopmentShopCatalog.CARDS[CARD].price)!=COST:
+		fail("actual Bullpen Coach offer missing or wrong price",app);return
+	offer_button.pressed.emit()
+	await get_tree().process_frame
+	if not Store.Codec.same(slots(),opened):
+		fail("recipient inspection wrote the save",app);return
+	var control:Button
+	var player:=""
+	var targets:=meta_buttons(shop,"target")
+	for id:String in ROSTER:
+		for target:Button in targets:
+			if target.get_meta("target").get("player")==id:
+				control=target;player=id;break
+		if control!=null: break
+	if control==null:
+		fail("no legitimate coaching recipient",app);return
+	var prior_rating:=int(app.season.build.player(player).stats.pitching)
+	control.pressed.emit()
+	await get_tree().process_frame
+	if not shop._confirm.visible or not Store.Codec.same(slots(),opened):
+		fail("quote opened without safe confirmation",app);return
+	shop._confirm.canceled.emit()
+	shop._confirm.hide()
+	await get_tree().process_frame
+	if not Store.Codec.same(slots(),opened) or app.season.cash()!=12 or not exact_paid(app.season) \
+			or int(app.season.build.player(player).stats.pitching)!=prior_rating:
+		fail("cancel changed save, rating or balance",app);return
+	control.pressed.emit()
+	await get_tree().process_frame
+	if not shop._confirm.visible:
+		fail("quote could not reopen",app);return
+	var request_id:=str(shop._pending.get("id",""))
+	clock=Time.get_ticks_msec()
+	shop._confirm.confirmed.emit()
+	await get_tree().process_frame
+	var buy_ms:=Time.get_ticks_msec()-clock
+	var rating:=int(app.season.build.player(player).stats.pitching)
+	var command:Dictionary=app.season.build._events.back()
+	if not committed(opened) or not exact_paid(app.season) or app.season.cash()!=12-COST or rating!=prior_rating+1 \
+			or request_id.is_empty() or command.get("op")!="buy" or command.get("id")!=request_id or command.get("offer")!=offer_id \
+			or command.get("player")!=player or FileAccess.get_sha256(PAGE)!=PAGE.get_file().trim_suffix(".json"):
+		fail("purchase failed, double debited, or changed paid history",app);return
+	var final:=slots()
+	shop._confirm.confirmed.emit()
+	if is_instance_valid(control): control.pressed.emit()
+	await get_tree().process_frame
+	if not Store.Codec.same(slots(),final):
+		fail("stale duplicate changed save",app);return
+	print("CP1125_PURCHASE ",JSON.stringify({"continue_ms":continue_ms,"strict":strict,"open_ms":open_ms,"buy_ms":buy_ms,"slots":final,"opened":opened,"original":original,"page":FileAccess.get_sha256(PAGE),"item":CARD,"price":COST,"cash":app.season.cash(),"player":player,"rating":[prior_rating,rating],"offer":offer_id,"request":request_id}))
+	get_tree().quit()
