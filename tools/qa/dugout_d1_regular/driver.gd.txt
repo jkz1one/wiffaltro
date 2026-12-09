@@ -1,0 +1,153 @@
+extends Node
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const PAGE="584ab2fd1d18b67247c169b78640949cf88edb41cd7442233b8027394886e163"
+const PAGE_PATH=Store.INSTALLED_DUGOUT_D1_PAGES+"/"+PAGE+".json"
+const ROSTER=["player.indy_shaw","player.jo_lane","player.tess_vale","player.river_blake"]
+const SLOT=Store.INSTALLED_PATH
+
+func _ready() -> void: call_deferred("run")
+
+func failed(message:String,app:Node=null) -> void:
+	print("D1_REGULAR_FAIL ",message," ",app.get("notice") if is_instance_valid(app) else "")
+	get_tree().quit(5)
+
+func slots() -> Array:
+	return [FileAccess.get_sha256(SLOT),FileAccess.get_sha256(SLOT+".bak")]
+
+func button(root:Node,label:String) -> Button:
+	if root is Button and root.is_visible_in_tree() and not root.disabled and root.text==label: return root
+	for child:Node in root.get_children():
+		var found:=button(child,label)
+		if found!=null: return found
+	return null
+
+func same_history(s:SeasonState,expected:Dictionary) -> bool:
+	if s==null or s.phase!=SeasonState.Phase.REGULAR or not Store.Codec.same(s.picks,ROSTER) \
+			or not Store.Codec.same(s.league_rules,LeagueRules.capture_tier("dugout",1)): return false
+	var paid:=int(expected.round_index)
+	if s.round_index!=paid or s.results.size()!=3*paid or s.player_results.size()!=paid or s.physical.reports.size()!=2*paid \
+			or s.cash()!=int(expected.cash) or int(s.build.player(ROSTER[0]).stats.pitching)!=3 \
+			or not Store.Owner.Common._starter_dugout_rewards_match(s): return false
+	for id:int in range(3*paid):
+		var row:Dictionary=s.results[id]
+		if not Store.Codec.same([row.id,row.away_runs,row.home_runs],expected.scores[id]): return false
+		if id%3==0:
+			if not Store.Codec.same(s.player_results[id/3],row): return false
+		else:
+			if int(s.physical.reports[2*(id/3)+id%3-1].get("fixture",-1))!=id: return false
+	return true
+
+func held_result(s:SeasonState,expected:Dictionary) -> bool:
+	if not same_history(s,expected) or not expected.get("managed") is Array or expected.managed.size()!=2: return false
+	var pending:Dictionary=s.physical.pending
+	return pending.get("reports",[]).is_empty() and pending.get("human",[]).size()==13 \
+		and Store.Codec.same(pending.human.slice(0,3),[int(expected.round_index)*3,expected.managed[0],expected.managed[1]])
+
+func career_view(app:Node,state:String) -> bool:
+	var v:Dictionary=app.get("installed_dugout_d1_draft")
+	return v.get("state")==state and int(v.get("credits",-1))==211 and int(v.get("tier",-1))==1 \
+		and int(v.get("cpu_reports",-1))==0 and not v.get("closed",true)
+
+func run() -> void:
+	var mode:=OS.get_environment("W1122_MODE")
+	var expected:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or mode not in ["play","held"] \
+			or not expected is Dictionary or not Store.Codec.whole(expected.get("round_index"),2,8) \
+			or not expected.get("scores") is Array or expected.scores.size()!=3*int(expected.round_index) \
+			or not Store.Codec.whole(expected.get("cash"),0,100000) or not Store.Codec.same(expected.get("slots"),slots()) \
+			or FileAccess.get_sha256(PAGE_PATH)!=PAGE:
+		failed("isolated input and exact portable pins required");return
+	var app:=get_tree().current_scene
+	for frame:int in range(1200):
+		if app!=null and app.get("menu")!=null: break
+		await get_tree().process_frame
+		app=get_tree().current_scene
+	if not is_instance_valid(app):
+		failed("no native career app");return
+	var control:=button(app,"CONTINUE SAVED CAREER")
+	if control==null:
+		failed("no native Continue",app);return
+	var clock:=Time.get_ticks_msec()
+	control.pressed.emit()
+	var strict:bool=app.installed_dugout_d1_reading()
+	while app.installed_dugout_d1_reading() and Time.get_ticks_msec()<clock+730000:
+		await get_tree().process_frame
+	var continue_ms:=Time.get_ticks_msec()-clock
+	if app.installed_dugout_d1_reading() or FileAccess.get_sha256(PAGE_PATH)!=PAGE or not Store.Codec.same(slots(),expected.slots):
+		failed("Continue changed the exact source or could not finish",app);return
+	var s:SeasonState=Store._installed_dugout_d1_bound.get("draft")
+	if mode=="held":
+		if not career_view(app,"unpaid") or not held_result(s,expected):
+			failed("held match and earlier results did not restore",app);return
+		print("D1_REGULAR_RESTORE ",JSON.stringify({"round_index":expected.round_index,"slots":slots(),"page":PAGE,"scores":expected.scores,"managed":expected.managed,"cash":s.cash(),"continue_ms":continue_ms,"strict":strict}))
+		get_tree().quit();return
+	if not career_view(app,"paid") or not same_history(s,expected) or not s.physical.pending.is_empty():
+		failed("played fixture requires the exact paid prefix",app);return
+	await play(app,s,expected,continue_ms,strict)
+
+func play(app:Node,bound:SeasonState,expected:Dictionary,continue_ms:int,strict:bool) -> void:
+	var id:=3*int(expected.round_index)
+	var game:Dictionary=bound.pending_fixture()
+	var next:=button(app,"PLAY NEXT GAME")
+	if next==null or int(game.get("id",-1))!=id:
+		failed("earned fixture control not exposed",app);return
+	var start:=Time.get_ticks_msec()
+	next.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<start+120000: await get_tree().process_frame
+	var launch_ms:=Time.get_ticks_msec()-start
+	var lab:PitchBatLab=app.lab
+	var live:SeasonState=app.season
+	if app._fixture_id!=id or live==null or not is_instance_valid(lab) or lab._match_state==null or not lab._managed_match:
+		failed("native career did not launch the earned fixture",app);return
+	var team:TeamMatchState=lab._match_state.home_team if int(game.home)==0 else lab._match_state.away_team
+	var roster:Array=[]
+	for athlete:Variant in team.roster:
+		var player:PlayerDefinition=athlete.definition
+		roster.append(String(player.id))
+		if String(player.id)==ROSTER[0] and (player.control!=3 or player.stamina!=3):
+			failed("live coaching effect is absent",app);return
+	if not Store.Codec.same(roster,ROSTER) or not Store.Codec.same(slots(),expected.slots):
+		failed("live lineup or source slots changed",app);return
+	for frame:int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if lab._match_presentation_director.blocks_gameplay():
+		failed("native intro did not release",app);return
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=live.seed
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	print("D1_REGULAR_PLAYING ",id," ",lab._field_id)
+	start=Time.get_ticks_msec()
+	var done:=false
+	for frame:int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			done=true;break
+		if Time.get_ticks_msec()-start>240000: break
+	for frame:int in range(120):
+		if done and app._continue.visible and not app._continue.disabled: break
+		await get_tree().process_frame
+	if not done or not app._continue.visible or app._continue.disabled:
+		failed("native match did not expose the end-screen save",app);return
+	var result:Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	var field:=String(lab._field_id)
+	var plate_appearances:=int(lab._match_state.plate_appearance_number)
+	var clock:=Time.get_ticks_msec()
+	app._continue.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<clock+120000: await get_tree().process_frame
+	var next_slots:=slots()
+	var wanted:=expected.duplicate(true)
+	wanted.managed=result
+	if app.get("_busy") or is_instance_valid(app.lab) or next_slots[0]==expected.slots[0] or next_slots[1]!=expected.slots[0] \
+			or next_slots[0].length()!=64 or FileAccess.file_exists(SLOT+".tmp") or FileAccess.file_exists(SLOT+".bak.tmp") \
+			or FileAccess.get_sha256(PAGE_PATH)!=PAGE or not career_view(app,"unpaid") \
+			or not held_result(Store._installed_dugout_d1_bound.get("draft"),wanted):
+		failed("actual match result was not saved exactly unpaid",app);return
+	print("D1_REGULAR_HELD ",JSON.stringify({"round_index":int(expected.round_index),"slots":next_slots,"page":PAGE,"scores":expected.scores,"managed":result,"cash":expected.cash,"continue_ms":continue_ms,"strict":strict,"fixture":id,"away":int(game.away),"home":int(game.home),"field":field,"plate_appearances":plate_appearances,"play_ms":clock-start,"save_ms":Time.get_ticks_msec()-clock,"launch_ms":launch_ms}))
+	get_tree().quit()
