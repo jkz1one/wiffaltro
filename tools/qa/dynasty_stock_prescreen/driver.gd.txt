@@ -1,0 +1,120 @@
+extends Node
+
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const BuildCodec=preload("res://src/gameplay/season/successor_dynasty_owner_v1/build_codec.gd")
+const CAL="player.cal_mercer"
+const CURVE="pitch.overhand_knuckle_curve"
+const INPUTS={
+	"R5":["4ee78b7db6d77d49b3e4d2ad9db854a20f7f1863d86e7ebba220263a0284dbf3",58,5,[]],
+	"R7":["1836da792e899901f1c02ef9be9ff89de706b6f7dee78f0650cf1fe02213f6d8",82,7,[]],
+	"R8":["6dbbff46cde737355eef4a97b1cf350de2c18670eba9e66cc6552c9787f52422",100,8,[9,3,14]],
+	"R9":["c5d12bb56737f871e278bd5614c3c1a9c2cb012323ccd510c33962acfbeb8d99",118,9,[10,2,7]],
+}
+
+func _ready() -> void: call_deferred("run")
+
+func fail(message:String) -> void:
+	print("DYNASTY_DETACHED_FAIL ",message)
+	get_tree().quit(5)
+
+func step(before:SeasonBuild,command:Dictionary) -> SeasonBuild:
+	if before._visit.open==(command.op=="open") or before._requests.has(command.id) or before.revision()!=command.rev:
+		return null
+	var next:=before.candidate(command)
+	if next==null: return null
+	if not next._visit.open or next._visit.number!=before._visit.number or next.revision()!=before.revision()+1:
+		return null
+	if not Store.Codec.same(next._events.slice(0,-1),before._events) or not Store.Codec.same(next._events.back(),command):
+		return null
+	return next
+
+func shop_cmd(session:SeasonBuild,op:String,fields:Dictionary={}) -> Dictionary:
+	var rev:=session.revision()
+	var cmd:Dictionary={"id":("shop-open:%d" if op=="open" else "shop:%d")%rev,"rev":rev,"op":op}
+	cmd.merge(fields)
+	return cmd
+
+func eligible(session:SeasonBuild, offer:String, remove:String) -> bool:
+	var item:String=session._visit.offers[offer]
+	return session.targets(item).has({"player":CAL,"pitch":"","replace":remove})
+
+func lesson_cmd(session:SeasonBuild, offer:String, remove:String) -> Dictionary:
+	return shop_cmd(session,"buy",{"offer":offer,"mode":"use","player":CAL,"pitch":"","replace":remove})
+
+func forecast(source:SeasonBuild) -> Dictionary:
+	var before:=source.player(CAL)
+	var out:Dictionary={"first_rolls":0,"replacement_branches":0,"post_replace_rolls":0,"best":{}}
+	var cursor:SeasonBuild=source
+	var pre:Array[Dictionary]=[]
+	if not source._visit.open:
+		var open:=shop_cmd(source,"open")
+		cursor=step(source,open)
+		if cursor==null: return {}
+		pre.append(open)
+	while cursor!=null and cursor.cash()>0:
+		out.first_rolls+=1
+		for offer:String in cursor._visit.offers:
+			var item:=cursor.shop_item(cursor._visit.offers[offer])
+			var learned:String=item.get("recipe","")
+			if item.get("op")!="learn" or learned.is_empty() or learned==CURVE or not eligible(cursor,offer,CURVE): continue
+			var replace:=lesson_cmd(cursor,offer,CURVE)
+			var retired:=step(cursor,replace)
+			if retired==null: continue
+			out.replacement_branches+=1
+			var after:=retired.player(CAL)
+			if after.active.has(CURVE) or after.mastery.get(CURVE,0)!=2 or not after.active.has(learned): return {}
+			var actions:=pre.duplicate(true)
+			actions.append(replace)
+			var post:SeasonBuild=retired
+			while post!=null and post.cash()>0:
+				out.post_replace_rolls+=1
+				for second_offer:String in post._visit.offers:
+					var second:String=post._visit.offers[second_offer]
+					if second!="lesson."+CURVE or not eligible(post,second_offer,learned): continue
+					var relearn:=lesson_cmd(post,second_offer,learned)
+					var again:=step(post,relearn)
+					if again==null: continue
+					var profile:=again.player(CAL)
+					if not Store.Codec.same(profile.active,before.active) or profile.mastery.get(CURVE,0)!=2: return {}
+					for player:String in source.roster():
+						if player!=CAL and not Store.Codec.same(again.player(player),source.player(player)): return {}
+					var spend:=source.cash()-again.cash()
+					var path:=actions.duplicate(true)
+					path.append(relearn)
+					if out.best.is_empty() or spend<int(out.best.spend) or (spend==int(out.best.spend) and path.size()<out.best.commands.size()):
+						out.best={"commands":path,"spend":spend,"cash_after":again.cash(),"replacement":learned,
+							"replace_price":cursor.cash()-retired.cash(),"relearn_price":post.cash()-again.cash(),
+							"retired_at":after.mastery[CURVE],"restored_at":profile.mastery[CURVE]}
+				var reroll:=shop_cmd(post,"reroll")
+				post=step(post,reroll)
+				if post!=null: actions.append(reroll)
+		var reroll:=shop_cmd(cursor,"reroll")
+		cursor=step(cursor,reroll)
+		if cursor!=null: pre.append(reroll)
+	return out
+
+func run() -> void:
+	var dir:=OS.get_environment("W1140_ARCHIVES")
+	if not dir.begins_with("/tmp/wiffaltro-cp") or not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or FileAccess.file_exists(Store.INSTALLED_PATH):
+		fail("isolated no-save profile and fixed allowlist needed");return
+	for key:String in ["R8","R9","R7","R5"]:
+		var t:Array=INPUTS[key]
+		var path:=dir.path_join(key+".wrap")
+		if FileAccess.get_sha256(path)!=t[0]:
+			fail(key+" bytes fail archive pin");return
+		var parts:=FileAccess.get_file_as_string(path).split("\n",true,2)
+		var wire:Dictionary=JSON.parse_string(parts[2])
+		var data:Dictionary=wire.current.third.season.build
+		var started:=Time.get_ticks_msec()
+		var build:=BuildCodec.restore(data)
+		if build==null or build.cash()!=t[1] or build._visit.number!=t[2] or build.player(CAL).get("mastery",{}).get(CURVE,0)!=2:
+			fail(key+" build codec or paid state rejected");return
+		var result:=forecast(build)
+		if result.is_empty() or not Store.Codec.same(BuildCodec.capture(build),data) or FileAccess.get_sha256(path)!=t[0]:
+			fail(key+" detached state/original failed exact comparison");return
+		if not t[3].is_empty() and (not result.best.is_empty() or [result.first_rolls,result.replacement_branches,result.post_replace_rolls]!=t[3]):
+			fail(key+" does not match native-validated controls");return
+		print("DYNASTY_DETACHED_STOCK ",JSON.stringify({"id":key,"pin":t[0],"cash":t[1],"round":t[2],"ms":Time.get_ticks_msec()-started,"build_format":build._format,"has_special_order":not SeasonSchoolSponsors.active(build,"J01").is_empty(),"plan":result}))
+	if FileAccess.file_exists(Store.INSTALLED_PATH):
+		fail("detached probe wrote a career slot");return
+	get_tree().quit()
