@@ -1,0 +1,188 @@
+extends Node
+
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const SLOT=Store.INSTALLED_PATH
+const HEAD="fc14de360e061343709f2afa0da127dd83ea130c5faa97222e195bf583d410c5"
+const PAGES=["ec6e7cf59b93230341a5ae7cec986a0386da524c628931bc3cf0ce1b2ba74172","0d2734397f40658061b73c6a4b855155b1dc2225ac123c5b3db8c7d41022e865","6e9a9e5ae3528aff37654baf3a8153f82716962a78904fcde46b0726fb810228","080f72b6bd72d8f43eb311791661b8782219b4c4153a1e11c4156e24dff228b1"]
+const CAL="player.cal_mercer"
+const CURVE="pitch.overhand_knuckle_curve"
+const SPLIT="pitch.three_quarter_splitter"
+const COSTS=[0,12,4,6,8,10,12,14,16,12]
+
+func _ready() -> void: call_deferred("run")
+
+func fail(why:String,app:Node=null) -> void:
+	print("DYNASTY_BUYBACK_FAIL ",why," | ",app.get("notice") if is_instance_valid(app) else "")
+	get_tree().quit(5)
+
+func slots() -> Array:
+	return [FileAccess.get_sha256(SLOT),FileAccess.get_sha256(SLOT+".bak")]
+
+func safe() -> bool:
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-"): return false
+	for suffix:String in [".tmp",".bak.tmp"]:
+		if FileAccess.file_exists(SLOT+suffix): return false
+	for pin:String in PAGES:
+		if FileAccess.get_sha256(Store.INSTALLED_DUGOUT_D1_PAGES+"/"+pin+".json")!=pin: return false
+	return true
+
+func wire() -> Dictionary:
+	var chunks:=FileAccess.get_file_as_string(SLOT).split("\n",true,2)
+	if chunks.size()!=3 or chunks[0]!="WIFFALTRO-INSTALLED-CAREER-FORWARD-V1" or chunks[1]!=chunks[2].sha256_text(): return {}
+	var decoded:Variant=JSON.parse_string(chunks[2])
+	return decoded if decoded is Dictionary else {}
+
+func button(root:Node,label:String,meta:String="",match_value:Variant=null) -> Button:
+	if root is Button and root.is_visible_in_tree() and not root.disabled and (label.is_empty() or root.text==label):
+		if meta.is_empty() or (root.has_meta(meta) and Store.Codec.same(root.get_meta(meta),match_value)): return root
+	for child:Node in root.get_children():
+		var found:=button(child,label,meta,match_value)
+		if found!=null: return found
+	return null
+
+func commands() -> Array[Dictionary]:
+	var items:Array[Dictionary]=[{"id":"shop-open:22","op":"open","rev":22},
+		{"id":"shop:23","rev":23,"op":"buy","offer":"visit:10:roll:0:0","mode":"use","player":CAL,"pitch":"","replace":CURVE}]
+	for rev:int in range(24,31):
+		items.append({"id":"shop:%d"%rev,"rev":rev,"op":"reroll"})
+	items.append({"id":"shop:31","rev":31,"op":"buy","offer":"visit:10:roll:7:0","mode":"use","player":CAL,"pitch":"","replace":SPLIT})
+	return items
+
+func records(session:SeasonState) -> Array:
+	return session.results.map(func(x:Dictionary) -> Array: return [x.id,x.away_runs,x.home_runs])
+
+func baseline(app:Node,cash:int) -> SeasonState:
+	var v:Dictionary=app.get("installed_dugout_d1_draft")
+	if v.get("state")!="dynasty_postseason_ready" or v.get("postseason")!="semifinal" or v.get("ordinal")!=3 			or v.get("round")!=10 or v.get("cash")!=cash or v.get("credits")!=1054 or button(app,"OPEN DYNASTY SHOP")==null: return null
+	var data:=Store._installed_dugout_d1_shop_source(app.saved_bytes)
+	var live:SeasonState=data.get("session")
+	if live==null or live.cash()!=cash or live.results.size()!=30 or live.phase!=SeasonState.Phase.SEMIFINAL 			or not live.physical.pending.is_empty() or not Store.Codec.same(live.pending_fixture(),{"away":0,"home":4,"id":30,"round":10}): return null
+	var scores:Array=wire().current.third.season.state.results
+	if not Store.Codec.same(records(live),scores.map(func(x:Dictionary) -> Array:return [x.id,x.away_runs,x.home_runs])): return null
+	return live
+
+func proof(session:SeasonState,active:bool) -> bool:
+	var cal:=session.build.player(CAL)
+	return cal.mastery.get(CURVE,0)==2 and cal.active.has(CURVE)==active and cal.active.has(SPLIT)!=active 		and (active or cal.mastery.get(SPLIT,0)==1)
+
+func run() -> void:
+	var mode:=OS.get_environment("W1122_MODE")
+	var expected:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
+	if mode not in ["buy","cold"] or not expected is Array or not safe() or not Store.Codec.same(slots(),expected):
+		fail("exact isolated fixture and mode required");return
+	if mode=="buy" and not Store.Codec.same(expected,[HEAD,""]):
+		fail("buy requires untouched paid semifinal archive");return
+	var app:=get_tree().current_scene
+	for frame:int in range(1200):
+		if app!=null and app.get("menu")!=null: break
+		await get_tree().process_frame
+		app=get_tree().current_scene
+	if not is_instance_valid(app):
+		fail("native menu unavailable");return
+	var ctl:=button(app,"CONTINUE SAVED CAREER")
+	if ctl==null:
+		fail("native Continue unavailable",app);return
+	print("DYNASTY_BUYBACK_START ",mode)
+	var started:=Time.get_ticks_msec()
+	ctl.pressed.emit()
+	while app.installed_dugout_d1_reading() and Time.get_ticks_msec()<started+1000000:
+		await get_tree().process_frame
+	var read_ms:=Time.get_ticks_msec()-started
+	var session:=baseline(app,136 if mode=="buy" else 42)
+	if app.installed_dugout_d1_reading() or not safe() or not Store.Codec.same(slots(),expected) or session==null or not proof(session,true):
+		fail("native semifinal paid view, scores or Cal Level 2 mismatch",app);return
+	var recipe:=find_curve(session.player_definition(CAL))
+	if recipe==null or recipe.mastery_level!=2:
+		fail("restored roster recipe is not actual level 2",app);return
+	var plan:=commands()
+	var before_wire:=wire()
+	if mode=="cold":
+		var journal:Variant=before_wire.current.third.regular[-1].shop
+		if not Store.Codec.same(journal,plan) or session.build.revision()!=32:
+			fail("exact paid mastery journal did not survive cold Continue",app);return
+		print("DYNASTY_BUYBACK_COLD ",JSON.stringify({"read_ms":read_ms,"slots":slots(),"cash":42,"credits":1054,"scores":30,"level":recipe.mastery_level,"pages":PAGES}))
+		get_tree().quit();return
+	if session.build.revision()!=22 or session.build._visit.open:
+		fail("forecasted unopened visit revision did not match native build",app);return
+	var score_rows:=records(session)
+	var others:Dictionary={}
+	for player:String in session.picks:
+		if player!=CAL: others[player]=session.build.player(player)
+	print("DYNASTY_BUYBACK_ADMITTED ",read_ms)
+	var prior:=slots()
+	var opened:=Time.get_ticks_msec()
+	button(app,"OPEN DYNASTY SHOP").pressed.emit()
+	await get_tree().process_frame
+	var shop:Node=app.get("_installed_dugout_d1_shop")
+	if not is_instance_valid(shop) or not shop.visible or app.season==null or not committed(prior) or app.season.build.revision()!=23:
+		fail("native market open did not commit once",app);return
+	if not Store.Codec.same(app.season.build._events.back(),plan[0]) or app.season.cash()!=136:
+		fail("native market opened with unexpected event or Cash",app);return
+	print("DYNASTY_BUYBACK_OPEN ",Time.get_ticks_msec()-opened)
+	var cash:=136
+	var steps:Array=[]
+	for i:int in range(1,plan.size()):
+		var cmd:Dictionary=plan[i]
+		var from:=slots()
+		var start:=Time.get_ticks_msec()
+		if app.season.build.revision()!=cmd.rev or app.season.cash()!=cash:
+			fail("stale native revision before action %d"%i,app);return
+		if cmd.op=="reroll":
+			var roll:=button(shop,"Reroll individual offers • %d Cash"%COSTS[i])
+			if roll==null:
+				fail("native reroll quote not available",app);return
+			roll.pressed.emit()
+		else:
+			var item:String=app.season.build._visit.offers.get(cmd.offer,"")
+			var wanted:String="lesson."+SPLIT if i==1 else "lesson."+CURVE
+			var buy:=button(shop,"BUY AND USE","offer",cmd.offer)
+			if buy==null or item!=wanted:
+				fail("exact preforecast native offer not present",app);return
+			buy.pressed.emit()
+			await get_tree().process_frame
+			var who:Dictionary={"player":CAL,"pitch":"","replace":cmd.replace}
+			var target:=button(shop,"","target",who)
+			if target==null or not target.text.ends_with("learned level %d"%(1 if i==1 else 2)):
+				fail("actual Cal replacement choice or advertised level differed",app);return
+			target.pressed.emit()
+		await get_tree().process_frame
+		var confirm:ConfirmationDialog=shop.get("_confirm")
+		if not is_instance_valid(confirm) or not confirm.visible or not Store.Codec.same(shop.get("_base_archive_quote"),cmd) 				or not Store.Codec.same(slots(),from):
+			fail("native exact quote missing or preview wrote a save",app);return
+		confirm.get_ok_button().pressed.emit()
+		await get_tree().process_frame
+		cash-=int(COSTS[i])
+		if not committed(from) or app.season==null or app.season.cash()!=cash or app.season.build.revision()!=int(cmd.rev)+1 				or not Store.Codec.same(app.season.build._events.back(),cmd) or not proof(app.season,i==plan.size()-1) 				or not Store.Codec.same(records(app.season),score_rows):
+			fail("native commit %d did not match price, mastery, scores or bytes"%i,app);return
+		for player:String in others:
+			if not Store.Codec.same(app.season.build.player(player),others[player]):
+				fail("another player's profile changed",app);return
+		var now:=slots()
+		confirm.confirmed.emit()
+		await get_tree().process_frame
+		if not Store.Codec.same(slots(),now) or app.season.cash()!=cash:
+			fail("duplicate native confirmation wrote or charged",app);return
+		steps.append([i,cmd.op,COSTS[i],cash,Time.get_ticks_msec()-start,now[0]])
+		print("DYNASTY_BUYBACK_STEP ",JSON.stringify(steps.back()))
+	var after:=wire()
+	var out:Variant=after.current.third.regular[-1].shop
+	var reg:Variant=after.current.third.regular.duplicate(true)
+	reg[-1].shop=[]
+	if not Store.Codec.same(out,plan) or not Store.Codec.same(reg,before_wire.current.third.regular) 			or not Store.Codec.same(after.head,before_wire.head) or not Store.Codec.same(after.current.archive,before_wire.current.archive) or not safe():
+		fail("payout history or prior title bytes changed",app);return
+	recipe=find_curve(app.season.player_definition(CAL))
+	if recipe==null or recipe.mastery_level!=2:
+		fail("native recipe level did not match paid reacquisition",app);return
+	print("DYNASTY_BUYBACK_PAID ",JSON.stringify({"read_ms":read_ms,"slots":slots(),"cash":cash,"credits":1054,"scores":30,
+		"level":recipe.mastery_level,"pages":PAGES,"steps":steps}))
+	get_tree().quit()
+
+func committed(before:Array) -> bool:
+	var after:=slots()
+	return safe() and after[0].length()==64 and after[0]!=before[0] and after[1]==before[0]
+
+func find_curve(player:PlayerDefinition) -> PitchDefinition:
+	if player!=null:
+		for item:PitchDefinition in player.starting_pitches:
+			if String(item.id)==CURVE: return item
+	return null
