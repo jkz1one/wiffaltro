@@ -17,3 +17,10 @@ Only ordinary individual rerolls are covered. The result may identify a
 stock sequence to qualify natively or rule out this exact ordinary search.
 It does not authorize a saved state, prove an installed transaction, measure
 Continue time, or qualify mastery through rollover or on-field behavior.
+
+The separately pinned Round 10 snapshot is the earned semifinal Shop, not a
+third ordinary-round control. It requires 136 Season Cash, unopened visit 10,
+the actual away semifinal fixture 30, 30 paid scores and no held result.
+The two early installed forecasts are rechecked as controls before it runs.
+A candidate from this boundary still needs the installed owner and native
+Shop to admit and commit the exact commands.
