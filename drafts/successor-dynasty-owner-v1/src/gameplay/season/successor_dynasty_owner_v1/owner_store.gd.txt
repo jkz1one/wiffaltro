@@ -17924,18 +17924,30 @@ static func _dynasty_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 			or source.get("dynasty_next",{}).is_empty() or source.get("dynasty_third",{}).is_empty(): return PackedStringArray()
 	var current: Dictionary=source.dynasty_third
 	if current.has("close") or current.has("playoffs"): return PackedStringArray()
-	if current.get("regular",[]).is_empty() and not Codec.keys(current,["event","season"]): return PackedStringArray()
+	if current.get("regular",[]).is_empty() and not Codec.keys(current,["event","season"]) \
+			and not _dynasty_checkpoint_paid_opener(current): return PackedStringArray()
 	var pins:=PackedStringArray(source.head.pages)
 	for link: Dictionary in source.dynasty_compact_history:
 		if not BaseArchive._digest(link.get("sha256")): return PackedStringArray()
 		pins.append(link.sha256)
 	return pins
 
-# The new year is already authoritative only after strict replay or the
-# native rollover writer. This admits its empty pregame image, not a held
-# opener, a first paid round, or another new proof authority.
+# Require the exact settled Opening Day wire. No CPU hold, later shop
+# operation, or alternate proof can obtain eligibility from this branch.
+static func _dynasty_checkpoint_paid_opener(current: Dictionary) -> bool:
+	return Codec.keys(current,["event","season","opening"]) and current.get("season") is Dictionary \
+		and current.get("opening") is Dictionary and not current.opening.is_empty() \
+		and _earned_dynasty_second_round_wire(current)
+
+
 static func _dynasty_checkpoint_active(source: Dictionary,active: SeasonState) -> bool:
-	if not Codec.keys(source.dynasty_third,["event","season"]):
+	var current: Dictionary=source.dynasty_third
+	if _dynasty_checkpoint_paid_opener(current):
+		return Adapter.scope("dynasty",active) and active.phase==SeasonState.Phase.REGULAR \
+			and active._dynasty_start.get("season_ordinal")==source.dynasty_compact_ordinal \
+			and _earned_dynasty_opening_settled(active,current.opening) \
+			and Owner.WorkshopApply.native_season_valid(active)
+	if not Codec.keys(current,["event","season"]):
 		return _earned_dynasty_regular_ready(active) \
 			and (active.physical.pending.is_empty() or _earned_dynasty_regular_pending(active.physical.pending,active.round_index))
 	if not Adapter.scope("dynasty",active) or active.phase!=SeasonState.Phase.REGULAR \
@@ -18918,7 +18930,9 @@ static func _write_installed_earned_dynasty_third_opening(source: Dictionary,exp
 	var saved: bool=_write_exact_bytes(staged.bytes,expected)
 	saving=false
 	if not saved: return {}
-	return _bind_installed_earned_dynasty_third(staged.bytes,prior,current)
+	var view:=_bind_installed_earned_dynasty_third(staged.bytes,prior,current)
+	if not opening.is_empty() and not view.is_empty(): view["dynasty_refresh_after_menu"]=true
+	return view
 
 # The settlement producer independently reconstructed the exact pending
 # wire and compared the results and all six wallets with the live projection.
