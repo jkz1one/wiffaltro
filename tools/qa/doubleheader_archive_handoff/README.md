@@ -42,3 +42,10 @@ then settles Game 1 and verifies that a duplicate settlement writes
 nothing. The exact paired journal, all three scores, the one payment, and
 the next Game 2 control must survive `paid_first` in a fresh process.
 Neither mode plays or settles the return leg.
+
+`return_live` uses the verified paid 3–7 opener. It opens the actual return
+game and compares all eight live players' starting stamina to the exact paid
+workload from Game 1, after home/away reverse. It asserts the new pitch count
+is zero, then exits without a write. `archive_paid` independently reopens
+the historical complete two-leg pair with its exact six scores, shop journal,
+titles and balances. It does not settle another game.
