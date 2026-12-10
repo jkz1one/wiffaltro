@@ -17920,19 +17920,36 @@ static func _dynasty_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 			or source.get("dynasty_compact_history",[]).size()!=1 or source.get("dynasty",{}).is_empty() \
 			or source.get("dynasty_next",{}).is_empty() or source.get("dynasty_third",{}).is_empty(): return PackedStringArray()
 	var current: Dictionary=source.dynasty_third
-	if current.has("close") or current.has("playoffs") or current.get("regular",[]).is_empty(): return PackedStringArray()
+	if current.has("close") or current.has("playoffs"): return PackedStringArray()
+	if current.get("regular",[]).is_empty() and not Codec.keys(current,["event","season"]): return PackedStringArray()
 	var pins:=PackedStringArray(source.head.pages)
 	for link: Dictionary in source.dynasty_compact_history:
 		if not BaseArchive._digest(link.get("sha256")): return PackedStringArray()
 		pins.append(link.sha256)
 	return pins
 
+# The new year is already authoritative only after strict replay or the
+# native rollover writer. This admits its empty pregame image, not a held
+# opener, a first paid round, or another new proof authority.
+static func _dynasty_checkpoint_active(source: Dictionary,active: SeasonState) -> bool:
+	if not Codec.keys(source.dynasty_third,["event","season"]):
+		return _earned_dynasty_regular_ready(active) \
+			and (active.physical.pending.is_empty() or _earned_dynasty_regular_pending(active.physical.pending,active.round_index))
+	if not Adapter.scope("dynasty",active) or active.phase!=SeasonState.Phase.REGULAR \
+			or active.round_index!=0 or active.picks.size()!=4 or active.cash()!=0 \
+			or not active.results.is_empty() or not active.player_results.is_empty() \
+			or active.physical.cursor!=0 or not active.physical.reports.is_empty() or not active.physical.pending.is_empty():
+		return false
+	var fixture:=active.pending_fixture()
+	return active._dynasty_start.get("season_ordinal")==source.dynasty_compact_ordinal \
+		and fixture.get("id")==0 and fixture.get("round")==0 and (fixture.get("away")==0 or fixture.get("home")==0)
+
+
 static func _dynasty_checkpoint_boundaries(source: Dictionary,base: SeasonState,first: SeasonState,second: SeasonState,active: SeasonState) -> bool:
 	return base!=null and first!=null and second!=null and active!=null \
 		and not preload("earned_dugout_d1.gd").needs_wallet_types(base) \
 		and _earned_dynasty_close_boundary(first) and _earned_dynasty_close_boundary(second) \
-		and _earned_dynasty_regular_ready(active) \
-		and (active.physical.pending.is_empty() or _earned_dynasty_regular_pending(active.physical.pending,active.round_index)) \
+		and _dynasty_checkpoint_active(source,active) \
 		and not _earned_dynasty_active_preceding_close(source).is_empty()
 
 
@@ -18787,7 +18804,11 @@ static func _start_installed_earned_dynasty_later(app: Variant) -> Dictionary:
 	saving=true
 	var saved: bool=_keep_installed_dugout_d1_page(expected) and _write_exact_bytes(body,expected)
 	saving=false
-	return _bind_installed_earned_dynasty_third(body,prior,staged.season) if saved else {}
+	if not saved: return {}
+	var view:=_bind_installed_earned_dynasty_third(body,prior,staged.season)
+	if not view.is_empty() and int(staged.staged.current.ordinal)==4:
+		_refresh_dynasty_checkpoint_after_commit(body)
+	return view
 
 
 static func _bind_installed_earned_dynasty_third(body: PackedByteArray,prior: Dictionary,third: SeasonState) -> Dictionary:
