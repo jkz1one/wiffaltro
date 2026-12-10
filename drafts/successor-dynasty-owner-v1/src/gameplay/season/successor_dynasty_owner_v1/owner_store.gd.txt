@@ -17925,7 +17925,7 @@ static func _dynasty_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	var current: Dictionary=source.dynasty_third
 	if current.has("close") or current.has("playoffs"): return PackedStringArray()
 	if current.get("regular",[]).is_empty() and not Codec.keys(current,["event","season"]) \
-			and not _dynasty_checkpoint_paid_opener(current): return PackedStringArray()
+			and not _dynasty_checkpoint_paid_opener(current) and not _dynasty_checkpoint_held_opener(current): return PackedStringArray()
 	var pins:=PackedStringArray(source.head.pages)
 	for link: Dictionary in source.dynasty_compact_history:
 		if not BaseArchive._digest(link.get("sha256")): return PackedStringArray()
@@ -17940,8 +17940,27 @@ static func _dynasty_checkpoint_paid_opener(current: Dictionary) -> bool:
 		and _earned_dynasty_second_round_wire(current)
 
 
+# Only a carried Opening Day hold with the existing canonical witness
+# and ordered CPU receipts is eligible. Never synthesize a payout or match.
+static func _dynasty_checkpoint_held_opener(current: Dictionary) -> bool:
+	return Codec.keys(current,["event","season","opening"]) and current.get("season") is Dictionary \
+		and current.get("opening") is Dictionary and current.opening.is_empty() \
+		and _earned_dynasty_second_round_wire(current)
+
+
 static func _dynasty_checkpoint_active(source: Dictionary,active: SeasonState) -> bool:
 	var current: Dictionary=source.dynasty_third
+	if _dynasty_checkpoint_held_opener(current):
+		var fixture:=active.pending_fixture()
+		return Adapter.scope("dynasty",active) and active.phase==SeasonState.Phase.REGULAR \
+			and active._dynasty_start.get("season_ordinal")==source.dynasty_compact_ordinal \
+			and active.round_index==0 and active.picks.size()==4 and active.cash()==0 \
+			and active.results.is_empty() and active.player_results.is_empty() \
+			and active.physical.cursor==0 and active.physical.reports.is_empty() \
+			and fixture.get("id")==0 and fixture.get("round")==0 and (fixture.get("away")==0 or fixture.get("home")==0) \
+			and _earned_dynasty_opening_pending(active.physical.pending) \
+			and Owner.WorkshopApply.native_season_valid(active) \
+			and Owner.WorkshopApply.pending_property_valid(active,active.physical.pending)
 	if _dynasty_checkpoint_paid_opener(current):
 		return Adapter.scope("dynasty",active) and active.phase==SeasonState.Phase.REGULAR \
 			and active._dynasty_start.get("season_ordinal")==source.dynasty_compact_ordinal \
@@ -18931,7 +18950,8 @@ static func _write_installed_earned_dynasty_third_opening(source: Dictionary,exp
 	saving=false
 	if not saved: return {}
 	var view:=_bind_installed_earned_dynasty_third(staged.bytes,prior,current)
-	if not opening.is_empty() and not view.is_empty(): view["dynasty_refresh_after_menu"]=true
+	if not view.is_empty() and (not opening.is_empty() or source.get("dynasty_compact_ordinal")==4):
+		view["dynasty_refresh_after_menu"]=true
 	return view
 
 # The settlement producer independently reconstructed the exact pending
