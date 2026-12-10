@@ -56,3 +56,11 @@ end-screen Save. The Game 1 journal, three paid scores and balances stay
 unchanged; only the real held Game 2 result is appended to the pending
 state. `held_return` cold-opens those exact slots, leaving Game 2 unpaid
 with its first CPU game next. Neither mode pays Game 2.
+
+For the held 2–12 Yard Club loss from the active test career, `pay_return`
+uses both native CPU controls, adopts their exact reports, pays Game 2
+through the native settlement action and checks that repeating settlement
+writes neither slot. `paid_return` reopens the same paid pair from a fresh
+profile. Verify all six actual scores, both title pages, 24 Season Cash,
+433 Club Credits and the next playable pair; this is not playoff or
+higher-tier coverage.
