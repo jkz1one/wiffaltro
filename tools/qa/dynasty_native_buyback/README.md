@@ -16,3 +16,12 @@ profile. It verifies the same 10 Shop journal commands and the actual
 restored player's level-2 recipe with no new writes. The distinct live
 semifinal pitch and inactive carry at a later season rollover are not
 qualified by this probe. Do not package this engineering entry for users.
+
+The separate `field` mode starts from the independently backed paid
+checkpoint. After the same exact cold admission it opens the real away
+semifinal using the native lifecycle. The game's normal automated inputs
+play until Cal releases the Curve. The probe checks the attached live
+pitch, actual flight parameters and advancing ball against the Level 2
+recipe and authored Level 1 control. It exits without saving a match or
+changing either slot. This does not prove a full semifinal result, the
+next Dynasty season, a Mac build or visual polish.

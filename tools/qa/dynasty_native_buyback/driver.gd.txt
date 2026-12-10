@@ -2,6 +2,8 @@ extends Node
 
 const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
 const SLOT=Store.INSTALLED_PATH
+const StyleV7=preload("res://src/gameplay/pitching/successor_v7/pitch_style_materializer.gd")
+const CatalogV7=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
 const HEAD="fc14de360e061343709f2afa0da127dd83ea130c5faa97222e195bf583d410c5"
 const PAGES=["ec6e7cf59b93230341a5ae7cec986a0386da524c628931bc3cf0ce1b2ba74172","0d2734397f40658061b73c6a4b855155b1dc2225ac123c5b3db8c7d41022e865","6e9a9e5ae3528aff37654baf3a8153f82716962a78904fcde46b0726fb810228","080f72b6bd72d8f43eb311791661b8782219b4c4153a1e11c4156e24dff228b1"]
 const CAL="player.cal_mercer"
@@ -68,7 +70,7 @@ func proof(session:SeasonState,active:bool) -> bool:
 func run() -> void:
 	var mode:=OS.get_environment("W1122_MODE")
 	var expected:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
-	if mode not in ["buy","cold"] or not expected is Array or not safe() or not Store.Codec.same(slots(),expected):
+	if mode not in ["buy","cold","field"] or not expected is Array or not safe() or not Store.Codec.same(slots(),expected):
 		fail("exact isolated fixture and mode required");return
 	if mode=="buy" and not Store.Codec.same(expected,[HEAD,""]):
 		fail("buy requires untouched paid semifinal archive");return
@@ -96,10 +98,14 @@ func run() -> void:
 		fail("restored roster recipe is not actual level 2",app);return
 	var plan:=commands()
 	var before_wire:=wire()
-	if mode=="cold":
+	if mode in ["cold","field"]:
 		var journal:Variant=before_wire.current.third.regular[-1].shop
 		if not Store.Codec.same(journal,plan) or session.build.revision()!=32:
 			fail("exact paid mastery journal did not survive cold Continue",app);return
+		if mode=="field":
+			print("DYNASTY_BUYBACK_FIELD_READY ",read_ms)
+			await field(app,expected,session,read_ms)
+			return
 		print("DYNASTY_BUYBACK_COLD ",JSON.stringify({"read_ms":read_ms,"slots":slots(),"cash":42,"credits":1054,"scores":30,"level":recipe.mastery_level,"pages":PAGES}))
 		get_tree().quit();return
 	if session.build.revision()!=22 or session.build._visit.open:
@@ -186,3 +192,76 @@ func find_curve(player:PlayerDefinition) -> PitchDefinition:
 		for item:PitchDefinition in player.starting_pitches:
 			if String(item.id)==CURVE: return item
 	return null
+
+func field(app:Node,expected:Array,restored:SeasonState,read_ms:int) -> void:
+	var play:=button(app,"PLAY DYNASTY SEMIFINAL")
+	if play==null:
+		fail("paid career did not offer the native semifinal",app);return
+	var started:=Time.get_ticks_msec()
+	play.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<started+180000:
+		await get_tree().process_frame
+	var launch:=Time.get_ticks_msec()-started
+	var lab:PitchBatLab=app.lab
+	var state:SeasonState=app.season
+	if app.get("_busy") or app._fixture_id!=30 or state==null or not is_instance_valid(lab) or lab._match_state==null or not lab._managed_match 			or not Store.Codec.same(state.pending_fixture(),{"away":0,"home":4,"id":30,"round":10}):
+		fail("native away semifinal did not launch",app);return
+	var player:PlayerMatchState
+	for athlete:PlayerMatchState in lab._match_state.away_team.roster:
+		if String(athlete.definition.id)==CAL: player=athlete
+	var recipe:=find_curve(player.definition if player!=null else null)
+	if recipe==null or recipe.mastery_level!=2:
+		fail("Cal's live semifinal roster does not carry relearned level",app);return
+	var catalog:int=restored.build._book._pitch_catalog_version
+	var level_one:PitchDefinition
+	if catalog==CatalogV7.VERSION: level_one=StyleV7.materialize(CURVE,1,int(player.definition.pitching_style))
+	elif catalog==ExpandedSeasonCatalog.VERSION: level_one=ExpandedSeasonCatalog.mastered(CURVE,1)
+	elif catalog==WorkingPitchCatalog.VERSION: level_one=WorkingPitchCatalog.mastered(CURVE,1)
+	else: level_one=PitchMastery.apply(ContentDB.get_pitch(StringName(CURVE)),1)
+	if level_one==null:
+		fail("authored Level 1 control missing",app);return
+	print("DYNASTY_BUYBACK_FIELD_ROSTER ",launch," catalog ",catalog," mastery ",recipe.mastery_level)
+	var level_one_scales:Array=scales(level_one)
+	var expected_scales:Array=scales(recipe)
+	if near(level_one_scales,expected_scales):
+		fail("live Level 2 recipe was physically identical to authored Level 1 control",app);return
+	for frame:int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if lab._match_presentation_director.blocks_gameplay():
+		fail("live presentation did not release",app);return
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=state.seed
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	var start_flight:=Time.get_ticks_msec()
+	for frame:int in range(42000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END or Time.get_ticks_msec()-start_flight>210000: break
+		if lab._automation.releases.is_empty(): continue
+		var last:Dictionary=lab._automation.releases.back()
+		var actor:PitchFlightActor=lab._pitch_actor
+		if last.get("player")!=CAL or last.get("recipe")!=CURVE or actor==null or not actor.running 				or actor.state==null or actor.parameters==null or String(actor.state.pitch_id)!=CURVE: continue
+		if actor.state.elapsed_time<0.02: continue
+		var applied:Array=scales(actor.parameters)
+		if not near(applied,expected_scales) or near(applied,level_one_scales) 				or actor.state.position.distance_to(actor.parameters.position)<0.05 or last.get("paid",0.0)<=0.0:
+			fail("released pitch lost its mastery parameters or did not move",app);return
+		if not safe() or not Store.Codec.same(slots(),expected):
+			fail("read-only live pitch changed either save",app);return
+		print("DYNASTY_BUYBACK_FIELD ",JSON.stringify({"read_ms":read_ms,"launch_ms":launch,"fixture":30,
+			"field":String(lab._field_id),"cash":42,"credits":1054,"slots":slots(),"pages":PAGES,"level":recipe.mastery_level,
+			"actual_release":last,"release_count":lab._automation.releases.size(),"elapsed_seconds":actor.state.elapsed_time,
+			"distance_m":actor.state.position.distance_to(actor.parameters.position),"scales_live":applied,
+			"scales_recipe":expected_scales,"scales_level_one_control":level_one_scales}))
+		get_tree().quit();return
+	fail("no Cal Curve release occurred in the bounded actual simulation",app)
+
+func scales(source:Variant) -> Array:
+	return [source.mastery_movement_scale,source.mastery_late_bias,source.mastery_noise_scale]
+
+func near(a:Array,b:Array) -> bool:
+	if a.size()!=b.size(): return false
+	for i:int in a.size():
+		if not is_equal_approx(float(a[i]),float(b[i])): return false
+	return true
