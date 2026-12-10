@@ -1,0 +1,116 @@
+extends Node
+
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const SLOT=Store.INSTALLED_PATH
+const BASE="ec6e7cf59b93230341a5ae7cec986a0386da524c628931bc3cf0ce1b2ba74172"
+const D1="cf8c0bfa3e2edfec8b4837fc7fa6b0078f2ffa52e9aa46e5e269712e420e653a"
+const CHAMPION="d2858a1543cd43782d85896f37c5c71aec06ac966c7a3965df1b7efaa4d77349"
+const PICKS=["Mika Reed","Tess Vale","Rowan Chase","Remy Cruz"]
+const IDS=["player.mika_reed","player.tess_vale","player.rowan_chase","player.remy_cruz"]
+
+func _ready() -> void: call_deferred("run")
+
+func fail(message:String,app:Node=null) -> void:
+	print("DH_HANDOFF_FAIL ",message," ",app.get("notice") if is_instance_valid(app) else "")
+	get_tree().quit(5)
+
+func slots() -> Array:
+	return [FileAccess.get_sha256(SLOT),FileAccess.get_sha256(SLOT+".bak")]
+
+func page(pin:String) -> String:
+	return FileAccess.get_sha256(Store.INSTALLED_DUGOUT_D1_PAGES+"/"+pin+".json")
+
+func clean() -> bool:
+	return not FileAccess.file_exists(SLOT+".tmp") and not FileAccess.file_exists(SLOT+".bak.tmp")
+
+func button(root:Node,label:String) -> Button:
+	if root is Button and root.is_visible_in_tree() and not root.disabled and root.text==label: return root
+	for child:Node in root.get_children():
+		var found:=button(child,label)
+		if found!=null: return found
+	return null
+
+func view(app:Node) -> Dictionary:
+	return app.get("installed_dugout_d1_draft")
+
+func drafted(app:Node,picks:Array) -> bool:
+	var v:=view(app)
+	return v.get("state")=="doubleheader_draft" and v.get("cash")==0 and v.get("credits")==433 \
+		and v.get("round")==0 and Store.Codec.same(v.get("picks"),picks) and clean() and page(BASE)==BASE and page(D1)==D1
+
+func committed(before:Array) -> bool:
+	var after:=slots()
+	return after[0].length()==64 and after[0]!=before[0] and after[1]==before[0]
+
+func run() -> void:
+	var mode:=OS.get_environment("W1122_MODE")
+	var expected:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
+	if mode not in ["handoff","cold"] or not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") \
+			or not expected is Array or not Store.Codec.same(expected,slots()) or not clean() or page(BASE)!=BASE:
+		fail("exact isolated profile required");return
+	if mode=="handoff" and (not Store.Codec.same(expected,[CHAMPION,""]) or not page(D1).is_empty()):
+		fail("champion origin must have only original inputs");return
+	if mode=="cold" and page(D1)!=D1:
+		fail("both exact title pages are required");return
+	var app:=get_tree().current_scene
+	for frame:int in range(1200):
+		if app!=null and app.get("menu")!=null: break
+		await get_tree().process_frame
+		app=get_tree().current_scene
+	if not is_instance_valid(app):
+		fail("no native menu");return
+	var ctl:=button(app,"CONTINUE SAVED CAREER")
+	if ctl==null:
+		fail("no native Continue",app);return
+	var started:=Time.get_ticks_msec()
+	ctl.pressed.emit()
+	while app.installed_dugout_d1_reading() and Time.get_ticks_msec()<started+730000:
+		await get_tree().process_frame
+	var read_ms:=Time.get_ticks_msec()-started
+	if app.installed_dugout_d1_reading() or not Store.Codec.same(slots(),expected) or page(BASE)!=BASE or not clean():
+		fail("Continue did not preserve exact slots and page",app);return
+	if mode=="cold":
+		if not drafted(app,IDS) or button(app,"PLAY PAIR 1, GAME 1")==null:
+			fail("complete paired draft did not reopen",app);return
+		print("DH_HANDOFF_REOPEN ",JSON.stringify({"read_ms":read_ms,"slots":slots(),"picks":IDS,"credits":433,"cash":0,"pages":[BASE,D1]}))
+		get_tree().quit();return
+	var v:=view(app)
+	var d2:=button(app,"START DUGOUT D2 DRAFT")
+	var dh:=button(app,"START DOUBLEHEADER BASE")
+	if not v.get("closed",false) or v.get("finish")!="final_champion" or v.get("cash")!=175 or v.get("credits")!=433 \
+			or d2==null or dh==null:
+		fail("champion did not offer both earned choices",app);return
+	dh.pressed.emit()
+	var dialog:ConfirmationDialog=app.get("_lifecycle_dialog")
+	if not is_instance_valid(dialog) or not dialog.visible or dialog.title!="Start Doubleheader Base?":
+		fail("native paired confirmation unavailable",app);return
+	dialog.get_cancel_button().pressed.emit()
+	await get_tree().process_frame
+	if dialog.visible or not Store.Codec.same(slots(),expected) or page(BASE)!=BASE or not page(D1).is_empty() or not clean():
+		fail("Cancel was not read-only",app);return
+	print("DH_HANDOFF_CANCEL ",read_ms)
+	dh=button(app,"START DOUBLEHEADER BASE")
+	if dh==null:
+		fail("paired choice vanished after cancel",app);return
+	dh.pressed.emit()
+	if not dialog.visible:
+		fail("could not reopen paired confirmation",app);return
+	dialog.get_ok_button().pressed.emit()
+	await get_tree().process_frame
+	if not committed(expected) or not drafted(app,[]):
+		fail("earned draft did not preserve exact title pages and funds",app);return
+	var picked:Array=[]
+	for i:int in range(PICKS.size()):
+		var pick:=button(app,PICKS[i])
+		if pick==null:
+			fail("historically earned pick not offered: "+PICKS[i],app);return
+		var before:=slots()
+		pick.pressed.emit()
+		await get_tree().process_frame
+		picked.append(IDS[i])
+		if not committed(before) or not drafted(app,picked):
+			fail("pick did not commit exactly once: "+PICKS[i],app);return
+	if button(app,"PLAY PAIR 1, GAME 1")==null:
+		fail("completed draft did not offer first paired game",app);return
+	print("DH_HANDOFF_DRAFT ",JSON.stringify({"read_ms":read_ms,"slots":slots(),"picks":picked,"credits":433,"cash":0,"pages":[BASE,D1]}))
+	get_tree().quit()
