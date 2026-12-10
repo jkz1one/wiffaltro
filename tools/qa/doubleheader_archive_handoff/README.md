@@ -34,5 +34,11 @@ must be disposable under `/tmp/wiffaltro-qa-data-*`.
   history or balances. `held_first` reopens those exact committed slots in
   a fresh process and checks that only the unpaid managed result is present
   and the next CPU game is available.
-- This QA does not play the CPU games, settle either leg, or qualify higher
-  difficulties, a fresh championship lineage, Dynasty or macOS.
+- This QA does not qualify higher difficulties, a fresh championship
+  lineage, Dynasty or macOS.
+
+For the verified 3–7 held opener, `pay_first` uses both native CPU controls,
+then settles Game 1 and verifies that a duplicate settlement writes
+nothing. The exact paired journal, all three scores, the one payment, and
+the next Game 2 control must survive `paid_first` in a fresh process.
+Neither mode plays or settles the return leg.
