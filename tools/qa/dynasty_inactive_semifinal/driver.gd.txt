@@ -1,0 +1,159 @@
+extends Node
+
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const SLOT=Store.INSTALLED_PATH
+const HEAD="39cdfa0e088e57e5b03748168e6a426042f0bf4dc235d84ae8aaedaaefd97589"
+const BACK="a1e80f416b9707b4895279f3ffd119414c617e88bcb833dc435291d653e9046b"
+const PAGES=["ec6e7cf59b93230341a5ae7cec986a0386da524c628931bc3cf0ce1b2ba74172","0d2734397f40658061b73c6a4b855155b1dc2225ac123c5b3db8c7d41022e865","6e9a9e5ae3528aff37654baf3a8153f82716962a78904fcde46b0726fb810228","080f72b6bd72d8f43eb311791661b8782219b4c4153a1e11c4156e24dff228b1"]
+const CAL="player.cal_mercer"
+const CURVE="pitch.overhand_knuckle_curve"
+const SPLIT="pitch.three_quarter_splitter"
+
+func _ready() -> void: call_deferred("run")
+
+func fail(why:String,app:Node=null) -> void:
+	print("DYNASTY_INACTIVE_FAIL ",why," | ",app.get("notice") if is_instance_valid(app) else "")
+	get_tree().quit(5)
+
+func slots() -> Array:
+	return [FileAccess.get_sha256(SLOT),FileAccess.get_sha256(SLOT+".bak")]
+
+func safe() -> bool:
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-"): return false
+	for suffix:String in [".tmp",".bak.tmp"]:
+		if FileAccess.file_exists(SLOT+suffix): return false
+	for pin:String in PAGES:
+		if FileAccess.get_sha256(Store.INSTALLED_DUGOUT_D1_PAGES+"/"+pin+".json")!=pin: return false
+	return true
+
+func wire() -> Dictionary:
+	var chunks:=FileAccess.get_file_as_string(SLOT).split("\n",true,2)
+	if chunks.size()!=3 or chunks[0]!="WIFFALTRO-INSTALLED-CAREER-FORWARD-V1" or chunks[1]!=chunks[2].sha256_text(): return {}
+	var decoded:Variant=JSON.parse_string(chunks[2])
+	return decoded if decoded is Dictionary else {}
+
+func button(root:Node,label:String,meta:String="",match_value:Variant=null) -> Button:
+	if root is Button and root.is_visible_in_tree() and not root.disabled and (label.is_empty() or root.text==label):
+		if meta.is_empty() or (root.has_meta(meta) and Store.Codec.same(root.get_meta(meta),match_value)): return root
+	for child:Node in root.get_children():
+		var found:=button(child,label,meta,match_value)
+		if found!=null: return found
+	return null
+
+func current() -> Dictionary:
+	return wire().get("current",{}).get("third",{}).get("season",{})
+
+func inactive(value:Dictionary) -> bool:
+	var player:Dictionary=value.get("build",{}).get("book",{}).get("_players",{}).get(CAL,{})
+	return not player.is_empty() and player.mastery.get(CURVE,0)==2 and player.mastery.get(SPLIT,0)==1 		and not player.active.has(CURVE) and player.active.has(SPLIT)
+
+func held(app:Node) -> bool:
+	var v:Dictionary=app.get("installed_dugout_d1_draft")
+	var season:=current()
+	var p:Dictionary=season.get("physical",{}).get("pending",{})
+	return (
+		v.get("state")=="dynasty_pending" and v.get("postseason")=="semifinal" and v.get("ordinal")==3
+		and v.get("cash")==124 and v.get("credits")==1054 and v.get("round")==11 and v.get("reports")==0
+		and season.state.results.size()==30 and season.state.round_index==10 and inactive(season)
+		and p.get("human",[]).size()==13 and p.human[0]==30 and p.get("reports",[]).is_empty()
+		and Store.Codec.same(v.get("score",[]),p.human.slice(1,3))
+	)
+
+func run() -> void:
+	var mode:=OS.get_environment("W1122_MODE")
+	var expected:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
+	if mode not in ["inactive_play","inactive_held"] or not expected is Array or not safe() or not Store.Codec.same(slots(),expected):
+		fail("exact isolated fixture and mode required");return
+	if mode=="inactive_play" and not Store.Codec.same(expected,[HEAD,BACK]):
+		fail("untouched verified retirement slot pair required");return
+	var app:=get_tree().current_scene
+	for frame:int in range(1200):
+		if app!=null and app.get("menu")!=null: break
+		await get_tree().process_frame
+		app=get_tree().current_scene
+	if not is_instance_valid(app):
+		fail("native menu unavailable");return
+	var ctl:=button(app,"CONTINUE SAVED CAREER")
+	if ctl==null:
+		fail("native Continue unavailable",app);return
+	print("DYNASTY_INACTIVE_START ",mode)
+	var started:=Time.get_ticks_msec()
+	ctl.pressed.emit()
+	while app.installed_dugout_d1_reading() and Time.get_ticks_msec()<started+1000000:
+		await get_tree().process_frame
+	var read_ms:=Time.get_ticks_msec()-started
+	if app.installed_dugout_d1_reading() or not safe() or not Store.Codec.same(slots(),expected) or not inactive(current()):
+		fail("inactive personal memory did not survive Continue",app);return
+	if mode=="inactive_held":
+		if not held(app):
+			fail("cold held semifinal did not reopen unpaid",app);return
+		print("DYNASTY_INACTIVE_HELD_RESTORE ",JSON.stringify({"read_ms":read_ms,"slots":slots(),"cash":124,"credits":1054,
+			"score":current().physical.pending.human.slice(1,3),"pages":PAGES,"mastery":2,"active":false}))
+		get_tree().quit();return
+	var v:Dictionary=app.get("installed_dugout_d1_draft")
+	var play:=button(app,"PLAY DYNASTY SEMIFINAL")
+	if v.get("state")!="dynasty_postseason_ready" or v.get("postseason")!="semifinal" or v.get("ordinal")!=3 			or v.get("round")!=10 or v.get("cash")!=124 or v.get("credits")!=1054 or play==null:
+		fail("expected paid semifinal with retired Curve",app);return
+	var model:=Store._installed_dugout_d1_shop_source(app.saved_bytes)
+	var native:SeasonState=model.get("session")
+	var old:=current()
+	if native==null or native.results.size()!=30 or native.build.player(CAL).active.has(CURVE) 			or native.build.player(CAL).mastery.get(CURVE,0)!=2:
+		fail("owner-validated history or retirement is wrong",app);return
+	print("DYNASTY_INACTIVE_ADMITTED ",read_ms)
+	started=Time.get_ticks_msec()
+	play.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<started+180000: await get_tree().process_frame
+	var launch_ms:=Time.get_ticks_msec()-started
+	var lab:PitchBatLab=app.lab
+	var live:SeasonState=app.season
+	if app.get("_busy") or app._fixture_id!=30 or live==null or not is_instance_valid(lab) or lab._match_state==null 			or not lab._managed_match or not Store.Codec.same(live.pending_fixture(),{"away":0,"home":4,"id":30,"round":10}):
+		fail("native away semifinal fixture did not launch",app);return
+	var cal:PlayerMatchState
+	for player:PlayerMatchState in lab._match_state.away_team.roster:
+		if String(player.definition.id)==CAL: cal=player
+	if cal==null:
+		fail("Cal absent from live lineup",app);return
+	var active:Array=[]
+	for pitch:PitchDefinition in cal.definition.starting_pitches: active.append(String(pitch.id))
+	if CURVE in active or SPLIT not in active:
+		fail("actual live roster did not reflect inactive Curve and active Splitter",app);return
+	var clock:=0
+	for frame:int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if lab._match_presentation_director.blocks_gameplay():
+		fail("native intro did not release",app);return
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=live.seed
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	var match_started:=Time.get_ticks_msec()
+	var done:=false
+	for frame:int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			done=true;break
+		if Time.get_ticks_msec()-match_started>240000: break
+	for frame:int in range(120):
+		if done and app._continue.visible and not app._continue.disabled: break
+		await get_tree().process_frame
+	if not done or not app._continue.visible or app._continue.disabled:
+		fail("native semifinal did not expose end-screen save",app);return
+	var score:Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	var field:=String(lab._field_id)
+	var appearances:=int(lab._match_state.plate_appearance_number)
+	clock=Time.get_ticks_msec()
+	var play_ms:=clock-match_started
+	app._continue.pressed.emit()
+	await get_tree().process_frame
+	while app.get("_busy") and Time.get_ticks_msec()<clock+120000: await get_tree().process_frame
+	if app.get("_busy") or is_instance_valid(app.lab) or not safe() or slots()[1]!=HEAD or slots()[0]==HEAD 			or not held(app) or not Store.Codec.same(current().physical.pending.human.slice(1,3),score) 			or not Store.Codec.same(current().state.results,old.state.results):
+		fail("actual semifinal held score changed the paid history or mastery",app);return
+	print("DYNASTY_INACTIVE_HELD ",JSON.stringify({"slots":slots(),"score":score,"field":field,"fixture":30,
+		"appearances":appearances,"cash":124,"credits":1054,"pages":PAGES,"read_ms":read_ms,"launch_ms":launch_ms,
+		"play_ms":play_ms,"save_ms":Time.get_ticks_msec()-clock,"mastery":2,"active":false}))
+	get_tree().quit()
