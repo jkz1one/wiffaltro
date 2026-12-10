@@ -2,7 +2,12 @@ extends Node
 
 const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
 const SLOT=Store.INSTALLED_PATH
-const HEAD="c5d12bb56737f871e278bd5614c3c1a9c2cb012323ccd510c33962acfbeb8d99"
+const TARGETS={
+	"c5d12bb56737f871e278bd5614c3c1a9c2cb012323ccd510c33962acfbeb8d99":{"round":9,"cash":118,"scores":27},
+	"6dbbff46cde737355eef4a97b1cf350de2c18670eba9e66cc6552c9787f52422":{"round":8,"cash":100,"scores":24},
+}
+var head_pin: String
+var target: Dictionary
 const PAGES=["ec6e7cf59b93230341a5ae7cec986a0386da524c628931bc3cf0ce1b2ba74172","0d2734397f40658061b73c6a4b855155b1dc2225ac123c5b3db8c7d41022e865","6e9a9e5ae3528aff37654baf3a8153f82716962a78904fcde46b0726fb810228","080f72b6bd72d8f43eb311791661b8782219b4c4153a1e11c4156e24dff228b1"]
 const CAL="player.cal_mercer"
 const CURVE="pitch.overhand_knuckle_curve"
@@ -14,7 +19,7 @@ func fail(why:String,app:Node=null) -> void:
 	get_tree().quit(5)
 
 func exact() -> bool:
-	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or FileAccess.get_sha256(SLOT)!=HEAD:
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or head_pin.is_empty() or FileAccess.get_sha256(SLOT)!=head_pin:
 		return false
 	for suffix:String in [".bak",".tmp",".bak.tmp"]:
 		if FileAccess.file_exists(SLOT+suffix): return false
@@ -98,7 +103,9 @@ func score_rows(rows:Array) -> Array:
 	return rows.map(func(row:Dictionary) -> Array: return [row.id,row.away_runs,row.home_runs])
 
 func run() -> void:
-	if not exact():
+	head_pin=FileAccess.get_sha256(SLOT) if FileAccess.file_exists(SLOT) else ""
+	target=TARGETS.get(head_pin,{})
+	if target.is_empty() or not exact():
 		fail("exact isolated earned Season 3 archive required");return
 	var app:=get_tree().current_scene
 	for frame:int in range(1200):
@@ -118,14 +125,14 @@ func run() -> void:
 	var read_ms:=Time.get_ticks_msec()-started
 	var v:Dictionary=app.get("installed_dugout_d1_draft")
 	if app.installed_dugout_d1_reading() or not exact() or v.get("state")!="dynasty_paid" or v.get("ordinal")!=3 \
-			or v.get("round")!=9 or v.get("cash")!=118 or v.get("credits")!=1054 or v.get("results",[]).size()!=3 \
+			or v.get("round")!=target.round or v.get("cash")!=target.cash or v.get("credits")!=1054 or v.get("results",[]).size()!=3 \
 			or button(app,"OPEN DYNASTY SHOP")==null:
-		fail("menu differs from paid Round 9: %s"%JSON.stringify({"state":v.get("state"),"ordinal":v.get("ordinal"),
+		fail("menu differs from pinned paid round: %s"%JSON.stringify({"state":v.get("state"),"ordinal":v.get("ordinal"),
 			"round":v.get("round"),"cash":v.get("cash"),"credits":v.get("credits"),"visible_scores":v.get("results",[]).size(),
 			"shop_button":button(app,"OPEN DYNASTY SHOP")!=null,"exact":exact(),"read_ms":read_ms}),app);return
 	var shop:=Store._installed_dugout_d1_shop_source(app.saved_bytes)
 	var baseline:SeasonState=shop.get("session")
-	if baseline==null or baseline.cash()!=118 or baseline.results.size()!=27:
+	if baseline==null or baseline.cash()!=target.cash or baseline.results.size()!=target.scores:
 		fail("native Shop did not expose the full typed paid state",app);return
 	var parts:=FileAccess.get_file_as_string(SLOT).split("\n",true,2)
 	var wire:Dictionary=JSON.parse_string(parts[2])
@@ -140,10 +147,10 @@ func run() -> void:
 	print("DYNASTY_MEMORY_ADMITTED ",read_ms," ms; paid Curve Level 2 and intact archive")
 	var forecast_start:=Time.get_ticks_msec()
 	var plan:=forecast(baseline)
-	if plan.is_empty() or plan.first_rolls<1 or not exact() or baseline.cash()!=118 or baseline.build.revision()!=revision \
+	if plan.is_empty() or plan.first_rolls<1 or not exact() or baseline.cash()!=target.cash or baseline.build.revision()!=revision \
 			or not Store.Codec.same(baseline.build.player(CAL),active) or app.saved_bytes!=saved_revision:
 		fail("forecast was not a verified read-only detached exercise",app);return
 	print("DYNASTY_MEMORY_FORECAST ",JSON.stringify({"read_ms":read_ms,"forecast_ms":Time.get_ticks_msec()-forecast_start,
-		"head":HEAD,"pages":PAGES,"cash":118,"credits":1054,"scores":27,"round":9,"ordinal":3,
+		"head":head_pin,"pages":PAGES,"cash":target.cash,"credits":1054,"scores":target.scores,"round":target.round,"ordinal":3,
 		"recipe":CURVE,"starting_level":2,"visit":baseline.build._visit.number,"plan":plan}))
 	get_tree().quit()

@@ -1,10 +1,13 @@
 # Earned Dynasty personal pitch memory QA
 
-This engineering-only Godot entry opens the immutable generated Season 3,
-Round 9 archive through the installed Linux Continue menu. It checks a real
-paid Level 2 Overhand Knuckle-Curve, 27 scores, 118 Season Cash and 1,054
-Club Credits. The four pinned dependencies must match; the fixture has no
-backup slot. Run only on a fresh isolated generated test profile.
+This engineering-only Godot entry opens one of two immutable generated
+Season 3 archives through the installed Linux Continue menu. It checks
+a real paid Level 2 Overhand Knuckle-Curve and exactly 1,054 Club Credits.
+The supported snapshots are paid Round 8 (24 scores, 100 Season Cash) and
+paid Round 9 (27 scores, 118 Cash). Both require the same four pinned
+dependencies and have no backup slot. Run only on an isolated generated
+test profile. The menu's last three scores and the restored typed season's
+entire paid score list must both match the exact archive.
 
 The forecast reuses the installed shop's detached reducer with the genuine
 visit and revisions. It enumerates ordinary affordable individual rerolls
