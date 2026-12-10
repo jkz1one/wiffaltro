@@ -16876,7 +16876,9 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		if named_draft==null or not _matches(expected): return {}
 		_invalidate()
 		_installed_named_base_bound=expected.duplicate()
-		if paired: _remember_verified_doubleheader(source)
+		if paired:
+			_remember_verified_doubleheader(source)
+			_remember_doubleheader_career_checkpoint(source,named_draft)
 		elif EarnedNamedBase.target(source.named_base)=="scramble" and reader.scramble_strict_revision(expected):
 			_remember_verified_scramble(source)
 			_remember_scramble_origin(source,reader.scramble_origin_wire(expected))
@@ -18042,10 +18044,77 @@ static func _open_dynasty_checkpoint(expected: PackedByteArray,source: Dictionar
 	return view
 
 
+# A paired season can use the same authenticated image as the other
+# careers, while its earned-title reader and paired rules remain authoritative.
+static func _doubleheader_career_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+	if OS.get_name()!="Linux" or not source.has("named_base"): return PackedStringArray()
+	var value: Dictionary=source.named_base
+	var keys: Array=["kind","version","head","offer","receipt","current","aggregate"]
+	if value.has("rounds"): keys.append("rounds")
+	if EarnedNamedBase.target(value)!="doubleheader" or not Codec.keys(value,keys): return PackedStringArray()
+	var image: Dictionary=value.current
+	var known: Array=EarnedNamedBase.page_ids(value)
+	if known.size()!=2 or source.pages.size()!=2 or not Codec.same(known,value.head.pages): return PackedStringArray()
+	var round: Variant=image.get("state",{}).get("round_index")
+	var held: bool=not image.get("physical",{}).get("pending",{}).is_empty()
+	var paid: Array=value.get("rounds",[])
+	if not Codec.whole(round,0,2) or paid.size()!=int(round) or (int(round)==0 and not held) or (int(round)==2 and held):
+		return PackedStringArray()
+	return PackedStringArray(known)
+
+
+static func _doubleheader_career_checkpoint_shape(draft: SeasonState,source: Dictionary) -> bool:
+	if draft==null or draft.career==null or draft.physical==null or draft.build==null or draft.opponents==null \
+			or draft.phase!=SeasonState.Phase.REGULAR or draft.picks.size()!=4 or not EarnedNamedBase._paired_current(draft):
+		return false
+	var round: int=draft.round_index
+	var pending: Dictionary=draft.physical.pending
+	var record: Dictionary=source.named_base
+	if draft.results.size()!=round*3 or draft.player_results.size()!=round or draft.physical.reports.size()!=round*2 \
+			or draft.physical.cursor!=round*2 or record.get("rounds",[]).size()!=round: return false
+	if not pending.is_empty() and (not EarnedNamedBase.Paired.bound_shape(pending) or pending.human[0]!=round*3):
+		return false
+	return Codec.same(Adapter.Ordinary._capture_structural(draft),record.current)
+
+
+static func _doubleheader_career_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+	if saving or _ticket!=null or expected!=_installed_named_base_bound or not _installed_dugout_d1_lane(): return false
+	var current:=_installed_dugout_d1_source()
+	return current.get("bytes")==expected and _doubleheader_career_checkpoint_pins(current)==pins
+
+
+# Strict adoption and the canonical paired writer are the only producers.
+static func _remember_doubleheader_career_checkpoint(source: Dictionary,draft: SeasonState) -> void:
+	var pins:=_doubleheader_career_checkpoint_pins(source)
+	if pins.is_empty() or not _doubleheader_career_checkpoint_current(source.bytes,pins): return
+	var image:=CareerCheckpointCodec.capture_checkpoint_image(draft,_doubleheader_career_checkpoint_shape.bind(source))
+	if image.is_empty(): return
+	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,
+		source.bytes,pins,image,_doubleheader_career_checkpoint_current.bind(source.bytes,pins))
+
+
+static func _open_doubleheader_career_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
+	var pins:=_doubleheader_career_checkpoint_pins(source)
+	if pins.is_empty(): return {}
+	var raw:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,expected,pins)
+	var draft:=CareerCheckpointCodec.hydrate_checkpoint_image(raw,_doubleheader_career_checkpoint_shape.bind(source))
+	if draft==null or not _matches(expected): return {}
+	var current:=_installed_dugout_d1_source()
+	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _doubleheader_career_checkpoint_pins(current)!=pins:
+		return {}
+	var view:=_installed_named_base_view(expected,current.named_base,draft)
+	if view.is_empty(): return {}
+	_invalidate()
+	_installed_named_base_bound=expected.duplicate()
+	return view
+
+
 static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or not _installed_dugout_d1_lane() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.get("bytes")!=expected: return {}
+	if source.has("named_base") and EarnedNamedBase.target(source.named_base)=="doubleheader":
+		return _open_doubleheader_career_checkpoint(expected,source)
 	if not source.has("equipment_d2") and not source.has("equipment_d3"):
 		if source.get("tier")==1: return _open_dugout_d1_regular_checkpoint(expected,source)
 		return _open_dynasty_checkpoint(expected,source)
@@ -19663,6 +19732,9 @@ static func _write_installed_doubleheader_checkpoint(source: Dictionary,expected
 	if not saved: return {}
 	_installed_named_base_bound=materialized.bytes
 	_remember_verified_doubleheader({"bytes":materialized.bytes,"named_base":materialized.value})
+	var durable:=_installed_dugout_d1_source()
+	if durable.get("bytes")==materialized.bytes:
+		_remember_doubleheader_career_checkpoint(durable,native)
 	return _installed_named_base_view(materialized.bytes,materialized.value,native)
 
 # Only the exact installed App can open the authored opening fixture. The
