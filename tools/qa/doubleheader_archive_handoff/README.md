@@ -49,3 +49,10 @@ workload from Game 1, after home/away reverse. It asserts the new pitch count
 is zero, then exits without a write. `archive_paid` independently reopens
 the historical complete two-leg pair with its exact six scores, shop journal,
 titles and balances. It does not settle another game.
+
+On the same currently verified paid opener, `play_return` checks carried
+workload at native startup, then plays the actual return game through its
+end-screen Save. The Game 1 journal, three paid scores and balances stay
+unchanged; only the real held Game 2 result is appended to the pending
+state. `held_return` cold-opens those exact slots, leaving Game 2 unpaid
+with its first CPU game next. Neither mode pays Game 2.

@@ -45,7 +45,7 @@ func committed(before:Array) -> bool:
 func run() -> void:
 	var mode:=OS.get_environment("W1122_MODE")
 	var expected:Variant=JSON.parse_string(OS.get_environment("W1122_EXPECT"))
-	if mode not in ["handoff","cold","play_first","held_first","pay_first","paid_first","return_live","archive_paid"] or not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") \
+	if mode not in ["handoff","cold","play_first","held_first","pay_first","paid_first","return_live","archive_paid","play_return","held_return"] or not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") \
 			or not expected is Array or not Store.Codec.same(expected,slots()) or not clean() or page(BASE)!=BASE:
 		fail("exact isolated profile required");return
 	if mode=="handoff" and (not Store.Codec.same(expected,[CHAMPION,""]) or not page(D1).is_empty()):
@@ -69,11 +69,17 @@ func run() -> void:
 	var read_ms:=Time.get_ticks_msec()-started
 	if app.installed_dugout_d1_reading() or not Store.Codec.same(slots(),expected) or page(BASE)!=BASE or not clean():
 		fail("Continue did not preserve exact slots and page",app);return
-	if mode=="return_live":
+	if mode in ["return_live","play_return"]:
 		if not valid_paid(app):
 			fail("verified paid opener required",app);return
-		await verify_return(app,expected,read_ms)
+		await verify_return(app,expected,read_ms,mode=="play_return")
 		return
+	if mode=="held_return":
+		var pending:=saved_pending()
+		if not valid_return_hold(app,pending):
+			fail("current return game did not cold reopen",app);return
+		print("DH_PAIR_RETURN_RESTORE ",JSON.stringify({"read_ms":read_ms,"slots":slots(),"score":pending.human.slice(1,3),"cash":view(app).cash,"pages":[BASE,D1]}))
+		get_tree().quit();return
 	if mode=="archive_paid":
 		if not check_archived_pair(app):
 			fail("historical paid pair, receipts or next pair did not restore",app);return
@@ -183,6 +189,13 @@ func play_first(app:Node,expected:Array,read_ms:int) -> void:
 		roster.append(String(athlete.definition.id))
 	if not Store.Codec.same(roster,IDS) or not Store.Codec.same(slots(),expected):
 		fail("live lineup or source slots changed",app);return
+	await finish_managed(app,expected,read_ms,launch_ms,false)
+
+func finish_managed(app:Node,expected:Array,read_ms:int,launch_ms:int,second:bool) -> void:
+	var lab:PitchBatLab=app.lab
+	var live:SeasonState=app.season
+	var fixture:Dictionary=live.pending_fixture()
+	var clock:=0
 	for frame:int in range(1800):
 		if not lab._match_presentation_director.blocks_gameplay(): break
 		await get_tree().physics_frame
@@ -216,10 +229,11 @@ func play_first(app:Node,expected:Array,read_ms:int) -> void:
 	await get_tree().process_frame
 	while app.get("_busy") and Time.get_ticks_msec()<clock+120000: await get_tree().process_frame
 	var pending:=saved_pending()
-	if app.get("_busy") or is_instance_valid(app.lab) or not committed(expected) or not valid_hold(app,pending) \
+	var hold_ok:=valid_return_hold(app,pending) if second else valid_hold(app,pending)
+	if app.get("_busy") or is_instance_valid(app.lab) or not committed(expected) or not hold_ok \
 			or not Store.Codec.same(pending.human.slice(1,3),score):
 		fail("actual managed result was not saved exactly unpaid",app);return
-	print("DH_PAIR_HELD ",JSON.stringify({"slots":slots(),"score":score,"field":field,"away":int(fixture.away),"home":int(fixture.home),"pages":[BASE,D1],"read_ms":read_ms,"launch_ms":launch_ms,
+	print(("DH_PAIR_RETURN_HELD " if second else "DH_PAIR_HELD "),JSON.stringify({"slots":slots(),"score":score,"field":field,"away":int(fixture.away),"home":int(fixture.home),"pages":[BASE,D1],"read_ms":read_ms,"launch_ms":launch_ms,
 		"play_ms":play_ms,"save_ms":Time.get_ticks_msec()-clock,"appearances":appearances}))
 	get_tree().quit()
 
@@ -297,7 +311,7 @@ func check_archived_pair(app:Node) -> bool:
 		and Store.Codec.same(score_rows(v.results),[[0,8,9],[1,3,0],[2,11,9],[3,2,5],[4,5,3],[5,2,3]]) \
 		and clean() and page(BASE)==BASE and page(D1)==D1 and button(app,"PLAY PAIR 2, GAME 1")!=null
 
-func verify_return(app:Node,expected:Array,read_ms:int) -> void:
+func verify_return(app:Node,expected:Array,read_ms:int,play:bool) -> void:
 	var first:Dictionary=saved_payload().current.state.results[0]
 	var signed_sides:Array=first.doubleheader_evidence
 	if signed_sides.size()!=2 or first.away!=0 or first.home!=5:
@@ -340,4 +354,21 @@ func verify_return(app:Node,expected:Array,read_ms:int) -> void:
 	if not Store.Codec.same(slots(),expected) or page(BASE)!=BASE or page(D1)!=D1 or not clean():
 		fail("read-only return launch altered saved career",app);return
 	print("DH_PAIR_RETURN_LIVE ",JSON.stringify({"read_ms":read_ms,"launch_ms":launch_ms,"slots":slots(),"fixture":3,"away":5,"home":0,"field":String(lab._field_id),"players":result,"pages":[BASE,D1]}))
-	get_tree().quit()
+	if play:
+		await finish_managed(app,expected,read_ms,launch_ms,true)
+	else:
+		get_tree().quit()
+
+
+func valid_return_hold(app:Node,pending:Dictionary) -> bool:
+	var v:=view(app)
+	var wire:=saved_payload()
+	return (
+		v.get("state")=="doubleheader_held" and v.get("round")==1 and v.get("cash")==12
+		and v.get("credits")==433 and Store.Codec.same(v.get("picks"),IDS)
+		and Store.Codec.same(score_rows(v.results),[[0,3,7],[1,3,0],[2,11,9]])
+		and wire.get("rounds",[]).size()==1 and wire.rounds[0].pending.reports.size()==2
+		and pending.get("human",[]).size()==14 and pending.human[0]==3
+		and not pending.get("binding",{}).is_empty() and pending.get("reports",[]).is_empty()
+		and button(app,"PLAY CPU GAME 1 OF 2")!=null and clean() and page(BASE)==BASE and page(D1)==D1
+	)
