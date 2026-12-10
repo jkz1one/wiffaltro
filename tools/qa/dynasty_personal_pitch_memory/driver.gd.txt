@@ -1,0 +1,149 @@
+extends Node
+
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const SLOT=Store.INSTALLED_PATH
+const HEAD="c5d12bb56737f871e278bd5614c3c1a9c2cb012323ccd510c33962acfbeb8d99"
+const PAGES=["ec6e7cf59b93230341a5ae7cec986a0386da524c628931bc3cf0ce1b2ba74172","0d2734397f40658061b73c6a4b855155b1dc2225ac123c5b3db8c7d41022e865","6e9a9e5ae3528aff37654baf3a8153f82716962a78904fcde46b0726fb810228","080f72b6bd72d8f43eb311791661b8782219b4c4153a1e11c4156e24dff228b1"]
+const CAL="player.cal_mercer"
+const CURVE="pitch.overhand_knuckle_curve"
+
+func _ready() -> void: call_deferred("run")
+
+func fail(why:String,app:Node=null) -> void:
+	print("DYNASTY_MEMORY_FAIL ",why," | ",app.get("notice") if is_instance_valid(app) else "")
+	get_tree().quit(5)
+
+func exact() -> bool:
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-qa-data-") or FileAccess.get_sha256(SLOT)!=HEAD:
+		return false
+	for suffix:String in [".bak",".tmp",".bak.tmp"]:
+		if FileAccess.file_exists(SLOT+suffix): return false
+	for pin:String in PAGES:
+		if FileAccess.get_sha256(Store.INSTALLED_DUGOUT_D1_PAGES+"/"+pin+".json")!=pin: return false
+	return true
+
+func button(root:Node,label:String) -> Button:
+	if root is Button and root.is_visible_in_tree() and not root.disabled and root.text==label: return root
+	for child:Node in root.get_children():
+		var found:=button(child,label)
+		if found!=null: return found
+	return null
+
+func shop_cmd(session:SeasonState,op:String,fields:Dictionary={}) -> Dictionary:
+	var rev:=session.build.revision()
+	var cmd:Dictionary={"id":("shop-open:%d" if op=="open" else "shop:%d")%rev,"rev":rev,"op":op}
+	cmd.merge(fields)
+	return cmd
+
+func eligible(session:SeasonState, offer:String, remove:String) -> bool:
+	var item:String=session.build._visit.offers[offer]
+	return session.build.targets(item).has({"player":CAL,"pitch":"","replace":remove})
+
+func lesson_cmd(session:SeasonState, offer:String, remove:String) -> Dictionary:
+	return shop_cmd(session,"buy",{"offer":offer,"mode":"use","player":CAL,"pitch":"","replace":remove})
+
+func forecast(source:SeasonState) -> Dictionary:
+	var before:=source.build.player(CAL)
+	var out:Dictionary={"first_rolls":0,"replacement_branches":0,"post_replace_rolls":0,"best":{}}
+	var cursor:SeasonState=source
+	var pre:Array[Dictionary]=[]
+	if not source.build._visit.open:
+		var open:=shop_cmd(source,"open")
+		cursor=Store._installed_earned_dynasty_shop_step(source,open)
+		if cursor==null: return {}
+		pre.append(open)
+	while cursor!=null and cursor.cash()>0:
+		out.first_rolls+=1
+		for offer:String in cursor.build._visit.offers:
+			var item:=cursor.build.shop_item(cursor.build._visit.offers[offer])
+			var learned:String=item.get("recipe","")
+			if item.get("op")!="learn" or learned.is_empty() or learned==CURVE or not eligible(cursor,offer,CURVE): continue
+			var replace:=lesson_cmd(cursor,offer,CURVE)
+			var retired:=Store._installed_earned_dynasty_shop_step(cursor,replace)
+			if retired==null: continue
+			out.replacement_branches+=1
+			var after:=retired.build.player(CAL)
+			if after.active.has(CURVE) or after.mastery.get(CURVE,0)!=2 or not after.active.has(learned): return {}
+			var actions:=pre.duplicate(true)
+			actions.append(replace)
+			var post:SeasonState=retired
+			while post!=null and post.cash()>0:
+				out.post_replace_rolls+=1
+				for second_offer:String in post.build._visit.offers:
+					var second:String=post.build._visit.offers[second_offer]
+					if second!="lesson."+CURVE or not eligible(post,second_offer,learned): continue
+					var relearn:=lesson_cmd(post,second_offer,learned)
+					var again:=Store._installed_earned_dynasty_shop_step(post,relearn)
+					if again==null: continue
+					var profile:=again.build.player(CAL)
+					if not Store.Codec.same(profile.active,before.active) or profile.mastery.get(CURVE,0)!=2: return {}
+					for player:String in source.picks:
+						if player!=CAL and not Store.Codec.same(again.build.player(player),source.build.player(player)): return {}
+					var spend:=source.cash()-again.cash()
+					var path:=actions.duplicate(true)
+					path.append(relearn)
+					if out.best.is_empty() or spend<int(out.best.spend) or (spend==int(out.best.spend) and path.size()<out.best.commands.size()):
+						out.best={"commands":path,"spend":spend,"cash_after":again.cash(),"replacement":learned,
+							"replace_price":cursor.cash()-retired.cash(),"relearn_price":post.cash()-again.cash(),
+							"retired_at":after.mastery[CURVE],"restored_at":profile.mastery[CURVE]}
+				var reroll:=shop_cmd(post,"reroll")
+				post=Store._installed_earned_dynasty_shop_step(post,reroll)
+				if post!=null: actions.append(reroll)
+		var reroll:=shop_cmd(cursor,"reroll")
+		cursor=Store._installed_earned_dynasty_shop_step(cursor,reroll)
+		if cursor!=null: pre.append(reroll)
+	return out
+
+func score_rows(rows:Array) -> Array:
+	return rows.map(func(row:Dictionary) -> Array: return [row.id,row.away_runs,row.home_runs])
+
+func run() -> void:
+	if not exact():
+		fail("exact isolated earned Season 3 archive required");return
+	var app:=get_tree().current_scene
+	for frame:int in range(1200):
+		if app!=null and app.get("menu")!=null: break
+		await get_tree().process_frame
+		app=get_tree().current_scene
+	if not is_instance_valid(app):
+		fail("native menu unavailable");return
+	var ctl:=button(app,"CONTINUE SAVED CAREER")
+	if ctl==null:
+		fail("native Continue unavailable",app);return
+	var started:=Time.get_ticks_msec()
+	print("DYNASTY_MEMORY_START verified exact isolated inputs; activating native Continue")
+	ctl.pressed.emit()
+	while app.installed_dugout_d1_reading() and Time.get_ticks_msec()<started+1050000:
+		await get_tree().process_frame
+	var read_ms:=Time.get_ticks_msec()-started
+	var v:Dictionary=app.get("installed_dugout_d1_draft")
+	if app.installed_dugout_d1_reading() or not exact() or v.get("state")!="dynasty_paid" or v.get("ordinal")!=3 \
+			or v.get("round")!=9 or v.get("cash")!=118 or v.get("credits")!=1054 or v.get("results",[]).size()!=3 \
+			or button(app,"OPEN DYNASTY SHOP")==null:
+		fail("menu differs from paid Round 9: %s"%JSON.stringify({"state":v.get("state"),"ordinal":v.get("ordinal"),
+			"round":v.get("round"),"cash":v.get("cash"),"credits":v.get("credits"),"visible_scores":v.get("results",[]).size(),
+			"shop_button":button(app,"OPEN DYNASTY SHOP")!=null,"exact":exact(),"read_ms":read_ms}),app);return
+	var shop:=Store._installed_dugout_d1_shop_source(app.saved_bytes)
+	var baseline:SeasonState=shop.get("session")
+	if baseline==null or baseline.cash()!=118 or baseline.results.size()!=27:
+		fail("native Shop did not expose the full typed paid state",app);return
+	var parts:=FileAccess.get_file_as_string(SLOT).split("\n",true,2)
+	var wire:Dictionary=JSON.parse_string(parts[2])
+	var archived:Array=wire.current.third.season.state.results
+	if not Store.Codec.same(score_rows(archived),score_rows(baseline.results)) or not Store.Codec.same(score_rows(v.results),score_rows(archived.slice(-3))):
+		fail("full paid scores or visible round do not match exact archive",app);return
+	var active:=baseline.build.player(CAL)
+	if not active.get("active",[]).has(CURVE) or active.get("mastery",{}).get(CURVE,0)!=2:
+		fail("historical paid Level 2 Curve not active",app);return
+	var revision:=baseline.build.revision()
+	var saved_revision: PackedByteArray=app.saved_bytes.duplicate()
+	print("DYNASTY_MEMORY_ADMITTED ",read_ms," ms; paid Curve Level 2 and intact archive")
+	var forecast_start:=Time.get_ticks_msec()
+	var plan:=forecast(baseline)
+	if plan.is_empty() or plan.first_rolls<1 or not exact() or baseline.cash()!=118 or baseline.build.revision()!=revision \
+			or not Store.Codec.same(baseline.build.player(CAL),active) or app.saved_bytes!=saved_revision:
+		fail("forecast was not a verified read-only detached exercise",app);return
+	print("DYNASTY_MEMORY_FORECAST ",JSON.stringify({"read_ms":read_ms,"forecast_ms":Time.get_ticks_msec()-forecast_start,
+		"head":HEAD,"pages":PAGES,"cash":118,"credits":1054,"scores":27,"round":9,"ordinal":3,
+		"recipe":CURVE,"starting_level":2,"visit":baseline.build._visit.number,"plan":plan}))
+	get_tree().quit()
