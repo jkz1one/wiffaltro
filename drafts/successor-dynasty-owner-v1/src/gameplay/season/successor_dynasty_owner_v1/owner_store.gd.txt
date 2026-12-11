@@ -18247,26 +18247,38 @@ static func _open_doubleheader_career_checkpoint(expected: PackedByteArray,sourc
 	return view
 
 
-# An exact verification marker for the earned Earnings opener. The canonical
-# current season is always rehydrated through the ordinary named owner path.
-# Both external predecessor pages are still read and checked by the source
-# resolver. Only the completed fixed-reader adoption above can stamp this.
+# Exact verification marker for the fully held and paid Earnings opener.
+# Resolve both external title pages and rehydrate canonical current state
+# on every read. Only strict adoption or a bound native transition from an
+# already proven head can publish a marker.
 const EARNED_EXTERNAL_CHECKPOINT_MARKER: String="verified-earned-external-archive-v1"
 
 static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	if OS.get_name()!="Linux" or not source.has("named_base"): return PackedStringArray()
 	var value: Dictionary=source.named_base
-	if not Codec.keys(value,["kind","version","head","offer","receipt","current","aggregate","rounds"]) \
-			or EarnedNamedBase.target(value)!="earnings" or value.rounds.size()!=1: return PackedStringArray()
+	if EarnedNamedBase.target(value)!="earnings": return PackedStringArray()
+	var fields: Array=["kind","version","head","offer","receipt","current","aggregate"]
+	if value.has("rounds"): fields.append("rounds")
+	if not Codec.keys(value,fields): return PackedStringArray()
 	var state: Variant=value.current.get("state")
 	var physical: Variant=value.current.get("physical")
-	if not state is Dictionary or not physical is Dictionary or physical.get("pending")!={} \
-			or not Codec.whole(state.get("phase"),SeasonState.Phase.REGULAR,SeasonState.Phase.REGULAR) \
-			or not Codec.whole(state.get("round_index"),1,1): return PackedStringArray()
-	var journal: Variant=value.rounds[0]
-	if not Codec.keys(journal,["pending","shop"]) or not journal.shop is Array or journal.shop.size()>1: return PackedStringArray()
-	if not journal.shop.is_empty() and (not Codec.keys(journal.shop[0],["op","id","rev"]) or journal.shop[0].op!="open"):
+	if not state is Dictionary or not physical is Dictionary or not Codec.whole(state.get("phase"),SeasonState.Phase.REGULAR,SeasonState.Phase.REGULAR):
 		return PackedStringArray()
+	if not value.has("rounds"):
+		var held: Variant=physical.get("pending")
+		if not Codec.whole(state.get("round_index"),0,0) or not Codec.keys(held,["human","reports"]) \
+				or not held.human is Array or held.human.size()!=13 or not Codec.whole(held.human[0],0,0) \
+				or not held.reports is Array or held.reports.size()!=2: return PackedStringArray()
+		for i: int in 2:
+			if not held.reports[i] is Dictionary or not Codec.whole(held.reports[i].get("fixture"),i+1,i+1):
+				return PackedStringArray()
+	else:
+		if value.rounds.size()!=1 or physical.get("pending")!={} or not Codec.whole(state.get("round_index"),1,1):
+			return PackedStringArray()
+		var journal: Variant=value.rounds[0]
+		if not Codec.keys(journal,["pending","shop"]) or not journal.shop is Array or journal.shop.size()>1: return PackedStringArray()
+		if not journal.shop.is_empty() and (not Codec.keys(journal.shop[0],["op","id","rev"]) or journal.shop[0].op!="open"):
+			return PackedStringArray()
 	var pins: Array=EarnedNamedBase.page_ids(value)
 	if pins.size()!=2 or source.pages.size()!=2 or not Codec.same(pins,value.head.pages): return PackedStringArray()
 	return PackedStringArray(pins)
@@ -21976,15 +21988,21 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 	var named: bool=source.has("named_base")
 	var bound: PackedByteArray=_installed_named_base_bound if named else _installed_equipment_bound
 	if saving or _ticket!=null or expected.is_empty() or expected!=bound or not _installed_dugout_d1_lane(): return {}
-	# Propagate verification only from the already authenticated paid head
-	# through the first native, no-purchase Shop open. A cache miss never
-	# prevents the canonical Shop write.
+	# An authenticated predecessor can carry its proof only across the
+	# exact first payout or first native no-purchase Shop open. Missing
+	# prior proof never prevents the canonical write.
 	var prior_pins:=PackedStringArray()
-	if named and not postseason and witness.is_empty() and shop_log.size()==1 and shop_log[0].get("op")=="open":
+	if named and not postseason:
 		var eligible:=_earned_external_checkpoint_pins(source)
-		if not eligible.is_empty() and source.named_base.rounds[0].shop.is_empty():
-			var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,expected,eligible)
-			if marker==EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer(): prior_pins=eligible
+		if not eligible.is_empty():
+			var previous: Dictionary=source.named_base
+			var first_payout: bool=not previous.has("rounds") and shop_log.is_empty() and not witness.is_empty() \
+				and Codec.same(witness,previous.current.physical.pending)
+			var first_open: bool=previous.has("rounds") and witness.is_empty() and shop_log.size()==1 \
+				and shop_log[0].get("op")=="open" and previous.rounds[0].shop.is_empty()
+			if first_payout or first_open:
+				var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,expected,eligible)
+				if marker==EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer(): prior_pins=eligible
 	var value: Dictionary=_installed_named_snapshot(source).duplicate(true)
 	value.current=current
 	var journal_key: String="rounds" if named else "regular"
