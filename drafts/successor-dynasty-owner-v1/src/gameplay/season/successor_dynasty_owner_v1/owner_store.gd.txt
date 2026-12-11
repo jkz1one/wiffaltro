@@ -3725,6 +3725,11 @@ static func _commit_installed_named_base(staged: Dictionary, source: Dictionary,
 	var draft:=EarnedNamedBase.local_draft(normalized.value)
 	var again:=_installed_dugout_d1_source()
 	if draft==null or again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
+	# Carry only an already proven Equipment championship into the native
+	# Earnings draft. Absence of proof never prevents the canonical write.
+	var carry:=false
+	if source.has("equipment") and EarnedNamedBase.target(normalized.value)=="earnings":
+		carry=_has_earned_external_checkpoint(expected,_equipment_base_champion_checkpoint_pins(source))
 	saving=true
 	var kept:=_keep_installed_dugout_d1_page(staged.page)
 	for bytes: PackedByteArray in source.pages:
@@ -3737,6 +3742,12 @@ static func _commit_installed_named_base(staged: Dictionary, source: Dictionary,
 	if not saved: return {}
 	_invalidate()
 	_installed_named_base_bound=normalized.bytes
+	if carry:
+		var durable:=_installed_dugout_d1_source()
+		var pins:=PackedStringArray([source.pin,BaseArchive._hash(staged.page)])
+		if durable.get("bytes")==normalized.bytes and durable.get("pages")==[source.pages[0],staged.page] \
+				and _earnings_draft_checkpoint_pins(durable)==pins:
+			_remember_earned_external_checkpoint(durable)
 	return _installed_named_base_view(normalized.bytes,normalized.value,draft)
 
 static func _installed_named_base_source(body: PackedByteArray,value: Dictionary) -> Dictionary:
@@ -4130,11 +4141,18 @@ static func pick_installed_named_base(expected: PackedByteArray,id: String) -> D
 	if value.current.is_empty() or materialized.is_empty(): return {}
 	var again:=_installed_dugout_d1_source()
 	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
+	var prior_pins:=_earnings_draft_checkpoint_pins(source)
+	var carry:=_has_earned_external_checkpoint(expected,prior_pins)
 	saving=true
 	var saved:=_write_exact_bytes(materialized.bytes,expected)
 	saving=false
 	if not saved: return {}
 	_installed_named_base_bound=materialized.bytes
+	if carry:
+		var durable:=_installed_dugout_d1_source()
+		if durable.get("bytes")==materialized.bytes and durable.get("pages")==source.pages \
+				and _earnings_draft_checkpoint_pins(durable)==prior_pins:
+			_remember_earned_external_checkpoint(durable)
 	return _installed_named_base_view(materialized.bytes,materialized.value,draft)
 
 static func _installed_equipment_source(body: PackedByteArray,value: Dictionary) -> Dictionary:
@@ -18271,8 +18289,35 @@ static func _equipment_base_champion_checkpoint_pins(source: Dictionary) -> Pack
 	return PackedStringArray([source.pin]) if source.pages.size()==1 else PackedStringArray()
 
 
+static func _earnings_draft_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+	if OS.get_name()!="Linux" or not source.has("named_base"): return PackedStringArray()
+	var value: Dictionary=source.named_base
+	if EarnedNamedBase.target(value)!="earnings" \
+			or not Codec.keys(value,["kind","version","head","offer","receipt","current","aggregate"]):
+		return PackedStringArray()
+	var state: Variant=value.current.get("state")
+	var physical: Variant=value.current.get("physical")
+	if not state is Dictionary or not physical is Dictionary or not state.get("picks") is Array \
+			or not Codec.whole(state.get("round_index"),0,0) or state.get("results")!=[] \
+			or physical.get("pending")!={} or physical.get("reports")!=[] or physical.get("needed")!={} \
+			or physical.get("projecting")!=false or state.picks.size()>4: return PackedStringArray()
+	var phase:=SeasonState.Phase.REGULAR if state.picks.size()==4 else SeasonState.Phase.DRAFT
+	if not Codec.whole(state.get("phase"),phase,phase): return PackedStringArray()
+	var pins:=EarnedNamedBase.page_ids(value)
+	if pins.size()!=2 or source.pages.size()!=2 or not Codec.same(pins,value.head.pages): return PackedStringArray()
+	return PackedStringArray(pins)
+
+
+static func _has_earned_external_checkpoint(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+	if pins.is_empty(): return false
+	return _read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,expected,pins) \
+		==EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer()
+
+
 static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	if OS.get_name()!="Linux": return PackedStringArray()
+	var draft_pins:=_earnings_draft_checkpoint_pins(source)
+	if not draft_pins.is_empty(): return draft_pins
 	if source.has("equipment"): return _equipment_base_champion_checkpoint_pins(source)
 	if not source.has("named_base"): return PackedStringArray()
 	var value: Dictionary=source.named_base
@@ -18319,9 +18364,7 @@ static func _remember_earned_external_checkpoint(source: Dictionary) -> void:
 
 static func _open_earned_external_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
 	var pins:=_earned_external_checkpoint_pins(source)
-	if pins.is_empty(): return {}
-	var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,expected,pins)
-	if marker!=EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer(): return {}
+	if not _has_earned_external_checkpoint(expected,pins): return {}
 	var equipment: bool=source.has("equipment")
 	var draft:=EquipmentBase.local_draft(source.equipment,true) if equipment else EarnedNamedBase.local_draft(source.named_base,true)
 	if draft==null or (equipment and EquipmentBase.finish(draft)!="final_champion") or not _matches(expected): return {}
