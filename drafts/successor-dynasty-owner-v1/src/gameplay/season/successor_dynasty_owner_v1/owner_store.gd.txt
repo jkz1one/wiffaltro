@@ -18329,17 +18329,20 @@ static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedString
 	var physical: Variant=value.current.get("physical")
 	if not state is Dictionary or not physical is Dictionary or not Codec.whole(state.get("phase"),SeasonState.Phase.REGULAR,SeasonState.Phase.REGULAR):
 		return PackedStringArray()
-	if not value.has("rounds"):
-		var held: Variant=physical.get("pending")
-		if not Codec.whole(state.get("round_index"),0,0) or not state.get("picks") is Array \
-				or state.picks.size()!=4 or state.get("results")!=[] or physical.get("reports")!=[] \
-				or not _earnings_opening_hold_shape(held): return PackedStringArray()
-	else:
-		if value.rounds.size()!=1 or physical.get("pending")!={} or not Codec.whole(state.get("round_index"),1,1):
-			return PackedStringArray()
-		var journal: Variant=value.rounds[0]
-		if not Codec.keys(journal,["pending","shop"]) or not _earnings_first_shop_checkpoint_log(journal.shop):
-			return PackedStringArray()
+	var rounds: Variant=value.get("rounds",[])
+	if not rounds is Array or rounds.size()>2 or (value.has("rounds") and rounds.is_empty()): return PackedStringArray()
+	var round_index: int=rounds.size()
+	var held: Variant=physical.get("pending")
+	if not Codec.whole(state.get("round_index"),round_index,round_index) or not state.get("picks") is Array \
+			or state.picks.size()!=4 or not state.get("results") is Array or state.results.size()!=3*round_index:
+		return PackedStringArray()
+	if round_index==0 and (physical.get("reports")!=[] or held=={}): return PackedStringArray()
+	if held!={} and (round_index==2 or not _earnings_regular_hold_shape(held,round_index)): return PackedStringArray()
+	for i: int in round_index:
+		var journal: Variant=rounds[i]
+		if not Codec.keys(journal,["pending","shop"]) or not _earnings_regular_hold_shape(journal.pending,i) \
+				or journal.pending.reports.size()!=2 or (i==0 and not _earnings_first_shop_checkpoint_log(journal.shop)) \
+				or (i==1 and journal.shop!=[]): return PackedStringArray()
 	var pins: Array=EarnedNamedBase.page_ids(value)
 	if pins.size()!=2 or source.pages.size()!=2 or not Codec.same(pins,value.head.pages): return PackedStringArray()
 	return PackedStringArray(pins)
@@ -18360,26 +18363,28 @@ static func _earnings_first_shop_checkpoint_log(log: Variant) -> bool:
 		and Codec.whole(equip.rev,int(start.rev)+1,int(start.rev)+1)
 
 
-static func _earnings_opening_hold_shape(held: Variant) -> bool:
+static func _earnings_regular_hold_shape(held: Variant,round_index: int) -> bool:
+	var first: int=3*round_index
 	if not Codec.keys(held,["human","reports"]) or not held.human is Array or held.human.size()!=13 \
-			or not Codec.whole(held.human[0],0,0) or not held.reports is Array or held.reports.size()>2: return false
+			or not Codec.whole(held.human[0],first,first) or not held.reports is Array or held.reports.size()>2: return false
 	for i: int in held.reports.size():
-		if not held.reports[i] is Dictionary or not Codec.whole(held.reports[i].get("fixture"),i+1,i+1):
+		if not held.reports[i] is Dictionary or not Codec.whole(held.reports[i].get("fixture"),first+i+1,first+i+1):
 			return false
 	return true
 
 
 # Called only by the established canonical managed-save and CPU writers.
 # No other part of the current image may change across an unpaid hold.
-static func _earnings_opening_hold_step(previous: Dictionary,current: Dictionary) -> bool:
-	if EarnedNamedBase.target(previous)!="earnings" or previous.has("rounds"): return false
+static func _earnings_regular_hold_step(previous: Dictionary,current: Dictionary) -> bool:
+	var round_index: int=previous.get("rounds",[]).size()
+	if round_index>=2: return false
 	var prior: Dictionary=previous.current
 	var before: Dictionary=prior.physical.pending
 	var after: Dictionary=current.physical.pending
-	if not _earnings_opening_hold_shape(after): return false
+	if not _earnings_regular_hold_shape(after,round_index): return false
 	if before.is_empty():
 		if not after.reports.is_empty(): return false
-	elif not _earnings_opening_hold_shape(before) or after.reports.size()!=before.reports.size()+1 \
+	elif not _earnings_regular_hold_shape(before,round_index) or after.reports.size()!=before.reports.size()+1 \
 			or not Codec.same(after.human,before.human) or not Codec.same(after.reports.slice(0,-1),before.reports): return false
 	var same:=current.duplicate(true)
 	same.physical.pending=before
@@ -22090,23 +22095,24 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 	var named: bool=source.has("named_base")
 	var bound: PackedByteArray=_installed_named_base_bound if named else _installed_equipment_bound
 	if saving or _ticket!=null or expected.is_empty() or expected!=bound or not _installed_dugout_d1_lane(): return {}
-	# Carry authenticated proof through the first result, each CPU hold,
-	# first payout and supported first-Shop commands. Canonical writes do
-	# not depend on the optional proof.
+	# Only change the derived checkpoint; canonical save and payout remain
+	# authoritative. Limit paid and held checkpoints to the first two rounds.
 	var prior_pins:=PackedStringArray()
 	if named and not postseason:
 		var eligible:=_earned_external_checkpoint_pins(source)
 		if not eligible.is_empty():
 			var previous: Dictionary=source.named_base
-			var first_payout: bool=not previous.has("rounds") and shop_log.is_empty() and not witness.is_empty() \
-				and Codec.same(witness,previous.current.physical.pending)
-			# The shop path has already applied the native command to the
-			# bound owner. Only carry a single append to that exact journal.
-			var first_shop: bool=previous.has("rounds") and witness.is_empty() and not shop_log.is_empty() \
+			var round_index: int=previous.get("rounds",[]).size()
+			var pending: Dictionary=previous.current.physical.pending
+			var paid: bool=round_index<2 and shop_log.is_empty() and _earnings_regular_hold_shape(witness,round_index) \
+				and witness.reports.size()==2 and Codec.same(witness,pending)
+			# The native bound owner already applied the command. Only carry
+			# one append to the exact eligible previous Shop journal.
+			var first_shop: bool=round_index==1 and pending.is_empty() and witness.is_empty() and not shop_log.is_empty() \
 				and _earnings_first_shop_checkpoint_log(shop_log) \
 				and Codec.same(shop_log.slice(0,-1),previous.rounds[0].shop)
-			var first_hold: bool=witness.is_empty() and shop_log.is_empty() and _earnings_opening_hold_step(previous,current)
-			if (first_hold or first_payout or first_shop) and _has_earned_external_checkpoint(expected,eligible):
+			var hold: bool=witness.is_empty() and shop_log.is_empty() and _earnings_regular_hold_step(previous,current)
+			if (hold or paid or first_shop) and _has_earned_external_checkpoint(expected,eligible):
 				prior_pins=eligible
 	var value: Dictionary=_installed_named_snapshot(source).duplicate(true)
 	value.current=current
