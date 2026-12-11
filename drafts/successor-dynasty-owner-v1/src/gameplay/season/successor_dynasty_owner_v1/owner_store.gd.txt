@@ -18331,12 +18331,9 @@ static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedString
 		return PackedStringArray()
 	if not value.has("rounds"):
 		var held: Variant=physical.get("pending")
-		if not Codec.whole(state.get("round_index"),0,0) or not Codec.keys(held,["human","reports"]) \
-				or not held.human is Array or held.human.size()!=13 or not Codec.whole(held.human[0],0,0) \
-				or not held.reports is Array or held.reports.size()!=2: return PackedStringArray()
-		for i: int in 2:
-			if not held.reports[i] is Dictionary or not Codec.whole(held.reports[i].get("fixture"),i+1,i+1):
-				return PackedStringArray()
+		if not Codec.whole(state.get("round_index"),0,0) or not state.get("picks") is Array \
+				or state.picks.size()!=4 or state.get("results")!=[] or physical.get("reports")!=[] \
+				or not _earnings_opening_hold_shape(held): return PackedStringArray()
 	else:
 		if value.rounds.size()!=1 or physical.get("pending")!={} or not Codec.whole(state.get("round_index"),1,1):
 			return PackedStringArray()
@@ -18347,6 +18344,32 @@ static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedString
 	var pins: Array=EarnedNamedBase.page_ids(value)
 	if pins.size()!=2 or source.pages.size()!=2 or not Codec.same(pins,value.head.pages): return PackedStringArray()
 	return PackedStringArray(pins)
+
+
+static func _earnings_opening_hold_shape(held: Variant) -> bool:
+	if not Codec.keys(held,["human","reports"]) or not held.human is Array or held.human.size()!=13 \
+			or not Codec.whole(held.human[0],0,0) or not held.reports is Array or held.reports.size()>2: return false
+	for i: int in held.reports.size():
+		if not held.reports[i] is Dictionary or not Codec.whole(held.reports[i].get("fixture"),i+1,i+1):
+			return false
+	return true
+
+
+# Called only by the established canonical managed-save and CPU writers.
+# No other part of the current image may change across an unpaid hold.
+static func _earnings_opening_hold_step(previous: Dictionary,current: Dictionary) -> bool:
+	if EarnedNamedBase.target(previous)!="earnings" or previous.has("rounds"): return false
+	var prior: Dictionary=previous.current
+	var before: Dictionary=prior.physical.pending
+	var after: Dictionary=current.physical.pending
+	if not _earnings_opening_hold_shape(after): return false
+	if before.is_empty():
+		if not after.reports.is_empty(): return false
+	elif not _earnings_opening_hold_shape(before) or after.reports.size()!=before.reports.size()+1 \
+			or not Codec.same(after.human,before.human) or not Codec.same(after.reports.slice(0,-1),before.reports): return false
+	var same:=current.duplicate(true)
+	same.physical.pending=before
+	return Codec.same(same,prior)
 
 
 static func _earned_external_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
@@ -22053,9 +22076,9 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 	var named: bool=source.has("named_base")
 	var bound: PackedByteArray=_installed_named_base_bound if named else _installed_equipment_bound
 	if saving or _ticket!=null or expected.is_empty() or expected!=bound or not _installed_dugout_d1_lane(): return {}
-	# An authenticated predecessor can carry its proof only across the
-	# exact first payout or first native no-purchase Shop open. Missing
-	# prior proof never prevents the canonical write.
+	# Carry authenticated proof through the first result, each CPU hold,
+	# first payout and first no-purchase Shop open. Canonical writes do not
+	# depend on the optional proof.
 	var prior_pins:=PackedStringArray()
 	if named and not postseason:
 		var eligible:=_earned_external_checkpoint_pins(source)
@@ -22065,9 +22088,9 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 				and Codec.same(witness,previous.current.physical.pending)
 			var first_open: bool=previous.has("rounds") and witness.is_empty() and shop_log.size()==1 \
 				and shop_log[0].get("op")=="open" and previous.rounds[0].shop.is_empty()
-			if first_payout or first_open:
-				var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,expected,eligible)
-				if marker==EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer(): prior_pins=eligible
+			var first_hold: bool=witness.is_empty() and shop_log.is_empty() and _earnings_opening_hold_step(previous,current)
+			if (first_hold or first_payout or first_open) and _has_earned_external_checkpoint(expected,eligible):
+				prior_pins=eligible
 	var value: Dictionary=_installed_named_snapshot(source).duplicate(true)
 	value.current=current
 	var journal_key: String="rounds" if named else "regular"
