@@ -3746,7 +3746,7 @@ static func _commit_installed_named_base(staged: Dictionary, source: Dictionary,
 		var durable:=_installed_dugout_d1_source()
 		var pins:=PackedStringArray([source.pin,BaseArchive._hash(staged.page)])
 		if durable.get("bytes")==normalized.bytes and durable.get("pages")==[source.pages[0],staged.page] \
-				and _earnings_draft_checkpoint_pins(durable)==pins:
+				and _earned_named_draft_checkpoint_pins(durable)==pins:
 			_remember_earned_external_checkpoint(durable)
 	return _installed_named_base_view(normalized.bytes,normalized.value,draft)
 
@@ -4142,7 +4142,7 @@ static func pick_installed_named_base(expected: PackedByteArray,id: String) -> D
 	if value.current.is_empty() or materialized.is_empty(): return {}
 	var again:=_installed_dugout_d1_source()
 	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
-	var prior_pins:=_earnings_draft_checkpoint_pins(source)
+	var prior_pins:=_earned_named_draft_checkpoint_pins(source)
 	var carry:=_has_earned_external_checkpoint(expected,prior_pins)
 	saving=true
 	var saved:=_write_exact_bytes(materialized.bytes,expected)
@@ -4152,7 +4152,7 @@ static func pick_installed_named_base(expected: PackedByteArray,id: String) -> D
 	if carry:
 		var durable:=_installed_dugout_d1_source()
 		if durable.get("bytes")==materialized.bytes and durable.get("pages")==source.pages \
-				and _earnings_draft_checkpoint_pins(durable)==prior_pins:
+				and _earned_named_draft_checkpoint_pins(durable)==prior_pins:
 			_remember_earned_external_checkpoint(durable)
 	return _installed_named_base_view(materialized.bytes,materialized.value,draft)
 
@@ -16951,8 +16951,11 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		_invalidate()
 		_installed_named_base_bound=expected.duplicate()
 		if paired:
-			_remember_verified_doubleheader(source)
-			_remember_doubleheader_career_checkpoint(source,named_draft)
+			if EarnedNamedBase.doubleheader_base_retry(source.named_base):
+				_remember_earned_external_checkpoint(source)
+			else:
+				_remember_verified_doubleheader(source)
+				_remember_doubleheader_career_checkpoint(source,named_draft)
 		elif EarnedNamedBase.target(source.named_base)=="earnings":
 			_remember_earned_external_checkpoint(source)
 		elif EarnedNamedBase.target(source.named_base)=="scramble" and reader.scramble_strict_revision(expected):
@@ -18297,10 +18300,11 @@ static func _equipment_base_champion_checkpoint_pins(source: Dictionary) -> Pack
 	return PackedStringArray([source.pin]) if source.pages.size()==1 else PackedStringArray()
 
 
-static func _earnings_draft_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+static func _earned_named_draft_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	if OS.get_name()!="Linux" or not source.has("named_base"): return PackedStringArray()
 	var value: Dictionary=source.named_base
-	if EarnedNamedBase.target(value)!="earnings" \
+	var repeat: bool=EarnedNamedBase.doubleheader_base_retry(value)
+	if (not repeat and EarnedNamedBase.target(value)!="earnings") \
 			or not Codec.keys(value,["kind","version","head","offer","receipt","current","aggregate"]):
 		return PackedStringArray()
 	var state: Variant=value.current.get("state")
@@ -18312,7 +18316,8 @@ static func _earnings_draft_checkpoint_pins(source: Dictionary) -> PackedStringA
 	var phase:=SeasonState.Phase.REGULAR if state.picks.size()==4 else SeasonState.Phase.DRAFT
 	if not Codec.whole(state.get("phase"),phase,phase): return PackedStringArray()
 	var pins:=EarnedNamedBase.page_ids(value)
-	if pins.size()!=2 or source.pages.size()!=2 or not Codec.same(pins,value.head.pages): return PackedStringArray()
+	var count: int=3 if repeat else 2
+	if pins.size()!=count or source.pages.size()!=count or not Codec.same(pins,value.head.pages): return PackedStringArray()
 	return PackedStringArray(pins)
 
 
@@ -18324,7 +18329,7 @@ static func _has_earned_external_checkpoint(expected: PackedByteArray,pins: Pack
 
 static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	if OS.get_name()!="Linux": return PackedStringArray()
-	var draft_pins:=_earnings_draft_checkpoint_pins(source)
+	var draft_pins:=_earned_named_draft_checkpoint_pins(source)
 	if not draft_pins.is_empty(): return draft_pins
 	if source.has("equipment"): return _equipment_base_champion_checkpoint_pins(source)
 	if not source.has("named_base"): return PackedStringArray()
@@ -18433,6 +18438,8 @@ static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dicti
 	var source:=_installed_dugout_d1_source()
 	if source.get("bytes")!=expected: return {}
 	if source.has("named_base") and EarnedNamedBase.target(source.named_base)=="doubleheader":
+		if EarnedNamedBase.doubleheader_base_retry(source.named_base):
+			return _open_earned_external_checkpoint(expected,source)
 		return _open_doubleheader_career_checkpoint(expected,source)
 	if source.has("equipment") or (source.has("named_base") and EarnedNamedBase.target(source.named_base)=="earnings"):
 		return _open_earned_external_checkpoint(expected,source)
@@ -18783,6 +18790,11 @@ static func start_installed_doubleheader_base_retry(app: Variant,expected: Packe
 		return {}
 	_invalidate()
 	_installed_named_base_bound=staged.bytes
+	# The verified source lease and the canonical transaction just proved this
+	# exact new draft. Publish only when the durable save and all pages match.
+	var durable:=_installed_dugout_d1_source()
+	if durable.get("bytes")==staged.bytes and _earned_named_draft_checkpoint_pins(durable)==PackedStringArray(pins):
+		_remember_earned_external_checkpoint(durable)
 	return _installed_named_base_view(staged.bytes,staged.value,next.draft)
 
 
