@@ -16927,6 +16927,8 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		if paired:
 			_remember_verified_doubleheader(source)
 			_remember_doubleheader_career_checkpoint(source,named_draft)
+		elif EarnedNamedBase.target(source.named_base)=="earnings":
+			_remember_earned_external_checkpoint(source)
 		elif EarnedNamedBase.target(source.named_base)=="scramble" and reader.scramble_strict_revision(expected):
 			_remember_verified_scramble(source)
 			_remember_scramble_origin(source,reader.scramble_origin_wire(expected))
@@ -18245,12 +18247,68 @@ static func _open_doubleheader_career_checkpoint(expected: PackedByteArray,sourc
 	return view
 
 
+# An exact verification marker for the earned Earnings opener. The canonical
+# current season is always rehydrated through the ordinary named owner path.
+# Both external predecessor pages are still read and checked by the source
+# resolver. Only the completed fixed-reader adoption above can stamp this.
+const EARNED_EXTERNAL_CHECKPOINT_MARKER: String="verified-earned-external-archive-v1"
+
+static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+	if OS.get_name()!="Linux" or not source.has("named_base"): return PackedStringArray()
+	var value: Dictionary=source.named_base
+	if not Codec.keys(value,["kind","version","head","offer","receipt","current","aggregate","rounds"]) \
+			or EarnedNamedBase.target(value)!="earnings" or value.rounds.size()!=1: return PackedStringArray()
+	var state: Variant=value.current.get("state")
+	var physical: Variant=value.current.get("physical")
+	if not state is Dictionary or not physical is Dictionary or physical.get("pending")!={} \
+			or not Codec.whole(state.get("phase"),SeasonState.Phase.REGULAR,SeasonState.Phase.REGULAR) \
+			or not Codec.whole(state.get("round_index"),1,1): return PackedStringArray()
+	var journal: Variant=value.rounds[0]
+	if not Codec.keys(journal,["pending","shop"]) or not journal.shop is Array or journal.shop.size()>1: return PackedStringArray()
+	if not journal.shop.is_empty() and (not Codec.keys(journal.shop[0],["op","id","rev"]) or journal.shop[0].op!="open"):
+		return PackedStringArray()
+	var pins: Array=EarnedNamedBase.page_ids(value)
+	if pins.size()!=2 or source.pages.size()!=2 or not Codec.same(pins,value.head.pages): return PackedStringArray()
+	return PackedStringArray(pins)
+
+
+static func _earned_external_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+	if expected!=_installed_named_base_bound: return false
+	var current:=_installed_dugout_d1_source()
+	return current.get("bytes")==expected and _earned_external_checkpoint_pins(current)==pins
+
+
+static func _remember_earned_external_checkpoint(source: Dictionary) -> void:
+	var pins:=_earned_external_checkpoint_pins(source)
+	if pins.is_empty(): return
+	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,
+		source.bytes,pins,EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer(),_earned_external_checkpoint_current.bind(source.bytes,pins))
+
+
+static func _open_earned_external_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
+	var pins:=_earned_external_checkpoint_pins(source)
+	if pins.is_empty(): return {}
+	var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,expected,pins)
+	if marker!=EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer(): return {}
+	var draft:=EarnedNamedBase.local_draft(source.named_base,true)
+	if draft==null or not _matches(expected): return {}
+	var current:=_installed_dugout_d1_source()
+	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _earned_external_checkpoint_pins(current)!=pins: return {}
+	var view:=_installed_named_base_view(expected,source.named_base,draft)
+	if view.is_empty(): return {}
+	_invalidate()
+	_installed_named_base_bound=expected.duplicate()
+	return view
+
+
 static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or not _installed_dugout_d1_lane() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.get("bytes")!=expected: return {}
 	if source.has("named_base") and EarnedNamedBase.target(source.named_base)=="doubleheader":
 		return _open_doubleheader_career_checkpoint(expected,source)
+	if source.has("named_base") and EarnedNamedBase.target(source.named_base)=="earnings":
+		return _open_earned_external_checkpoint(expected,source)
 	if not source.has("equipment_d2") and not source.has("equipment_d3"):
 		if source.get("tier")==1: return _open_dugout_d1_regular_checkpoint(expected,source)
 		return _open_dynasty_checkpoint(expected,source)
