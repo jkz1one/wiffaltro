@@ -18338,12 +18338,26 @@ static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedString
 		if value.rounds.size()!=1 or physical.get("pending")!={} or not Codec.whole(state.get("round_index"),1,1):
 			return PackedStringArray()
 		var journal: Variant=value.rounds[0]
-		if not Codec.keys(journal,["pending","shop"]) or not journal.shop is Array or journal.shop.size()>1: return PackedStringArray()
-		if not journal.shop.is_empty() and (not Codec.keys(journal.shop[0],["op","id","rev"]) or journal.shop[0].op!="open"):
+		if not Codec.keys(journal,["pending","shop"]) or not _earnings_first_shop_checkpoint_log(journal.shop):
 			return PackedStringArray()
 	var pins: Array=EarnedNamedBase.page_ids(value)
 	if pins.size()!=2 or source.pages.size()!=2 or not Codec.same(pins,value.head.pages): return PackedStringArray()
 	return PackedStringArray(pins)
+
+
+# Current checkpoint scope: the first paid visit, optionally followed
+# by one initial gear equip. Replacements and other commands stay strict.
+static func _earnings_first_shop_checkpoint_log(log: Variant) -> bool:
+	if not log is Array or log.size()>2: return false
+	if log.is_empty(): return true
+	var start: Variant=log[0]
+	if not Codec.keys(start,["op","id","rev"]) or start.op!="open" \
+			or not Codec.whole(start.rev,0,10000) or start.id!="shop-open:%d"%int(start.rev): return false
+	if log.size()==1: return true
+	var equip: Variant=log[1]
+	return Codec.keys(equip,["op","id","rev","offer","replace"]) and equip.op=="equip" and equip.replace=="" \
+		and equip.id is String and not equip.id.is_empty() and equip.offer is String and not equip.offer.is_empty() \
+		and Codec.whole(equip.rev,int(start.rev)+1,int(start.rev)+1)
 
 
 static func _earnings_opening_hold_shape(held: Variant) -> bool:
@@ -22077,8 +22091,8 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 	var bound: PackedByteArray=_installed_named_base_bound if named else _installed_equipment_bound
 	if saving or _ticket!=null or expected.is_empty() or expected!=bound or not _installed_dugout_d1_lane(): return {}
 	# Carry authenticated proof through the first result, each CPU hold,
-	# first payout and first no-purchase Shop open. Canonical writes do not
-	# depend on the optional proof.
+	# first payout and supported first-Shop commands. Canonical writes do
+	# not depend on the optional proof.
 	var prior_pins:=PackedStringArray()
 	if named and not postseason:
 		var eligible:=_earned_external_checkpoint_pins(source)
@@ -22086,10 +22100,13 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 			var previous: Dictionary=source.named_base
 			var first_payout: bool=not previous.has("rounds") and shop_log.is_empty() and not witness.is_empty() \
 				and Codec.same(witness,previous.current.physical.pending)
-			var first_open: bool=previous.has("rounds") and witness.is_empty() and shop_log.size()==1 \
-				and shop_log[0].get("op")=="open" and previous.rounds[0].shop.is_empty()
+			# The shop path has already applied the native command to the
+			# bound owner. Only carry a single append to that exact journal.
+			var first_shop: bool=previous.has("rounds") and witness.is_empty() and not shop_log.is_empty() \
+				and _earnings_first_shop_checkpoint_log(shop_log) \
+				and Codec.same(shop_log.slice(0,-1),previous.rounds[0].shop)
 			var first_hold: bool=witness.is_empty() and shop_log.is_empty() and _earnings_opening_hold_step(previous,current)
-			if (first_hold or first_payout or first_open) and _has_earned_external_checkpoint(expected,eligible):
+			if (first_hold or first_payout or first_shop) and _has_earned_external_checkpoint(expected,eligible):
 				prior_pins=eligible
 	var value: Dictionary=_installed_named_snapshot(source).duplicate(true)
 	value.current=current
