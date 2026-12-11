@@ -53,7 +53,7 @@ static func page_ids(value: Dictionary) -> Array:
 
 # Only this authored pair is installed. Other named legs must supply their
 # own authenticated source proof, not a caller-selected league or badge.
-static func stage(source: Dictionary, season: SeasonState, origin_page: PackedByteArray,equipment_d1: bool=false) -> Dictionary:
+static func stage(source: Dictionary, season: SeasonState, origin_page: PackedByteArray,equipment_d1: bool=false,archived_aggregate_sha256: String="") -> Dictionary:
 	var league: String="equipment" if equipment_d1 else "earnings"
 	var tier: int=int(equipment_d1)
 	if season==null or season.career==null or Equipment.finish(season)!="final_champion" \
@@ -77,7 +77,14 @@ static func stage(source: Dictionary, season: SeasonState, origin_page: PackedBy
 			or old_head.pages[0]!=source.offer.get("page_sha256"): return {}
 	var lineage: String=basis.get("lineage","")
 	var id: String="%s:2:close"%lineage
-	var folded:=Progress.fold(previous,"ordinary",season,id,2,"complete")
+	var folded:=Progress.fold(previous,"ordinary",season,id,2,"complete",true)
+	# New closes count committed spare purchases. For the already pinned
+	# old page, reproduce its original aggregate and compare the entire
+	# rebuilt page in strict replay; do not rewrite old careers.
+	if not archived_aggregate_sha256.is_empty() and not folded.is_empty() \
+			and Life.digest(folded.aggregate)!=archived_aggregate_sha256:
+		folded=Progress.fold(previous,"ordinary",season,id,2,"complete")
+		if folded.is_empty() or Life.digest(folded.aggregate)!=archived_aggregate_sha256: return {}
 	if folded.is_empty() or folded.receipt.get("finish")!="champion" or not Progress.valid(folded.aggregate) \
 			or folded.aggregate.closed!=2 or folded.aggregate.titles!={"dugout:0":true,"equipment:0":true} \
 			or not league in Unlocks.from_titles(folded.aggregate.titles): return {}
@@ -2665,7 +2672,7 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 		if closing.close.get("league")!="equipment" or closing.close.get("tier")!=0: return {}
 		var recognized:=Equipment.replay_draft(closing.image,pages[0])
 		if recognized.is_empty(): return {}
-		computed=stage(closing.image,recognized.draft,pages[0],goal=="equipment")
+		computed=stage(closing.image,recognized.draft,pages[0],goal=="equipment",closing.close.aggregate_sha256)
 	elif goal=="doubleheader":
 		if closing.close.get("league")!="dugout" or closing.close.get("tier")!=1 \
 				or not closing.image.get("head") is Dictionary or not closing.image.get("current") is Dictionary: return {}
