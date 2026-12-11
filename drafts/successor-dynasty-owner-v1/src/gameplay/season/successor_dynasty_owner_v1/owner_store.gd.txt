@@ -18140,16 +18140,23 @@ static func _remember_doubleheader_career_checkpoint(source: Dictionary,draft: S
 		source.bytes,pins,image,_doubleheader_career_checkpoint_current.bind(source.bytes,pins))
 
 
-static func _open_doubleheader_career_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
+static func _read_doubleheader_career_checkpoint(expected: PackedByteArray,source: Dictionary) -> SeasonState:
+	if source.get("bytes")!=expected: return null
 	var pins:=_doubleheader_career_checkpoint_pins(source)
-	if pins.is_empty(): return {}
+	if pins.is_empty(): return null
 	var raw:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,CAREER_CHECKPOINT_LIMIT,expected,pins)
 	var draft:=CareerCheckpointCodec.hydrate_checkpoint_image(raw,_doubleheader_career_checkpoint_shape.bind(source))
-	if draft==null or not _matches(expected): return {}
+	if draft==null or not _matches(expected): return null
 	var current:=_installed_dugout_d1_source()
 	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _doubleheader_career_checkpoint_pins(current)!=pins:
-		return {}
-	var view:=_installed_named_base_view(expected,current.named_base,draft)
+		return null
+	return draft
+
+
+static func _open_doubleheader_career_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
+	var draft:=_read_doubleheader_career_checkpoint(expected,source)
+	if draft==null: return {}
+	var view:=_installed_named_base_view(expected,source.named_base,draft)
 	if view.is_empty(): return {}
 	_invalidate()
 	_installed_named_base_bound=expected.duplicate()
@@ -23364,9 +23371,24 @@ static func _installed_dugout_d1_shop_view(view: Dictionary) -> Dictionary:
 	var copy: SeasonState=shop_source.session.fork_live()
 	return {"view":view,"session":copy} if copy!=null and copy.build._visit.open else {}
 
+# Already-open visits are read-only. Writes and checkpoint misses retain the paired replayer.
+static func _reopen_doubleheader_shop_checkpoint(expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_named_base_bound or not _installed_dugout_d1_lane(): return {}
+	var source:=_installed_dugout_d1_source()
+	if not source.has("named_base") or EarnedNamedBase.target(source.named_base)!="doubleheader": return {}
+	var draft:=_read_doubleheader_career_checkpoint(expected,source)
+	if draft==null or not draft.build._visit.open or not EarnedNamedBase.paired_shop_window(draft): return {}
+	var view:=_installed_named_base_view(expected,source.named_base,draft)
+	var copy: SeasonState=draft.fork_live()
+	return {} if view.is_empty() or copy==null or not copy.build._visit.open or not _matches(expected) else {"view":view,"session":copy}
+
+
 static func open_installed_dugout_d1_shop(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_shop_app(app) or app.season!=null: return {}
 	var expected: PackedByteArray=app.saved_bytes
+	if app.installed_dugout_d1_draft.get("state")=="doubleheader_paid":
+		var paired:=_reopen_doubleheader_shop_checkpoint(expected)
+		if not paired.is_empty(): return paired
 	if app.installed_dugout_d1_draft.get("state") in ["equipment_d3_opening_paid","equipment_d3_game_two_paid","equipment_d3_later_paid"]:
 		var d3:=_bound_installed_equipment_d3(expected)
 		if d3.is_empty() or not d3.equipment_d3.has("opening_paid"): return {}
