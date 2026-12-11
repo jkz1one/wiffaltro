@@ -18078,11 +18078,22 @@ static func _open_dynasty_checkpoint(expected: PackedByteArray,source: Dictionar
 
 # A paired season can use the same authenticated image as the other
 # careers, while its earned-title reader and paired rules remain authoritative.
+static func _doubleheader_cpu_only_seeds(seeds: Variant) -> bool:
+	if not seeds is Array or seeds.size()!=4: return false
+	var seen: Dictionary={}
+	for seed: Variant in seeds:
+		if not Codec.whole(seed,1,5) or seen.has(int(seed)): return false
+		seen[int(seed)]=true
+	return true
+
+
 static func _doubleheader_career_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	if OS.get_name()!="Linux" or not source.has("named_base"): return PackedStringArray()
 	var value: Dictionary=source.named_base
 	var keys: Array=["kind","version","head","offer","receipt","current","aggregate"]
 	if value.has("rounds"): keys.append("rounds")
+	if value.has("cpu_playoffs"): keys.append("cpu_playoffs")
+	if value.has("cpu_close"): keys.append("cpu_close")
 	if EarnedNamedBase.target(value)!="doubleheader" or not Codec.keys(value,keys): return PackedStringArray()
 	var image: Dictionary=value.current
 	var known: Array=EarnedNamedBase.page_ids(value)
@@ -18095,10 +18106,20 @@ static func _doubleheader_career_checkpoint_pins(source: Dictionary) -> PackedSt
 	var round: Variant=state.get("round_index")
 	var held: bool=not pending.is_empty()
 	var paid: Array=value.get("rounds",[])
-	if not Codec.whole(round,0,9) or paid.size()!=int(round) or (int(round)==0 and not held):
+	var limit: int=EarnedNamedBase.PAIRED_PAID_LIMIT
+	if not Codec.whole(round,0,limit) or paid.size()!=int(round) or (int(round)==0 and not held):
 		return PackedStringArray()
+	# CPU-only postseason is distinct from player-qualified playoff and close
+	# receipts; those retain their existing reader.
+	if int(round)==limit:
+		var seeds: Variant=state.get("playoff_seeds")
+		if held or not _doubleheader_cpu_only_seeds(seeds) \
+				or not EarnedNamedBase._route_value(value):
+			return PackedStringArray()
+		return PackedStringArray(known)
+	if value.has("cpu_playoffs") or value.has("cpu_close"): return PackedStringArray()
 	# Pairs 3 through 5 use the authored pending projection and its ordered CPU prefix.
-	# Preserve Pair 2 boundaries; final payout enters PLAYOFFS and stays on the existing reader.
+	# Preserve the existing Pair 2 boundaries.
 	if int(round)>=2 and held:
 		if int(round)<4:
 			var reports: Variant=pending.get("reports")
@@ -18112,15 +18133,29 @@ static func _doubleheader_career_checkpoint_pins(source: Dictionary) -> PackedSt
 
 static func _doubleheader_career_checkpoint_shape(draft: SeasonState,source: Dictionary) -> bool:
 	if draft==null or draft.career==null or draft.physical==null or draft.build==null or draft.opponents==null \
-			or draft.phase!=SeasonState.Phase.REGULAR or draft.picks.size()!=4 or not EarnedNamedBase._paired_current(draft):
+			or draft.picks.size()!=4 or not EarnedNamedBase._paired_current(draft):
 		return false
 	var round: int=draft.round_index
 	var pending: Dictionary=draft.physical.pending
 	var record: Dictionary=source.named_base
-	if draft.results.size()!=round*3 or draft.player_results.size()!=round or draft.physical.reports.size()!=round*2 \
-			or draft.physical.cursor!=round*2 or record.get("rounds",[]).size()!=round: return false
-	if not pending.is_empty() and (not EarnedNamedBase.Paired.bound_shape(pending) or pending.human[0]!=round*3):
+	if draft.player_results.size()!=round or record.get("rounds",[]).size()!=round: return false
+	var suffix: int=0
+	if round==EarnedNamedBase.PAIRED_PAID_LIMIT:
+		if not pending.is_empty() or not _doubleheader_cpu_only_seeds(draft.playoff_seeds):
+			return false
+		var journal: Array=record.get("cpu_playoffs",[])
+		if draft.phase==SeasonState.Phase.COMPLETE:
+			if draft.champion not in [1,2,3,4,5] or journal.size()!=3 \
+					or not Codec.same(draft.physical.reports.slice(round*2),journal):
+				return false
+			suffix=3
+		elif journal.size()>=3 or record.has("cpu_close") or not EarnedNamedBase.Paired._unplayed_semifinals(draft):
+			return false
+	elif draft.phase!=SeasonState.Phase.REGULAR or record.has("cpu_playoffs") or record.has("cpu_close") \
+			or (not pending.is_empty() and (not EarnedNamedBase.Paired.bound_shape(pending) or pending.human[0]!=round*3)):
 		return false
+	if draft.results.size()!=round*3+suffix or draft.physical.reports.size()!=round*2+suffix \
+			or draft.physical.cursor!=round*2+suffix: return false
 	return Codec.same(Adapter.Ordinary._capture_structural(draft),record.current)
 
 
