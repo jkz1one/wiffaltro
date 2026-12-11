@@ -21976,6 +21976,15 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 	var named: bool=source.has("named_base")
 	var bound: PackedByteArray=_installed_named_base_bound if named else _installed_equipment_bound
 	if saving or _ticket!=null or expected.is_empty() or expected!=bound or not _installed_dugout_d1_lane(): return {}
+	# Propagate verification only from the already authenticated paid head
+	# through the first native, no-purchase Shop open. A cache miss never
+	# prevents the canonical Shop write.
+	var prior_pins:=PackedStringArray()
+	if named and not postseason and witness.is_empty() and shop_log.size()==1 and shop_log[0].get("op")=="open":
+		var eligible:=_earned_external_checkpoint_pins(source)
+		if not eligible.is_empty() and source.named_base.rounds[0].shop.is_empty():
+			var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,expected,eligible)
+			if marker==EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer(): prior_pins=eligible
 	var value: Dictionary=_installed_named_snapshot(source).duplicate(true)
 	value.current=current
 	var journal_key: String="rounds" if named else "regular"
@@ -22010,6 +22019,10 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 	if not saved: return {}
 	if named:
 		_installed_named_base_bound=body
+		if not prior_pins.is_empty():
+			var durable:=_installed_dugout_d1_source()
+			if durable.get("bytes")==body and durable.get("pages")==source.pages and _earned_external_checkpoint_pins(durable)==prior_pins:
+				_remember_earned_external_checkpoint(durable)
 		return _installed_named_base_view(body,parsed,native)
 	_installed_equipment_bound=body
 	return _installed_equipment_view(body,parsed,native)
