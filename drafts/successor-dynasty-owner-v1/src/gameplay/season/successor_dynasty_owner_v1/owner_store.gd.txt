@@ -16938,6 +16938,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		if equipment_draft==null or not _matches(expected): return {}
 		_invalidate()
 		_installed_equipment_bound=expected.duplicate()
+		_remember_earned_external_checkpoint(source)
 		return _installed_equipment_view(expected,source.equipment,equipment_draft)
 	var draft: SeasonState
 	if source.tier==4: draft=_installed_dugout_d4_local_draft(source.current.ordinary,source.d4_opening_held)
@@ -18247,14 +18248,33 @@ static func _open_doubleheader_career_checkpoint(expected: PackedByteArray,sourc
 	return view
 
 
-# Exact verification marker for the fully held and paid Earnings opener.
-# Resolve both external title pages and rehydrate canonical current state
+# Verification marker for eligible earned heads with external title pages.
+# Resolve the required pages and rehydrate canonical current state
 # on every read. Only strict adoption or a bound native transition from an
 # already proven head can publish a marker.
 const EARNED_EXTERNAL_CHECKPOINT_MARKER: String="verified-earned-external-archive-v1"
 
+static func _equipment_base_champion_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+	var value: Dictionary=source.equipment
+	# A settled champion, before choosing which successor to start.
+	if not Codec.keys(value,["kind","version","head","offer","current","aggregate","opening_paid","opening_shop","playoffs","regular"]) \
+			or value.kind!=EquipmentBase.DRAFT_KIND: return PackedStringArray()
+	if not value.current is Dictionary or not value.playoffs is Array or value.playoffs.size()!=2:
+		return PackedStringArray()
+	var state: Variant=value.current.get("state")
+	var physical: Variant=value.current.get("physical")
+	if not state is Dictionary or not physical is Dictionary or physical.get("pending")!={} \
+			or not Codec.whole(state.get("phase"),SeasonState.Phase.COMPLETE,SeasonState.Phase.COMPLETE) \
+			or not Codec.whole(state.get("round_index"),EquipmentBase.REGULAR_LIMIT,EquipmentBase.REGULAR_LIMIT) \
+			or not Codec.whole(state.get("champion"),0,0) or not state.get("results") is Array or state.results.size()!=33:
+		return PackedStringArray()
+	return PackedStringArray([source.pin]) if source.pages.size()==1 else PackedStringArray()
+
+
 static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedStringArray:
-	if OS.get_name()!="Linux" or not source.has("named_base"): return PackedStringArray()
+	if OS.get_name()!="Linux": return PackedStringArray()
+	if source.has("equipment"): return _equipment_base_champion_checkpoint_pins(source)
+	if not source.has("named_base"): return PackedStringArray()
 	var value: Dictionary=source.named_base
 	if EarnedNamedBase.target(value)!="earnings": return PackedStringArray()
 	var fields: Array=["kind","version","head","offer","receipt","current","aggregate"]
@@ -18285,9 +18305,9 @@ static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedString
 
 
 static func _earned_external_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
-	if expected!=_installed_named_base_bound: return false
 	var current:=_installed_dugout_d1_source()
-	return current.get("bytes")==expected and _earned_external_checkpoint_pins(current)==pins
+	var bound: PackedByteArray=_installed_equipment_bound if current.has("equipment") else _installed_named_base_bound
+	return bound==expected and current.get("bytes")==expected and _earned_external_checkpoint_pins(current)==pins
 
 
 static func _remember_earned_external_checkpoint(source: Dictionary) -> void:
@@ -18302,14 +18322,16 @@ static func _open_earned_external_checkpoint(expected: PackedByteArray,source: D
 	if pins.is_empty(): return {}
 	var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,expected,pins)
 	if marker!=EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer(): return {}
-	var draft:=EarnedNamedBase.local_draft(source.named_base,true)
-	if draft==null or not _matches(expected): return {}
+	var equipment: bool=source.has("equipment")
+	var draft:=EquipmentBase.local_draft(source.equipment,true) if equipment else EarnedNamedBase.local_draft(source.named_base,true)
+	if draft==null or (equipment and EquipmentBase.finish(draft)!="final_champion") or not _matches(expected): return {}
 	var current:=_installed_dugout_d1_source()
 	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _earned_external_checkpoint_pins(current)!=pins: return {}
-	var view:=_installed_named_base_view(expected,source.named_base,draft)
+	var view:=_installed_equipment_view(expected,source.equipment,draft) if equipment else _installed_named_base_view(expected,source.named_base,draft)
 	if view.is_empty(): return {}
 	_invalidate()
-	_installed_named_base_bound=expected.duplicate()
+	if equipment: _installed_equipment_bound=expected.duplicate()
+	else: _installed_named_base_bound=expected.duplicate()
 	return view
 
 
@@ -18319,7 +18341,7 @@ static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dicti
 	if source.get("bytes")!=expected: return {}
 	if source.has("named_base") and EarnedNamedBase.target(source.named_base)=="doubleheader":
 		return _open_doubleheader_career_checkpoint(expected,source)
-	if source.has("named_base") and EarnedNamedBase.target(source.named_base)=="earnings":
+	if source.has("equipment") or (source.has("named_base") and EarnedNamedBase.target(source.named_base)=="earnings"):
 		return _open_earned_external_checkpoint(expected,source)
 	if not source.has("equipment_d2") and not source.has("equipment_d3"):
 		if source.get("tier")==1: return _open_dugout_d1_regular_checkpoint(expected,source)
