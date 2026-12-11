@@ -2232,22 +2232,29 @@ static func stage_doubleheader(source: Dictionary,season: SeasonState,previous: 
 		"current":current,"aggregate":common.aggregate.duplicate(true),"receipt":close.receipt.duplicate(true)}
 	return {"value":value,"draft":draft,"page":linked.page}
 
-# Only an already banked, CPU-only finished season may start this Base repeat.
+# Only an already banked inaugural miss or managed championship may start this Base repeat.
 # No new title, points or wallet receipts are issued by the selection.
-static func stage_doubleheader_base_retry(source: Dictionary,terminal: SeasonState) -> Dictionary:
-	if not _route_value(source) or target(source)!="doubleheader" or not source.has("cpu_close") \
-			or terminal==null or terminal.career==null or terminal.phase!=SeasonState.Phase.COMPLETE: return {}
+static func doubleheader_base_retry_available(source: Dictionary) -> bool:
+	return target(source)=="doubleheader" and not doubleheader_base_retry(source) \
+		and (source.has("cpu_close") or (source.has("club_managed_final_paid") \
+		and source.get("club_close",{}).get("receipt",{}).get("finish")=="champion"))
+
+static func stage_doubleheader_base_retry(source: Dictionary,source_session: SeasonState) -> Dictionary:
+	if not _route_value(source) or not doubleheader_base_retry_available(source) or source_session==null: return {}
+	if not Archive.C.same(Archive._owner().Adapter.Ordinary._capture_structural(source_session),source.current): return {}
+	var managed: bool=source.has("club_close")
+	var terminal: SeasonState=_club_managed_paid_terminal(source_session,source).get("candidate") if managed else source_session
+	if terminal==null or terminal.career==null or terminal.phase!=SeasonState.Phase.COMPLETE: return {}
 	var prior:=Archive._head(Archive._wire(source.head))
 	var old_basis: Dictionary=terminal.career.start_basis
 	var ordinal: int=int(old_basis.get("ordinal",0))
-	var closed: Dictionary=source.cpu_close
+	var closed: Dictionary=source.club_close if managed else source.cpu_close
 	var bank: Dictionary=closed.aggregate
 	if prior.is_empty() or prior.pages!=page_ids(source) or prior.ordinal!=ordinal \
 			or prior.pages.size()!=2 or terminal.round_index!=PAIRED_PAID_LIMIT or terminal.results.size()!=33 \
 			or not Progress.valid(bank) or bank.closed!=ordinal or ordinal>=ClubCareer.MAX_RUNS \
-			or Life.digest(bank)!=closed.aggregate_sha256 or not Archive.C.same(bank.titles,source.aggregate.titles): return {}
-	if not Archive.C.same(Archive._owner().Adapter.Ordinary._capture_structural(terminal),source.current): return {}
-	var exact_close:=cpu_close_record(source,terminal)
+			or Life.digest(bank)!=closed.aggregate_sha256: return {}
+	var exact_close:=_club_managed_close_from_terminal(source,terminal) if managed else cpu_close_record(source,terminal)
 	if exact_close.is_empty() or not Archive.C.same(exact_close,closed): return {}
 	var record: Dictionary=closed.duplicate()
 	record.erase("aggregate")
@@ -2583,14 +2590,18 @@ static func _verified_doubleheader_current(value: Variant) -> SeasonState:
 static func _local_draft(value: Variant,live: bool,verified_current: bool) -> SeasonState:
 	if not _route_value(value) or not Progress.valid(value.aggregate): return null
 	var retry:=equipment_d1_retry(value)
-	if value.receipt.get("finish")!=("missed" if retry or doubleheader_base_retry(value) else "champion"): return null
+	var paired_retry:=doubleheader_base_retry(value)
+	var finish: Variant=value.receipt.get("finish")
+	if (paired_retry and finish not in ["missed","champion"]) \
+			or (not paired_retry and finish!=("missed" if retry else "champion")): return null
 	var goal:=target(value)
-	var closed: int=page_ids(value).size() if retry or doubleheader_base_retry(value) else (3 if goal=="scramble" else 2)
+	var closed: int=page_ids(value).size() if retry or paired_retry else (3 if goal=="scramble" else 2)
 	if retry and closed<3: return null
 	var titles: Dictionary={"dugout:0":true}
 	if equipment_source_goal(goal): titles["equipment:0"]=true
 	else: titles["dugout:1"]=true
 	if goal=="scramble": titles["dugout:2"]=true
+	if paired_retry and finish=="champion": titles["doubleheader:0"]=true
 	if value.aggregate.closed!=closed or value.aggregate.titles!=titles: return null
 	var adapter: Script=Archive._owner().Adapter
 	var paired: bool=goal=="doubleheader"
@@ -2729,7 +2740,7 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 		computed=stage(closing.image,recognized.draft,pages[0],goal=="equipment",closing.close.aggregate_sha256)
 	elif doubleheader_base_retry(value):
 		if closing.close.get("league")!="doubleheader" or closing.close.get("tier")!=0 \
-				or not _route_value(closing.image) or not closing.image.has("cpu_close"): return {}
+				or not _route_value(closing.image) or not doubleheader_base_retry_available(closing.image): return {}
 		var proved:=replay(closing.image,pages.slice(0,expected-1))
 		if proved.is_empty(): return {}
 		computed=stage_doubleheader_base_retry(closing.image,proved.draft)
