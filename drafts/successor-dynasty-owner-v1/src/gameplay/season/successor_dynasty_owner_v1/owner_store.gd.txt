@@ -6520,42 +6520,48 @@ static func adopt_installed_academy_read(reader: Node,expected: PackedByteArray)
 	if source.is_empty() or source.bytes!=expected: return null
 	var candidate:=_adopt_installed_academy_current(source,expected)
 	if candidate!=null:
-		var pins:=_academy_career_checkpoint_pins(source)
+		var pins:=_earned_chain_checkpoint_pins(source)
 		if not pins.is_empty():
 			_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,
-				expected,pins,ACADEMY_CHECKPOINT_MARKER.to_utf8_buffer(),_academy_career_checkpoint_current.bind(expected,pins))
+				expected,pins,EARNED_CHAIN_CHECKPOINT_MARKER.to_utf8_buffer(),_earned_chain_checkpoint_current.bind(expected,pins))
 	return candidate
 
-# Academy's two archives are embedded in its canonical slot. The shared
+# The two predecessors are embedded in the canonical slot. The shared
 # checkpoint stores their strict verification marker, not another owner
 # graph. Both paths still materialize and check the current canonical owner.
-const ACADEMY_CHECKPOINT_MARKER: String="verified-academy-embedded-archive-v1"
+const EARNED_CHAIN_CHECKPOINT_MARKER: String="verified-earned-embedded-archive-v1"
 
-static func _academy_career_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+static func _earned_chain_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	var value: Variant=source.get("value")
 	if OS.get_name()!="Linux" or not _installed_academy_history_shape(value): return PackedStringArray()
 	var archive: Dictionary=value.ordinary_state.archive
-	if archive.kind!=Owner.Common.ACADEMY_CHAIN or not value.get("ordinary") is Dictionary:
-		return PackedStringArray()
+	if not value.get("ordinary") is Dictionary: return PackedStringArray()
 	var current: Variant=value.ordinary.get("state")
-	if not current is Dictionary or not Codec.whole(current.get("phase"),SeasonState.Phase.REGULAR,SeasonState.Phase.REGULAR) \
-			or not Codec.whole(current.get("round_index"),1,2):
-		return PackedStringArray()
+	if not current is Dictionary: return PackedStringArray()
+	var phase: Variant=current.get("phase")
+	var round: Variant=current.get("round_index")
+	var regular:=Codec.whole(phase,SeasonState.Phase.REGULAR,SeasonState.Phase.REGULAR)
+	if archive.kind==Owner.Common.ACADEMY_CHAIN:
+		if not regular or not Codec.whole(round,1,2): return PackedStringArray()
+	elif archive.kind==Owner.Common.SPONSOR_D1_CHAIN:
+		var draft:=Codec.whole(phase,SeasonState.Phase.DRAFT,SeasonState.Phase.DRAFT) and Codec.whole(round,0,0)
+		if not draft and not (regular and Codec.whole(round,0,1)): return PackedStringArray()
+	else: return PackedStringArray()
 	return PackedStringArray([archive.entries[0].sha256,archive.entries[1].sha256])
 
-static func _academy_career_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+static func _earned_chain_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
 	if _owner_bytes!=expected: return false
 	var current:=_installed_academy_history_source()
-	return current.get("bytes") == expected and _academy_career_checkpoint_pins(current)==pins
+	return current.get("bytes") == expected and _earned_chain_checkpoint_pins(current)==pins
 
 static func open_installed_academy_checkpoint(expected: PackedByteArray) -> RefCounted:
 	if expected.is_empty() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return null
 	var source:=_installed_academy_history_source()
 	if source.get("bytes")!=expected: return null
-	var pins:=_academy_career_checkpoint_pins(source)
+	var pins:=_earned_chain_checkpoint_pins(source)
 	if pins.is_empty(): return null
 	var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,expected,pins)
-	if marker!=ACADEMY_CHECKPOINT_MARKER.to_utf8_buffer(): return null
+	if marker!=EARNED_CHAIN_CHECKPOINT_MARKER.to_utf8_buffer(): return null
 	return _adopt_installed_academy_current(source,expected)
 
 static func _adopt_installed_academy_current(source: Dictionary,expected: PackedByteArray) -> RefCounted:
