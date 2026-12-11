@@ -4,34 +4,50 @@ const Life = preload("lifecycle.gd")
 const Purchase = preload("workshop_purchase.gd")
 const STARTER_CONE: String="starter-v1:ST-001"
 const STARTER_CONE_SITE: String="O-L2"
+const EXTRA_CONE_SITE := "O-R2"
+const EXTRA_CONE_NEAR_SITE := "O-R1"
+
+static func extra_site_valid(site: String) -> bool:
+	return site in [EXTRA_CONE_SITE,EXTRA_CONE_NEAR_SITE]
 
 static func _cone_placement() -> Dictionary:
 	return {"copy":STARTER_CONE,"site":STARTER_CONE_SITE,"yaw":0}
 
 static func cone_layout(layout: Variant) -> bool:
-	return layout is Dictionary and (ClubCareer.same(layout.get("obstacles",[]),[_cone_placement()]) \
-		or ClubCareer.same(layout.get("obstacles",[]),[_cone_placement(),_extra_placement()]))
+	if not layout is Dictionary: return false
+	var rows: Variant=layout.get("obstacles",[])
+	if ClubCareer.same(rows,[_cone_placement()]): return true
+	var site:=extra_site(layout)
+	return not site.is_empty() and ClubCareer.same(rows,[_cone_placement(),_extra_placement(site)])
 
-static func _extra_placement() -> Dictionary:
-	return {"copy":Purchase.EXTRA_COPY,"site":"O-R2","yaw":0}
+static func _extra_placement(site: String) -> Dictionary:
+	return {"copy":Purchase.EXTRA_COPY,"site":site,"yaw":0}
+
+# Recognize only an exact, canonical owned-copy preset, not a caller-provided layout.
+static func extra_site(layout: Variant) -> String:
+	if not layout is Dictionary: return ""
+	var rows: Variant=layout.get("obstacles",[])
+	for site: String in [EXTRA_CONE_SITE,EXTRA_CONE_NEAR_SITE]:
+		if ClubCareer.same(rows,[_extra_placement(site)]) or ClubCareer.same(rows,[_cone_placement(),_extra_placement(site)]):
+			return site
+	return ""
 
 static func extra_layout(layout: Variant) -> bool:
-	return layout is Dictionary and (ClubCareer.same(layout.get("obstacles",[]),[_extra_placement()]) \
-		or ClubCareer.same(layout.get("obstacles",[]),[_cone_placement(),_extra_placement()]))
+	return not extra_site(layout).is_empty()
 
-static func _layout(copy: String,cone: bool=false,extra: bool=false) -> Dictionary:
+static func _layout(copy: String,cone: bool=false,extra: bool=false,site: String=EXTRA_CONE_SITE) -> Dictionary:
 	var layout:=StadiumStarterLayout.empty()
 	layout.receiver=copy
 	if cone: layout.obstacles.append(_cone_placement())
-	if extra: layout.obstacles.append(_extra_placement())
+	if extra: layout.obstacles.append(_extra_placement(site))
 	return layout
 
 static func snapshot(seed: int) -> Dictionary:
 	var ledger:=ClubAssetLedger.new(seed,[0],[],{})
 	return _freeze(ledger,"starter-v1:ST-079")
 
-static func _freeze(ledger: ClubAssetLedger, copy: String,cone: bool=false,extra: bool=false) -> Dictionary:
-	var layout:=_layout(copy,cone,extra)
+static func _freeze(ledger: ClubAssetLedger, copy: String,cone: bool=false,extra: bool=false,site: String=EXTRA_CONE_SITE) -> Dictionary:
+	var layout:=_layout(copy,cone,extra,site)
 	var revision: int=ledger.revision()
 	var balance: int=ledger.balance()
 	if not StadiumStarterLayout.validate(layout,ledger.construction()).ok: return {}
@@ -45,18 +61,19 @@ static func _freeze(ledger: ClubAssetLedger, copy: String,cone: bool=false,extra
 
 # A native session's transport shape is not proof of Dynasty ownership.
 # Only the V4 owner can authorize the paid home property from authenticated Close history.
-static func _paid_shape(seed: int,cone: bool=false,extra: bool=false) -> Dictionary:
+static func _paid_shape(seed: int,cone: bool=false,extra: bool=false,site: String=EXTRA_CONE_SITE) -> Dictionary:
 	var ledger:=ClubAssetLedger.new(seed,[Purchase.PRICE+(Purchase.extra_price() if extra else 0)],[],{})
 	if not ledger.commit({"id":"stadium-buy:0","rev":0,"op":"stadium_buy","item":Purchase.ITEM,
 		"quantity":1,"through":1,"price_version":StadiumPurchases.VERSION}).ok: return {}
 	if extra and not ledger.commit({"id":"stadium-buy:1","rev":1,"op":"stadium_buy","item":Purchase.EXTRA_ITEM,
 		"quantity":1,"through":1,"price_version":StadiumPurchases.VERSION}).ok: return {}
-	return _freeze(ledger,Purchase.COPY,cone,extra)
+	return _freeze(ledger,Purchase.COPY,cone,extra,site)
 
-static func paid_draft(owner,cone: bool=false,extra: Dictionary={}) -> Dictionary:
+static func paid_draft(owner,cone: bool=false,extra: Dictionary={},site: String=EXTRA_CONE_SITE) -> Dictionary:
+	if not extra_site_valid(site) or (extra.is_empty() and site!=EXTRA_CONE_SITE): return {}
 	var ledger:=Purchase.placement_ledger(owner) if extra.is_empty() else Purchase.extra_ledger(owner,extra)
 	if ledger==null: return {}
-	var layout:=_layout(Purchase.COPY,cone,not extra.is_empty())
+	var layout:=_layout(Purchase.COPY,cone,not extra.is_empty(),site)
 	if not StadiumStarterLayout.validate(layout,ledger.construction()).ok: return {}
 	return {"version":2,"lineage":Life.lineage(owner),"layout":layout}
 
@@ -78,13 +95,16 @@ static func _record(owner, ordinal: int,extra: Dictionary={}) -> Dictionary:
 	var paid: bool=owner.workshop_draft.get("version")==2
 	var frozen: Dictionary
 	if paid:
-		var used_extra:=extra_layout(owner.workshop_draft.get("layout"))
+		var placed_site:=extra_site(owner.workshop_draft.get("layout"))
+		var used_extra:=not placed_site.is_empty()
+		var site:=placed_site if used_extra else EXTRA_CONE_SITE
 		if used_extra and (extra.is_empty() or not SeasonOwnership._whole(extra.get("ordinal"),1,ordinal)): return {}
 		var ledger:=Purchase.extra_ledger(owner,extra) if used_extra else Purchase.placement_ledger(owner)
 		if ledger==null or int(owner.workshop_chair_purchase.ordinal)>ordinal: return {}
 		var cone:=cone_layout(owner.workshop_draft.get("layout"))
-		frozen=_freeze(ledger,Purchase.COPY,cone,used_extra)
-		if not ClubCareer.same(frozen,_paid_shape(owner.birth_seed,cone,used_extra)): return {}
+		frozen=_freeze(ledger,Purchase.COPY,cone,used_extra,site)
+		if not ClubCareer.same(frozen.get("layout"),owner.workshop_draft.get("layout")): return {}
+		if not ClubCareer.same(frozen,_paid_shape(owner.birth_seed,cone,used_extra,site)): return {}
 	else:
 		frozen=snapshot(owner.birth_seed)
 	if frozen.is_empty() or not ClubCareer.same(frozen.layout,owner.workshop_draft.get("layout")): return {}
@@ -112,7 +132,9 @@ static func native_season_valid(season: SeasonState) -> bool:
 	if basis.get("kind")!="dynasty-carried-start-v2" or not SeasonOwnership._whole(basis.get("birth_seed"),0,2147483647) \
 		or not SeasonOwnership._whole(start.get("season_ordinal"),2,ClubCareer.MAX_RUNS): return false
 	var layout: Variant=season.home_property.get("layout")
-	var expected:=_paid_shape(int(basis.birth_seed),cone_layout(layout),extra_layout(layout)) if layout is Dictionary and layout.get("receiver")==Purchase.COPY \
+	var placed_site:=extra_site(layout)
+	var expected:=_paid_shape(int(basis.birth_seed),cone_layout(layout),not placed_site.is_empty(), \
+		EXTRA_CONE_SITE if placed_site.is_empty() else placed_site) if layout is Dictionary and layout.get("receiver")==Purchase.COPY \
 		else snapshot(int(basis.birth_seed))
 	return not expected.is_empty() and ClubCareer.same(season.home_property,expected)
 
