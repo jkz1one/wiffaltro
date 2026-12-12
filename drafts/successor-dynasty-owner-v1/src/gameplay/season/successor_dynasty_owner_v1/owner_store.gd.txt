@@ -3762,7 +3762,8 @@ static func _installed_named_base_source(body: PackedByteArray,value: Dictionary
 	if head.is_empty() or not count_allowed or head.ordinal!=count+1 \
 			or head.pages!=pins or BaseArchive._hash(head_bytes)!=value.offer.get("head_sha256"): return {}
 	var ordered: Array=head.pages
-	if value.has("missed_close"): ordered=EarnedNamedBase.missed_close_pins(value)
+	if value.has("earnings_close"): ordered=EarnedNamedBase.earnings_close_pins(value)
+	elif value.has("missed_close"): ordered=EarnedNamedBase.missed_close_pins(value)
 	elif value.has("title_close"): ordered=EarnedNamedBase.title_close_pins(value)
 	if ordered.is_empty(): return {}
 	var pages: Array[PackedByteArray]=[]
@@ -4099,6 +4100,11 @@ static func _installed_named_base_view(body: PackedByteArray,value: Dictionary,d
 			"team_stats":_standard_scramble_team_stats(draft,true,14)}
 	var view:=_installed_equipment_view(body,value,draft)
 	view.equipment_award=int(value.receipt.total)
+	if EarnedNamedBase.target(value)=="earnings":
+		view.close_available=EarnedNamedBase.earnings_close_ready(value,draft)
+		if value.has("earnings_close"):
+			view.credits=int(value.earnings_close.aggregate.currency)
+			view.earnings_close=value.earnings_close.award.duplicate(true)
 	if EarnedNamedBase.target(value)=="equipment" and view.finish=="missed":
 		view.close_available=not value.has("missed_close") and draft.career.start_basis.get("ordinal",ClubCareer.MAX_RUNS)<ClubCareer.MAX_RUNS
 		if value.has("missed_close"):
@@ -4208,6 +4214,7 @@ static func _installed_equipment_view(body: PackedByteArray,value: Dictionary,dr
 		var bank: Dictionary=value.aggregate
 		if value.has("title_close"): bank=value.title_close.aggregate
 		elif value.has("missed_close"): bank=value.missed_close.aggregate
+		elif value.has("earnings_close"): bank=value.earnings_close.aggregate
 		view.career_collection=bank.collection.duplicate()
 	return view
 
@@ -17392,6 +17399,35 @@ static func start_installed_equipment_d1_retry(app: Variant,expected: PackedByte
 
 # Keep the original D1 view and admission receipt; append the new award
 # only under the exact current head lease. Immutable pages go first.
+static func complete_installed_earnings_base(app: Variant) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or saving or _ticket!=null \
+			or app.installed_dugout_d1_draft.get("state")!="earnings_paid" \
+			or not app.installed_dugout_d1_draft.get("close_available",false): return {}
+	var expected: PackedByteArray=app.saved_bytes
+	var source:=_bound_installed_named_game(expected)
+	if source.is_empty() or not source.has("named_base") or EarnedNamedBase.target(source.named_base)!="earnings" \
+			or source.pages.size()!=2 or source.named_base.has("earnings_close"): return {}
+	var sealed:=EarnedNamedBase.seal_earnings_close(source.named_base,source.draft)
+	if sealed.is_empty(): return {}
+	var value: Dictionary=source.named_base.duplicate()
+	value.earnings_close=sealed.record
+	var staged:=_native_materialize(value)
+	if staged.is_empty() or not Codec.same(staged.value,value) or not EarnedNamedBase._route_value(staged.value): return {}
+	var again:=_installed_dugout_d1_source()
+	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
+	saving=true
+	var outcome: String="not_saved"
+	if _keep_installed_dugout_d1_page(sealed.page):
+		outcome=_write_exact_result(staged.bytes,expected,false)
+	saving=false
+	if outcome!="saved":
+		if outcome=="renamed_unverified": _invalidate()
+		return {}
+	_invalidate()
+	_installed_named_base_bound=staged.bytes
+	return _installed_named_base_view(staged.bytes,staged.value,source.draft)
+
+
 static func complete_installed_equipment_d1_missed(app: Variant) -> Dictionary:
 	return _complete_installed_equipment_d1(app,false)
 
