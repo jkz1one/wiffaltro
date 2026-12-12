@@ -5670,12 +5670,14 @@ static func _earned_dynasty_workshop_layout_shape(record: Variant) -> bool:
 
 
 static func _earned_dynasty_workshop_layout(close: Dictionary,birth_seed: int,season: SeasonState,
-		chair: Dictionary,cone: bool=false,extra: Dictionary={},site: String=Owner.WorkshopApply.EXTRA_CONE_SITE,lawn: bool=false) -> Dictionary:
+		chair: Dictionary,cone: bool=false,extra: Dictionary={},site: String=Owner.WorkshopApply.EXTRA_CONE_SITE,lawn: bool=false,
+		place_extra: bool=true,sign: Dictionary={},display: String="") -> Dictionary:
 	if chair.is_empty(): return {}
 	var carrier:=_earned_dynasty_workshop_owner(close,birth_seed,season)
 	if carrier==null: return {}
 	carrier.workshop_chair_purchase=chair
-	return Owner.WorkshopApply.paid_draft(carrier,cone,extra,site,lawn)
+	if not display.is_empty(): return Owner.WorkshopApply.paid_display_draft(carrier,extra,sign,cone,place_extra,site,lawn,display)
+	return Owner.WorkshopApply.paid_draft(carrier,cone,extra if place_extra else {},site,lawn)
 
 
 static func _earned_dynasty_workshop_application_shape(record: Variant,ordinal: int) -> bool:
@@ -5685,7 +5687,7 @@ static func _earned_dynasty_workshop_application_shape(record: Variant,ordinal: 
 
 
 static func _earned_dynasty_workshop_application(close: Dictionary,birth_seed: int,season: SeasonState,
-		chair: Dictionary,layout: Dictionary,extra: Dictionary={}) -> Dictionary:
+		chair: Dictionary,layout: Dictionary,extra: Dictionary={},sign: Dictionary={}) -> Dictionary:
 	if chair.is_empty() or layout.is_empty(): return {}
 	var carrier:=_earned_dynasty_workshop_owner(close,birth_seed,season)
 	if carrier==null: return {}
@@ -5693,11 +5695,12 @@ static func _earned_dynasty_workshop_application(close: Dictionary,birth_seed: i
 	var placed_site: String=Owner.WorkshopApply.extra_site(layout.get("layout"))
 	var extra_fit: bool=not placed_site.is_empty()
 	if extra_fit and extra.is_empty(): return {}
-	var authored: Dictionary=Owner.WorkshopApply.paid_draft(carrier,Owner.WorkshopApply.cone_layout(layout.get("layout")),extra if extra_fit else {}, \
-		placed_site if extra_fit else Owner.WorkshopApply.EXTRA_CONE_SITE,Owner.WorkshopApply.lawn_layout(layout.get("layout")))
+	var display: String=Owner.WorkshopApply.sign_site(layout.get("layout"))
+	var authored:=_earned_dynasty_workshop_layout(close,birth_seed,season,chair,Owner.WorkshopApply.cone_layout(layout.get("layout")),extra,
+		placed_site if extra_fit else Owner.WorkshopApply.EXTRA_CONE_SITE,Owner.WorkshopApply.lawn_layout(layout.get("layout")),extra_fit,sign,display)
 	if authored.is_empty() or not Codec.same(authored,layout): return {}
 	carrier.workshop_draft=authored
-	return Owner.WorkshopApply.issue(carrier,extra)
+	return Owner.WorkshopApply.issue(carrier,extra,sign)
 
 
 static func _earned_dynasty_workshop_owner(close: Dictionary,birth_seed: int,season: SeasonState) -> RefCounted:
@@ -5863,8 +5866,8 @@ static func _earned_dynasty_third_current(plan: Dictionary, wire: Dictionary) ->
 			var carrier:=_earned_dynasty_workshop_owner(close,plan.birth_seed,current)
 			if carrier==null: return null
 			carrier.workshop_chair_purchase=chair
-			var sign: Dictionary=wire.workshop_sign
-			if Owner.WorkshopPurchase.catalog_copy_ledger(carrier,extra,sign)==null: return null
+			if Owner.WorkshopPurchase.catalog_copy_ledger(carrier,extra,wire.workshop_sign)==null: return null
+		var sign: Dictionary=wire.get("workshop_sign",plan.get("inherited_sign",{}))
 		if wire.has("workshop_layout") or wire.has("workshop_applied"):
 			if wire.has("workshop_layout"):
 				if not plan.get("inherited_layout",{}).is_empty(): return null
@@ -5873,13 +5876,14 @@ static func _earned_dynasty_third_current(plan: Dictionary, wire: Dictionary) ->
 				var with_extra: bool=not placed_site.is_empty()
 				if with_extra and extra.is_empty(): return null
 				var layout:=_earned_dynasty_workshop_layout(close,plan.birth_seed,current,chair, \
-					Owner.WorkshopApply.cone_layout(proposed),extra if with_extra else {}, \
-					placed_site if with_extra else Owner.WorkshopApply.EXTRA_CONE_SITE,Owner.WorkshopApply.lawn_layout(proposed))
+					Owner.WorkshopApply.cone_layout(proposed),extra,
+					placed_site if with_extra else Owner.WorkshopApply.EXTRA_CONE_SITE,Owner.WorkshopApply.lawn_layout(proposed),
+					with_extra,sign,Owner.WorkshopApply.sign_site(proposed))
 				if layout.is_empty() or not Codec.same(layout,wire.workshop_layout): return null
 			if wire.has("workshop_applied"):
 				if not plan.get("inherited_application",{}).is_empty(): return null
 				var saved_layout: Dictionary=wire.get("workshop_layout",plan.get("inherited_layout",{}))
-				var apply:=_earned_dynasty_workshop_application(close,plan.birth_seed,current,chair,saved_layout,extra)
+				var apply:=_earned_dynasty_workshop_application(close,plan.birth_seed,current,chair,saved_layout,extra,sign)
 				if apply.is_empty() or not Codec.same(apply,wire.workshop_applied): return null
 	elif wire.has("workshop_chair") or wire.has("workshop_layout") or wire.has("workshop_applied") or wire.has("workshop_extra") or wire.has("workshop_sign"): return null
 	return current
@@ -6396,6 +6400,7 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 				"extra_site":Owner.WorkshopApply.extra_site(plan_layout.get("layout")),
 				"lawn_chair":Owner.WorkshopApply.lawn_layout(plan_layout.get("layout")),
 				"extra_owned":not extra.is_empty(),"extra_price":extra_price,
+				"sign_site":Owner.WorkshopApply.sign_site(plan_layout.get("layout")),
 				"sign_owned":not sign.is_empty(),"sign_price":int(sign_quote.get("price",0)),
 				"can_buy_sign":not sign_quote.is_empty(),
 				"can_buy_extra":not chair.is_empty() and extra.is_empty() and not drafted and not applied and balance>=extra_price and extra_price>0,
@@ -19471,7 +19476,7 @@ static func buy_installed_earned_dynasty_workshop_sign(app: Variant) -> Dictiona
 
 # Draft-only: proof of a paid receiver is retained without changing any
 # stadium, schedule, wallet, prior season, or upcoming game state.
-static func save_installed_earned_dynasty_workshop_layout(app: Variant,cone: bool=false,place_extra: bool=false,site: String=Owner.WorkshopApply.EXTRA_CONE_SITE,lawn: bool=false) -> Dictionary:
+static func save_installed_earned_dynasty_workshop_layout(app: Variant,cone: bool=false,place_extra: bool=false,site: String=Owner.WorkshopApply.EXTRA_CONE_SITE,lawn: bool=false,display: Variant=null) -> Dictionary:
 	if not _installed_dugout_d1_entry_app(app) or app.season!=null \
 		or not app.installed_dugout_d1_draft.get("dynasty_closed",false): return {}
 	var expected: PackedByteArray=app.saved_bytes
@@ -19486,7 +19491,11 @@ static func save_installed_earned_dynasty_workshop_layout(app: Variant,cone: boo
 	var seed_value: int=int(first.career.start_basis.genesis.genesis.seed)
 	var extra: Dictionary=source.dynasty_third.get("workshop_extra",source.dynasty_inherited_extra)
 	if (place_extra and extra.is_empty()) or (not place_extra and site!=Owner.WorkshopApply.EXTRA_CONE_SITE): return {}
-	var layout:=_earned_dynasty_workshop_layout(source.dynasty_third.close,seed_value,current,chair,cone,extra if place_extra else {},site,lawn)
+	var prior_layout: Dictionary=source.dynasty_third.get("workshop_layout",{})
+	if display!=null and not display is String: return {}
+	var display_site: String=Owner.WorkshopApply.sign_site(prior_layout.get("layout")) if display==null else display
+	var sign: Dictionary=source.dynasty_third.get("workshop_sign",source.dynasty_inherited_sign)
+	var layout:=_earned_dynasty_workshop_layout(source.dynasty_third.close,seed_value,current,chair,cone,extra,site,lawn,place_extra,sign,display_site)
 	if layout.is_empty() or Codec.same(layout,source.dynasty_third.get("workshop_layout",{})): return {}
 	var value:=_earned_dynasty_compact_head(Owner._bytes_value(expected))
 	if value.is_empty(): return {}
@@ -19526,7 +19535,8 @@ static func apply_installed_earned_dynasty_workshop_layout(app: Variant) -> Dict
 	var layout: Dictionary=source.dynasty_third.get("workshop_layout",source.dynasty_inherited_layout)
 	var seed_value: int=int(first.career.start_basis.genesis.genesis.seed)
 	var extra: Dictionary=source.dynasty_third.get("workshop_extra",source.dynasty_inherited_extra)
-	var application:=_earned_dynasty_workshop_application(source.dynasty_third.close,seed_value,current,chair,layout,extra)
+	var sign: Dictionary=source.dynasty_third.get("workshop_sign",source.dynasty_inherited_sign)
+	var application:=_earned_dynasty_workshop_application(source.dynasty_third.close,seed_value,current,chair,layout,extra,sign)
 	if application.is_empty(): return {}
 	var value:=_earned_dynasty_compact_head(Owner._bytes_value(expected))
 	if value.is_empty(): return {}

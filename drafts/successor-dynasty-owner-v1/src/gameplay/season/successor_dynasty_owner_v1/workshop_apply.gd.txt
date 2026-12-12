@@ -9,6 +9,15 @@ const STARTER_LAWN_CHAIR_SITE: String="O-L1"
 const EXTRA_CONE_SITE := "O-R2"
 const EXTRA_CONE_NEAR_SITE := "O-R1"
 
+const SIGN_COPY: String="purchase:stadium-buy:2:0"
+const SIGN_SITES: Array[String]=["SIGN-GROUND-L","SIGN-GROUND-R"]
+
+static func sign_site(layout: Variant) -> String:
+	if not layout is Dictionary: return ""
+	for site: String in SIGN_SITES:
+		if ClubCareer.same(layout.get("displays"),[{"copy":SIGN_COPY,"site":site}]): return site
+	return ""
+
 static func extra_site_valid(site: String) -> bool:
 	return site in [EXTRA_CONE_SITE,EXTRA_CONE_NEAR_SITE]
 
@@ -64,13 +73,18 @@ static func snapshot(seed: int) -> Dictionary:
 
 static func _freeze(ledger: ClubAssetLedger, copy: String,cone: bool=false,extra: bool=false,site: String=EXTRA_CONE_SITE,lawn: bool=false) -> Dictionary:
 	var layout:=_layout(copy,cone,extra,site,lawn)
+	return _freeze_layout(ledger,layout)
+
+static func _freeze_layout(ledger: ClubAssetLedger,layout: Dictionary) -> Dictionary:
 	var revision: int=ledger.revision()
 	var balance: int=ledger.balance()
-	if not StadiumStarterLayout.validate(layout,ledger.construction()).ok: return {}
+	var legacy: bool=layout.get("version")==1
+	var checked:=StadiumStarterLayout.validate(layout,ledger.construction()) if legacy else StadiumHomeLayout.validate(layout,ledger.construction(),"backyard")
+	if not checked.ok: return {}
 	if not ledger.commit({"id":"stadium-draft:%d"%revision,"rev":revision,"op":"stadium_draft","layout":layout}).ok: return {}
 	revision+=1
 	if not ledger.commit({"id":"stadium-apply:%d"%revision,"rev":revision,"op":"stadium_apply","layout":layout,
-		"geometry":StadiumOwnedLayout.geometry("backyard",layout)}).ok: return {}
+		"geometry":StadiumOwnedLayout.geometry("backyard",layout) if legacy else StadiumHomeLayout.geometry("backyard",layout)}).ok: return {}
 	var result:=StadiumLayoutSnapshot.capture(ledger)
 	if result.is_empty() or not StadiumLayoutSnapshot.matches(result,ledger) or ledger.balance()!=balance: return {}
 	return result
@@ -85,6 +99,34 @@ static func _paid_shape(seed: int,cone: bool=false,extra: bool=false,site: Strin
 		"quantity":1,"through":1,"price_version":StadiumPurchases.VERSION}).ok: return {}
 	return _freeze(ledger,Purchase.COPY,cone,extra,site,lawn)
 
+# This projection checks transport shape, not ownership or spend authority.
+static func _display_shape(seed: int,layout: Dictionary) -> Dictionary:
+	var total: int=Purchase.PRICE+Purchase.extra_price()
+	var price: Array=StadiumPurchases.DISPLAYS[Purchase.DISPLAY_ITEM]
+	total+=int(price[0])+int(price[1])
+	var ledger:=ClubAssetLedger.new(seed,[total],[{"seasons":1,"wins":0}],{})
+	for pair: Array in [[Purchase.ITEM,StadiumPurchases.VERSION],[Purchase.EXTRA_ITEM,StadiumPurchases.VERSION],[Purchase.DISPLAY_ITEM,StadiumPurchases.DISPLAY_VERSION]]:
+		var rev:=ledger.revision()
+		var command: Dictionary={"id":"stadium-buy:%d"%rev,"rev":rev,"op":"stadium_buy","item":pair[0],"quantity":1,"through":1,"price_version":pair[1]}
+		if rev==2: command.progress_through=1
+		if not ledger.commit(command).get("ok",false): return {}
+	return _freeze_layout(ledger,layout)
+
+static func _display_layout(layout: Dictionary,site: String) -> Dictionary:
+	if not site in SIGN_SITES: return {}
+	var result:=StadiumClubItems.upgrade(layout)
+	result.displays=[{"copy":SIGN_COPY,"site":site}]
+	return result
+
+static func paid_display_draft(owner,owned_extra: Dictionary,receipt: Dictionary,cone: bool,
+		place_extra: bool,site: String,lawn: bool,display_site: String) -> Dictionary:
+	if owned_extra.is_empty() or not extra_site_valid(site) or (not place_extra and site!=EXTRA_CONE_SITE): return {}
+	var ledger:=Purchase.catalog_copy_ledger(owner,owned_extra,receipt)
+	if ledger==null: return {}
+	var layout:=_display_layout(_layout(Purchase.COPY,cone,place_extra,site,lawn),display_site)
+	if layout.is_empty() or not StadiumHomeLayout.validate(layout,ledger.construction(),"backyard").ok: return {}
+	return {"version":2,"lineage":Life.lineage(owner),"layout":layout}
+
 static func paid_draft(owner,cone: bool=false,extra: Dictionary={},site: String=EXTRA_CONE_SITE,lawn: bool=false) -> Dictionary:
 	if not extra_site_valid(site) or (extra.is_empty() and site!=EXTRA_CONE_SITE): return {}
 	var ledger:=Purchase.placement_ledger(owner) if extra.is_empty() else Purchase.extra_ledger(owner,extra)
@@ -97,11 +139,11 @@ static func can_select_paid(owner) -> bool:
 	return owner.status=="closed" and owner.workshop_applied.is_empty() \
 		and owner.workshop_draft.get("version")!=2 and not paid_draft(owner).is_empty()
 
-static func issue(owner,extra: Dictionary={}) -> Dictionary:
+static func issue(owner,extra: Dictionary={},sign: Dictionary={}) -> Dictionary:
 	if owner.active!="dynasty" or owner.status!="closed" or owner.workshop_draft.is_empty() or not owner.workshop_applied.is_empty(): return {}
-	return _record(owner,owner.ordinal,extra)
+	return _record(owner,owner.ordinal,extra,sign)
 
-static func _record(owner, ordinal: int,extra: Dictionary={}) -> Dictionary:
+static func _record(owner, ordinal: int,extra: Dictionary={},sign: Dictionary={}) -> Dictionary:
 	var history: Dictionary=owner.workshop_close_history
 	if history.is_empty() or ordinal>=ClubCareer.MAX_RUNS: return {}
 	var index: int=ordinal-int(history.opening.closed)-1
@@ -115,13 +157,22 @@ static func _record(owner, ordinal: int,extra: Dictionary={}) -> Dictionary:
 		var used_extra:=not placed_site.is_empty()
 		var site:=placed_site if used_extra else EXTRA_CONE_SITE
 		if used_extra and (extra.is_empty() or not SeasonOwnership._whole(extra.get("ordinal"),1,ordinal)): return {}
-		var ledger:=Purchase.extra_ledger(owner,extra) if used_extra else Purchase.placement_ledger(owner)
-		if ledger==null or int(owner.workshop_chair_purchase.ordinal)>ordinal: return {}
 		var cone:=cone_layout(owner.workshop_draft.get("layout"))
 		var lawn:=lawn_layout(owner.workshop_draft.get("layout"))
-		frozen=_freeze(ledger,Purchase.COPY,cone,used_extra,site,lawn)
-		if not ClubCareer.same(frozen.get("layout"),owner.workshop_draft.get("layout")): return {}
-		if not ClubCareer.same(frozen,_paid_shape(owner.birth_seed,cone,used_extra,site,lawn)): return {}
+		var display:=sign_site(owner.workshop_draft.get("layout"))
+		if not display.is_empty():
+			if not SeasonOwnership._whole(sign.get("ordinal"),1,ordinal): return {}
+			var authored:=paid_display_draft(owner,extra,sign,cone,used_extra,site,lawn,display)
+			if not ClubCareer.same(authored,owner.workshop_draft): return {}
+			var ledger:=Purchase.catalog_copy_ledger(owner,extra,sign)
+			if ledger==null: return {}
+			frozen=_freeze_layout(ledger,authored.layout)
+			if not ClubCareer.same(frozen,_display_shape(owner.birth_seed,authored.layout)): return {}
+		else:
+			var ledger:=Purchase.extra_ledger(owner,extra) if used_extra else Purchase.placement_ledger(owner)
+			if ledger==null or int(owner.workshop_chair_purchase.ordinal)>ordinal: return {}
+			frozen=_freeze(ledger,Purchase.COPY,cone,used_extra,site,lawn)
+			if not ClubCareer.same(frozen,_paid_shape(owner.birth_seed,cone,used_extra,site,lawn)): return {}
 	else:
 		frozen=snapshot(owner.birth_seed)
 	if frozen.is_empty() or not ClubCareer.same(frozen.layout,owner.workshop_draft.get("layout")): return {}
@@ -150,6 +201,12 @@ static func native_season_valid(season: SeasonState) -> bool:
 		or not SeasonOwnership._whole(start.get("season_ordinal"),2,ClubCareer.MAX_RUNS): return false
 	var layout: Variant=season.home_property.get("layout")
 	var placed_site:=extra_site(layout)
+	var display:=sign_site(layout)
+	if not display.is_empty():
+		var authored:=_display_layout(_layout(Purchase.COPY,cone_layout(layout),not placed_site.is_empty(),
+			EXTRA_CONE_SITE if placed_site.is_empty() else placed_site,lawn_layout(layout)),display)
+		var frozen:=_display_shape(int(basis.birth_seed),authored)
+		return not frozen.is_empty() and ClubCareer.same(season.home_property,frozen)
 	var expected:=_paid_shape(int(basis.birth_seed),cone_layout(layout),not placed_site.is_empty(), \
 		EXTRA_CONE_SITE if placed_site.is_empty() else placed_site,lawn_layout(layout)) if layout is Dictionary and layout.get("receiver")==Purchase.COPY \
 		else snapshot(int(basis.birth_seed))
