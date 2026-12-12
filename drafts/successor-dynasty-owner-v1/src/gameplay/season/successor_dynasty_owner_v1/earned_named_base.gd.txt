@@ -1819,21 +1819,30 @@ static func stage_equipment_d3_rollover(value: Dictionary,draft: SeasonState,bef
 # does not prove a championship, fixture or write authority.
 static func equipment_d4_draft_pins(value: Variant) -> Array:
 	var c:=Archive.C
-	var opened: bool=value is Dictionary and value.has("opening")
+	if not value is Dictionary: return []
 	var keys: Array=["kind","version","descriptor","picks"]
-	if opened: keys.append("opening")
-	var second: bool=value is Dictionary and value.has("second")
-	if second: keys.append("second")
-	var shopped: bool=value is Dictionary and value.has("first_shop")
-	if shopped: keys.append("first_shop")
+	var prefix_paid: bool=true
+	for date: int in EQUIPMENT_D4_REGULAR_DATES:
+		var key:=equipment_d4_date_key(date)
+		var shop:=_equipment_d4_shop_key(date)
+		if date>0 and value.has(shop):
+			keys.append(shop)
+			var journal: Variant=value[shop]
+			if not prefix_paid or not journal is Array or journal.size()<2 or journal.size()>Equipment.EQUIPMENT_D2_SHOP_CAP \
+					or not c.primitive(journal) or not journal[0] is Dictionary or journal[0].get("op")!="open": return []
+		var scout:=_equipment_d4_scout_key(date)
+		if date>0 and value.has(scout):
+			keys.append(scout)
+			if not prefix_paid or not value[scout] is String or value[scout].is_empty() or value[scout].length()>128: return []
+		if value.has(key):
+			keys.append(key)
+			if not prefix_paid or not _equipment_d4_round_shape(value[key],3*date): return []
+			prefix_paid=value[key].paid
+		else:
+			prefix_paid=false
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D4_DRAFT \
-			or not c.whole(value.version,1,1) or not value.picks is Array or value.picks.size()>4: return []
-	if opened and (value.picks.size()!=4 or not _equipment_d4_round_shape(value.opening,0)): return []
-	if second and (not opened or not value.opening.paid or not _equipment_d4_round_shape(value.second,3)): return []
-	if shopped and (not opened or not value.opening.paid or not value.first_shop is Array \
-			or value.first_shop.size()<2 or value.first_shop.size()>Equipment.EQUIPMENT_D2_SHOP_CAP \
-			or not c.primitive(value.first_shop) or not value.first_shop[0] is Dictionary \
-			or value.first_shop[0].get("op","")!="open"): return []
+			or not c.whole(value.version,1,1) or not value.picks is Array or value.picks.size()>4 \
+			or (value.has("opening") and value.picks.size()!=4): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","close_id"]) or not d.head is Dictionary \
 			or not d.basis is Dictionary or not c.whole(d.credits,0,12288000000) or not Archive._digest(d.source_sha256): return []
@@ -1858,8 +1867,33 @@ static func _equipment_d4_round_shape(row: Variant,managed: int) -> bool:
 		and (not row.paid or row.reports.size()==2)
 
 
+# Keep the already shipped opener, second game and first Shop keys readable.
+const EQUIPMENT_D4_REGULAR_DATES: int=10
+
+static func equipment_d4_date_key(date: int) -> String:
+	if date==0: return "opening"
+	return "second" if date==1 else "game_%d"%(date+1)
+
+
+static func _equipment_d4_shop_key(date: int) -> String:
+	return "first_shop" if date==1 else "shop_%d"%date
+
+
+static func equipment_d4_active_date(value: Dictionary) -> int:
+	for date: int in range(EQUIPMENT_D4_REGULAR_DATES-1,-1,-1):
+		if value.has(equipment_d4_date_key(date)): return date
+	return -1
+
+
 static func equipment_d4_round_key(value: Dictionary) -> String:
-	return "second" if value.has("second") else "opening"
+	return equipment_d4_date_key(maxi(0,equipment_d4_active_date(value)))
+
+
+static func equipment_d4_ready_date(value: Dictionary) -> int:
+	var date:=equipment_d4_active_date(value)
+	if date<0: return 0
+	if date>=EQUIPMENT_D4_REGULAR_DATES-1 or not value[equipment_d4_date_key(date)].paid: return -1
+	return date+1
 
 
 static func local_equipment_d4_draft(value: Dictionary) -> SeasonState:
@@ -1878,38 +1912,55 @@ static func equipment_d4_opening_plan(value: Dictionary) -> Dictionary:
 	return Equipment.project_equipment_d4_opening(roster,value.opening.human,value.opening.reports)
 
 
-static func equipment_d4_round_plan(value: Dictionary) -> Dictionary:
-	if not value.has("second"): return equipment_d4_opening_plan(value)
-	return Equipment.project_equipment_d4_second(_equipment_d4_after_opening(value),value.second.human,value.second.reports)
-
-
-static func local_equipment_d4(value: Dictionary) -> SeasonState:
-	if not value.has("second"): return _equipment_d4_after_opening(value)
-	var plan:=equipment_d4_round_plan(value)
-	if plan.is_empty(): return null
-	return plan.candidate if value.second.paid else _equipment_d4_after_opening(value)
-
-
-static func _equipment_d4_after_opening(value: Dictionary) -> SeasonState:
-	if not value.has("opening"): return local_equipment_d4_draft(value)
-	var plan:=equipment_d4_opening_plan(value)
-	if plan.is_empty(): return null
-	if not value.opening.paid: return local_equipment_d4_draft(value)
-	var draft: SeasonState=plan.candidate
-	for command: Variant in value.get("first_shop",[]):
-		if not command is Dictionary or not Equipment.equipment_d4_shop_step(draft,command): return null
+# Replay only the paid prefix. A held round stays read-only here; its
+# native projection uses a separate candidate for CPU work and settlement.
+static func _equipment_d4_prefix(value: Dictionary,stop: int) -> SeasonState:
+	var draft:=local_equipment_d4_draft(value)
+	if draft==null: return null
+	for date: int in range(stop+1):
+		if date>0 and date<EQUIPMENT_D4_REGULAR_DATES:
+			for command: Variant in value.get(_equipment_d4_shop_key(date),[]):
+				if not command is Dictionary or not Equipment.equipment_d4_shop_step(draft,command,date): return null
+			if not _equipment_d4_replay_scout(value,draft,date): return null
+		if date==stop: return draft
+		var row: Dictionary=value[equipment_d4_date_key(date)]
+		var plan:=Equipment.project_equipment_d4_opening(draft,row.human,row.reports) if date==0 else \
+			Equipment.project_equipment_d4_regular(draft,date,row.human,row.reports)
+		if not row.paid or not plan.has("candidate") or plan.has("fixture"): return null
+		draft=plan.candidate
 	return draft
 
 
+static func equipment_d4_round_plan(value: Dictionary) -> Dictionary:
+	var date:=equipment_d4_active_date(value)
+	if date<0: return {}
+	var prefix:=_equipment_d4_prefix(value,date)
+	if prefix==null: return {}
+	var row: Dictionary=value[equipment_d4_date_key(date)]
+	return Equipment.project_equipment_d4_opening(prefix,row.human,row.reports) if date==0 else \
+		Equipment.project_equipment_d4_regular(prefix,date,row.human,row.reports)
+
+
+static func local_equipment_d4(value: Dictionary) -> SeasonState:
+	var date:=equipment_d4_active_date(value)
+	if date<0: return local_equipment_d4_draft(value)
+	var row: Dictionary=value[equipment_d4_date_key(date)]
+	if row.paid: return _equipment_d4_prefix(value,date+1)
+	# A detached validation cannot mutate the held state returned to Continue.
+	if equipment_d4_round_plan(value).is_empty(): return null
+	return _equipment_d4_prefix(value,date)
+
+
 static func equipment_d4_shop_entry(value: Dictionary,draft: SeasonState) -> Dictionary:
-	if not value.has("opening") or value.has("second") or not value.opening.paid or not Equipment.equipment_d4_shop_boundary(draft): return {}
-	var journal: Array=value.get("first_shop",[]).duplicate(true)
+	var date:=equipment_d4_ready_date(value)
+	if not Equipment.equipment_d4_shop_boundary(draft,date) or value.has(_equipment_d4_scout_key(date)): return {}
+	var journal: Array=value.get(_equipment_d4_shop_key(date),[]).duplicate(true)
 	if journal.is_empty():
 		var rev: int=draft.build.revision()
 		var opening: Dictionary={"id":"shop-open:%d"%rev,"rev":rev,"op":"open"}
-		if not Equipment.equipment_d4_shop_step(draft,opening): return {}
+		if not Equipment.equipment_d4_shop_step(draft,opening,date): return {}
 		journal.append(opening)
-	return {"session":draft,"journal":journal} if draft.build._visit.open else {}
+	return {"session":draft,"journal":journal,"date":date} if draft.build._visit.open else {}
 
 
 static func stage_equipment_d4_shop(value: Dictionary,entry: Dictionary,command: Dictionary) -> Dictionary:
@@ -1917,36 +1968,39 @@ static func stage_equipment_d4_shop(value: Dictionary,entry: Dictionary,command:
 			or entry.journal.size()>=Equipment.EQUIPMENT_D2_SHOP_CAP: return {}
 	var normalized: Variant=Archive._owner()._bytes_value(Archive._wire(command))
 	if not normalized is Dictionary or not Archive.C.same(normalized,command) \
-			or not Equipment.equipment_d4_shop_step(entry.session,normalized): return {}
+			or not Equipment.equipment_d4_shop_step(entry.session,normalized,entry.date): return {}
 	var next:=value.duplicate()
-	next.first_shop=entry.journal.duplicate()
-	next.first_shop.append(normalized)
+	var journal: Array=entry.journal.duplicate()
+	journal.append(normalized)
+	next[_equipment_d4_shop_key(entry.date)]=journal
 	return {"value":next,"draft":entry.session}
 
 
 static func equipment_d4_shop_next(prior: Dictionary,value: Dictionary) -> bool:
-	if not prior.has("opening") or not prior.opening.paid or not value.has("first_shop") or prior.has("second") or value.has("second") \
-			or not Archive.C.same(prior.opening,value.opening) or not Archive.C.same(prior.picks,value.picks): return false
-	var old: Array=prior.get("first_shop",[])
-	var next: Array=value.first_shop
+	var date:=equipment_d4_ready_date(prior)
+	if date<1 or date!=equipment_d4_ready_date(value): return false
+	var key:=_equipment_d4_shop_key(date)
+	if not value.has(key) or not _equipment_d4_same_except(prior,value,key): return false
+	var old: Array=prior.get(key,[])
+	var next: Array=value[key]
 	return (next.size()==2 if old.is_empty() else next.size()==old.size()+1 \
 		and Archive.C.same(old,next.slice(0,-1))) and next.back() is Dictionary and next.back().get("op")!="open"
 
 
 static func stage_equipment_d4_human(value: Dictionary,human: Array) -> Dictionary:
-	if value.has("second") or not Archive.C.primitive(human): return {}
-	var opened: bool=value.has("opening")
-	if opened and not value.opening.paid: return {}
-	var native:=Equipment.project_equipment_d4_second(_equipment_d4_after_opening(value),human,[]) if opened else \
-		Equipment.project_equipment_d4_opening(local_equipment_d4_draft(value),human,[])
+	var date:=equipment_d4_ready_date(value)
+	if date<0 or not Archive.C.primitive(human): return {}
+	var prefix:=_equipment_d4_prefix(value,date)
+	if prefix==null: return {}
+	var native:=Equipment.project_equipment_d4_opening(prefix,human,[]) if date==0 else \
+		Equipment.project_equipment_d4_regular(prefix,date,human,[])
 	if native.is_empty(): return {}
-	# Verify both native and durable representations. JSON may move a
-	# physical float by one ULP; the exact fixture and score cannot move.
+	# JSON can move a physical float by one ULP. Validate both representations.
 	var materialized: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
 	if not materialized is Dictionary or not materialized.get("human") is Array or materialized.human.size()!=13 \
 			or not Archive.C.same(human.slice(0,3),materialized.human.slice(0,3)): return {}
 	var next:=value.duplicate()
-	next["second" if opened else "opening"]={"human":materialized.human,"reports":[],"paid":false}
+	next[equipment_d4_date_key(date)]={"human":materialized.human,"reports":[],"paid":false}
 	var draft:=local_equipment_d4(next)
 	return {} if draft==null else {"value":next,"draft":draft}
 
@@ -1966,19 +2020,61 @@ static func stage_equipment_d4_cpu(value: Dictionary,plan: Dictionary,request: S
 	return {} if draft==null else {"value":next,"draft":draft}
 
 
+static func _equipment_d4_same_except(prior: Dictionary,value: Dictionary,key: String) -> bool:
+	var a:=prior.duplicate()
+	var b:=value.duplicate()
+	a.erase(key)
+	b.erase(key)
+	return Archive.C.same(a,b)
+
+
 static func equipment_d4_round_next(prior: Dictionary,value: Dictionary) -> bool:
-	var key:=equipment_d4_round_key(value)
-	if not value.has(key) or not Archive.C.same(prior.picks,value.picks): return false
-	if key=="second":
-		if not prior.has("opening") or not prior.opening.paid or not Archive.C.same(prior.opening,value.opening) \
-				or not Archive.C.same(prior.get("first_shop",[]),value.get("first_shop",[])): return false
-	elif value.has("first_shop") or prior.has("second"): return false
+	var date:=equipment_d4_active_date(value)
+	if date<0: return false
+	var key:=equipment_d4_date_key(date)
+	if not _equipment_d4_same_except(prior,value,key): return false
 	var next: Dictionary=value[key]
-	if not prior.has(key): return next.reports.is_empty() and not next.paid
+	if not prior.has(key):
+		return date==equipment_d4_ready_date(prior) and next.reports.is_empty() and not next.paid
 	var old: Dictionary=prior[key]
 	if old.paid or not Archive.C.same(old.human,next.human): return false
 	if next.paid: return old.reports.size()==2 and Archive.C.same(old.reports,next.reports)
 	return next.reports.size()==old.reports.size()+1 and Archive.C.same(old.reports,next.reports.slice(0,-1))
+
+
+static func _equipment_d4_scout_key(date: int) -> String:
+	return "scout_%d"%date
+
+
+static func equipment_d4_scout_choices(draft: SeasonState,date: int) -> Array[String]:
+	if not Equipment.equipment_d4_shop_boundary(draft,date) or SeasonSchoolSponsors.active(draft.build,"J08").is_empty(): return []
+	var managed:=3*date
+	if draft.build._scouts.has(str(managed)) or draft.build._pregames.has(str(managed)): return []
+	var fixture:=draft.pending_fixture()
+	if fixture.get("id",-1)!=managed or fixture.get("round",-1)!=date or (fixture.get("away",-1)!=0 and fixture.get("home",-1)!=0) \
+			or not Archive.C.same(fixture,SeasonVenues.fixture_for_id(draft,managed)): return []
+	return SeasonFilmRoom.choices(draft,fixture)
+
+
+static func _equipment_d4_replay_scout(value: Dictionary,draft: SeasonState,date: int) -> bool:
+	var key:=_equipment_d4_scout_key(date)
+	if not value.has(key): return true
+	return equipment_d4_scout_choices(draft,date).has(value[key]) and _equipment_d3_commit_scout(draft,3*date,value[key])
+
+
+static func stage_equipment_d4_scout(prior: Dictionary,draft: SeasonState,recipe: String) -> Dictionary:
+	var date:=equipment_d4_ready_date(prior)
+	if not equipment_d4_scout_choices(draft,date).has(recipe): return {}
+	var value:=prior.duplicate()
+	value[_equipment_d4_scout_key(date)]=recipe
+	return {"value":value,"draft":draft} if _equipment_d4_replay_scout(value,draft,date) else {}
+
+
+static func equipment_d4_scout_next(prior: Dictionary,value: Dictionary) -> bool:
+	var date:=equipment_d4_ready_date(prior)
+	var key:=_equipment_d4_scout_key(date)
+	return date>=1 and not prior.has(key) and value.has(key) and _equipment_d4_same_except(prior,value,key)
+
 
 static func equipment_d4_draft_parent(value: Dictionary,pages: Array) -> Dictionary:
 	var pins:=equipment_d4_draft_pins(value)
