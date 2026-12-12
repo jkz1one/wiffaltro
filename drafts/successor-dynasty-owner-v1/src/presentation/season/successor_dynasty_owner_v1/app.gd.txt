@@ -241,7 +241,7 @@ func league_entry_state(league: String, tier: int = 0) -> String:
 		return "playable"
 	if league=="academy" and tier==0 and (installed_academy_available() \
 			or (career_owner!=null and Store._installed_dugout_d1_lane() and career_owner.session==season \
-				and Owner.Common.academy_chain_scope(career_owner))):
+				and (Owner.Common.academy_chain_scope(career_owner) or Owner.Common.academy_repeat_scope(career_owner)))):
 		return "playable"
 	if league=="sponsorship" and tier==0 and (installed_sponsorship_available() \
 			or (career_owner!=null and Store._installed_dugout_d1_lane() and career_owner.session==season \
@@ -1086,6 +1086,20 @@ func request_installed_academy() -> void:
 	_lifecycle_owner=career_owner; _lifecycle_season=season; _lifecycle_bytes=saved_bytes.duplicate()
 	_lifecycle_dialog.title="Start Academy Base?"
 	_lifecycle_dialog.dialog_text="Keep both championships and your banked Club Credits. Draft four players for Academy with fresh Season Cash and no carried sponsor discounts."
+	_lifecycle_dialog.popup_centered(Vector2i(640,240))
+	_lifecycle_dialog.get_cancel_button().grab_focus()
+
+func installed_academy_repeat_available() -> bool:
+	return season!=null and career_owner!=null and career_owner.session==season \
+		and Store.installed_academy_repeat_available(career_owner)
+
+func request_installed_academy_repeat() -> void:
+	if not _available() or not installed_academy_repeat_available() or not _owned() \
+			or menu==null or not menu.visible or menu.page!="home": return
+	_lifecycle_action="installed_academy_repeat"
+	_lifecycle_owner=career_owner; _lifecycle_season=season; _lifecycle_bytes=saved_bytes.duplicate()
+	_lifecycle_dialog.title="Start another Academy Base season?"
+	_lifecycle_dialog.dialog_text="Keep your completed season, both earlier seasons and banked Club Credits. Draft four players with zero new Season Cash."
 	_lifecycle_dialog.popup_centered(Vector2i(640,240))
 	_lifecycle_dialog.get_cancel_button().grab_focus()
 
@@ -2082,7 +2096,7 @@ func _begin_installed_academy(expected: PackedByteArray) -> bool:
 	_installed_dugout_d1_reader=reader
 	add_child(reader)
 	reader.completed.connect(_finish_installed_academy.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
-	notice="Checking your league save and both earlier seasons. Nothing is being written."
+	notice="Checking your league save and earlier seasons. Nothing is being written."
 	show_season()
 	if not reader.start_academy(expected):
 		_finish_installed_academy("refused",reader,_installed_dugout_d1_epoch,expected)
@@ -4952,18 +4966,20 @@ func _confirm_lifecycle() -> void:
 		else: _open_installed_dugout_d1(view)
 		show_season()
 		return
-	if action in ["installed_academy","installed_sponsorship_d1"]:
+	if action in ["installed_academy","installed_sponsorship_d1","installed_academy_repeat"]:
 		var before:=_lifecycle_bytes.duplicate()
 		var owner:=_lifecycle_owner
 		var bound: bool=owner==career_owner and _lifecycle_season==season and saved_bytes==before
 		_cancel_lifecycle()
-		if not bound or not _available() or not installed_academy_available() or not _owned() \
+		var repeat: bool=action=="installed_academy_repeat"
+		if not bound or not _available() or not (installed_academy_repeat_available() if repeat else installed_academy_available()) or not _owned() \
 				or menu==null or not menu.visible or menu.page!="home": return
 		_busy=true
-		var ticket:=Store.prepare_installed_academy_and_write(owner,before,action=="installed_sponsorship_d1")
+		var ticket:=Store.prepare_installed_academy_repeat_and_write(owner,before) if repeat \
+			else Store.prepare_installed_academy_and_write(owner,before,action=="installed_sponsorship_d1")
 		_busy=false
 		if ticket==null:
-			notice="The next league could not start. Your banked Sponsorship championship is unchanged."
+			notice="The next Academy season could not start. Your banked season is unchanged." if repeat else "The next league could not start. Your banked Sponsorship championship is unchanged."
 			show_season()
 		else: _retain_prepared(ticket,Store.prepared_candidate(ticket),before)
 		return

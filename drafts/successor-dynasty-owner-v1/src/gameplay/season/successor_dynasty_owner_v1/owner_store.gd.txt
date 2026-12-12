@@ -1723,6 +1723,41 @@ static func installed_academy_available(owner: RefCounted) -> bool:
 		and owner.session==_owner_session and _installed_sponsorship_owner_shape(owner) \
 		and Owner.Common.academy_source_scope(owner)
 
+static func installed_academy_repeat_available(owner: RefCounted) -> bool:
+	return _installed_dugout_d1_lane() and owner!=null and owner==_owner and owner.session==_owner_session \
+		and owner.lifecycle_status()=="closed" and owner.current_ordinal()<ClubCareer.MAX_RUNS \
+		and Owner.Common.academy_complete_scope(owner,owner.session)
+
+static func prepare_installed_academy_repeat_and_write(owner: RefCounted,expected: PackedByteArray) -> RefCounted:
+	forget_projection()
+	last_error=""
+	if saving or _ticket!=null or not installed_academy_repeat_available(owner) or not match_owner(owner,expected): return null
+	var contract: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+	if expected.is_empty() or expected.size()>MAX_BYTES: return null
+	# Keep the shared reference's existing packed limit. The old native
+	# owner round trips losslessly and is independently proved on reopen.
+	var packed:=expected.compress(FileAccess.COMPRESSION_DEFLATE)
+	var ref: Dictionary=contract.retry_page(packed)
+	if ref.is_empty() or packed.decompress(expected.size(),FileAccess.COMPRESSION_DEFLATE)!=expected: return null
+	var archive: Dictionary={"kind":Owner.Common.ACADEMY_REPEAT_ARCHIVE,"source":ref,"body_bytes":expected.size(),"body_sha256":BaseArchive._hash(expected)}
+	var candidate: RefCounted=Owner.new()
+	if not Codec.install_fields(candidate,Owner.DATA_FIELDS,Codec.data_fields(owner,Owner.DATA_FIELDS)): return null
+	candidate.session=owner.session
+	if not Owner.Common.install_academy_repeat(candidate,archive) or not match_owner(owner,expected): return null
+	saving=true
+	var kept:=_keep_installed_dugout_d1_page(packed)
+	saving=false
+	if not kept or not match_owner(owner,expected): return null
+	var data: Dictionary=Owner.capture(candidate)
+	if data.is_empty() or not installed_owner_shape(candidate): return null
+	var snapshot:=RawGuard.capture(candidate)
+	if snapshot.is_empty() or not installed_academy_repeat_available(owner) or not match_owner(owner,expected): return null
+	_ticket=RefCounted.new()
+	_candidate=candidate;_candidate_session=candidate.session;_candidate_raw=snapshot;_candidate_data=data
+	_expected=expected.duplicate();_written=PackedByteArray()
+	_write_admitted()
+	return _ticket
+
 static func prepare_installed_academy_and_write(owner: RefCounted,expected: PackedByteArray,sponsor_d1: bool=false) -> RefCounted:
 	forget_projection()
 	last_error=""
@@ -2198,7 +2233,8 @@ static func prepare_session_and_write(owner: RefCounted, expected: PackedByteArr
 		if _installed_dugout_d1_lane() and owner.ordinary_state.last_transition.get("kind")==Owner.Common.SPONSOR_TRANSITION:
 			if operation!="close" or reason!="complete" \
 					or not Owner.Common.sponsorship_complete_scope(owner,owner.session): return null
-		elif _installed_dugout_d1_lane() and owner.ordinary_state.last_transition.get("kind")==Owner.Common.ACADEMY_TRANSITION:
+		elif _installed_dugout_d1_lane() and (owner.ordinary_state.last_transition.get("kind")==Owner.Common.ACADEMY_TRANSITION \
+				or Owner.Common.academy_repeat_archive_shape(owner.ordinary_state)):
 			if operation!="close" or reason!="complete" \
 					or not Owner.Common.academy_complete_scope(owner,owner.session): return null
 		elif Owner.Common.StandardChain.marked(owner.session):
@@ -3641,6 +3677,15 @@ static func _read_installed_standard_d1_retry_page(ref: Dictionary) -> PackedByt
 			or BaseArchive._hash(page.bytes)!=ref.source_sha256: return PackedByteArray()
 	return page.bytes
 
+# Reuse the bounded shared immutable member and verify both sizes/hashes.
+# The returned canonical body still has to pass native older-owner restore.
+static func _read_installed_academy_repeat_source(archive: Dictionary) -> PackedByteArray:
+	if not Owner.Common.academy_repeat_reference(archive) or int(archive.body_bytes)>MAX_BYTES: return PackedByteArray()
+	var packed:=_read_installed_standard_d1_retry_page(archive.source)
+	if packed.is_empty(): return PackedByteArray()
+	var body:=packed.decompress(int(archive.body_bytes),FileAccess.COMPRESSION_DEFLATE)
+	return body if body.size()==int(archive.body_bytes) and BaseArchive._hash(body)==archive.body_sha256 else PackedByteArray()
+
 # Only the dedicated installed draft view uses this. Never authorize a new
 # installed head from a file-supplied Champion assertion.
 static func write_installed_dugout_d1_birth(owner: RefCounted, expected: PackedByteArray) -> bool:
@@ -4529,11 +4574,17 @@ static func _installed_academy_history_source(worker: bool=false) -> Dictionary:
 	if body.is_empty(): return {}
 	var value: Variant=Owner._bytes_value(body)
 	if not _installed_academy_history_shape(value): return {}
-	return {"bytes":body,"pin":value.ordinary_state.archive.entries[1].sha256,"value":value}
+	var state: Dictionary=value.ordinary_state
+	if Owner.Common.academy_repeat_archive_shape(state):
+		var ref: Dictionary=state.archive.source
+		if _read_installed_standard_d1_retry_page(ref).is_empty(): return {}
+		return {"bytes":body,"pin":ref.source_sha256,"value":value}
+	return {"bytes":body,"pin":state.archive.entries[1].sha256,"value":value}
 
 static func _installed_academy_history_shape(value: Variant) -> bool:
 	if not value is Dictionary or value.get("active")!="ordinary": return false
 	var state: Variant=value.get("ordinary_state")
+	if Owner.Common.academy_repeat_archive_shape(state): return true
 	if not state is Dictionary or state.get("ordinal")!=3: return false
 	var archive: Variant=state.get("archive")
 	if not archive is Dictionary or archive.get("kind") not in [Owner.Common.ACADEMY_CHAIN,Owner.Common.SPONSOR_D1_CHAIN] \
