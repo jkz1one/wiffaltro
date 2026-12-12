@@ -111,6 +111,7 @@ static var _installed_equipment_bound: PackedByteArray
 static var _installed_named_base_bound: PackedByteArray
 static var _installed_equipment_d2_bound: PackedByteArray
 static var _installed_equipment_d3_bound: PackedByteArray
+static var _installed_equipment_d4_bound: PackedByteArray
 static var _installed_standard_d1_bound: PackedByteArray
 static var _installed_standard_d2_bound: PackedByteArray
 static var _installed_standard_d4_bound: PackedByteArray
@@ -827,6 +828,7 @@ static func _invalidate() -> void:
 	_installed_named_base_bound=PackedByteArray()
 	_installed_equipment_d2_bound=PackedByteArray()
 	_installed_equipment_d3_bound=PackedByteArray()
+	_installed_equipment_d4_bound=PackedByteArray()
 	_installed_dugout_d1_bound={}
 	_installed_dugout_d1_play={}
 	_installed_dugout_d1_cpu={}
@@ -4550,6 +4552,8 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 		return _installed_equipment_d2_source(before,decoded)
 	if decoded is Dictionary and decoded.get("kind")==EarnedNamedBase.EQUIPMENT_D3_DRAFT:
 		return _installed_equipment_d3_source(before,decoded)
+	if decoded is Dictionary and decoded.get("kind")==EarnedNamedBase.EQUIPMENT_D4_DRAFT:
+		return _installed_equipment_d4_source(before,decoded)
 	var parts: Dictionary
 	var retry: Dictionary={}
 	var retry_opening: Array=[]
@@ -6201,6 +6205,11 @@ static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
 	return _installed_dugout_d1_view_with_reader(expected,null)
 
 static func _installed_dugout_d1_view_with_reader(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if not expected.is_empty() and expected==_installed_equipment_d4_bound:
+		var source:=_installed_dugout_d1_source()
+		if source.is_empty() or source.bytes!=expected or not source.has("equipment_d4"): return {}
+		var d4:=EarnedNamedBase.local_equipment_d4_draft(source.equipment_d4)
+		return {} if d4==null else _installed_equipment_d4_view(expected,source.equipment_d4,d4)
 	if not expected.is_empty() and expected==_installed_equipment_d3_bound:
 		var d3:=_bound_installed_equipment_d3(expected)
 		return {} if d3.is_empty() else _installed_equipment_d3_view(expected,d3.equipment_d3,d3.draft)
@@ -16927,6 +16936,13 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 			or not reader.verified_revision(expected): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.is_empty() or source.bytes!=expected: return {}
+	if source.has("equipment_d4"):
+		if not reader.equipment_d4_cold_verified(expected): return {}
+		var d4:=EarnedNamedBase.local_equipment_d4_draft(source.equipment_d4)
+		if d4==null or not _matches(expected): return {}
+		_invalidate()
+		_installed_equipment_d4_bound=expected.duplicate()
+		return _installed_equipment_d4_view(expected,source.equipment_d4,d4)
 	if source.has("equipment_d3"):
 		if not reader.equipment_d3_cold_verified(expected): return {}
 		var d3:=EarnedNamedBase.local_equipment_d3_draft(source.equipment_d3)
@@ -17467,6 +17483,78 @@ static func _installed_equipment_d3_source(body: PackedByteArray,value: Dictiona
 	return {"bytes":body,"pin":pins.back(),"pages":pages,"equipment_d3":value}
 
 
+static func _installed_equipment_d4_source(body: PackedByteArray,value: Dictionary) -> Dictionary:
+	var pins:=EarnedNamedBase.equipment_d4_draft_pins(value)
+	if body.is_empty() or body.size()>65536 or pins.is_empty() or not _installed_dugout_d1_page_root(false): return {}
+	var pages: Array[PackedByteArray]=[]
+	for pin: String in pins:
+		var path:=_installed_dugout_d1_page_path(pin)
+		if path.is_empty() or not _base_archive_absent(path+".tmp"): return {}
+		var member:=_base_archive_member(path)
+		if member.is_empty() or not member.present or BaseArchive._hash(member.bytes)!=pin: return {}
+		pages.append(member.bytes)
+	return {"bytes":body,"pin":pins.back(),"pages":pages,"equipment_d4":value}
+
+
+static func _installed_equipment_d4_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
+	return {"state":"equipment_d4_draft","bytes":body,"picks":draft.picks.duplicate(),
+		"offers":draft.offers(),"tier":4,"can_play":false,"season_number":int(value.descriptor.basis.ordinal),
+		"credits":int(value.descriptor.credits),"cash":draft.cash()}
+
+
+static func start_installed_equipment_d4(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or saving or app.saved_bytes!=expected \
+			or app.installed_dugout_d1_draft.get("state")!="equipment_d3_closed" \
+			or not app.installed_dugout_d1_draft.get("equipment_d4_available",false): return {}
+	var source:=_bound_installed_equipment_d3(expected)
+	if source.is_empty(): return {}
+	var before:=_equipment_d3_verified_start_projection(source)
+	if before.is_empty(): return {}
+	var staged:=EarnedNamedBase.stage_equipment_d4_draft(source.equipment_d3,source.draft,before)
+	return {} if staged.is_empty() else _write_installed_equipment_d4(source,expected,staged.value,staged.draft,staged.page)
+
+
+static func pick_installed_equipment_d4(expected: PackedByteArray,id: String) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_equipment_d4_bound or not _installed_dugout_d1_lane(): return {}
+	var source:=_installed_dugout_d1_source()
+	if source.is_empty() or source.bytes!=expected or not source.has("equipment_d4"): return {}
+	var value: Dictionary=source.equipment_d4.duplicate(true)
+	var draft:=EarnedNamedBase.local_equipment_d4_draft(value)
+	if draft==null or not draft.replay_equipment_d4_draft_pick(id): return {}
+	value.picks=draft.picks.duplicate()
+	return _write_installed_equipment_d4(source,expected,value,draft)
+
+
+static func _write_installed_equipment_d4(source: Dictionary,expected: PackedByteArray,value: Dictionary,draft: SeasonState,new_page: PackedByteArray=PackedByteArray()) -> Dictionary:
+	var staged:=_native_materialize(value)
+	if staged.is_empty() or staged.bytes.size()>65536 or not Codec.same(staged.value,value) \
+			or draft==null or not Codec.same(draft.picks,value.picks): return {}
+	var pages: Array=source.pages.duplicate()
+	var append: bool=not new_page.is_empty()
+	if append:
+		if not source.has("equipment_d3") or not value.picks.is_empty() or expected!=_installed_equipment_d3_bound: return {}
+		pages.append(new_page)
+		if not Codec.same(source.equipment_d3,EarnedNamedBase.equipment_d4_draft_parent(staged.value,pages)): return {}
+	else:
+		if not source.has("equipment_d4") or expected!=_installed_equipment_d4_bound: return {}
+		var prior: Dictionary=source.equipment_d4
+		if not Codec.same(prior.descriptor,value.descriptor) or value.picks.size()!=prior.picks.size()+1 \
+				or not Codec.same(value.picks.slice(0,-1),prior.picks) \
+				or EarnedNamedBase.equipment_d4_draft_parent(staged.value,pages).is_empty(): return {}
+	var again:=_installed_dugout_d1_source()
+	if again.is_empty() or again.bytes!=expected or again.pages!=source.pages or not _matches(expected): return {}
+	saving=true
+	var outcome: String="not_saved"
+	if not append or _keep_installed_dugout_d1_page(new_page):
+		outcome=_write_exact_result(staged.bytes,expected,false)
+	saving=false
+	if outcome!="saved":
+		if outcome=="renamed_unverified": _invalidate()
+		return {}
+	_invalidate()
+	_installed_equipment_d4_bound=staged.bytes.duplicate()
+	return _installed_equipment_d4_view(staged.bytes,staged.value,draft)
+
 static func _equipment_d3_title_seen(value: Dictionary) -> bool:
 	var dialect:=EarnedNamedBase.equipment_d2_rollover_dialect(value)
 	return not dialect.is_empty() and value[dialect].aggregate.get("titles",{}).get("equipment:2",false)==true \
@@ -17493,7 +17581,25 @@ static func worker_equipment_d3_birth(source: Dictionary) -> String:
 
 static func worker_equipment_d3_cold(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d3"): return {}
-	var family:=EarnedNamedBase.equipment_d3_opening_chain(source.equipment_d3,source.pages)
+	var origin:=_equipment_d3_worker_archive(source.equipment_d3,source.pages)
+	return {} if origin.is_empty() else {"wire":origin.wire}
+
+
+static func worker_equipment_d4_cold(source: Dictionary) -> bool:
+	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d4"): return false
+	var target: Dictionary=source.equipment_d4
+	var prev:=EarnedNamedBase.equipment_d4_draft_parent(target,source.pages)
+	if prev.is_empty(): return false
+	var origin:=_equipment_d3_worker_archive(prev,source.pages.slice(0,-1))
+	if origin.is_empty(): return false
+	var parent:=EarnedNamedBase.local_equipment_d3_draft(prev)
+	var expected:=EarnedNamedBase.stage_equipment_d4_draft(prev,parent,origin.before)
+	return not expected.is_empty() and expected.page==source.pages.back() \
+		and Codec.same(expected.value.descriptor,target.descriptor) and EarnedNamedBase.local_equipment_d4_draft(target)!=null
+
+
+static func _equipment_d3_worker_archive(value: Dictionary,pages: Array) -> Dictionary:
+	var family:=EarnedNamedBase.equipment_d3_opening_chain(value,pages)
 	if family.is_empty():return {}
 	var chain: Dictionary=family.base
 	var initial:=_equipment_d2_local_origin(chain)
@@ -17504,7 +17610,7 @@ static func worker_equipment_d3_cold(source: Dictionary) -> Dictionary:
 	# bytes; the worker proves only the complete archived lineage.
 	if before.is_empty(): return {}
 	var wire: String="typed:"+Marshalls.raw_to_base64(var_to_bytes(initial)) if strict else ""
-	return {"wire":wire if not _equipment_d2_origin_aggregate(chain,wire).is_empty() else ""}
+	return {"before":before,"wire":wire if not _equipment_d2_origin_aggregate(chain,wire).is_empty() else ""}
 
 
 # Only called after the reader admitted this exact head or from its bound
@@ -17584,6 +17690,8 @@ static func _installed_equipment_d3_view(body: PackedByteArray,value: Dictionary
 		"semifinal_cpu_scores":_d4_round_two_cpu_scores(semi_reports),"semifinal_jobs":1 if semi_won else 2,
 		"close_available":EarnedNamedBase.equipment_d3_managed_close_ready(value,draft),"season_close":close.duplicate(true),
 		"equipment_d3_rollover_available":not close.is_empty() and int(close.aggregate.closed)<ClubCareer.MAX_RUNS,
+		"equipment_d4_available":not close.is_empty() and int(close.aggregate.closed)<ClubCareer.MAX_RUNS \
+			and close.aggregate.titles.get("equipment:3",false)==true and not close.aggregate.titles.has("equipment:4"),
 		"season_number":int(value.descriptor.basis.ordinal),
 		"can_play_final":can_play_final,"final_score":final_held.slice(1,3),
 		"final_outcome":EquipmentBase.DugoutTitle.managed_final_destination(draft) if final_paid else "",

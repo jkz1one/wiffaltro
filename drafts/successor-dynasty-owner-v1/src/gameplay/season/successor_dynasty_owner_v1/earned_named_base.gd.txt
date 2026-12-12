@@ -1102,6 +1102,7 @@ static func _equipment_d3_entitlement_from_archive(value: Dictionary,archived: D
 		"projection":Archive._owner().Common.projection_from(archived.aggregate,basis)}
 
 
+const EQUIPMENT_D4_DRAFT: String="verified-equipment-d4-draft-v1"
 const EQUIPMENT_D3_DRAFT: String="verified-equipment-d3-draft-v1"
 const EQUIPMENT_D3_OPENING_LIMIT: int=1048576
 const EQUIPMENT_D3_SECOND_LIMIT: int=2097152
@@ -1814,6 +1815,51 @@ static func stage_equipment_d3_rollover(value: Dictionary,draft: SeasonState,bef
 
 # Materialize only an isolated candidate from an independently checked close.
 # Neither this preview nor its returned immutable page may write a save.
+# The installed carrier contains only the frozen birth and legal picks. A
+# well-shaped carrier is not proof of a championship or write authority.
+static func equipment_d4_draft_pins(value: Variant) -> Array:
+	var c:=Archive.C
+	if not c.keys(value,["kind","version","descriptor","picks"]) or value.kind!=EQUIPMENT_D4_DRAFT \
+			or not c.whole(value.version,1,1) or not value.picks is Array or value.picks.size()>4: return []
+	var d: Variant=value.descriptor
+	if not c.keys(d,["head","basis","credits","source_sha256","close_id"]) or not d.head is Dictionary \
+			or not d.basis is Dictionary or not c.whole(d.credits,0,12288000000) or not Archive._digest(d.source_sha256): return []
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	var b: Dictionary=d.basis
+	var h:=Archive._head(Archive._wire(d.head))
+	if h.is_empty() or not starts.detached_equipment_d4_draft(b) or not starts.valid(b) or b.ordinal!=h.ordinal \
+			or b.seed!=_equipment_d3_seed(b.lineage,int(h.ordinal)) or not c.same(b.archive_origin.ordered_sha256,h.pages) \
+			or d.close_id!="%s:%d:close"%[b.lineage,int(h.ordinal)-1]: return []
+	var seen: Dictionary={}
+	for id: Variant in value.picks:
+		if not id is String or seen.has(id) or not SeasonPlayerCatalog.ids().has(id): return []
+		seen[id]=true
+	return h.pages
+
+
+static func local_equipment_d4_draft(value: Dictionary) -> SeasonState:
+	if equipment_d4_draft_pins(value).is_empty(): return null
+	var draft: SeasonState=Archive._owner().Adapter.OrdinaryRuntime.create_equipment_d4_draft(value.descriptor.basis)
+	if draft==null: return null
+	for id: String in value.picks:
+		if not draft.replay_equipment_d4_draft_pick(id): return null
+	return draft
+
+
+static func equipment_d4_draft_parent(value: Dictionary,pages: Array) -> Dictionary:
+	var pins:=equipment_d4_draft_pins(value)
+	if pins.is_empty() or pins.size()!=pages.size(): return {}
+	for i: int in pins.size():
+		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return {}
+	var d: Dictionary=value.descriptor
+	var prior:=Archive._page(pages.back(),d.head,pins.size())
+	if prior.is_empty() or not _equipment_d3_managed_close_shape(prior.image) \
+			or not Archive.C.same(equipment_d3_draft_pins(prior.image),pins.slice(0,-1)) \
+			or not Archive.C.same(prior.close,_equipment_d3_rollover_record(prior.image)) \
+			or prior.close.session_sha256!=d.source_sha256 or prior.close.aggregate_sha256!=d.basis.common_sha256 \
+			or prior.image.managed_close.id!=d.close_id or prior.image.managed_close.aggregate.currency!=d.credits: return {}
+	return prior.image
+
 static func stage_equipment_d4_draft(value: Dictionary,draft: SeasonState,before: Dictionary) -> Dictionary:
 	var grant:=stage_equipment_d4_entitlement(value,draft,before)
 	if grant.is_empty(): return {}
@@ -1823,17 +1869,20 @@ static func stage_equipment_d4_draft(value: Dictionary,draft: SeasonState,before
 	var basis: Dictionary=starts.make(_equipment_d3_seed(grant.lineage,ordinal),grant.lineage,
 		ordinal,ordinal-1,grant.aggregate_sha256,grant.projection)
 	basis=starts.bind_equipment_d4_draft(basis,grant.head.pages)
-	var candidate: SeasonState=runtime.create_equipment_d4_draft(basis)
+	var desc: Dictionary={"basis":basis,"head":grant.head,"credits":int(grant.credits),
+		"source_sha256":grant.source_sha256,"close_id":grant.close_id}
+	var target: Dictionary={"kind":EQUIPMENT_D4_DRAFT,"version":1,"descriptor":desc,"picks":[]}
+	var candidate:=local_equipment_d4_draft(target)
 	if candidate==null or candidate.cash()!=0 or candidate.offers().size()!=3: return {}
-	return {"basis":basis,"draft":candidate,"head":grant.head,"page":grant.page,
-		"credits":int(grant.credits),"source_sha256":grant.source_sha256,"close_id":grant.close_id}
+	return {"value":target,"draft":candidate,"page":grant.page}
 
 
-# Internal, non-writing handoff for a future installed D4 receiver. The
-# immediate banked D3 champion, not merely a historic D3 title, earns this.
+# The current banked title or a title already earned in the verified
+# predecessor ledger grants D4. Losing a D3 retry cannot revoke it.
 static func stage_equipment_d4_entitlement(value: Dictionary,draft: SeasonState,before: Dictionary) -> Dictionary:
 	var close: Variant=value.get("managed_close")
-	if not close is Dictionary or not close.get("award") is Dictionary or close.award.get("finish")!="champion" \
+	if not close is Dictionary or not close.get("award") is Dictionary \
+			or (close.award.get("finish")!="champion" and before.get("titles",{}).get("equipment:3",false)!=true) \
 			or not close.get("aggregate") is Dictionary or not close.aggregate.get("titles") is Dictionary \
 			or close.aggregate.titles.get("equipment:3",false)!=true or close.aggregate.titles.has("equipment:4") \
 			or equipment_d3_draft_pins(value).is_empty(): return {}
