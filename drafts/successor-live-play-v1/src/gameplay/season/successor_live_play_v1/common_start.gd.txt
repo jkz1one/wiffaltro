@@ -9,6 +9,8 @@ const CHAIN_ARCHIVED: String="standard-dugout-to-dugout-chain-v1"
 const ACADEMY_CHAIN_ARCHIVED: String="standard-sponsorship-to-academy-chain-v1"
 const EQUIPMENT_D1_CHAIN_ARCHIVED: String="dugout-equipment-to-equipment-d1-chain-v1"
 const EQUIPMENT_D1_RETRY: String="equipment-d1-missed-retry-v1"
+const SCRAMBLE_D1_VERSION: int=20
+const SCRAMBLE_D1_TITLE: String="scramble-base-title-to-d1-v1"
 const EQUIPMENT_D1_RETRY_VERSION: int=16
 const EQUIPMENT_D2_DRAFT: String="equipment-d1-title-to-equipment-d2-draft-v1"
 const EQUIPMENT_D2_RETRY: String="equipment-d2-missed-to-equipment-d2-draft-v1"
@@ -73,11 +75,17 @@ static func valid(value: Variant) -> bool:
 	if not value is Dictionary or not Builds._primitive(value) or value.get("kind")!=KIND: return false
 	var archived: bool=value.has("archive_origin")
 	if not SeasonOwnership._keys(value,FIELDS+(["archive_origin"] if archived else [])) \
-		or not SeasonOwnership._whole(value.version,2 if archived else 1,EQUIPMENT_D4_DRAFT_VERSION if archived else 1): return false
+		or not SeasonOwnership._whole(value.version,2 if archived else 1,SCRAMBLE_D1_VERSION if archived else 1): return false
 	if archived:
 		var origin: Variant=value.archive_origin
 		if not origin is Dictionary: return false
-		if value.version==EQUIPMENT_D4_DRAFT_VERSION:
+		if value.version==SCRAMBLE_D1_VERSION:
+			if not SeasonOwnership._keys(origin,["kind","sha256","close_id"]) or origin.kind!=SCRAMBLE_D1_TITLE \
+					or not sha(origin.sha256) or not close_id(origin.close_id) or not value.lineage is String \
+					or not SeasonOwnership._whole(value.ordinal,2,ClubCareer.MAX_RUNS) \
+					or not SeasonOwnership._whole(value.common_sequence,value.ordinal-1,value.ordinal-1) \
+					or origin.close_id!="%s:%d:close"%[value.lineage,int(value.ordinal)-1]: return false
+		elif value.version==EQUIPMENT_D4_DRAFT_VERSION:
 			if not SeasonOwnership._whole(value.ordinal,6,ClubCareer.MAX_RUNS) \
 					or (not _equipment_ordered_origin(value,origin,EQUIPMENT_D4_DRAFT) \
 						and (not SeasonOwnership._whole(value.ordinal,7,ClubCareer.MAX_RUNS) or not _equipment_ordered_origin(value,origin,EQUIPMENT_D4_RETRY))): return false
@@ -172,6 +180,17 @@ static func _equipment_ordered_origin(basis: Dictionary,origin: Dictionary,kind:
 		if not sha(pin) or seen.has(pin): return false
 		seen[pin]=true
 	return true
+
+# A structural tag only; the installed Store must re-derive the finished title.
+static func detached_scramble_d1(basis: Dictionary) -> bool:
+	return basis.get("kind")==KIND and basis.get("version")==SCRAMBLE_D1_VERSION
+
+static func scramble_d1_basis(basis: Dictionary,source_sha: String,source_close: String) -> Dictionary:
+	if not valid(basis) or basis.version!=1: return {}
+	var result:=basis.duplicate(true)
+	result.version=SCRAMBLE_D1_VERSION
+	result.archive_origin={"kind":SCRAMBLE_D1_TITLE,"sha256":source_sha,"close_id":source_close}
+	return result if valid(result) else {}
 
 static func equipment_d1_retry(basis: Dictionary) -> bool:
 	return basis.get("kind")==KIND and basis.get("version")==EQUIPMENT_D1_RETRY_VERSION
@@ -428,6 +447,9 @@ static func archive_origin_kind(league: Variant) -> String:
 
 static func _archive_target(basis: Dictionary,build: SeasonBuild) -> bool:
 	if not basis.has("archive_origin"): return true
+	if detached_scramble_d1(basis):
+		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("scramble",1,basis.seed)) \
+			and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()
 	if detached_equipment_d4_draft(basis):
 		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("equipment",4)) \
 			and build.d1_pricing_valid() and build.d4_sponsors_valid()

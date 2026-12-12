@@ -9122,8 +9122,8 @@ static func _standard_scramble_next_shape(value: Dictionary) -> bool:
 
 # Read-only fresh ordinary preview. No match, draft pick, wallet transaction,
 # Dynasty carry, or new difficulty rule is admitted by this proposal.
-static func _project_standard_scramble_next(value: Dictionary,closed: Dictionary) -> Dictionary:
-	if not value.has("career_close") or closed.is_empty() or not Codec.same(value.career_close,closed.close): return {}
+static func _project_standard_scramble_next(value: Dictionary,closed: Dictionary,tier: int=0) -> Dictionary:
+	if tier not in [0,1] or not value.has("career_close") or closed.is_empty() or not Codec.same(value.career_close,closed.close): return {}
 	var old: Dictionary=_standard_scramble_origin_basis(value.origin)
 	var ordinal: int=int(old.ordinal)+1
 	if ordinal>ClubCareer.MAX_RUNS: return {}
@@ -9134,18 +9134,25 @@ static func _project_standard_scramble_next(value: Dictionary,closed: Dictionary
 	var seed: int=preload("standard_d1_transition.gd").retry_seed(old.lineage,ordinal)
 	var basis: Dictionary=start.make(seed,old.lineage,ordinal,int(value.career_close.sequence),life.digest(aggregate),projection)
 	if basis.is_empty() or seed==int(old.seed): return {}
-	var fresh: SeasonState=Adapter.OrdinaryRuntime.create_common(basis,"scramble")
-	if fresh==null or not LeagueRules.scramble(fresh.league_rules) or fresh.phase!=SeasonState.Phase.DRAFT \
-		or not fresh.picks.is_empty() or not fresh.results.is_empty() or not fresh.physical.pending.is_empty() \
-		or not fresh.build._bank._events.is_empty() or fresh.cash()!=0 or fresh.offers().is_empty(): return {}
-	var draft_sha:=_standard_scramble_draft_fingerprint(fresh)
 	var prior:=value.duplicate(true)
 	prior.erase("next_scramble")
 	prior.erase("next_started")
 	var prior_wire:=_standard_scramble_draft_wire(prior)
+	if prior_wire.is_empty(): return {}
+	if tier==1:
+		# Both facts come from the verified paid close, never a caller's tier.
+		if closed.close.award.finish!="champion" or not aggregate.titles.get("scramble:0",false): return {}
+		basis=start.scramble_d1_basis(basis,Owner._hash(prior_wire),closed.close.id)
+		if basis.is_empty(): return {}
+	var fresh: SeasonState=Adapter.OrdinaryRuntime.create_common(basis,"scramble") if tier==0 \
+		else Adapter.OrdinaryRuntime.create_scramble_d1_draft(basis)
+	if fresh==null or not Codec.same(fresh.league_rules,LeagueRules.capture_tier("scramble",tier,seed)) or fresh.phase!=SeasonState.Phase.DRAFT \
+		or not fresh.picks.is_empty() or not fresh.results.is_empty() or not fresh.physical.pending.is_empty() \
+		or not fresh.build._bank._events.is_empty() or fresh.cash()!=0 or fresh.offers().is_empty(): return {}
+	var draft_sha:=_standard_scramble_draft_fingerprint(fresh)
 	var basis_wire:=_standard_scramble_draft_wire(basis)
 	if prior_wire.is_empty() or basis_wire.is_empty() or draft_sha.is_empty(): return {}
-	var p: Dictionary={"version":1,"id":"%s:%d:next"%[old.lineage,int(old.ordinal)],"league":"scramble","tier":0,
+	var p: Dictionary={"version":1+tier,"id":"%s:%d:next"%[old.lineage,int(old.ordinal)],"league":"scramble","tier":tier,
 		"ordinal":ordinal,"sequence":value.career_close.sequence,"seed":seed,"source_sha256":Owner._hash(prior_wire),
 		"basis_sha256":Owner._hash(basis_wire),"draft_sha256":draft_sha}
 	return {"proposal":p,"basis":basis,"draft":fresh}
