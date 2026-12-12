@@ -1822,6 +1822,8 @@ static func equipment_d4_draft_pins(value: Variant) -> Array:
 	var opened: bool=value is Dictionary and value.has("opening")
 	var keys: Array=["kind","version","descriptor","picks"]
 	if opened: keys.append("opening")
+	var shopped: bool=value is Dictionary and value.has("first_shop")
+	if shopped: keys.append("first_shop")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D4_DRAFT \
 			or not c.whole(value.version,1,1) or not value.picks is Array or value.picks.size()>4: return []
 	if opened:
@@ -1830,6 +1832,10 @@ static func equipment_d4_draft_pins(value: Variant) -> Array:
 				or not row.human is Array or row.human.size()!=13 or row.human[0]!=0 \
 				or not row.reports is Array or row.reports.size()>2 or not row.paid is bool \
 				or (row.paid and row.reports.size()!=2): return []
+	if shopped and (not opened or not value.opening.paid or not value.first_shop is Array \
+			or value.first_shop.size()<2 or value.first_shop.size()>Equipment.EQUIPMENT_D2_SHOP_CAP \
+			or not c.primitive(value.first_shop) or not value.first_shop[0] is Dictionary \
+			or value.first_shop[0].get("op","")!="open"): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","close_id"]) or not d.head is Dictionary \
 			or not d.basis is Dictionary or not c.whole(d.credits,0,12288000000) or not Archive._digest(d.source_sha256): return []
@@ -1866,7 +1872,43 @@ static func local_equipment_d4(value: Dictionary) -> SeasonState:
 	if not value.has("opening"): return local_equipment_d4_draft(value)
 	var plan:=equipment_d4_opening_plan(value)
 	if plan.is_empty(): return null
-	return plan.candidate if value.opening.paid else local_equipment_d4_draft(value)
+	if not value.opening.paid: return local_equipment_d4_draft(value)
+	var draft: SeasonState=plan.candidate
+	for command: Variant in value.get("first_shop",[]):
+		if not command is Dictionary or not Equipment.equipment_d4_shop_step(draft,command): return null
+	return draft
+
+
+static func equipment_d4_shop_entry(value: Dictionary,draft: SeasonState) -> Dictionary:
+	if not value.has("opening") or not value.opening.paid or not Equipment.equipment_d4_shop_boundary(draft): return {}
+	var journal: Array=value.get("first_shop",[]).duplicate(true)
+	if journal.is_empty():
+		var rev: int=draft.build.revision()
+		var opening: Dictionary={"id":"shop-open:%d"%rev,"rev":rev,"op":"open"}
+		if not Equipment.equipment_d4_shop_step(draft,opening): return {}
+		journal.append(opening)
+	return {"session":draft,"journal":journal} if draft.build._visit.open else {}
+
+
+static func stage_equipment_d4_shop(value: Dictionary,entry: Dictionary,command: Dictionary) -> Dictionary:
+	if entry.is_empty() or command.is_empty() or command.get("op")=="open" or not Archive.C.primitive(command) \
+			or entry.journal.size()>=Equipment.EQUIPMENT_D2_SHOP_CAP: return {}
+	var normalized: Variant=Archive._owner()._bytes_value(Archive._wire(command))
+	if not normalized is Dictionary or not Archive.C.same(normalized,command) \
+			or not Equipment.equipment_d4_shop_step(entry.session,normalized): return {}
+	var next:=value.duplicate()
+	next.first_shop=entry.journal.duplicate()
+	next.first_shop.append(normalized)
+	return {"value":next,"draft":entry.session}
+
+
+static func equipment_d4_shop_next(prior: Dictionary,value: Dictionary) -> bool:
+	if not prior.has("opening") or not prior.opening.paid or not value.has("first_shop") \
+			or not Archive.C.same(prior.opening,value.opening) or not Archive.C.same(prior.picks,value.picks): return false
+	var old: Array=prior.get("first_shop",[])
+	var next: Array=value.first_shop
+	return (next.size()==2 if old.is_empty() else next.size()==old.size()+1 \
+		and Archive.C.same(old,next.slice(0,-1))) and next.back() is Dictionary and next.back().get("op")!="open"
 
 
 static func stage_equipment_d4_human(value: Dictionary,human: Array) -> Dictionary:
@@ -1898,7 +1940,7 @@ static func stage_equipment_d4_cpu(value: Dictionary,plan: Dictionary,request: S
 
 
 static func equipment_d4_opening_next(prior: Dictionary,value: Dictionary) -> bool:
-	if not value.has("opening") or not Archive.C.same(prior.picks,value.picks): return false
+	if not value.has("opening") or value.has("first_shop") or not Archive.C.same(prior.picks,value.picks): return false
 	var next: Dictionary=value.opening
 	if not prior.has("opening"): return next.reports.is_empty() and not next.paid
 	var old: Dictionary=prior.opening

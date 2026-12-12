@@ -17504,7 +17504,8 @@ static func _installed_equipment_d4_view(body: PackedByteArray,value: Dictionary
 		"can_play":not opened and not EquipmentBase.equipment_d4_opening_fixture(draft).is_empty(),
 		"season_number":int(value.descriptor.basis.ordinal),"credits":int(value.descriptor.credits),"cash":draft.cash(),
 		"opening_score":value.opening.human.slice(1,3) if opened else [],
-		"opening_cpu_scores":_d4_round_two_cpu_scores(value.opening.reports) if opened else []}
+		"opening_cpu_scores":_d4_round_two_cpu_scores(value.opening.reports) if opened else [],
+		"shop_available":paid and EquipmentBase.equipment_d4_shop_boundary(draft)}
 
 
 static func start_installed_equipment_d4(app: Variant,expected: PackedByteArray) -> Dictionary:
@@ -17547,8 +17548,9 @@ static func _write_installed_equipment_d4(source: Dictionary,expected: PackedByt
 	else:
 		if not source.has("equipment_d4") or expected!=_installed_equipment_d4_bound: return {}
 		var prior: Dictionary=source.equipment_d4
-		var next: bool=EarnedNamedBase.equipment_d4_opening_next(prior,value) if value.has("opening") else \
-			(not prior.has("opening") and value.picks.size()==prior.picks.size()+1 and Codec.same(value.picks.slice(0,-1),prior.picks))
+		var next: bool=EarnedNamedBase.equipment_d4_shop_next(prior,staged.value) if value.has("first_shop") else \
+			(EarnedNamedBase.equipment_d4_opening_next(prior,value) if value.has("opening") else \
+			(not prior.has("opening") and value.picks.size()==prior.picks.size()+1 and Codec.same(value.picks.slice(0,-1),prior.picks)))
 		if not Codec.same(prior.descriptor,value.descriptor) or not next \
 				or EarnedNamedBase.equipment_d4_draft_parent(staged.value,pages).is_empty(): return {}
 	var again:=_installed_dugout_d1_source()
@@ -23880,7 +23882,7 @@ static func _write_installed_standard_d3_paged_shop(expected: PackedByteArray,ap
 
 static func _installed_dugout_d1_shop_app(app: Variant) -> bool:
 	return _installed_dugout_d1_entry_app(app) \
-		and app.installed_dugout_d1_draft.get("state") in ["paid","dugout_d4_retry_next_opening_paid","dugout_d4_retry_opening_paid","dugout_d4_retry_game_two_paid","dugout_d4_retry_regular_paid","dugout_d4_opening_paid","dugout_d4_round_two_paid","dugout_d4_regular_paid","dynasty_paid","dynasty_postseason_ready","equipment_paid","earnings_paid","equipment_d1_paid","equipment_d3_opening_paid","equipment_d3_game_two_paid","equipment_d3_later_paid","equipment_d2_opening_paid","equipment_d2_game_two_paid","equipment_d2_later_ready","scramble_paid","doubleheader_paid","scramble_next_opening_paid","scramble_next_round_two_paid","scramble_next_regular_paid",
+		and app.installed_dugout_d1_draft.get("state") in ["paid","dugout_d4_retry_next_opening_paid","dugout_d4_retry_opening_paid","dugout_d4_retry_game_two_paid","dugout_d4_retry_regular_paid","dugout_d4_opening_paid","dugout_d4_round_two_paid","dugout_d4_regular_paid","dynasty_paid","dynasty_postseason_ready","equipment_paid","earnings_paid","equipment_d1_paid","equipment_d4_opening_paid","equipment_d3_opening_paid","equipment_d3_game_two_paid","equipment_d3_later_paid","equipment_d2_opening_paid","equipment_d2_game_two_paid","equipment_d2_later_ready","scramble_paid","doubleheader_paid","scramble_next_opening_paid","scramble_next_round_two_paid","scramble_next_regular_paid",
 			"standard_d1_round_three_paid","standard_d1_regular_shop","standard_d1_regular_paid","standard_d2_round_two_paid","standard_d2_regular_paid","standard_d3_paged_regular_paid"]
 
 static func _installed_dugout_d1_shop_view(view: Dictionary) -> Dictionary:
@@ -23905,6 +23907,11 @@ static func _reopen_doubleheader_shop_checkpoint(expected: PackedByteArray) -> D
 static func open_installed_dugout_d1_shop(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_shop_app(app) or app.season!=null: return {}
 	var expected: PackedByteArray=app.saved_bytes
+	if app.installed_dugout_d1_draft.get("state")=="equipment_d4_opening_paid":
+		var d4:=_bound_installed_equipment_d4(expected)
+		if d4.is_empty() or not _matches(expected): return {}
+		var entry:=EarnedNamedBase.equipment_d4_shop_entry(d4.equipment_d4,EarnedNamedBase.local_equipment_d4(d4.equipment_d4))
+		return {} if entry.is_empty() else {"view":app.installed_dugout_d1_draft,"session":entry.session}
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_paid":
 		var paired:=_reopen_doubleheader_shop_checkpoint(expected)
 		if not paired.is_empty(): return paired
@@ -23967,6 +23974,16 @@ static func write_installed_dugout_d1_shop(app: Variant,window: Variant,ticket: 
 			or window.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/shop_window.gd") \
 			or not app.installed_dugout_d1_shop_window(window) or not window.visible or not window._origin_matches(): return {}
 	var expected: PackedByteArray=app.saved_bytes
+	if app.installed_dugout_d1_draft.get("state")=="equipment_d4_opening_paid":
+		var d4:=_bound_installed_equipment_d4(expected)
+		if d4.is_empty(): return {}
+		var trusted:=EarnedNamedBase.equipment_d4_shop_entry(d4.equipment_d4,EarnedNamedBase.local_equipment_d4(d4.equipment_d4))
+		if trusted.is_empty() or not Codec.same(trusted.session.build.to_data(),app.season.build.to_data()): return {}
+		var command: Dictionary=window.take_base_archive_shop(ticket)
+		var staged:=EarnedNamedBase.stage_equipment_d4_shop(d4.equipment_d4,trusted,command)
+		if staged.is_empty(): return {}
+		var view:=_write_installed_equipment_d4(d4,expected,staged.value,staged.draft)
+		return {} if view.is_empty() else {"view":view,"session":staged.draft}
 	if app.installed_dugout_d1_draft.get("state") in ["equipment_d3_opening_paid","equipment_d3_game_two_paid","equipment_d3_later_paid"]:
 		var d3:=_bound_installed_equipment_d3(expected)
 		if d3.is_empty() or not d3.equipment_d3.has("opening_paid"): return {}
