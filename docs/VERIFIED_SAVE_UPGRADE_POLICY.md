@@ -20,6 +20,15 @@ normal state and authenticate the exact local profile, save and archive
 against the existing verified checkpoint. Imports cannot acquire local
 verified status without full verification.
 
+The offline prototype in `tools/save_upgrade_release_pair.gd` verifies one
+strict Linux x86-64 Doubleheader D1 opening-hold contract. It uses
+[Godot's built-in SHA-256 signature verifier](https://docs.godotengine.org/en/4.6/classes/class_crypto.html)
+with a public-only release key. It signs nothing, has no trust key bundled, and
+is not called by the runtime. The approval binds the old and new launcher,
+engine, and pack, in order. Successful approval is not a save verdict and
+must never replace the old and new validators. The companion test uses only
+ephemeral in-memory keys. No macOS contract or production approval exists here.
+
 Before enabling release use, test an approved A → B with no play or save, then
 B → C. Confirm that any local checkpoint renewal happens only after successful
 restore and verification of both slots and all archive pages. Interrupt
