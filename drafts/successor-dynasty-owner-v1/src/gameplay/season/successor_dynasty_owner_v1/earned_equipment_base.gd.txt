@@ -178,8 +178,11 @@ static func equipment_d2_opening_fixture(draft: SeasonState) -> Dictionary:
 static func equipment_d3_opening_fixture(draft: SeasonState) -> Dictionary:
 	return _equipment_opening_fixture(draft,3)
 
+static func equipment_d4_opening_fixture(draft: SeasonState) -> Dictionary:
+	return _equipment_opening_fixture(draft,4)
+
 static func _equipment_opening_fixture(draft: SeasonState,tier: int) -> Dictionary:
-	if tier not in [2,3]: return {}
+	if tier not in [2,3,4]: return {}
 	if draft==null or draft.career==null or draft.opponents==null or draft.physical==null \
 			or draft.phase!=SeasonState.Phase.REGULAR or draft.round_index!=0 or draft.picks.size()!=4 \
 			or draft.opponents.clubs.size()!=5 or draft.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE \
@@ -188,8 +191,10 @@ static func _equipment_opening_fixture(draft: SeasonState,tier: int) -> Dictiona
 			or not draft.physical.needed.is_empty() or draft.physical.projecting or draft.physical.cursor!=0 \
 			or not draft.home_property.is_empty() or not draft._league_home_context.is_empty(): return {}
 	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
-	if not (starts.detached_equipment_d3_draft(draft.career.start_basis) if tier==3 \
-			else starts.detached_equipment_d2_draft(draft.career.start_basis)) or not starts.valid(draft.career.start_basis): return {}
+	var basis: Dictionary=draft.career.start_basis
+	if not (starts.detached_equipment_d4_draft(basis) if tier==4 else (starts.detached_equipment_d3_draft(basis) if tier==3 \
+			else starts.detached_equipment_d2_draft(basis))) or not starts.valid(basis): return {}
+	if tier==4 and (not draft.build.d4_sponsors_valid() or draft.build._bank.revision()!=0 or draft.cash()!=0): return {}
 	if tier==3 and (not draft.build.d3_sponsors_valid() or draft.build.d4_sponsors_valid()): return {}
 	var fixture:=draft.pending_fixture()
 	if fixture.get("id")!=0 or fixture.get("round")!=0 or (fixture.get("away")!=0 and fixture.get("home")!=0): return {}
@@ -227,7 +232,15 @@ static func project_equipment_d2_opening(draft: SeasonState,human: Array,reports
 # D3's exact authored opening only. This reducer validates a disposable
 # candidate; it never writes durable CPU receipts or releases a payout.
 static func project_equipment_d3_opening(draft: SeasonState,human: Array,reports: Array) -> Dictionary:
-	if equipment_d3_opening_fixture(draft).is_empty() or human.size()!=13 or human[0]!=0 or reports.size()>2: return {}
+	return _project_equipment_opening(draft,human,reports,3)
+
+
+static func project_equipment_d4_opening(draft: SeasonState,human: Array,reports: Array) -> Dictionary:
+	return _project_equipment_opening(draft,human,reports,4)
+
+
+static func _project_equipment_opening(draft: SeasonState,human: Array,reports: Array,tier: int) -> Dictionary:
+	if tier not in [3,4] or _equipment_opening_fixture(draft,tier).is_empty() or human.size()!=13 or human[0]!=0 or reports.size()>2: return {}
 	var api:=Archive._owner()
 	var witness: Dictionary={"human":human,"reports":reports}
 	var catalog: String=api.Adapter.Ordinary.Catalog.game_signature()
@@ -235,17 +248,34 @@ static func project_equipment_d3_opening(draft: SeasonState,human: Array,reports
 	var fixtures: Script=api.Adapter.OrdinaryFixtures
 	for i: int in reports.size():
 		if not fixtures.envelope(reports[i],catalog) or reports[i].fixture!=i+1: return {}
-	draft.set_meta("equipment_d3_opening_projection",true)
+	var guard: String="equipment_d%d_opening_projection"%tier
+	draft.set_meta(guard,true)
 	var projected: Dictionary=api.Adapter.OrdinaryPending.Original._project_candidate(draft,witness)
 	if projected.has("error"): return {}
 	if reports.size()<2:
 		var fixture: Dictionary=projected.get("fixture",{})
-		return projected if fixture.get("id")==reports.size()+1 and fixtures.equipment_d3_opening_cpu(draft,fixture) else {}
-	draft.remove_meta("equipment_d3_opening_projection")
+		var valid_cpu: bool=fixtures.equipment_d4_opening_cpu(draft,fixture) if tier==4 else fixtures.equipment_d3_opening_cpu(draft,fixture)
+		return projected if fixture.get("id")==reports.size()+1 and valid_cpu else {}
+	draft.remove_meta(guard)
 	if projected.has("fixture") or not _paid_opening(draft,witness) or draft.physical.projecting or draft.physical.cursor!=2: return {}
 	for i: int in 3:
 		if draft.results[i].get("id")!=i: return {}
+	if tier==4 and not _equipment_d4_paid_rewards(draft): return {}
 	return projected if Archive.C.same(draft.build._bank.view().rewards,{"0":SeasonState._winner(draft.results[0])==0}) else {}
+
+
+static func _equipment_d4_paid_rewards(draft: SeasonState) -> bool:
+	var rewards: Array[Dictionary]=[{},{},{},{},{},{}]
+	for match_row: Dictionary in draft.results:
+		var winner:=SeasonState._winner(match_row)
+		for club: int in [int(match_row.away),int(match_row.home)]:
+			if club<0 or club>5 or not rewards[club].is_empty(): return false
+			rewards[club][str(match_row.id)]=winner==club
+	for club: int in 6:
+		var build: SeasonBuild=draft.build if club==0 else draft.opponents.clubs.get(str(club),{}).get("build")
+		if build==null or not build.d4_sponsors_valid() or rewards[club].size()!=1 \
+				or not Archive.C.same(build._bank.view().rewards,rewards[club]): return false
+	return true
 
 
 static func validate_equipment_d3_opening(draft: SeasonState,human: Array) -> bool:

@@ -1815,12 +1815,21 @@ static func stage_equipment_d3_rollover(value: Dictionary,draft: SeasonState,bef
 
 # Materialize only an isolated candidate from an independently checked close.
 # Neither this preview nor its returned immutable page may write a save.
-# The installed carrier contains only the frozen birth and legal picks. A
-# well-shaped carrier is not proof of a championship or write authority.
+# The carrier adds one opening-round journal to the frozen birth. Shape
+# does not prove a championship, fixture or write authority.
 static func equipment_d4_draft_pins(value: Variant) -> Array:
 	var c:=Archive.C
-	if not c.keys(value,["kind","version","descriptor","picks"]) or value.kind!=EQUIPMENT_D4_DRAFT \
+	var opened: bool=value is Dictionary and value.has("opening")
+	var keys: Array=["kind","version","descriptor","picks"]
+	if opened: keys.append("opening")
+	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D4_DRAFT \
 			or not c.whole(value.version,1,1) or not value.picks is Array or value.picks.size()>4: return []
+	if opened:
+		var row: Variant=value.opening
+		if value.picks.size()!=4 or not c.keys(row,["human","reports","paid"]) or not c.primitive(row) \
+				or not row.human is Array or row.human.size()!=13 or row.human[0]!=0 \
+				or not row.reports is Array or row.reports.size()>2 or not row.paid is bool \
+				or (row.paid and row.reports.size()!=2): return []
 	var d: Variant=value.descriptor
 	if not c.keys(d,["head","basis","credits","source_sha256","close_id"]) or not d.head is Dictionary \
 			or not d.basis is Dictionary or not c.whole(d.credits,0,12288000000) or not Archive._digest(d.source_sha256): return []
@@ -1845,6 +1854,57 @@ static func local_equipment_d4_draft(value: Dictionary) -> SeasonState:
 		if not draft.replay_equipment_d4_draft_pick(id): return null
 	return draft
 
+
+static func equipment_d4_opening_plan(value: Dictionary) -> Dictionary:
+	if not value.has("opening"): return {}
+	var roster:=local_equipment_d4_draft(value)
+	if roster==null: return {}
+	return Equipment.project_equipment_d4_opening(roster,value.opening.human,value.opening.reports)
+
+
+static func local_equipment_d4(value: Dictionary) -> SeasonState:
+	if not value.has("opening"): return local_equipment_d4_draft(value)
+	var plan:=equipment_d4_opening_plan(value)
+	if plan.is_empty(): return null
+	return plan.candidate if value.opening.paid else local_equipment_d4_draft(value)
+
+
+static func stage_equipment_d4_human(value: Dictionary,human: Array) -> Dictionary:
+	if value.has("opening") or not Archive.C.primitive(human) \
+			or Equipment.project_equipment_d4_opening(local_equipment_d4_draft(value),human,[]).is_empty(): return {}
+	# Verify both native and durable representations. JSON may move a
+	# physical float by one ULP; the exact fixture and score cannot move.
+	var materialized: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
+	if not materialized is Dictionary or not materialized.get("human") is Array or materialized.human.size()!=13 \
+			or not Archive.C.same(human.slice(0,3),materialized.human.slice(0,3)): return {}
+	var next:=value.duplicate()
+	next.opening={"human":materialized.human,"reports":[],"paid":false}
+	var draft:=local_equipment_d4(next)
+	return {} if draft==null else {"value":next,"draft":draft}
+
+
+static func stage_equipment_d4_cpu(value: Dictionary,plan: Dictionary,request: String,report: Dictionary) -> Dictionary:
+	if not value.has("opening") or value.opening.paid or not Archive._digest(request) or not Archive.C.primitive(report) \
+			or not plan.has("fixture") or not plan.has("candidate"): return {}
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	var fixture: Dictionary=plan.fixture
+	if fixtures.request_key(plan.candidate,fixture)!=request: return {}
+	var row: Variant=Archive._owner()._bytes_value(Archive._wire({"fixture":fixture.id,"request":request,"report":report}))
+	if not fixtures.envelope(row,fixtures.catalog_for(plan.candidate)): return {}
+	var next:=value.duplicate(true)
+	next.opening.reports.append(row)
+	var draft:=local_equipment_d4(next)
+	return {} if draft==null else {"value":next,"draft":draft}
+
+
+static func equipment_d4_opening_next(prior: Dictionary,value: Dictionary) -> bool:
+	if not value.has("opening") or not Archive.C.same(prior.picks,value.picks): return false
+	var next: Dictionary=value.opening
+	if not prior.has("opening"): return next.reports.is_empty() and not next.paid
+	var old: Dictionary=prior.opening
+	if old.paid or not Archive.C.same(old.human,next.human): return false
+	if next.paid: return old.reports.size()==2 and Archive.C.same(old.reports,next.reports)
+	return next.reports.size()==old.reports.size()+1 and Archive.C.same(old.reports,next.reports.slice(0,-1))
 
 static func equipment_d4_draft_parent(value: Dictionary,pages: Array) -> Dictionary:
 	var pins:=equipment_d4_draft_pins(value)
