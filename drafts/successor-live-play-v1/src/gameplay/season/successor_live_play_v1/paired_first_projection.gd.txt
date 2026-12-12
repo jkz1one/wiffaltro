@@ -57,13 +57,22 @@ static func _bound_report(row: Variant, id: int) -> bool:
 static func _binding_shape(binding: Variant) -> bool:
 	return Live.keys(binding,["version","request"]) and Live.whole(binding.version,1,1) and binding.request is String and binding.request.length()==64 and binding.request.is_valid_hex_number(false)
 
+# Only the typed installed D1 opening can introduce the authored D1 rules.
+# Other legs and untyped legacy saves keep their existing Base routing.
+static func _first_game_pair_rules(source: SeasonState) -> bool:
+	if source==null: return false
+	if source.career!=null and Live.CommonStart.detached_earned_doubleheader_d1(source.career.start_basis):
+		return source.round_index==0 and Live.CommonStart.valid(source.career.start_basis) \
+			and Live.same(source.league_rules,LeagueRules.capture_tier("doubleheader",1))
+	return Live.same(source.league_rules,LeagueRules.capture("doubleheader"))
+
 static func start(source: SeasonState) -> Dictionary:
-	if not Live.scope(source) or not Live.same(source.league_rules,LeagueRules.capture("doubleheader")) or not human_enabled(source.round_index) or source.picks.size()!=4 or not source.physical.pending.is_empty(): return {}
+	if not Live.scope(source) or not _first_game_pair_rules(source) or not human_enabled(source.round_index) or source.picks.size()!=4 or not source.physical.pending.is_empty(): return {}
 	var semifinal: bool=source.round_index==10
 	if semifinal:
 		if not Live._sealed_regular_end_shape(source): return {}
 	elif source.phase!=SeasonState.Phase.REGULAR: return {}
-	if Live.CommonStart.detached_earned_doubleheader(source.career.start_basis):
+	if Live.CommonStart.detached_earned_doubleheader(source.career.start_basis) or Live.CommonStart.detached_earned_doubleheader_d1(source.career.start_basis):
 		if not Live.earned_regular_play_ready(source): return {}
 	else:
 		if source.round_index==1 and not Live.return_session_ready(source): return {}
@@ -202,7 +211,7 @@ static func npc_queue(season: SeasonState) -> bool:
 # Exact non-persistable type and state after the original human-only projection.
 # The mutable projecting field alone never admits any materialized owner.
 static func projected_npc_fixture(season: SeasonState, fixture: Dictionary) -> Dictionary:
-	if season==null or not Live.same(season.league_rules,LeagueRules.capture("doubleheader")) or season.picks.size()!=4: return {}
+	if not _first_game_pair_rules(season) or season.picks.size()!=4: return {}
 	if season.get_script()==PrivateEarnedCpuBracket:
 		return _projected_earned_cpu_postseason(season,fixture)
 	if season.get_script()==PrivateEarnedClubSemifinal:
@@ -987,7 +996,7 @@ static func verify(source: SeasonState, human: Array) -> bool:
 
 static func _inspect(source: SeasonState, human: Array, reports: Array, produce_settlement: bool = false) -> Dictionary:
 	if reports.size()>2: return {}
-	if not Live.scope(source) or not Live.same(source.league_rules,LeagueRules.capture("doubleheader")) or source.phase!=SeasonState.Phase.REGULAR or source.round_index!=0 or source.picks.size()!=4 or not source.physical.pending.is_empty(): return {}
+	if not Live.scope(source) or not _first_game_pair_rules(source) or source.phase!=SeasonState.Phase.REGULAR or source.round_index!=0 or source.picks.size()!=4 or not source.physical.pending.is_empty(): return {}
 	var shape: Dictionary={"human":human.duplicate(true),"reports":reports.duplicate(true)}
 	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
 	var fixture: Dictionary=source.pending_fixture()
@@ -1000,7 +1009,7 @@ static func _inspect(source: SeasonState, human: Array, reports: Array, produce_
 	if reports.size()<2 and (needed.is_empty() or needed.away==0 or needed.home==0): return {}
 	# The opening is pristine here. Earned starts reconstruct from their
 	# exact authored basis and picks; old Genesis starts use original replay.
-	var earned: bool=Live.CommonStart.detached_earned_doubleheader(source.career.start_basis)
+	var earned: bool=Live.CommonStart.detached_earned_doubleheader(source.career.start_basis) or Live.CommonStart.detached_earned_doubleheader_d1(source.career.start_basis)
 	if Live._capture_structural(source).is_empty() or not (Live._history_valid(source) if earned else PairedHistory.validate_settled(source)): return {}
 	var candidate: SeasonState=_detached(source,PrivateFirstFork)
 	if candidate==null or not candidate.league_context_consistent() or Live.scope(candidate) or not Live.capture(candidate).is_empty(): return {}

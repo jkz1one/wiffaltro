@@ -2980,9 +2980,21 @@ static func _capture_doubleheader_d1_draft(session: SeasonState) -> Dictionary:
 	if not Paired.Live.CommonStart.detached_earned_doubleheader_d1(basis) or not Paired.Live.CommonStart.valid(basis) \
 			or not Archive.C.same(session.league_rules,LeagueRules.capture_tier("doubleheader",1)) \
 			or not Archive.C.same(session.schedule,SeasonDoubleheaderRules.schedule()) or session.round_index!=0 \
-			or not session.results.is_empty() or not session.physical.pending.is_empty() or session.build.cash()!=0 \
+			or not session.results.is_empty() or session.build.cash()!=0 \
 			or session.picks.size()>4 or session.phase!=(SeasonState.Phase.REGULAR if session.picks.size()==4 else SeasonState.Phase.DRAFT): return {}
+	if not session.physical.pending.is_empty() and (not Paired.bound_shape(session.physical.pending) \
+		or not session.physical.pending.reports.is_empty() or not Paired.verify_bound(session)): return {}
 	return Archive._owner().Adapter.Ordinary._payload(session)
+
+static func _attach_d1_opening_hold(session: SeasonState,current: Dictionary) -> bool:
+	var body: Variant=current.get("physical")
+	if not body is Dictionary or not body.get("pending") is Dictionary: return false
+	var pending: Dictionary=body.pending
+	if pending.is_empty(): return true
+	if not Paired.bound_shape(pending) or not pending.reports.is_empty() \
+			or session.phase!=SeasonState.Phase.REGULAR or session.picks.size()!=4: return false
+	session.physical.pending=pending.duplicate(true)
+	return true
 
 # Restore a representation only after Store's verified read lease or the
 # strict reader has re-derived the title and complete staged draft.
@@ -3006,7 +3018,7 @@ static func _local_doubleheader_d1(value: Dictionary) -> SeasonState:
 	if session==null: return null
 	for id: Variant in picks:
 		if not id is String or not session.replay_doubleheader_d1_draft_pick(id): return null
-	return session if Archive.C.same(_capture_doubleheader_d1_draft(session),value.current) else null
+	return session if _attach_d1_opening_hold(session,value.current) and Archive.C.same(_capture_doubleheader_d1_draft(session),value.current) else null
 
 static func _paired_opening(session: SeasonState) -> bool:
 	if session==null or session.career==null or session.round_index!=0 or not session.results.is_empty() \
@@ -3016,6 +3028,8 @@ static func _paired_opening(session: SeasonState) -> bool:
 		and Archive._owner().Adapter.OrdinaryRuntime.CommonStart.detached_earned_doubleheader(session.career.start_basis)
 
 static func _paired_current(session: SeasonState) -> bool:
+	if session!=null and session.career!=null and Paired.Live.CommonStart.detached_earned_doubleheader_d1(session.career.start_basis):
+		return session.round_index==0 and Paired.Live.scope(session)
 	if _paired_opening(session): return true
 	if session!=null and session.round_index>=2 and session.round_index<=PAIRED_PAID_LIMIT:
 		return session.career!=null and Paired.Live.CommonStart.detached_earned_doubleheader(session.career.start_basis) \
@@ -3486,6 +3500,7 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 		var d1: SeasonState=staged.draft
 		for id: Variant in picks:
 			if not id is String or not d1.replay_doubleheader_d1_draft_pick(id): return {}
+		if not _attach_d1_opening_hold(d1,value.current): return {}
 		staged.value.current=_capture_doubleheader_d1_draft(d1)
 		return {"value":value,"draft":d1} if Archive.C.same(value,staged.value) else {}
 	var computed: Dictionary={}

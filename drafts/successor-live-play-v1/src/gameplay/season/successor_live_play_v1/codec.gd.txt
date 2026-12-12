@@ -178,7 +178,10 @@ static func _runtime_context(season: SeasonState, d1: bool=false) -> bool:
 				or not pending.reports is Array or pending.reports.size()>2): return false
 		for club: Dictionary in season.opponents.clubs.values():
 			if not _draft_journal_only(club.get("build")): return false
-	var paired_earned: bool=CommonStart.detached_earned_doubleheader(season.career.start_basis)
+	var paired_d1: bool=CommonStart.detached_earned_doubleheader_d1(season.career.start_basis)
+	if paired_d1 and (season.round_index!=0 or season.phase!=SeasonState.Phase.REGULAR or season.picks.size()!=4 \
+			or not season.build.d1_pricing_valid() or not season.physical.pending.get("reports",[]).is_empty()): return false
+	var paired_earned: bool=CommonStart.detached_earned_doubleheader(season.career.start_basis) or paired_d1
 	if paired_earned and (not OS.has_feature("wiffaltro_catalog_forward_v1") or not Admissions.paired_draft_only(season)): return false
 	if Admissions.paired_draft_only(season):
 		if (season.career.start_basis.get("kind")==CommonStart.KIND and not paired_earned) or not season.ownership._events.is_empty(): return false
@@ -321,7 +324,8 @@ static func _earned_regular_paid_journal(build: SeasonBuild, paid: int) -> bool:
 static func earned_regular_play_ready(season: SeasonState) -> bool:
 	if season==null or season.build==null or season.career==null or season.phase!=SeasonState.Phase.REGULAR \
 			or not OS.has_feature("wiffaltro_catalog_forward_v1") \
-			or not CommonStart.detached_earned_doubleheader(season.career.start_basis) \
+			or not (CommonStart.detached_earned_doubleheader(season.career.start_basis) \
+				or (CommonStart.detached_earned_doubleheader_d1(season.career.start_basis) and season.round_index==0 and scope(season))) \
 			or season.round_index<0 or season.round_index>=EARNED_PAIRED_PAID_LIMIT \
 			or season.build.pack_pending() or not season.physical.pending.is_empty(): return false
 	if season.round_index==0: return season.picks.size()==4
@@ -1191,20 +1195,21 @@ static func _history_valid(season: SeasonState) -> bool:
 		# native validation can consume it from this exact live prefix.
 		return not load("res://src/gameplay/season/successor_live_play_v1/pending.gd").project(season).has("error")
 	if season.league_rules.get("league","")!="doubleheader": return true
-	if not same(season.league_rules,LeagueRules.capture("doubleheader")): return false
+	var paired_d1: bool=CommonStart.detached_earned_doubleheader_d1(season.career.start_basis)
+	if not same(season.league_rules,LeagueRules.capture_tier("doubleheader",1) if paired_d1 else LeagueRules.capture("doubleheader")): return false
 	paired_history_calls+=1
 	if not season.physical.pending.is_empty():
 		return load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd").verify_bound(season)
-	if season.round_index==0 and CommonStart.detached_earned_doubleheader(season.career.start_basis):
+	if season.round_index==0 and (CommonStart.detached_earned_doubleheader(season.career.start_basis) or paired_d1):
 		# The Genesis prefix replays only a plain opening bank. An earned
 		# draft can carry authored starts (including previously earned
 		# pitch rights). Reconstruct the entire no-game state with those
 		# same starts and the actual picks; compare every native field.
 		# Pending physical evidence was already routed to its bound verifier.
-		var replay:=Runtime.create_earned_doubleheader_draft(season.career.start_basis)
+		var replay:=Runtime.create_earned_doubleheader_d1_draft(season.career.start_basis) if paired_d1 else Runtime.create_earned_doubleheader_draft(season.career.start_basis)
 		if replay==null: return false
 		for id: String in season.picks:
-			if not replay.choose_player(id): return false
+			if not (replay.replay_doubleheader_d1_draft_pick(id) if paired_d1 else replay.choose_player(id)): return false
 		var reproduced:=_payload(replay)
 		return not reproduced.is_empty() and same(reproduced,_payload(season))
 	return _paid_history_valid(season)
