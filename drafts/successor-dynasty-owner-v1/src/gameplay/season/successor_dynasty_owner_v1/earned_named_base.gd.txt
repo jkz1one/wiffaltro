@@ -1822,16 +1822,14 @@ static func equipment_d4_draft_pins(value: Variant) -> Array:
 	var opened: bool=value is Dictionary and value.has("opening")
 	var keys: Array=["kind","version","descriptor","picks"]
 	if opened: keys.append("opening")
+	var second: bool=value is Dictionary and value.has("second")
+	if second: keys.append("second")
 	var shopped: bool=value is Dictionary and value.has("first_shop")
 	if shopped: keys.append("first_shop")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D4_DRAFT \
 			or not c.whole(value.version,1,1) or not value.picks is Array or value.picks.size()>4: return []
-	if opened:
-		var row: Variant=value.opening
-		if value.picks.size()!=4 or not c.keys(row,["human","reports","paid"]) or not c.primitive(row) \
-				or not row.human is Array or row.human.size()!=13 or row.human[0]!=0 \
-				or not row.reports is Array or row.reports.size()>2 or not row.paid is bool \
-				or (row.paid and row.reports.size()!=2): return []
+	if opened and (value.picks.size()!=4 or not _equipment_d4_round_shape(value.opening,0)): return []
+	if second and (not opened or not value.opening.paid or not _equipment_d4_round_shape(value.second,3)): return []
 	if shopped and (not opened or not value.opening.paid or not value.first_shop is Array \
 			or value.first_shop.size()<2 or value.first_shop.size()>Equipment.EQUIPMENT_D2_SHOP_CAP \
 			or not c.primitive(value.first_shop) or not value.first_shop[0] is Dictionary \
@@ -1852,6 +1850,18 @@ static func equipment_d4_draft_pins(value: Variant) -> Array:
 	return h.pages
 
 
+static func _equipment_d4_round_shape(row: Variant,managed: int) -> bool:
+	var c:=Archive.C
+	return c.keys(row,["human","reports","paid"]) and c.primitive(row) \
+		and row.human is Array and row.human.size()==13 and row.human[0]==managed \
+		and row.reports is Array and row.reports.size()<=2 and row.paid is bool \
+		and (not row.paid or row.reports.size()==2)
+
+
+static func equipment_d4_round_key(value: Dictionary) -> String:
+	return "second" if value.has("second") else "opening"
+
+
 static func local_equipment_d4_draft(value: Dictionary) -> SeasonState:
 	if equipment_d4_draft_pins(value).is_empty(): return null
 	var draft: SeasonState=Archive._owner().Adapter.OrdinaryRuntime.create_equipment_d4_draft(value.descriptor.basis)
@@ -1868,7 +1878,19 @@ static func equipment_d4_opening_plan(value: Dictionary) -> Dictionary:
 	return Equipment.project_equipment_d4_opening(roster,value.opening.human,value.opening.reports)
 
 
+static func equipment_d4_round_plan(value: Dictionary) -> Dictionary:
+	if not value.has("second"): return equipment_d4_opening_plan(value)
+	return Equipment.project_equipment_d4_second(_equipment_d4_after_opening(value),value.second.human,value.second.reports)
+
+
 static func local_equipment_d4(value: Dictionary) -> SeasonState:
+	if not value.has("second"): return _equipment_d4_after_opening(value)
+	var plan:=equipment_d4_round_plan(value)
+	if plan.is_empty(): return null
+	return plan.candidate if value.second.paid else _equipment_d4_after_opening(value)
+
+
+static func _equipment_d4_after_opening(value: Dictionary) -> SeasonState:
 	if not value.has("opening"): return local_equipment_d4_draft(value)
 	var plan:=equipment_d4_opening_plan(value)
 	if plan.is_empty(): return null
@@ -1880,7 +1902,7 @@ static func local_equipment_d4(value: Dictionary) -> SeasonState:
 
 
 static func equipment_d4_shop_entry(value: Dictionary,draft: SeasonState) -> Dictionary:
-	if not value.has("opening") or not value.opening.paid or not Equipment.equipment_d4_shop_boundary(draft): return {}
+	if not value.has("opening") or value.has("second") or not value.opening.paid or not Equipment.equipment_d4_shop_boundary(draft): return {}
 	var journal: Array=value.get("first_shop",[]).duplicate(true)
 	if journal.is_empty():
 		var rev: int=draft.build.revision()
@@ -1903,7 +1925,7 @@ static func stage_equipment_d4_shop(value: Dictionary,entry: Dictionary,command:
 
 
 static func equipment_d4_shop_next(prior: Dictionary,value: Dictionary) -> bool:
-	if not prior.has("opening") or not prior.opening.paid or not value.has("first_shop") \
+	if not prior.has("opening") or not prior.opening.paid or not value.has("first_shop") or prior.has("second") or value.has("second") \
 			or not Archive.C.same(prior.opening,value.opening) or not Archive.C.same(prior.picks,value.picks): return false
 	var old: Array=prior.get("first_shop",[])
 	var next: Array=value.first_shop
@@ -1912,21 +1934,26 @@ static func equipment_d4_shop_next(prior: Dictionary,value: Dictionary) -> bool:
 
 
 static func stage_equipment_d4_human(value: Dictionary,human: Array) -> Dictionary:
-	if value.has("opening") or not Archive.C.primitive(human) \
-			or Equipment.project_equipment_d4_opening(local_equipment_d4_draft(value),human,[]).is_empty(): return {}
+	if value.has("second") or not Archive.C.primitive(human): return {}
+	var opened: bool=value.has("opening")
+	if opened and not value.opening.paid: return {}
+	var native:=Equipment.project_equipment_d4_second(_equipment_d4_after_opening(value),human,[]) if opened else \
+		Equipment.project_equipment_d4_opening(local_equipment_d4_draft(value),human,[])
+	if native.is_empty(): return {}
 	# Verify both native and durable representations. JSON may move a
 	# physical float by one ULP; the exact fixture and score cannot move.
 	var materialized: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
 	if not materialized is Dictionary or not materialized.get("human") is Array or materialized.human.size()!=13 \
 			or not Archive.C.same(human.slice(0,3),materialized.human.slice(0,3)): return {}
 	var next:=value.duplicate()
-	next.opening={"human":materialized.human,"reports":[],"paid":false}
+	next["second" if opened else "opening"]={"human":materialized.human,"reports":[],"paid":false}
 	var draft:=local_equipment_d4(next)
 	return {} if draft==null else {"value":next,"draft":draft}
 
 
 static func stage_equipment_d4_cpu(value: Dictionary,plan: Dictionary,request: String,report: Dictionary) -> Dictionary:
-	if not value.has("opening") or value.opening.paid or not Archive._digest(request) or not Archive.C.primitive(report) \
+	var key:=equipment_d4_round_key(value)
+	if not value.has(key) or value[key].paid or not Archive._digest(request) or not Archive.C.primitive(report) \
 			or not plan.has("fixture") or not plan.has("candidate"): return {}
 	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
 	var fixture: Dictionary=plan.fixture
@@ -1934,16 +1961,21 @@ static func stage_equipment_d4_cpu(value: Dictionary,plan: Dictionary,request: S
 	var row: Variant=Archive._owner()._bytes_value(Archive._wire({"fixture":fixture.id,"request":request,"report":report}))
 	if not fixtures.envelope(row,fixtures.catalog_for(plan.candidate)): return {}
 	var next:=value.duplicate(true)
-	next.opening.reports.append(row)
+	next[key].reports.append(row)
 	var draft:=local_equipment_d4(next)
 	return {} if draft==null else {"value":next,"draft":draft}
 
 
-static func equipment_d4_opening_next(prior: Dictionary,value: Dictionary) -> bool:
-	if not value.has("opening") or value.has("first_shop") or not Archive.C.same(prior.picks,value.picks): return false
-	var next: Dictionary=value.opening
-	if not prior.has("opening"): return next.reports.is_empty() and not next.paid
-	var old: Dictionary=prior.opening
+static func equipment_d4_round_next(prior: Dictionary,value: Dictionary) -> bool:
+	var key:=equipment_d4_round_key(value)
+	if not value.has(key) or not Archive.C.same(prior.picks,value.picks): return false
+	if key=="second":
+		if not prior.has("opening") or not prior.opening.paid or not Archive.C.same(prior.opening,value.opening) \
+				or not Archive.C.same(prior.get("first_shop",[]),value.get("first_shop",[])): return false
+	elif value.has("first_shop") or prior.has("second"): return false
+	var next: Dictionary=value[key]
+	if not prior.has(key): return next.reports.is_empty() and not next.paid
+	var old: Dictionary=prior[key]
 	if old.paid or not Archive.C.same(old.human,next.human): return false
 	if next.paid: return old.reports.size()==2 and Archive.C.same(old.reports,next.reports)
 	return next.reports.size()==old.reports.size()+1 and Archive.C.same(old.reports,next.reports.slice(0,-1))

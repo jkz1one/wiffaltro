@@ -264,16 +264,17 @@ static func _project_equipment_opening(draft: SeasonState,human: Array,reports: 
 	return projected if Archive.C.same(draft.build._bank.view().rewards,{"0":SeasonState._winner(draft.results[0])==0}) else {}
 
 
-static func _equipment_d4_paid_rewards(draft: SeasonState) -> bool:
+static func _equipment_d4_paid_rewards(draft: SeasonState,dates: int=1) -> bool:
+	if draft.results.size()!=3*dates: return false
 	var rewards: Array[Dictionary]=[{},{},{},{},{},{}]
 	for match_row: Dictionary in draft.results:
 		var winner:=SeasonState._winner(match_row)
 		for club: int in [int(match_row.away),int(match_row.home)]:
-			if club<0 or club>5 or not rewards[club].is_empty(): return false
+			if club<0 or club>5 or rewards[club].has(str(match_row.id)): return false
 			rewards[club][str(match_row.id)]=winner==club
 	for club: int in 6:
 		var build: SeasonBuild=draft.build if club==0 else draft.opponents.clubs.get(str(club),{}).get("build")
-		if build==null or not build.d4_sponsors_valid() or rewards[club].size()!=1 \
+		if build==null or not build.d4_sponsors_valid() or rewards[club].size()!=dates \
 				or not Archive.C.same(build._bank.view().rewards,rewards[club]): return false
 	return true
 
@@ -291,7 +292,16 @@ static func equipment_d3_second_fixture(season: SeasonState) -> Dictionary:
 
 
 static func equipment_d3_regular_fixture(season: SeasonState,date: int) -> Dictionary:
-	if date>=REGULAR_LIMIT or not equipment_d3_shop_boundary(season,date) or not season.physical.needed.is_empty() or not season.physical.error.is_empty() \
+	return _equipment_regular_fixture(season,date,3)
+
+
+static func equipment_d4_second_fixture(season: SeasonState) -> Dictionary:
+	return _equipment_regular_fixture(season,1,4)
+
+
+static func _equipment_regular_fixture(season: SeasonState,date: int,tier: int) -> Dictionary:
+	var eligible: bool=equipment_d4_shop_boundary(season) if tier==4 else equipment_d3_shop_boundary(season,date)
+	if date>=REGULAR_LIMIT or not eligible or not season.physical.needed.is_empty() or not season.physical.error.is_empty() \
 			or season.build.pack_pending(): return {}
 	if not SeasonSchoolSponsors.active(season.build,"J08").is_empty() and SeasonFilmRoom.target(season)==&"": return {}
 	var fixture:=season.pending_fixture()
@@ -305,8 +315,16 @@ static func project_equipment_d3_second(season: SeasonState,human: Array,reports
 
 
 static func project_equipment_d3_regular(season: SeasonState,date: int,human: Array,reports: Array) -> Dictionary:
+	return _project_equipment_regular(season,date,human,reports,3)
+
+
+static func project_equipment_d4_second(season: SeasonState,human: Array,reports: Array) -> Dictionary:
+	return _project_equipment_regular(season,1,human,reports,4)
+
+
+static func _project_equipment_regular(season: SeasonState,date: int,human: Array,reports: Array,tier: int) -> Dictionary:
 	var managed: int=3*date
-	if equipment_d3_regular_fixture(season,date).is_empty() or human.size()!=13 or human[0]!=managed or reports.size()>2: return {}
+	if _equipment_regular_fixture(season,date,tier).is_empty() or human.size()!=13 or human[0]!=managed or reports.size()>2: return {}
 	var api:=Archive._owner()
 	var catalog: String=api.Adapter.Ordinary.Catalog.game_signature()
 	var witness: Dictionary={"human":human,"reports":reports}
@@ -322,7 +340,8 @@ static func project_equipment_d3_regular(season: SeasonState,date: int,human: Ar
 	# durable held view is reconstructed from the earlier paid prefix.
 	var projected_rewards: Dictionary=season.build._bank.view().rewards.duplicate(true)
 	projected_rewards[str(managed)]=int(human[2])>int(human[1]) if season.pending_fixture().home==0 else int(human[1])>int(human[2])
-	season.set_meta("equipment_d3_regular_projection",date)
+	var guard: String="equipment_d%d_regular_projection"%tier
+	season.set_meta(guard,date)
 	var p: Dictionary=api.Adapter.OrdinaryPending.Original._project_candidate(season,witness)
 	var fixture: Dictionary=p.get("fixture",{})
 	if p.has("error") or not Archive.C.same(season.results.slice(0,managed),earlier) \
@@ -331,8 +350,10 @@ static func project_equipment_d3_regular(season: SeasonState,date: int,human: Ar
 			or not Archive.C.same(season.physical.reports.slice(2*date),reports) \
 			or not Archive.C.same(season.build._bank.view().rewards,projected_rewards): return {}
 	if reports.size()<2:
-		return p if fixture.get("id")==managed+1+reports.size() and fixtures.equipment_d3_regular_cpu(season,fixture,date) else {}
-	season.remove_meta("equipment_d3_regular_projection")
+		var valid_cpu: bool=fixtures.equipment_d4_second_cpu(season,fixture) if tier==4 else fixtures.equipment_d3_regular_cpu(season,fixture,date)
+		return p if fixture.get("id")==managed+1+reports.size() and valid_cpu else {}
+	season.remove_meta(guard)
+	if tier==4 and not _equipment_d4_paid_rewards(season,date+1): return {}
 	var admitted_paid: bool=fixtures.equipment_d3_seeded(season) if date==REGULAR_LIMIT-1 else _regular_boundary(season,date+1)
 	if p.has("fixture") or not admitted_paid or season.physical.projecting or season.physical.cursor!=2*(date+1) \
 			or not season.physical.pending.is_empty(): return {}
