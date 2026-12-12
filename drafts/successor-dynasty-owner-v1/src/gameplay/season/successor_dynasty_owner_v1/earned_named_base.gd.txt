@@ -14,6 +14,7 @@ const EQUIPMENT_D1_RETRY := "equipment:1>equipment:1:retry"
 const DUGOUT_D2_TO_SCRAMBLE := "dugout:2>scramble:0"
 const DUGOUT_D1_TO_DOUBLEHEADER := "dugout:1>doubleheader:0"
 const DOUBLEHEADER_BASE_RETRY := "doubleheader:0>doubleheader:0:retry"
+const DOUBLEHEADER_TO_D1 := "doubleheader:0>doubleheader:1"
 const FITTED_DUGOUT_KIND := "installed-forward-dugout-d1-draft-v1"
 const DugoutD2 = preload("earned_dugout_d2.gd")
 const Paired = preload("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
@@ -24,7 +25,7 @@ static func target(value: Dictionary) -> String:
 		EQUIPMENT_TO_EARNINGS, EARNINGS_BASE_RETRY: return "earnings"
 		EQUIPMENT_TO_D1, EQUIPMENT_D1_RETRY: return "equipment"
 		DUGOUT_D2_TO_SCRAMBLE: return "scramble"
-		DUGOUT_D1_TO_DOUBLEHEADER, DOUBLEHEADER_BASE_RETRY: return "doubleheader"
+		DUGOUT_D1_TO_DOUBLEHEADER, DOUBLEHEADER_BASE_RETRY, DOUBLEHEADER_TO_D1: return "doubleheader"
 		_: return ""
 
 static func equipment_source_goal(goal: String) -> bool:
@@ -39,6 +40,9 @@ static func equipment_d1_retry(value: Dictionary) -> bool:
 
 static func doubleheader_base_retry(value: Dictionary) -> bool:
 	return target(value)=="doubleheader" and value.offer.get("route")==DOUBLEHEADER_BASE_RETRY
+
+static func doubleheader_d1(value: Dictionary) -> bool:
+	return target(value)=="doubleheader" and value.offer.get("route")==DOUBLEHEADER_TO_D1
 
 static func page_ids(value: Dictionary) -> Array:
 	var goal:=target(value)
@@ -65,7 +69,7 @@ static func page_ids(value: Dictionary) -> Array:
 			if not Archive._digest(pin) or used.has(pin): return []
 			used[pin]=true
 		return pins
-	if doubleheader_base_retry(value):
+	if doubleheader_base_retry(value) or doubleheader_d1(value):
 		var chain: Variant=offer.get("retry_pages")
 		if not chain is Array or chain.size()!=3: return []
 		var seen: Dictionary={}
@@ -2952,6 +2956,58 @@ static func stage_doubleheader_d1_draft(source: Dictionary,source_session: Seaso
 			or not draft.physical.pending.is_empty() or draft.build.cash()!=0: return {}
 	return {"draft":draft,"page":verified.page,"head":verified.value.head,"aggregate":bank}
 
+static func doubleheader_d1_available(source: Dictionary) -> bool:
+	return doubleheader_base_retry_available(source) and source.get("club_close",{}).get("receipt",{}).get("finish")=="champion"
+
+static func stage_installed_doubleheader_d1(source: Dictionary,source_session: SeasonState) -> Dictionary:
+	var staged:=stage_doubleheader_d1_draft(source,source_session)
+	if staged.is_empty(): return {}
+	var current:=_capture_doubleheader_d1_draft(staged.draft)
+	if current.is_empty(): return {}
+	var basis: Dictionary=staged.draft.career.start_basis
+	var offer: Dictionary={"route":DOUBLEHEADER_TO_D1,"source_close":basis.archive_origin.source_close,
+		"retry_pages":staged.head.pages.duplicate(),"head_sha256":basis.archive_origin.target_head_sha256,
+		"basis_sha256":Life.digest(basis)}
+	return {"value":{"kind":KIND,"version":1,"head":staged.head,"offer":offer,
+		"current":current,"aggregate":staged.aggregate,"receipt":source.club_close.receipt.duplicate(true)},
+		"draft":staged.draft,"page":staged.page}
+
+# Reuse the ordinary canonical field shape, but never grant generic capture.
+# Only a native draft produced by the fixed constructor may be serialized.
+static func _capture_doubleheader_d1_draft(session: SeasonState) -> Dictionary:
+	if session==null or session.career==null or session.physical==null or session.build==null: return {}
+	var basis: Dictionary=session.career.start_basis
+	if not Paired.Live.CommonStart.detached_earned_doubleheader_d1(basis) or not Paired.Live.CommonStart.valid(basis) \
+			or not Archive.C.same(session.league_rules,LeagueRules.capture_tier("doubleheader",1)) \
+			or not Archive.C.same(session.schedule,SeasonDoubleheaderRules.schedule()) or session.round_index!=0 \
+			or not session.results.is_empty() or not session.physical.pending.is_empty() or session.build.cash()!=0 \
+			or session.picks.size()>4 or session.phase!=(SeasonState.Phase.REGULAR if session.picks.size()==4 else SeasonState.Phase.DRAFT): return {}
+	return Archive._owner().Adapter.Ordinary._payload(session)
+
+# Restore a representation only after Store's verified read lease or the
+# strict reader has re-derived the title and complete staged draft.
+static func _local_doubleheader_d1(value: Dictionary) -> SeasonState:
+	if not Archive.C.keys(value.offer,["route","source_close","retry_pages","head_sha256","basis_sha256"]) \
+			or value.receipt.get("finish")!="champion" or not Progress.valid(value.aggregate) \
+			or not value.aggregate.titles.get("doubleheader:0",false) or value.aggregate.titles.has("doubleheader:1"): return null
+	var saved_career: Variant=value.current.get("career")
+	var state: Variant=value.current.get("state")
+	if not saved_career is Dictionary or not state is Dictionary: return null
+	var basis: Variant=saved_career.get("start_basis")
+	var picks: Variant=state.get("picks")
+	if not basis is Dictionary or not picks is Array or picks.size()>4 \
+			or Life.digest(basis)!=value.offer.basis_sha256 or Life.digest(value.aggregate)!=basis.get("common_sha256") \
+			or not Paired.Live.CommonStart.detached_earned_doubleheader_d1(basis) or not Paired.Live.CommonStart.valid(basis): return null
+	var origin: Dictionary=basis.archive_origin
+	if origin.ordered_sha256!=page_ids(value) or origin.source_close!=value.offer.source_close \
+			or origin.target_head_sha256!=value.offer.head_sha256: return null
+	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
+	var session: SeasonState=runtime.create_earned_doubleheader_d1_draft(basis)
+	if session==null: return null
+	for id: Variant in picks:
+		if not id is String or not session.replay_doubleheader_d1_draft_pick(id): return null
+	return session if Archive.C.same(_capture_doubleheader_d1_draft(session),value.current) else null
+
 static func _paired_opening(session: SeasonState) -> bool:
 	if session==null or session.career==null or session.round_index!=0 or not session.results.is_empty() \
 			or session.build.cash()!=0: return false
@@ -3007,6 +3063,7 @@ static func paired_shop_step(previous: SeasonState,command: Dictionary) -> Seaso
 	return candidate
 
 static func capture_current(value: Dictionary,session: SeasonState) -> Dictionary:
+	if doubleheader_d1(value): return _capture_doubleheader_d1_draft(session)
 	var adapter: Script=Archive._owner().Adapter
 	if target(value)=="doubleheader":
 		return adapter.Ordinary.capture(session) if _paired_current(session) else {}
@@ -3186,6 +3243,10 @@ static func _club_managed_final_payment_shape(receipt: Variant,value: Dictionary
 
 static func _route_value(value: Variant) -> bool:
 	if not value is Dictionary: return false
+	if doubleheader_d1(value):
+		return Archive.C.keys(value,["kind","version","head","offer","current","aggregate","receipt"]) \
+			and value.kind==KIND and Archive.C.whole(value.version,1,1) and value.head is Dictionary \
+			and value.current is Dictionary and value.aggregate is Dictionary and value.receipt is Dictionary
 	if target(value)=="doubleheader" and (value.has("playoffs") \
 			or (value.has("rounds") and (not value.rounds is Array or value.rounds.is_empty() or value.rounds.size()>PAIRED_PAID_LIMIT))): return false
 	var fields: Array=["kind","version","head","offer","current","aggregate","receipt"]
@@ -3263,6 +3324,7 @@ static func _verified_doubleheader_current(value: Variant) -> SeasonState:
 
 static func _local_draft(value: Variant,live: bool,verified_current: bool) -> SeasonState:
 	if not _route_value(value) or not Progress.valid(value.aggregate): return null
+	if doubleheader_d1(value): return _local_doubleheader_d1(value)
 	var retry:=equipment_d1_retry(value)
 	var paired_retry:=doubleheader_base_retry(value)
 	var earnings_retry:=earnings_base_retry(value)
@@ -3398,7 +3460,7 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 	var paired: bool=goal=="doubleheader"
 	var retry:=equipment_d1_retry(value)
 	var earnings_retry:=earnings_base_retry(value)
-	var expected: int=page_ids(value).size() if retry or earnings_retry or doubleheader_base_retry(value) else (3 if goal=="scramble" else 2)
+	var expected: int=page_ids(value).size() if retry or earnings_retry or doubleheader_base_retry(value) or doubleheader_d1(value) else (3 if goal=="scramble" else 2)
 	if (retry or earnings_retry) and expected<3: return {}
 	if pages.size()!=expected: return {}
 	var digests: Array=[]
@@ -3412,6 +3474,20 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 		return {} if birth.is_empty() else _replay_equipment_retry_tail(value,birth)
 	var closing:=Archive._page(pages.back(),head,expected)
 	if closing.is_empty() or closing.close.get("reason")!="complete": return {}
+	if doubleheader_d1(value):
+		if expected!=3 or closing.close.get("league")!="doubleheader" or closing.close.get("tier")!=0 \
+				or not _route_value(closing.image) or not doubleheader_d1_available(closing.image): return {}
+		var previous:=replay(closing.image,pages.slice(0,expected-1))
+		if previous.is_empty(): return {}
+		var staged:=stage_installed_doubleheader_d1(closing.image,previous.draft)
+		if staged.is_empty() or staged.page!=pages.back(): return {}
+		var picks: Variant=value.current.get("state",{}).get("picks") if value.current.get("state") is Dictionary else null
+		if not picks is Array or picks.size()>4: return {}
+		var d1: SeasonState=staged.draft
+		for id: Variant in picks:
+			if not id is String or not d1.replay_doubleheader_d1_draft_pick(id): return {}
+		staged.value.current=_capture_doubleheader_d1_draft(d1)
+		return {"value":value,"draft":d1} if Archive.C.same(value,staged.value) else {}
 	var computed: Dictionary={}
 	if equipment_source_goal(goal):
 		if closing.close.get("league")!="equipment" or closing.close.get("tier")!=0: return {}

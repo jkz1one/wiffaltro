@@ -4137,10 +4137,12 @@ static func _installed_named_base_view(body: PackedByteArray,value: Dictionary,d
 			"close_available":state in ["doubleheader_cpu_complete","doubleheader_club_cpu_complete","doubleheader_club_managed_final_paid"],
 			"close_receipt":close.receipt.duplicate(true) if closed else {},
 			"doubleheader_base_retry_available":closed and EarnedNamedBase.doubleheader_base_retry_available(value),
+			"doubleheader_d1_available":closed and EarnedNamedBase.doubleheader_d1_available(value),
+			"tier":int(EarnedNamedBase.doubleheader_d1(value)),
 			"cpu_playoff_reports":cpu.size(),"cpu_champion":draft.champion,
 			"playoff_seeds":draft.playoff_seeds.duplicate(),
 			"can_shop":state=="doubleheader_paid" and EarnedNamedBase.paired_shop_window(draft),
-			"can_play":(not club_pair.is_empty() and held.is_empty()) or EarnedNamedBase.paired_play_ready(draft),
+			"can_play":not EarnedNamedBase.doubleheader_d1(value) and ((not club_pair.is_empty() and held.is_empty()) or EarnedNamedBase.paired_play_ready(draft)),
 			"club_semifinal":club_pair.get("human",{}),"club_other_semifinal":club_pair.get("other",{}),
 			"club_other_score":other_score,"club_semifinal_paid":paid.duplicate(true),
 			"club_cpu_final_score":final_score,"club_cpu_final_champion":final_champion,
@@ -4196,7 +4198,8 @@ static func pick_installed_named_base(expected: PackedByteArray,id: String) -> D
 	var source:=_installed_dugout_d1_source()
 	if source.is_empty() or not source.has("named_base") or source.bytes!=expected: return {}
 	var draft:=EarnedNamedBase.local_draft(source.named_base)
-	if draft==null or draft.picks.size()>=4 or not draft.choose_player(id): return {}
+	if draft==null or draft.picks.size()>=4: return {}
+	if not (draft.replay_doubleheader_d1_draft_pick(id) if EarnedNamedBase.doubleheader_d1(source.named_base) else draft.choose_player(id)): return {}
 	var value: Dictionary=source.named_base.duplicate(true)
 	value.current=EarnedNamedBase.capture_current(value,draft)
 	var materialized:=_native_materialize(value)
@@ -17145,7 +17148,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		_invalidate()
 		_installed_named_base_bound=expected.duplicate()
 		if paired:
-			if EarnedNamedBase.doubleheader_base_retry(source.named_base):
+			if EarnedNamedBase.doubleheader_base_retry(source.named_base) or EarnedNamedBase.doubleheader_d1(source.named_base):
 				_remember_earned_external_checkpoint(source)
 			else:
 				_remember_verified_doubleheader(source)
@@ -18718,7 +18721,7 @@ static func _equipment_base_champion_checkpoint_pins(source: Dictionary) -> Pack
 static func _earned_named_draft_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	if OS.get_name()!="Linux" or not source.has("named_base"): return PackedStringArray()
 	var value: Dictionary=source.named_base
-	var repeat: bool=EarnedNamedBase.doubleheader_base_retry(value)
+	var repeat: bool=EarnedNamedBase.doubleheader_base_retry(value) or EarnedNamedBase.doubleheader_d1(value)
 	if (not repeat and EarnedNamedBase.target(value)!="earnings") \
 			or not Codec.keys(value,["kind","version","head","offer","receipt","current","aggregate"]):
 		return PackedStringArray()
@@ -19233,15 +19236,17 @@ static func _write_installed_equipment_d2(source: Dictionary,expected: PackedByt
 
 # The existing verified menu lease is the only entry. Keep the previous
 # raw wrapper in .bak and do not rewrite either immutable title page.
-static func start_installed_doubleheader_base_retry(app: Variant,expected: PackedByteArray) -> Dictionary:
+static func start_installed_doubleheader_base_retry(app: Variant,expected: PackedByteArray,tier: int=0) -> Dictionary:
+	if tier not in [0,1]: return {}
+	var gate: String="doubleheader_d1_available" if tier==1 else "doubleheader_base_retry_available"
 	if saving or _ticket!=null or not _installed_dugout_d1_entry_app(app) \
 			or app.season!=null or app.saved_bytes!=expected or not _installed_dugout_d1_lane() \
 			or expected.is_empty() or expected!=_installed_named_base_bound \
-			or not app.installed_dugout_d1_draft.get("doubleheader_base_retry_available",false): return {}
+			or not app.installed_dugout_d1_draft.get(gate,false): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.is_empty() or source.bytes!=expected or not source.has("named_base"): return {}
 	var terminal:=EarnedNamedBase._verified_doubleheader_current(source.named_base)
-	var next:=EarnedNamedBase.stage_doubleheader_base_retry(source.named_base,terminal)
+	var next:=EarnedNamedBase.stage_installed_doubleheader_d1(source.named_base,terminal) if tier==1 else EarnedNamedBase.stage_doubleheader_base_retry(source.named_base,terminal)
 	if next.is_empty(): return {}
 	var staged:=_native_materialize(next.value)
 	if staged.is_empty() or not Codec.same(staged.value,next.value): return {}
