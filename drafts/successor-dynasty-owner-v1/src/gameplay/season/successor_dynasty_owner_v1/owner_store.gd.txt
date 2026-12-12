@@ -8332,7 +8332,7 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 		if active is Dictionary and active.has("round_two_cpu"): active_keys.append("round_two_cpu")
 		if active is Dictionary and active.has("round_two_paid"): active_keys.append("round_two_paid")
 		if active is Dictionary:
-			for key: String in ["regular_closed","regular_shop","regular_human","regular_cpu"]:
+			for key: String in ["regular_closed","round_three_lineup","regular_lineups","regular_shop","regular_human","regular_cpu"]:
 				if active.has(key): active_keys.append(key)
 		if not value.has("next_scramble") or not Codec.keys(active,active_keys) \
 			or not _standard_scramble_regular_refs_valid([active.source],pages_used,1,1) \
@@ -8355,7 +8355,12 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 			var round_receipt: Variant=active.round_two_paid
 			if active.get("round_two_cpu",[]).size()!=2 or not Codec.keys(round_receipt,["version","state_sha256"]) \
 				or not Codec.whole(round_receipt.version,1,1) or not BaseArchive._digest(round_receipt.state_sha256): return false
-		if _standard_scramble_regular_chapter_date(active,pages_used)<0: return false
+		var active_date:=_standard_scramble_regular_chapter_date(active,pages_used)
+		if active_date<0: return false
+		if active.has("round_three_lineup") and (not active.has("round_two_paid") \
+			or not _standard_scramble_lineup_valid(active.round_three_lineup,active.picks)): return false
+		if active.has("regular_lineups") and (not active.has("round_two_paid") \
+			or not _standard_scramble_lineup_journal_valid(active.regular_lineups,active.picks,active_date)): return false
 	if value.has("next_started") and value.next_started.has("opening_paid"):
 		var p: Variant=value.next_started.opening_paid
 		if value.next_started.get("opening_cpu",[]).size()!=2 or not Codec.keys(p,["version","state_sha256"]) \
@@ -8431,7 +8436,7 @@ static func _standard_scramble_draft_limit(value: Dictionary) -> int:
 	var dates: Array=value.get("regular_closed",[])+value.get("next_started",{}).get("regular_closed",[])
 	for row: Dictionary in dates: shops+=int(row.has("shop"))
 	return INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+STANDARD_SCRAMBLE_SHOP_BYTES*shops+STANDARD_SCRAMBLE_DATE_BYTES*dates.size() \
-		+int(value.has("regular_lineups"))*STANDARD_SCRAMBLE_LINEUP_BYTES
+		+(int(value.has("regular_lineups"))+int(value.get("next_started",{}).has("regular_lineups")))*STANDARD_SCRAMBLE_LINEUP_BYTES
 
 static func _standard_scramble_draft_wire(value: Dictionary) -> PackedByteArray:
 	return preload("standard_d1_transition.gd")._slot_text(value).to_utf8_buffer()
@@ -8447,7 +8452,7 @@ static func _installed_standard_scramble_draft_source(worker: bool=false) -> Dic
 	var bytes:=_installed_payload(member.bytes)
 	if bytes.is_empty() or bytes.size()>INSTALLED_STANDARD_SCRAMBLE_DRAFT_MAX+2*STANDARD_SCRAMBLE_SHOP_BYTES \
 		+STANDARD_SCRAMBLE_CLOSED_LIMIT*(STANDARD_SCRAMBLE_SHOP_BYTES+STANDARD_SCRAMBLE_DATE_BYTES) \
-		+STANDARD_SCRAMBLE_LINEUP_BYTES: return {}
+		+2*STANDARD_SCRAMBLE_LINEUP_BYTES: return {}
 	var value: Variant=Owner._bytes_value(bytes)
 	if not _standard_scramble_draft_shape(value) or bytes.size()>_standard_scramble_draft_limit(value) \
 		or _standard_scramble_draft_wire(value)!=bytes: return {}
@@ -9362,7 +9367,10 @@ static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Di
 		var details:=PackedStringArray()
 		for stat: String in SeasonPlayerCatalog.STATS: details.append("%s: %d"%[stat.capitalize(),int(entry.stats[stat])])
 		view.offer_ratings[id]=" · ".join(details)
-	if view.can_play: view.pregame=_standard_scramble_pregame(fresh)
+	if view.can_play:
+		view.pregame=_standard_scramble_pregame(fresh)
+		if paid_second and not view.pregame.is_empty() and view.pregame.fixture==3*fresh.round_index:
+			view.pregame.lineup_editable=true
 	view.player_ratings=_standard_scramble_player_ratings(fresh)
 	return view
 
@@ -20133,24 +20141,29 @@ static func save_installed_standard_scramble_lineup(expected: PackedByteArray,ch
 	var source:=_installed_standard_scramble_draft_source()
 	if source.is_empty() or source.bytes!=expected: return {}
 	var value: Dictionary=source.value
-	if not value.has("round_two_paid") or value.has("next_started") \
-		or value.has("regular_human") or not _standard_scramble_lineup_valid(choice,value.picks): return {}
-	var date: int=2+value.get("regular_closed",[]).size()
+	var chapter:=_standard_scramble_regular_chapter(value)
+	if not chapter.has("round_two_paid") or chapter.has("regular_human") \
+		or not _standard_scramble_lineup_valid(choice,chapter.picks): return {}
+	var date: int=2+chapter.get("regular_closed",[]).size()
 	if date>=EquipmentBase.REGULAR_LIMIT: return {}
-	var season:=_standard_scramble_chapter_terminal(value,expected)
+	var terminal:=_standard_scramble_chapter_terminal(value,expected)
+	var season:=terminal
+	if value.has("next_started"):
+		var closed:=_project_standard_scramble_career_close(value,terminal)
+		season=_standard_scramble_active_next(value,_project_standard_scramble_next(value,closed))
 	if not _apply_standard_scramble_lineup(season,date,choice): return {}
 	# A head is not durable unless the ordinary codec accepts the same state.
 	if Adapter.capture("ordinary",season).is_empty(): return {}
-	var current:=_installed_standard_scramble_view(expected,value,season)
-	if not current.get("pregame",{}).get("lineup_editable",false): return {}
+	var preview:=_standard_scramble_pregame(season)
+	if preview.get("fixture",-1)!=3*date or not _matches(expected): return {}
 	if date==2:
-		if Codec.same(value.get("round_three_lineup"),choice): return current
-		value.round_three_lineup=choice.duplicate(true)
+		if Codec.same(chapter.get("round_three_lineup"),choice): return _installed_standard_scramble_view(expected,value,terminal)
+		chapter.round_three_lineup=choice.duplicate(true)
 	else:
-		var lineups: Dictionary=value.get("regular_lineups",{})
-		if Codec.same(lineups.get(str(date)),choice): return current
+		var lineups: Dictionary=chapter.get("regular_lineups",{})
+		if Codec.same(lineups.get(str(date)),choice): return _installed_standard_scramble_view(expected,value,terminal)
 		lineups[str(date)]=choice.duplicate(true)
-		value.regular_lineups=lineups
+		chapter.regular_lineups=lineups
 	var body:=_standard_scramble_draft_wire(value)
 	var decoded: Variant=Owner._bytes_value(body)
 	if body.is_empty() or body.size()>_standard_scramble_draft_limit(value) \
@@ -20162,8 +20175,9 @@ static func save_installed_standard_scramble_lineup(expected: PackedByteArray,ch
 	if saved=="renamed_unverified": _installed_standard_scramble_bound=PackedByteArray()
 	if saved!="saved": return {}
 	_installed_standard_scramble_bound=body.duplicate()
-	_refresh_standard_scramble_snapshot(body,season)
-	return _installed_standard_scramble_view(body,decoded,season)
+	# The snapshot for a successor chapter still authenticates its closed parent.
+	_refresh_standard_scramble_snapshot(body,terminal)
+	return _installed_standard_scramble_view(body,decoded,terminal)
 
 static func _bound_installed_standard_scramble_regular(expected: PackedByteArray,for_play: bool=false) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_scramble_bound \
