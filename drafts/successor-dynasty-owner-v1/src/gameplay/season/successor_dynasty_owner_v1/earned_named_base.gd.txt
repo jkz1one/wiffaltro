@@ -2157,24 +2157,87 @@ static func equipment_d4_draft_parent(value: Dictionary,pages: Array) -> Diction
 	if pins.is_empty() or pins.size()!=pages.size(): return {}
 	for i: int in pins.size():
 		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return {}
+	return _equipment_d4_immediate_page(value,pages.back(),pins)
+
+
+static func _equipment_d4_immediate_page(value: Dictionary,page: PackedByteArray,pins: Array) -> Dictionary:
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	if pins.is_empty() or Archive._hash(page)!=pins.back(): return {}
 	var d: Dictionary=value.descriptor
-	var prior:=Archive._page(pages.back(),d.head,pins.size())
-	if prior.is_empty() or not _equipment_d3_managed_close_shape(prior.image) \
-			or not Archive.C.same(equipment_d3_draft_pins(prior.image),pins.slice(0,-1)) \
-			or not Archive.C.same(prior.close,_equipment_d3_rollover_record(prior.image)) \
-			or prior.close.session_sha256!=d.source_sha256 or prior.close.aggregate_sha256!=d.basis.common_sha256 \
-			or prior.image.managed_close.id!=d.close_id or prior.image.managed_close.aggregate.currency!=d.credits: return {}
-	return prior.image
+	var prior:=Archive._page(page,d.head,pins.size())
+	if prior.is_empty(): return {}
+	var image: Dictionary=prior.image
+	var retry: bool=starts.equipment_d4_retry(d.basis)
+	if retry:
+		if not image.has("managed_close") or not Archive.C.same(equipment_d4_draft_pins(image),pins.slice(0,-1)) \
+				or not Archive.C.same(prior.close,_equipment_d4_rollover_record(image)): return {}
+	elif not _equipment_d3_managed_close_shape(image) or not Archive.C.same(equipment_d3_draft_pins(image),pins.slice(0,-1)) \
+			or not Archive.C.same(prior.close,_equipment_d3_rollover_record(image)): return {}
+	if prior.close.session_sha256!=d.source_sha256 or prior.close.aggregate_sha256!=d.basis.common_sha256 \
+			or image.managed_close.id!=d.close_id or image.managed_close.aggregate.currency!=d.credits: return {}
+	return image
+
+
+# Verify immutable pins before traversing. Replay each retry exactly once, in
+# chronological order, from the original D3-title entry.
+static func equipment_d4_opening_chain(value: Dictionary,pages: Array) -> Dictionary:
+	var pins:=equipment_d4_draft_pins(value)
+	if pins.is_empty() or pins.size()!=pages.size(): return {}
+	for i: int in pins.size():
+		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=pins[i]: return {}
+	var starts: Script=Archive._owner().Adapter.OrdinaryRuntime.CommonStart
+	var current:=value
+	var i: int=pages.size()-1
+	var retries: Array[Dictionary]=[]
+	while starts.equipment_d4_retry(current.descriptor.basis):
+		if i<6: return {}
+		var parent:=_equipment_d4_immediate_page(current,pages[i],pins.slice(0,i+1))
+		if parent.is_empty(): return {}
+		retries.append({"parent":parent,"next":current,"page":pages[i]})
+		current=parent
+		i-=1
+	var root_parent:=_equipment_d4_immediate_page(current,pages[i],pins.slice(0,i+1))
+	if root_parent.is_empty(): return {}
+	retries.reverse()
+	return {"ancestor":root_parent,"ancestor_pages":pages.slice(0,i),"root":current,"root_page":pages[i],"retries":retries}
+
+
+static func _equipment_d4_rollover_record(value: Dictionary) -> Dictionary:
+	var close: Dictionary=value.managed_close
+	return {"reason":"complete","ordinal":int(value.descriptor.basis.ordinal),"id":close.id,"league":"equipment","tier":4,
+		"session_sha256":Life.digest(value),"native_session_sha256":close.terminal_sha256,
+		"aggregate_sha256":Life.digest(close.aggregate),"receipt":close.award}
+
+
+static func stage_equipment_d4_rollover(value: Dictionary,draft: SeasonState,before: Dictionary) -> Dictionary:
+	if not verified_equipment_d4_close(value,draft,before): return {}
+	var parent_basis: Dictionary=value.descriptor.basis
+	var close: Dictionary=value.managed_close
+	if not close.aggregate.titles.get("equipment:3",false): return {}
+	var ordinal: int=int(parent_basis.ordinal)+1
+	if ordinal>ClubCareer.MAX_RUNS or ordinal!=int(close.aggregate.closed)+1: return {}
+	var record:=_equipment_d4_rollover_record(value)
+	var bundle:=Archive.make_page_and_head(Archive._wire(value.descriptor.head),value,record)
+	if bundle.is_empty(): return {}
+	var head:=Archive._head(bundle.head)
+	if head.is_empty() or head.ordinal!=ordinal or not Archive.C.same(head.pages.slice(0,-1),value.descriptor.head.pages): return {}
+	var grant: Dictionary={"lineage":parent_basis.lineage,"ordinal":ordinal,"head":head,"page":bundle.page,
+		"source_sha256":record.session_sha256,"aggregate_sha256":record.aggregate_sha256,"credits":close.aggregate.currency,
+		"close_id":close.id,"projection":Archive._owner().Common.projection_from(close.aggregate,parent_basis)}
+	return _equipment_d4_birth_from_grant(grant,true)
 
 static func stage_equipment_d4_draft(value: Dictionary,draft: SeasonState,before: Dictionary) -> Dictionary:
-	var grant:=stage_equipment_d4_entitlement(value,draft,before)
+	return _equipment_d4_birth_from_grant(stage_equipment_d4_entitlement(value,draft,before),false)
+
+
+static func _equipment_d4_birth_from_grant(grant: Dictionary,retry: bool) -> Dictionary:
 	if grant.is_empty(): return {}
 	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
 	var starts: Script=runtime.CommonStart
 	var ordinal: int=int(grant.ordinal)
 	var basis: Dictionary=starts.make(_equipment_d3_seed(grant.lineage,ordinal),grant.lineage,
 		ordinal,ordinal-1,grant.aggregate_sha256,grant.projection)
-	basis=starts.bind_equipment_d4_draft(basis,grant.head.pages)
+	basis=starts.bind_equipment_d4_draft(basis,grant.head.pages,retry)
 	var desc: Dictionary={"basis":basis,"head":grant.head,"credits":int(grant.credits),
 		"source_sha256":grant.source_sha256,"close_id":grant.close_id}
 	var target: Dictionary={"kind":EQUIPMENT_D4_DRAFT,"version":1,"descriptor":desc,"picks":[]}

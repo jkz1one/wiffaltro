@@ -17528,7 +17528,8 @@ static func _installed_equipment_d4_view(body: PackedByteArray,value: Dictionary
 		"regular_seeded":paid and date==9 and not semi,"can_play_semifinal":not pair.is_empty(),
 		"semifinal_fixture":pair.get("club",{}),"semifinal_total":(1 if won else 2) if semi else 0,
 		"semifinal_outcome":EquipmentBase.DugoutTitle.settled_semifinal(draft) if semi and paid else "",
-		"season_close":close.duplicate(true),"close_available":EarnedNamedBase.equipment_d4_close_ready(value,draft)}
+		"season_close":close.duplicate(true),"close_available":EarnedNamedBase.equipment_d4_close_ready(value,draft),
+		"equipment_d4_rollover_available":not close.is_empty() and int(close.aggregate.closed)<ClubCareer.MAX_RUNS}
 
 
 static func start_installed_equipment_d4(app: Variant,expected: PackedByteArray) -> Dictionary:
@@ -17540,6 +17541,17 @@ static func start_installed_equipment_d4(app: Variant,expected: PackedByteArray)
 	var before:=_equipment_d3_verified_start_projection(source)
 	if before.is_empty(): return {}
 	var staged:=EarnedNamedBase.stage_equipment_d4_draft(source.equipment_d3,source.draft,before)
+	return {} if staged.is_empty() else _write_installed_equipment_d4(source,expected,staged.value,staged.draft,staged.page)
+
+
+static func start_installed_equipment_d4_rollover(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or saving or app.saved_bytes!=expected \
+			or app.installed_dugout_d1_draft.get("state")!="equipment_d4_closed" \
+			or not app.installed_dugout_d1_draft.get("equipment_d4_rollover_available",false): return {}
+	var source:=_bound_installed_equipment_d4(expected)
+	if source.is_empty() or not source.equipment_d4.has("managed_close"): return {}
+	var draft:=EarnedNamedBase.local_equipment_d4(source.equipment_d4)
+	var staged:=EarnedNamedBase.stage_equipment_d4_rollover(source.equipment_d4,draft,_equipment_d4_verified_start_projection(source))
 	return {} if staged.is_empty() else _write_installed_equipment_d4(source,expected,staged.value,staged.draft,staged.page)
 
 
@@ -17567,9 +17579,12 @@ static func _write_installed_equipment_d4(source: Dictionary,expected: PackedByt
 	var pages: Array=source.pages.duplicate()
 	var append: bool=not new_page.is_empty()
 	if append:
-		if value.has("opening") or not source.has("equipment_d3") or not value.picks.is_empty() or expected!=_installed_equipment_d3_bound: return {}
+		var retry: bool=Adapter.OrdinaryRuntime.CommonStart.equipment_d4_retry(value.descriptor.basis)
+		var prior: Dictionary=source.get("equipment_d4" if retry else "equipment_d3",{})
+		var bound: PackedByteArray=_installed_equipment_d4_bound if retry else _installed_equipment_d3_bound
+		if value.has("opening") or prior.is_empty() or not value.picks.is_empty() or expected!=bound: return {}
 		pages.append(new_page)
-		if not Codec.same(source.equipment_d3,EarnedNamedBase.equipment_d4_draft_parent(staged.value,pages)): return {}
+		if not Codec.same(prior,EarnedNamedBase.equipment_d4_draft_parent(staged.value,pages)): return {}
 	else:
 		if not source.has("equipment_d4") or expected!=_installed_equipment_d4_bound: return {}
 		var prior: Dictionary=source.equipment_d4
@@ -17630,16 +17645,22 @@ static func worker_equipment_d3_cold(source: Dictionary) -> Dictionary:
 static func worker_equipment_d4_cold(source: Dictionary) -> bool:
 	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d4"): return false
 	var target: Dictionary=source.equipment_d4
-	var prev:=EarnedNamedBase.equipment_d4_draft_parent(target,source.pages)
-	if prev.is_empty(): return false
-	var origin:=_equipment_d3_worker_archive(prev,source.pages.slice(0,-1))
+	var chain:=EarnedNamedBase.equipment_d4_opening_chain(target,source.pages)
+	if chain.is_empty(): return false
+	var prev: Dictionary=chain.ancestor
+	var origin:=_equipment_d3_worker_archive(prev,chain.ancestor_pages)
 	if origin.is_empty(): return false
 	var parent:=EarnedNamedBase.local_equipment_d3_draft(prev)
 	var expected:=EarnedNamedBase.stage_equipment_d4_draft(prev,parent,origin.before)
-	if expected.is_empty() or expected.page!=source.pages.back() or not Codec.same(expected.value.descriptor,target.descriptor): return false
+	if expected.is_empty() or expected.page!=chain.root_page or not Codec.same(expected.value.descriptor,chain.root.descriptor): return false
+	var before: Dictionary=prev.managed_close.aggregate
+	for step: Dictionary in chain.retries:
+		var draft:=EarnedNamedBase.local_equipment_d4(step.parent)
+		var staged:=EarnedNamedBase.stage_equipment_d4_rollover(step.parent,draft,before)
+		if staged.is_empty() or staged.page!=step.page or not Codec.same(staged.value.descriptor,step.next.descriptor): return false
+		before=step.parent.managed_close.aggregate
 	var current:=EarnedNamedBase.local_equipment_d4(target)
-	return current!=null and (not target.has("managed_close") \
-		or EarnedNamedBase.verified_equipment_d4_close(target,current,prev.managed_close.aggregate))
+	return current!=null and (not target.has("managed_close") or EarnedNamedBase.verified_equipment_d4_close(target,current,before))
 
 
 static func _equipment_d3_worker_archive(value: Dictionary,pages: Array) -> Dictionary:
