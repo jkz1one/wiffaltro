@@ -1840,6 +1840,13 @@ static func equipment_d4_draft_pins(value: Variant) -> Array:
 			prefix_paid=value[key].paid
 		else:
 			prefix_paid=false
+	if value.has("semifinal"):
+		keys.append("semifinal")
+		var semi: Variant=value.semifinal
+		if not prefix_paid or not c.keys(semi,["human","reports","paid"]) or not c.primitive(semi) \
+				or not semi.human is Array or semi.human.size()!=13 or not c.whole(semi.human[0],30,31) \
+				or not semi.reports is Array or semi.reports.size()>2 or not semi.paid is bool \
+				or (semi.paid and semi.reports.is_empty()): return []
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D4_DRAFT \
 			or not c.whole(value.version,1,1) or not value.picks is Array or value.picks.size()>4 \
 			or (value.has("opening") and value.picks.size()!=4): return []
@@ -1886,7 +1893,7 @@ static func equipment_d4_active_date(value: Dictionary) -> int:
 
 
 static func equipment_d4_round_key(value: Dictionary) -> String:
-	return equipment_d4_date_key(maxi(0,equipment_d4_active_date(value)))
+	return "semifinal" if value.has("semifinal") else equipment_d4_date_key(maxi(0,equipment_d4_active_date(value)))
 
 
 static func equipment_d4_ready_date(value: Dictionary) -> int:
@@ -1931,7 +1938,15 @@ static func _equipment_d4_prefix(value: Dictionary,stop: int) -> SeasonState:
 	return draft
 
 
+static func equipment_d4_semifinal_pair(value: Dictionary,draft: SeasonState) -> Dictionary:
+	if value.has("semifinal") or not value.get(equipment_d4_date_key(9),{}).get("paid",false): return {}
+	return Archive._owner().Adapter.OrdinaryFixtures.equipment_d4_managed_semifinal_pair(draft)
+
+
 static func equipment_d4_round_plan(value: Dictionary) -> Dictionary:
+	if value.has("semifinal"):
+		var seeded:=_equipment_d4_prefix(value,EQUIPMENT_D4_REGULAR_DATES)
+		return Equipment.project_equipment_d4_managed_semifinal(seeded,value.semifinal.human,value.semifinal.reports)
 	var date:=equipment_d4_active_date(value)
 	if date<0: return {}
 	var prefix:=_equipment_d4_prefix(value,date)
@@ -1945,7 +1960,12 @@ static func local_equipment_d4(value: Dictionary) -> SeasonState:
 	var date:=equipment_d4_active_date(value)
 	if date<0: return local_equipment_d4_draft(value)
 	var row: Dictionary=value[equipment_d4_date_key(date)]
-	if row.paid: return _equipment_d4_prefix(value,date+1)
+	if row.paid:
+		if not value.has("semifinal"): return _equipment_d4_prefix(value,date+1)
+		var semi:=equipment_d4_round_plan(value)
+		if semi.is_empty(): return null
+		if not value.semifinal.paid: return _equipment_d4_prefix(value,date+1)
+		return semi.get("candidate") if not semi.has("fixture") else null
 	# A detached validation cannot mutate the held state returned to Continue.
 	if equipment_d4_round_plan(value).is_empty(): return null
 	return _equipment_d4_prefix(value,date)
@@ -1989,18 +2009,21 @@ static func equipment_d4_shop_next(prior: Dictionary,value: Dictionary) -> bool:
 
 static func stage_equipment_d4_human(value: Dictionary,human: Array) -> Dictionary:
 	var date:=equipment_d4_ready_date(value)
-	if date<0 or not Archive.C.primitive(human): return {}
-	var prefix:=_equipment_d4_prefix(value,date)
+	var semi: bool=date<0 and not value.has("semifinal") and value.get(equipment_d4_date_key(9),{}).get("paid",false)
+	if (date<0 and not semi) or not Archive.C.primitive(human): return {}
+	var prefix:=_equipment_d4_prefix(value,EQUIPMENT_D4_REGULAR_DATES if semi else date)
 	if prefix==null: return {}
-	var native:=Equipment.project_equipment_d4_opening(prefix,human,[]) if date==0 else \
-		Equipment.project_equipment_d4_regular(prefix,date,human,[])
+	var native: Dictionary
+	if semi: native=Equipment.project_equipment_d4_managed_semifinal(prefix,human,[])
+	elif date==0: native=Equipment.project_equipment_d4_opening(prefix,human,[])
+	else: native=Equipment.project_equipment_d4_regular(prefix,date,human,[])
 	if native.is_empty(): return {}
 	# JSON can move a physical float by one ULP. Validate both representations.
 	var materialized: Variant=Archive._owner()._bytes_value(Archive._wire({"human":human}))
 	if not materialized is Dictionary or not materialized.get("human") is Array or materialized.human.size()!=13 \
 			or not Archive.C.same(human.slice(0,3),materialized.human.slice(0,3)): return {}
 	var next:=value.duplicate()
-	next[equipment_d4_date_key(date)]={"human":materialized.human,"reports":[],"paid":false}
+	next["semifinal" if semi else equipment_d4_date_key(date)]={"human":materialized.human,"reports":[],"paid":false}
 	var draft:=local_equipment_d4(next)
 	return {} if draft==null else {"value":next,"draft":draft}
 
@@ -2031,14 +2054,15 @@ static func _equipment_d4_same_except(prior: Dictionary,value: Dictionary,key: S
 static func equipment_d4_round_next(prior: Dictionary,value: Dictionary) -> bool:
 	var date:=equipment_d4_active_date(value)
 	if date<0: return false
-	var key:=equipment_d4_date_key(date)
+	var key:=equipment_d4_round_key(value)
 	if not _equipment_d4_same_except(prior,value,key): return false
 	var next: Dictionary=value[key]
 	if not prior.has(key):
-		return date==equipment_d4_ready_date(prior) and next.reports.is_empty() and not next.paid
+		var ready: bool=prior.get(equipment_d4_date_key(9),{}).get("paid",false) if key=="semifinal" else date==equipment_d4_ready_date(prior)
+		return ready and next.reports.is_empty() and not next.paid
 	var old: Dictionary=prior[key]
 	if old.paid or not Archive.C.same(old.human,next.human): return false
-	if next.paid: return old.reports.size()==2 and Archive.C.same(old.reports,next.reports)
+	if next.paid: return (not old.reports.is_empty() if key=="semifinal" else old.reports.size()==2) and Archive.C.same(old.reports,next.reports)
 	return next.reports.size()==old.reports.size()+1 and Archive.C.same(old.reports,next.reports.slice(0,-1))
 
 

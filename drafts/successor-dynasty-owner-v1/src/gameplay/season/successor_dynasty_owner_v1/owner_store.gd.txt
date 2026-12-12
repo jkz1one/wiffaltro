@@ -17504,11 +17504,17 @@ static func _equipment_d4_state(date: int,paid: bool) -> String:
 
 static func _installed_equipment_d4_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
 	var date:=EarnedNamedBase.equipment_d4_active_date(value)
+	var semi: bool=value.has("semifinal")
 	var row: Dictionary=value.get(EarnedNamedBase.equipment_d4_round_key(value),{})
 	var paid: bool=row.get("paid",false)
 	var next:=EarnedNamedBase.equipment_d4_ready_date(value)
 	var scout:=SeasonFilmRoom.target(draft) if next>0 else &""
-	return {"state":_equipment_d4_state(date,paid),"bytes":body,"picks":draft.picks.duplicate(),"offers":draft.offers(),"tier":4,
+	var pair:=EarnedNamedBase.equipment_d4_semifinal_pair(value,draft)
+	var bracket: Dictionary=Adapter.OrdinaryFixtures._equipment_d2_managed_bracket(draft) if semi else {}
+	var managed: Dictionary=bracket.get("club",{})
+	var won: bool=semi and (row.human[1]>row.human[2] if managed.get("away")==0 else row.human[2]>row.human[1])
+	var state: String=("equipment_d4_semifinal_paid" if paid else "equipment_d4_semifinal_held") if semi else _equipment_d4_state(date,paid)
+	return {"state":state,"bytes":body,"picks":draft.picks.duplicate(),"offers":draft.offers(),"tier":4,
 		"can_play":date<0 and not EquipmentBase.equipment_d4_opening_fixture(draft).is_empty(),
 		"can_play_regular":next>0 and not EquipmentBase.equipment_d4_regular_fixture(draft,next).is_empty(),
 		"season_number":int(value.descriptor.basis.ordinal),"credits":int(value.descriptor.credits),"cash":draft.cash(),
@@ -17516,7 +17522,9 @@ static func _installed_equipment_d4_view(body: PackedByteArray,value: Dictionary
 		"cpu_scores":_d4_round_two_cpu_scores(row.reports) if date>=0 else [],
 		"shop_available":scout==&"" and EquipmentBase.equipment_d4_shop_boundary(draft,next),
 		"scout_game":next+1,"scout_choices":EarnedNamedBase.equipment_d4_scout_choices(draft,next),"scout":str(scout),
-		"regular_seeded":paid and date==9}
+		"regular_seeded":paid and date==9 and not semi,"can_play_semifinal":not pair.is_empty(),
+		"semifinal_fixture":pair.get("club",{}),"semifinal_total":(1 if won else 2) if semi else 0,
+		"semifinal_outcome":EquipmentBase.DugoutTitle.settled_semifinal(draft) if semi and paid else ""}
 
 
 static func start_installed_equipment_d4(app: Variant,expected: PackedByteArray) -> Dictionary:
@@ -18654,9 +18662,11 @@ static func _open_installed_equipment_d4_game(app: Variant,expected: PackedByteA
 	if source.is_empty(): return false
 	var value: Dictionary=source.equipment_d4
 	var date:=EarnedNamedBase.equipment_d4_ready_date(value)
-	if date<0: return false
 	var live:=EarnedNamedBase.local_equipment_d4(value)
-	var fixture:=EquipmentBase.equipment_d4_regular_fixture(live,date) if date>0 else EquipmentBase.equipment_d4_opening_fixture(live)
+	var fixture: Dictionary
+	if date<0: fixture=EarnedNamedBase.equipment_d4_semifinal_pair(value,live).get("club",{})
+	elif date>0: fixture=EquipmentBase.equipment_d4_regular_fixture(live,date)
+	else: fixture=EquipmentBase.equipment_d4_opening_fixture(live)
 	if fixture.is_empty(): return false
 	var state: MatchState=Adapter.OrdinaryFixtures._match_materialized(live,fixture)
 	var field: FieldDefinition=SeasonState.field_for_fixture(fixture,live)
@@ -18677,8 +18687,8 @@ static func _save_installed_equipment_d4_game(app: Variant,expected: PackedByteA
 	var source:=_bound_installed_equipment_d4(expected)
 	if source.is_empty(): return {}
 	var date:=EarnedNamedBase.equipment_d4_ready_date(source.equipment_d4)
-	if date<0: return {}
-	var managed: int=3*date
+	var managed: int=3*date if date>=0 else int(EarnedNamedBase.equipment_d4_semifinal_pair(source.equipment_d4,app.season).get("club",{}).get("id",-1))
+	if managed<0: return {}
 	if app._fixture_id!=managed: return {}
 	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func():return installed_dugout_d1_match_bound(app))
 	if human.size()!=13 or human[0]!=managed or not installed_dugout_d1_match_bound(app): return {}
@@ -21479,9 +21489,17 @@ static func _installed_dugout_d1_pending(expected: PackedByteArray) -> Dictionar
 		var key:=EarnedNamedBase.equipment_d4_round_key(value)
 		if not value.has(key) or value[key].paid: return {}
 		var plan:=EarnedNamedBase.equipment_d4_round_plan(value)
-		var date:=EarnedNamedBase.equipment_d4_active_date(value)
+		var semifinal: bool=key=="semifinal"
+		var date:=10 if semifinal else EarnedNamedBase.equipment_d4_active_date(value)
+		var managed: int=int(value[key].human[0])
+		# Postseason siblings can precede the managed fixture in the bracket.
+		# Keep the regular consecutive-ID guard for all regular dates.
+		if semifinal and plan.has("fixture"):
+			var sibling: bool=value[key].reports.is_empty()
+			if plan.fixture.get("id")!=(61-managed if sibling else 32) \
+					or plan.fixture.get("round")!=(10 if sibling else 11): return {}
 		return {} if plan.is_empty() else {"source":source_d4,"projection":plan,
-			"count":value[key].reports.size(),"round":date,"managed_id":date*3,"equipment_d4_round":true}
+			"count":value[key].reports.size(),"round":date,"managed_id":managed,"equipment_d4_round":true,"semifinal":semifinal}
 	if not expected.is_empty() and expected==_installed_equipment_d3_bound:
 		var source_d3:=_bound_installed_equipment_d3(expected)
 		if source_d3.is_empty(): return {}
@@ -21612,7 +21630,7 @@ static func _installed_dugout_d1_project_pending(session: SeasonState) -> Dictio
 static func _installed_dugout_d1_round_app(app: Variant) -> bool:
 	return is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 		and app.career_owner==null and app.season==null and not is_instance_valid(app.lab) \
-		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_next_regular_held","dugout_d4_retry_next_game_two_held","dugout_d4_retry_next_opening_held","dugout_d4_retry_semifinals_paid","dugout_d4_retry_semifinal_held","dugout_d4_retry_semifinals_held","dugout_d4_retry_regular_held","dugout_d4_retry_game_two_held","dugout_d4_retry_opening_held","dugout_d4_opening_held","dugout_d4_round_two_held","dugout_d4_regular_held","dugout_d4_semifinal_held","dugout_d4_semifinals_held","dugout_d4_semifinals_paid","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","equipment_d1_held","equipment_d4_opening_held","equipment_d4_second_held","equipment_d4_regular_held","equipment_d3_opening_held","equipment_d3_game_two_held","equipment_d3_later_held","equipment_d3_semifinal_held","equipment_d3_final_held","equipment_d2_opening_held","equipment_d2_game_two_held","equipment_d2_later_held","equipment_d2_later_done","equipment_d2_semifinal_held","equipment_d2_final_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
+		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_next_regular_held","dugout_d4_retry_next_game_two_held","dugout_d4_retry_next_opening_held","dugout_d4_retry_semifinals_paid","dugout_d4_retry_semifinal_held","dugout_d4_retry_semifinals_held","dugout_d4_retry_regular_held","dugout_d4_retry_game_two_held","dugout_d4_retry_opening_held","dugout_d4_opening_held","dugout_d4_round_two_held","dugout_d4_regular_held","dugout_d4_semifinal_held","dugout_d4_semifinals_held","dugout_d4_semifinals_paid","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","equipment_d1_held","equipment_d4_opening_held","equipment_d4_second_held","equipment_d4_regular_held","equipment_d4_semifinal_held","equipment_d3_opening_held","equipment_d3_game_two_held","equipment_d3_later_held","equipment_d3_semifinal_held","equipment_d3_final_held","equipment_d2_opening_held","equipment_d2_game_two_held","equipment_d2_later_held","equipment_d2_later_done","equipment_d2_semifinal_held","equipment_d2_final_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
 
 # Only the actual OrdinaryRunner's completion for the projected fixture can
 # append one receipt. No score/fixture selector or fallback save is exposed.
@@ -22895,8 +22913,10 @@ static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
 	if round_plan.is_empty() or round_plan.projection.has("fixture"): return {}
 	if round_plan.get("equipment_d4_round",false):
 		var key:=EarnedNamedBase.equipment_d4_round_key(round_plan.source.equipment_d4)
-		if saving or _ticket!=null or is_instance_valid(app.ai_runner) or round_plan.count!=2 \
-				or app.installed_dugout_d1_draft.get("state")!=_equipment_d4_state(round_plan.round,false): return {}
+		var semifinal: bool=key=="semifinal"
+		var state: String="equipment_d4_semifinal_held" if semifinal else _equipment_d4_state(round_plan.round,false)
+		if saving or _ticket!=null or is_instance_valid(app.ai_runner) or (not semifinal and round_plan.count!=2) \
+				or app.installed_dugout_d1_draft.get("state")!=state: return {}
 		var next: Dictionary=round_plan.source.equipment_d4.duplicate(true)
 		next[key].paid=true
 		return _write_installed_equipment_d4(round_plan.source,expected,next,round_plan.projection.candidate)
