@@ -127,3 +127,70 @@ static func extra_ledger(owner,record: Dictionary) -> ClubAssetLedger:
 	if not extra_shape(record,ordinal) or not C.same(_extra_record(owner,ordinal),record): return null
 	var basis:=_basis(owner.workshop_close_history,ordinal)
 	return ClubAssetLedger.from_data(record.ledger,owner.birth_seed,basis.credits,basis.progress,{})
+
+
+# Extend the verified native construction journal; never spend Season Cash
+# or the projected Common career balance. The installed Store owns the write.
+const DISPLAY_ITEM: String="ST-041"
+
+static func _catalog_context(owner,ordinal: int,extra: Dictionary,item: String) -> Dictionary:
+	if item!=DISPLAY_ITEM or ordinal<int(owner.workshop_chair_purchase.get("ordinal",0)): return {}
+	var basis:=_basis(owner.workshop_close_history,ordinal)
+	if basis.is_empty() or basis.through<=0: return {}
+	var existing:=placement_ledger(owner) if extra.is_empty() else extra_ledger(owner,extra)
+	if existing==null or (not extra.is_empty() and int(extra.ordinal)>ordinal): return {}
+	var ledger:=ClubAssetLedger.from_data(existing.to_data(),owner.birth_seed,basis.credits,basis.progress,{})
+	if ledger==null or ledger.revision()!=(1 if extra.is_empty() else 2): return {}
+	var catalog:=ClubConstruction.copy_catalog(item)
+	if not catalog.known or not catalog.progress: return {}
+	var revision:=ledger.revision()
+	var id: String="stadium-buy:%d"%revision
+	var cmd: Dictionary={"id":id,"rev":revision,"op":"stadium_buy","item":item,"quantity":1,
+		"through":basis.through,"progress_through":basis.progress.size(),"price_version":catalog.price_version}
+	var preview:=ledger.preview(cmd)
+	if not preview.get("ok",false) or preview.get("replayed",true): return {}
+	return {"basis":basis,"ledger":ledger,"command":cmd,"price":preview.price,
+		"copy":"purchase:%s:0"%id}
+
+static func catalog_quote(owner,extra: Dictionary,item: String) -> Dictionary:
+	if owner.active!="dynasty" or owner.status!="closed": return {}
+	var ctx:=_catalog_context(owner,int(owner.ordinal),extra,item)
+	if ctx.is_empty() or ctx.basis.source!=owner.last_close.get("session_sha256"): return {}
+	return {"item":item,"price":ctx.price,"copy":ctx.copy}
+
+static func _catalog_record(owner,ordinal: int,extra: Dictionary,item: String) -> Dictionary:
+	var ctx:=_catalog_context(owner,ordinal,extra,item)
+	if ctx.is_empty(): return {}
+	var ledger: ClubAssetLedger=ctx.ledger
+	var before: Dictionary=ledger.construction().copies.duplicate(true)
+	var balance:=ledger.balance()
+	var paid:=ledger.commit(ctx.command)
+	var after: Dictionary=ledger.construction().copies
+	if not paid.get("ok",false) or paid.get("replayed",true) or ledger.balance()!=balance-int(ctx.price) \
+			or after.size()!=before.size()+1 or after.get(ctx.copy,{}).get("item")!=item: return {}
+	for id: String in before:
+		if not C.same(after.get(id),before[id]): return {}
+	var data:=ledger.to_data()
+	var replay:=ClubAssetLedger.from_data(data,owner.birth_seed,ctx.basis.credits,ctx.basis.progress,{})
+	if replay==null or not C.same(replay.to_data(),data): return {}
+	return {"version":1,"lineage":Life.lineage(owner),"ordinal":ordinal,"item":item,
+		"source":ctx.basis.source,"prefix_sha256":ctx.basis.sha256,"ledger":data}
+
+static func issue_catalog_copy(owner,extra: Dictionary,item: String) -> Dictionary:
+	if owner.active!="dynasty" or owner.status!="closed": return {}
+	var record:=_catalog_record(owner,int(owner.ordinal),extra,item)
+	return record if record.get("source") == owner.last_close.get("session_sha256") else {}
+
+static func catalog_copy_shape(record: Variant,ordinal: int) -> bool:
+	return C.keys(record,["version","lineage","ordinal","item","source","prefix_sha256","ledger"]) \
+		and C.whole(record.version,1,1) and C.whole(record.ordinal,ordinal,ordinal) \
+		and record.item==DISPLAY_ITEM and record.lineage is String and record.source is String \
+		and record.source.length()==64 and record.prefix_sha256 is String \
+		and record.prefix_sha256.length()==64 and record.ledger is Dictionary
+
+static func catalog_copy_ledger(owner,extra: Dictionary,record: Dictionary) -> ClubAssetLedger:
+	if not C.whole(record.get("ordinal"),1,int(owner.ledger.get("closed",0))): return null
+	var ordinal: int=int(record.ordinal)
+	if not catalog_copy_shape(record,ordinal) or not C.same(_catalog_record(owner,ordinal,extra,record.item),record): return null
+	var basis:=_basis(owner.workshop_close_history,ordinal)
+	return ClubAssetLedger.from_data(record.ledger,owner.birth_seed,basis.credits,basis.progress,{})
