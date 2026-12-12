@@ -1847,6 +1847,7 @@ static func equipment_d4_draft_pins(value: Variant) -> Array:
 				or not semi.human is Array or semi.human.size()!=13 or not c.whole(semi.human[0],30,31) \
 				or not semi.reports is Array or semi.reports.size()>2 or not semi.paid is bool \
 				or (semi.paid and semi.reports.is_empty()): return []
+	if value.has("managed_close"): keys.append("managed_close")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D4_DRAFT \
 			or not c.whole(value.version,1,1) or not value.picks is Array or value.picks.size()>4 \
 			or (value.has("opening") and value.picks.size()!=4): return []
@@ -1863,7 +1864,7 @@ static func equipment_d4_draft_pins(value: Variant) -> Array:
 	for id: Variant in value.picks:
 		if not id is String or seen.has(id) or not SeasonPlayerCatalog.ids().has(id): return []
 		seen[id]=true
-	return h.pages
+	return h.pages if not value.has("managed_close") or _equipment_d4_close_shape(value) else []
 
 
 static func _equipment_d4_round_shape(row: Variant,managed: int) -> bool:
@@ -2098,6 +2099,57 @@ static func equipment_d4_scout_next(prior: Dictionary,value: Dictionary) -> bool
 	var date:=equipment_d4_ready_date(prior)
 	var key:=_equipment_d4_scout_key(date)
 	return date>=1 and not prior.has(key) and value.has(key) and _equipment_d4_same_except(prior,value,key)
+
+
+static func _equipment_d4_close_shape(value: Dictionary) -> bool:
+	var close: Variant=value.get("managed_close")
+	var c:=Archive.C
+	var basis: Dictionary=value.descriptor.basis
+	if not value.get("semifinal",{}).get("paid",false) or value.semifinal.reports.size()!=2 \
+			or not c.keys(close,["version","id","terminal_sha256","aggregate","award"]) or not c.whole(close.version,1,1) \
+			or close.id!="%s:%d:close"%[basis.lineage,int(basis.ordinal)] or not Progress.valid(close.aggregate) \
+			or close.aggregate.closed!=basis.ordinal or close.aggregate.titles.has("equipment:4"): return false
+	var award: Variant=close.award
+	if not c.keys(award,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
+			or award.version!=5 or award.finish!="semifinal" or not c.whole(award.wins,0,10) \
+			or not c.whole(award.finish_award,1,10000) or not c.whole(award.record_bonus,0,15) or award.first_bonus!=0 \
+			or award.total!=int(award.finish_award)+int(award.record_bonus) \
+			or close.aggregate.currency!=int(value.descriptor.credits)+int(award.total): return false
+	var terminal:=value.duplicate()
+	terminal.erase("managed_close")
+	return close.terminal_sha256==Life.digest(terminal)
+
+
+static func equipment_d4_close_ready(value: Dictionary,draft: SeasonState) -> bool:
+	return not value.has("managed_close") and value.get("semifinal",{}).get("paid",false) \
+		and Equipment.DugoutTitle.settled_semifinal(draft)=="semifinal_exit"
+
+
+static func seal_equipment_d4_close(value: Dictionary,draft: SeasonState,before: Dictionary) -> Dictionary:
+	if not equipment_d4_close_ready(value,draft) or equipment_d4_draft_pins(value).is_empty() \
+			or draft.career==null or not Archive.C.same(draft.career.start_basis,value.descriptor.basis) \
+			or not Archive.C.same(draft.picks,value.picks) or not Archive.C.same(draft.physical.reports.slice(20),value.semifinal.reports) \
+			or before.get("currency")!=value.descriptor.credits or before.get("titles",{}).get("equipment:4",false): return {}
+	var basis: Dictionary=value.descriptor.basis
+	var id: String="%s:%d:close"%[basis.lineage,int(basis.ordinal)]
+	var folded:=Progress.fold_installed_equipment_d4_semifinal_exit(before,draft,id)
+	if folded.is_empty() or not Archive.C.same(before.titles,folded.aggregate.titles): return {}
+	var next:=value.duplicate()
+	next.managed_close={"version":1,"id":id,"terminal_sha256":Life.digest(value),"aggregate":folded.aggregate,"award":folded.receipt}
+	return next if _equipment_d4_close_shape(next) else {}
+
+
+static func verified_equipment_d4_close(value: Dictionary,draft: SeasonState,before: Dictionary) -> bool:
+	if not value.has("managed_close") or not _equipment_d4_close_shape(value): return false
+	var terminal:=value.duplicate()
+	terminal.erase("managed_close")
+	var exact:=seal_equipment_d4_close(terminal,draft,before)
+	return not exact.is_empty() and Archive.C.same(value,exact)
+
+
+static func equipment_d4_close_next(prior: Dictionary,value: Dictionary,draft: SeasonState,before: Dictionary) -> bool:
+	return not prior.has("managed_close") and _equipment_d4_same_except(prior,value,"managed_close") \
+		and verified_equipment_d4_close(value,draft,before)
 
 
 static func equipment_d4_draft_parent(value: Dictionary,pages: Array) -> Dictionary:
