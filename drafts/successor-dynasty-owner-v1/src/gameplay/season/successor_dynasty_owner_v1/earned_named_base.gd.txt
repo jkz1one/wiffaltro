@@ -8,6 +8,7 @@ const Progress = preload("common_progress.gd")
 const Unlocks = preload("res://src/gameplay/season/league_unlocks.gd")
 const KIND := "installed-earned-named-base-v1"
 const EQUIPMENT_TO_EARNINGS := "equipment:0>earnings:0"
+const EARNINGS_BASE_RETRY := "earnings:0>earnings:0:retry"
 const EQUIPMENT_TO_D1 := "equipment:0>equipment:1"
 const EQUIPMENT_D1_RETRY := "equipment:1>equipment:1:retry"
 const DUGOUT_D2_TO_SCRAMBLE := "dugout:2>scramble:0"
@@ -20,7 +21,7 @@ const PAIRED_PAID_LIMIT: int=Paired.Live.EARNED_PAIRED_PAID_LIMIT
 
 static func target(value: Dictionary) -> String:
 	match value.get("offer",{}).get("route","") if value.get("offer") is Dictionary else "":
-		EQUIPMENT_TO_EARNINGS: return "earnings"
+		EQUIPMENT_TO_EARNINGS, EARNINGS_BASE_RETRY: return "earnings"
 		EQUIPMENT_TO_D1, EQUIPMENT_D1_RETRY: return "equipment"
 		DUGOUT_D2_TO_SCRAMBLE: return "scramble"
 		DUGOUT_D1_TO_DOUBLEHEADER, DOUBLEHEADER_BASE_RETRY: return "doubleheader"
@@ -28,6 +29,10 @@ static func target(value: Dictionary) -> String:
 
 static func equipment_source_goal(goal: String) -> bool:
 	return goal in ["earnings","equipment"]
+
+static func earnings_base_retry(value: Dictionary) -> bool:
+	return target(value)=="earnings" and value.offer.get("route")==EARNINGS_BASE_RETRY
+
 
 static func equipment_d1_retry(value: Dictionary) -> bool:
 	return target(value)=="equipment" and value.offer.get("route")==EQUIPMENT_D1_RETRY
@@ -51,6 +56,14 @@ static func page_ids(value: Dictionary) -> Array:
 		for pin: Variant in pins:
 			if not Archive._digest(pin) or seen.has(pin): return []
 			seen[pin]=true
+		return pins
+	if earnings_base_retry(value):
+		var pins: Variant=offer.get("retry_pages")
+		if not pins is Array or pins.size()<3 or pins.size()>=ClubCareer.MAX_RUNS: return []
+		var used: Dictionary={}
+		for pin: Variant in pins:
+			if not Archive._digest(pin) or used.has(pin): return []
+			used[pin]=true
 		return pins
 	if doubleheader_base_retry(value):
 		var chain: Variant=offer.get("retry_pages")
@@ -2543,14 +2556,16 @@ static func earnings_close_pins(value: Dictionary) -> Array:
 	var old:=Archive._head(Archive._wire(value.head))
 	var next:=Archive._head(Archive._wire(close.head))
 	var prefix:=page_ids(value)
-	return next.pages if prefix.size()==2 and not old.is_empty() and old.ordinal==3 and c.same(old.pages,prefix) \
-		and not next.is_empty() and next.ordinal==4 and next.root==old.root and c.same(next.pages.slice(0,2),prefix) \
-		and close.aggregate.closed==3 else []
+	var ordinal: int=prefix.size()+1
+	return next.pages if prefix.size()>=2 and not old.is_empty() and old.ordinal==ordinal and c.same(old.pages,prefix) \
+		and not next.is_empty() and next.ordinal==ordinal+1 and next.root==old.root and c.same(next.pages.slice(0,prefix.size()),prefix) \
+		and close.aggregate.closed==ordinal else []
 
 
 static func earnings_close_ready(value: Dictionary,season: SeasonState) -> bool:
 	return target(value)=="earnings" and not value.has("earnings_close") and value.get("rounds",[]).size()==Equipment.REGULAR_LIMIT \
 		and season!=null and season.career!=null and not season.build.pack_pending() and season.phase==SeasonState.Phase.COMPLETE \
+		and int(season.career.start_basis.get("ordinal",ClubCareer.MAX_RUNS))<ClubCareer.MAX_RUNS \
 		and season.results.size()==33 and not season.physical.projecting and season.physical.pending.is_empty() \
 		and season.physical.needed.is_empty() and season.physical.error.is_empty() \
 		and Equipment.finish(season) in ["missed","semifinal_exit","final_runner_up","final_champion"]
@@ -2566,7 +2581,8 @@ static func seal_earnings_close(value: Dictionary,season: SeasonState) -> Dictio
 	var before: Dictionary=value.aggregate
 	var ordinal: int=int(basis.get("ordinal",0))
 	var id: String="%s:%d:close"%[basis.get("lineage",""),ordinal]
-	if ordinal!=3 or before.closed!=2 or basis.get("common_sequence")!=2 or Life.digest(before)!=basis.get("common_sha256") \
+	if ordinal!=page_ids(value).size()+1 or before.closed!=ordinal-1 or basis.get("common_sequence")!=ordinal-1 \
+			or Life.digest(before)!=basis.get("common_sha256") \
 			or not c.same(season.league_rules,LeagueRules.capture("earnings")): return {}
 	var finish: String={"missed":"missed","semifinal_exit":"semifinal","final_runner_up":"runner_up","final_champion":"champion"}[Equipment.finish(season)]
 	var folded:=Progress.fold(before,"ordinary",season,id,ordinal,"complete")
@@ -2585,14 +2601,77 @@ static func seal_earnings_close(value: Dictionary,season: SeasonState) -> Dictio
 
 static func _replay_earnings_close(value: Dictionary,pages: Array) -> Dictionary:
 	var pins:=earnings_close_pins(value)
-	if pins.size()!=3 or pages.size()!=3 or not pages.back() is PackedByteArray or Archive._hash(pages.back())!=pins.back(): return {}
+	if pins.size()<3 or pages.size()!=pins.size() or not pages.back() is PackedByteArray or Archive._hash(pages.back())!=pins.back(): return {}
 	var terminal:=value.duplicate()
 	terminal.erase("earnings_close")
-	var proved:=replay(terminal,pages.slice(0,2))
+	var proved:=replay(terminal,pages.slice(0,pins.size()-1))
 	if proved.is_empty(): return {}
 	var sealed:=seal_earnings_close(terminal,proved.draft)
 	return {} if sealed.is_empty() or sealed.page!=pages.back() or not Archive.C.same(sealed.record,value.earnings_close) \
 		else {"draft":proved.draft,"aggregate":sealed.record.aggregate}
+
+
+static func stage_earnings_base_retry(source: Dictionary,terminal: SeasonState,page: PackedByteArray) -> Dictionary:
+	var pins:=earnings_close_pins(source)
+	if pins.size()<3 or Archive._hash(page)!=pins.back() or terminal==null or terminal.career==null \
+			or not Archive.C.same(capture_current(source,terminal),source.current): return {}
+	var close: Dictionary=source.earnings_close
+	var b: Dictionary=terminal.career.start_basis
+	var ordinal: int=pins.size()
+	var lineage: String=b.get("lineage","")
+	if b.get("ordinal")!=ordinal or b.get("common_sequence")!=ordinal-1 or ordinal>=ClubCareer.MAX_RUNS: return {}
+	var close_id: String="%s:%d:close"%[lineage,ordinal]
+	var prior:=Archive._page(page,close.head,ordinal)
+	if prior.is_empty() or prior.close.get("id")!=close_id or prior.close.get("league")!="earnings" \
+			or prior.close.get("tier")!=0 or prior.close.get("reason")!="complete" \
+			or prior.close.get("native_session_sha256")!=Life.digest(source.current) \
+			or prior.close.get("aggregate_sha256")!=Life.digest(close.aggregate) \
+			or not Archive.C.same(prior.close.get("receipt"),close.award): return {}
+	var exact:=source.duplicate()
+	exact.erase("earnings_close")
+	if not Archive.C.same(prior.image,exact): return {}
+	var api:=Archive._owner()
+	var aggregate: Dictionary=close.aggregate
+	var starts: Script=api.Adapter.OrdinaryRuntime.CommonStart
+	var basis: Dictionary=starts.make(_equipment_d3_seed(lineage,ordinal+1),lineage,ordinal+1,ordinal, \
+		Life.digest(aggregate),api.Common.projection_from(aggregate,b))
+	var draft: SeasonState=null if basis.is_empty() else api.Adapter.OrdinaryRuntime.create_common(basis,"earnings")
+	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() or draft.cash()!=0 \
+			or not Archive.C.same(draft.league_rules,LeagueRules.capture("earnings")): return {}
+	var current:=capture_current(source,draft)
+	if current.is_empty(): return {}
+	var offer: Dictionary={"route":EARNINGS_BASE_RETRY,"source_close":close_id,"source_session_sha256":prior.close.native_session_sha256,
+		"close_page_sha256":pins.back(),"retry_pages":pins.duplicate(),"head_sha256":Archive._hash(Archive._wire(close.head)),
+		"basis_sha256":Life.digest(basis)}
+	var next: Dictionary={"kind":KIND,"version":1,"offer":offer,"head":close.head,"aggregate":aggregate,"receipt":close.award,"current":current}
+	return {"value":next,"draft":draft,"page":page}
+
+
+# Traverse immutable history from the original Equipment title, only
+# revalidating each paid native terminal once.
+static func _replay_earnings_retry_birth(head: Dictionary,pages: Array) -> Dictionary:
+	var birth: Dictionary={}
+	for index: int in range(2,pages.size()):
+		var last:=Archive._page(pages[index],head,index+1)
+		if last.is_empty() or last.close.get("league")!="earnings" or last.close.get("tier")!=0 \
+				or last.close.get("reason")!="complete" or not _route_value(last.image) \
+				or target(last.image)!="earnings" or last.image.has("earnings_close"): return {}
+		var old: Dictionary=last.image
+		var checked: Dictionary
+		if index==2:
+			if old.offer.get("route")!=EQUIPMENT_TO_EARNINGS: return {}
+			checked=replay(old,pages.slice(0,2))
+		else:
+			if not earnings_base_retry(old) or birth.is_empty() or not Archive.C.same(old.head,birth.value.head): return {}
+			checked=_replay_equipment_retry_tail(old,birth)
+		if checked.is_empty(): return {}
+		var sealed:=seal_earnings_close(old,checked.draft)
+		if sealed.is_empty() or sealed.page!=pages[index]: return {}
+		var source:=old.duplicate()
+		source.earnings_close=sealed.record
+		birth=stage_earnings_base_retry(source,checked.draft,pages[index])
+		if birth.is_empty(): return {}
+	return birth
 
 
 static func missed_close_pins(value: Dictionary) -> Array:
@@ -3169,17 +3248,21 @@ static func _local_draft(value: Variant,live: bool,verified_current: bool) -> Se
 	if not _route_value(value) or not Progress.valid(value.aggregate): return null
 	var retry:=equipment_d1_retry(value)
 	var paired_retry:=doubleheader_base_retry(value)
+	var earnings_retry:=earnings_base_retry(value)
 	var finish: Variant=value.receipt.get("finish")
-	if (paired_retry and finish not in ["missed","champion"]) \
+	if earnings_retry:
+		if finish not in ["missed","semifinal","runner_up","champion"]: return null
+	elif (paired_retry and finish not in ["missed","champion"]) \
 			or (not paired_retry and finish!=("missed" if retry else "champion")): return null
 	var goal:=target(value)
-	var closed: int=page_ids(value).size() if retry or paired_retry else (3 if goal=="scramble" else 2)
-	if retry and closed<3: return null
+	var closed: int=page_ids(value).size() if retry or paired_retry or earnings_retry else (3 if goal=="scramble" else 2)
+	if (retry or earnings_retry) and closed<3: return null
 	var titles: Dictionary={"dugout:0":true}
 	if equipment_source_goal(goal): titles["equipment:0"]=true
 	else: titles["dugout:1"]=true
 	if goal=="scramble": titles["dugout:2"]=true
 	if paired_retry and finish=="champion": titles["doubleheader:0"]=true
+	if earnings_retry and value.aggregate.titles.get("earnings:0",false): titles["earnings:0"]=true
 	if value.aggregate.closed!=closed or value.aggregate.titles!=titles: return null
 	var adapter: Script=Archive._owner().Adapter
 	var paired: bool=goal=="doubleheader"
@@ -3297,8 +3380,9 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 	var goal:=target(value)
 	var paired: bool=goal=="doubleheader"
 	var retry:=equipment_d1_retry(value)
-	var expected: int=page_ids(value).size() if retry or doubleheader_base_retry(value) else (3 if goal=="scramble" else 2)
-	if retry and expected<3: return {}
+	var earnings_retry:=earnings_base_retry(value)
+	var expected: int=page_ids(value).size() if retry or earnings_retry or doubleheader_base_retry(value) else (3 if goal=="scramble" else 2)
+	if (retry or earnings_retry) and expected<3: return {}
 	if pages.size()!=expected: return {}
 	var digests: Array=[]
 	for page: Variant in pages:
@@ -3306,8 +3390,8 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 		digests.append(Archive._hash(page))
 	var head:=Archive._head(Archive._wire(value.head))
 	if head.is_empty() or head.ordinal!=expected+1 or head.pages!=digests or digests!=page_ids(value): return {}
-	if retry:
-		var birth:=_replay_equipment_retry_birth(head,pages)
+	if retry or earnings_retry:
+		var birth:=_replay_earnings_retry_birth(head,pages) if earnings_retry else _replay_equipment_retry_birth(head,pages)
 		return {} if birth.is_empty() else _replay_equipment_retry_tail(value,birth)
 	var closing:=Archive._page(pages.back(),head,expected)
 	if closing.is_empty() or closing.close.get("reason")!="complete": return {}
