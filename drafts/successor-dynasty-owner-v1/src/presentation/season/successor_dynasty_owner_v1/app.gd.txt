@@ -2174,18 +2174,40 @@ func _continue_installed_dugout_d1() -> bool:
 	else: notice="Verifying your Dynasty season and Dugout career. Nothing is being written." if not parts.get("dynasty",{}).is_empty() or not Store._earned_dynasty_compact_head(value).is_empty() else \
 		"Verifying your Dugout D%d career in the background. Your save will not change."%tier
 	show_season()
-	if not reader.start(expected): _finish_installed_dugout_d1("refused",reader,_installed_dugout_d1_epoch,expected)
+	if named and Store.EarnedNamedBase.doubleheader_d1(value) and reader.start_doubleheader_compat_archive(expected):
+		notice="Checking the saved Doubleheader D1 result and its compatibility."
+		show_season()
+	elif not reader.start(expected):
+		_finish_installed_dugout_d1("refused",reader,_installed_dugout_d1_epoch,expected)
 	return true
 
 func _finish_installed_dugout_d1(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
 	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
-	var view:=Store.adopt_installed_dugout_d1_read(reader,expected) if outcome=="verified" else {}
+	var view: Dictionary={}
+	if outcome=="compat_archive_verified":
+		view=reader.open_doubleheader_compat_held(self,expected)
+	elif outcome=="verified":
+		view=Store.adopt_installed_dugout_d1_read(reader,expected)
+	if view.is_empty() and outcome.begins_with("compat_") and Store.raw()==expected:
+		# An unapproved, unusable, or stale optional path grants no
+		# authority and leaves the existing strict reader in charge.
+		_retry_ordinary_installed_dugout_d1.call_deferred(reader,epoch,expected)
+		return
 	_drop_installed_dugout_d1()
 	if view.is_empty():
 		notice="The saved career could not be verified. No files changed."
 	else:
 		_open_installed_dugout_d1(view)
 	show_season()
+
+func _retry_ordinary_installed_dugout_d1(reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var finish:=_finish_installed_dugout_d1.bind(reader,epoch,expected)
+	if Store.raw()==expected:
+		reader.completed.connect(finish,CONNECT_ONE_SHOT)
+		if reader.start(expected): return
+		reader.completed.disconnect(finish)
+	_finish_installed_dugout_d1("refused",reader,epoch,expected)
 
 func _drop_installed_dugout_d1() -> void:
 	_installed_dugout_d1_epoch+=1
