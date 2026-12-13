@@ -220,8 +220,12 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	var held: Variant=Store.Owner._bytes_value(original)
 	if original.is_empty() or original==expected or not saved is Dictionary or not held is Dictionary \
 			or not Store.EarnedNamedBase.doubleheader_d1(saved) or not Store.EarnedNamedBase.doubleheader_d1(held): return {}
+	if not Store.EarnedNamedBase._route_value(saved): return {}
 	var backup:=Store._base_archive_member(Store.INSTALLED_PATH+".bak")
+	var opening:=Store.EarnedNamedBase.doubleheader_d1_opening_journal(saved)
+	var paid:=not opening.is_empty()
 	var outer: Dictionary=saved.duplicate(true)
+	outer.erase("rounds")
 	outer.current=held.current
 	if not Store.Codec.same(outer,held): return {}
 	var current: Variant=saved.get("current")
@@ -229,7 +233,8 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	if not current is Dictionary or not legacy is Dictionary or not current.get("physical") is Dictionary \
 			or not legacy.get("physical") is Dictionary: return {}
 	var held_result: Variant=legacy.physical.get("pending")
-	var converted_result: Variant=current.physical.get("pending")
+	var converted_result: Variant=opening.pending if paid else current.physical.get("pending")
+	if paid and not Store.Codec.same(current.physical.get("pending"),{}): return {}
 	var paired: Script=Store.EarnedNamedBase.Paired
 	if not paired.bound_shape(held_result) or not paired.bound_shape(converted_result) \
 			or held_result.human[0]!=0 or not held_result.reports.is_empty() \
@@ -237,7 +242,15 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 			or not Store.Codec.same(held_result.human,converted_result.human) \
 			or current.get("game_catalog")!=paired.Live.Catalog.game_signature() \
 			or legacy.get("game_catalog")==current.game_catalog: return {}
-	if converted_result.reports.is_empty():
+	var predecessor:=Store._installed_payload(backup.get("bytes",PackedByteArray()))
+	if paid:
+		var prior_hold: Variant=Store.Owner._bytes_value(predecessor)
+		var prior_image: Variant=prior_hold.get("current") if prior_hold is Dictionary else null
+		if not prior_image is Dictionary or not prior_image.get("physical") is Dictionary \
+				or not Store.Codec.same(prior_image.physical.get("pending"),opening.pending): return {}
+		outer.current=prior_image
+		if not Store.Codec.same(outer,prior_hold): return {}
+	elif converted_result.reports.is_empty():
 		if backup.get("bytes")!=primary.bytes: return {}
 	else:
 		var previous_held: Variant=Store.Owner._bytes_value(Store._installed_payload(backup.get("bytes",PackedByteArray())))
@@ -249,7 +262,7 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	if pins.size()!=3 or prior.is_empty(): return {}
 	return {"bytes":original,"pin":pins.back(),"backup":Store.Owner._hash(prior),
 		"stage_pins":[Store.Owner._hash(primary.bytes),Store.Owner._hash(previous.bytes)]+pins,
-		"prior":prior,"converted":true}
+		"prior":prior,"converted":true,"paid":paid,"predecessor":predecessor}
 
 # Archive-only proof for the future D1 migration caller. It never publishes
 # _verified, so ordinary Continue cannot consume a different engine's proof.
@@ -326,8 +339,8 @@ static func _compat_compare_draft(current: Dictionary, from: String, to: String)
 	return candidate
 
 # One operation-specific handoff from this reader's completed signed
-# legacy read. It prepares only the managed opener, still unpaid, and
-# neither writes nor hands out any generic restore or payout permission.
+# legacy read. Only the opening result, with its exact held or paid journal,
+# is admitted. This proof neither writes nor grants payout permission.
 func take_doubleheader_compat_held(expected: PackedByteArray) -> Dictionary:
 	if not _children.is_empty() or _compat_proof.is_empty() or not is_inside_tree() \
 			or Store.Owner._hash(expected)!=_compat_proof.revision: return {}
@@ -359,20 +372,37 @@ func take_doubleheader_compat_held(expected: PackedByteArray) -> Dictionary:
 	var reports: Array=[]
 	if source.converted:
 		var converted: Dictionary=Store.Owner._bytes_value(expected)
-		reports=converted.current.physical.pending.reports.duplicate(true)
+		var journal:=Store.EarnedNamedBase.doubleheader_d1_opening_journal(converted)
+		reports=(journal.pending if source.get("paid",false) else converted.current.physical.pending).reports.duplicate(true)
 	session.physical.pending={"human":pending.human.duplicate(true),"reports":reports,"binding":start.binding}
 	var captured: Dictionary=Store.EarnedNamedBase._capture_doubleheader_d1_draft(session)
 	if captured.is_empty() or not Store.Codec.same(captured.physical.pending.human,pending.human) \
 			or session.cash()!=0 or not session.results.is_empty(): return {}
 	var result: Dictionary=held.duplicate(true)
 	result.current=captured
+	if source.get("paid",false):
+		# The committed wire is authoritative. Compare every decoded field of
+		# its predecessor and regenerated payout; do not serialize a decoded
+		# report again to decide whether unchanged committed bytes are valid.
+		var predecessor: Variant=Store.Owner._bytes_value(source.predecessor)
+		if not Store.Codec.same(result,predecessor): return {}
+		var settlement: SeasonState=paired.materialize_settlement(session,0)
+		if settlement==null: return {}
+		result.rounds=[{"pending":captured.physical.pending.duplicate(true),"shop":[]}]
+		result.current=Store.EarnedNamedBase.capture_current(result,settlement)
+		var saved: Variant=Store.Owner._bytes_value(expected)
+		if result.current.is_empty() or not Store.Codec.same(result,saved): return {}
+		var current_paid_source:=_compat_source(expected)
+		if current_paid_source.get("stage_pins")!=proof.pins or current_paid_source.get("backup")!=proof.backup \
+				or current_paid_source.get("predecessor")!=source.predecessor: return {}
+		return {"expected":expected,"bytes":expected,"current":result.current,"converted":true,"paid":true}
 	var staged:=Store._native_materialize(result)
 	var still:=_compat_source(expected)
 	if staged.is_empty() or still.get("stage_pins")!=proof.pins or still.get("backup")!=proof.backup \
 			or (source.converted and staged.bytes!=expected): return {}
 	var check: SeasonState=Store.EarnedNamedBase._local_doubleheader_d1(staged.value)
 	if check==null or not Store.Codec.same(check.physical.pending.human,pending.human): return {}
-	return {"expected":expected,"bytes":staged.bytes,"current":captured,"converted":source.converted}
+	return {"expected":expected,"bytes":staged.bytes,"current":result.current,"converted":source.converted,"paid":false}
 
 # Only the real installed App, on its own current reader, can use the
 # one-shot reconstruction and normal compare-and-swap save authority.
@@ -386,7 +416,10 @@ func open_doubleheader_compat_held(app: Node, expected: PackedByteArray) -> Dict
 	var session: SeasonState=Store.EarnedNamedBase._local_doubleheader_d1(value)
 	if session==null: return {}
 	var view:=Store._installed_named_base_view(plan.bytes,value,session)
-	if view.get("state")!="doubleheader_held" or view.get("tier")!=1 or view.get("cash")!=0: return {}
+	if view.get("tier")!=1: return {}
+	if plan.paid:
+		if not plan.converted or view.get("state")!="doubleheader_paid" or view.get("round")!=1: return {}
+	elif view.get("state")!="doubleheader_held" or view.get("cash")!=0: return {}
 	if not plan.converted:
 		Store.saving=true
 		var committed:=Store._write_exact_bytes(plan.bytes,expected)
