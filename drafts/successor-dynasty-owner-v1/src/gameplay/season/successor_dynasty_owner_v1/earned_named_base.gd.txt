@@ -3034,13 +3034,13 @@ static func _local_doubleheader_d1(value: Dictionary) -> SeasonState:
 		var returning: Dictionary=physical.pending
 		if value.rounds.size()>=2:
 			var second:=doubleheader_d1_return_journal(value)
-			if second.is_empty() or (not returning.is_empty() and not doubleheader_d1_next_pair_hold(returning)): return null
+			if second.is_empty(): return null
 			paid.physical.pending=second.pending.duplicate(true)
 			paid=Paired.materialize_settlement(paid,1)
 			if paid==null: return null
 			if value.rounds.size()==3:
 				var third:=doubleheader_d1_next_pair_journal(value)
-				if third.is_empty() or not returning.is_empty(): return null
+				if third.is_empty() or (not returning.is_empty() and not doubleheader_d1_pair_two_return_hold(returning)): return null
 				paid.physical.pending=third.pending.duplicate(true)
 				paid=Paired.materialize_settlement(paid,2)
 				if paid==null: return null
@@ -3049,7 +3049,8 @@ static func _local_doubleheader_d1(value: Dictionary) -> SeasonState:
 					paid=paired_shop_step(paid,command)
 					if paid==null: return null
 			else:
-				paid.physical.pending=returning.duplicate(true)
+				if not returning.is_empty() and not doubleheader_d1_next_pair_hold(returning): return null
+			paid.physical.pending=returning.duplicate(true)
 		elif not returning.is_empty():
 			if not doubleheader_d1_return_hold(returning): return null
 			paid.physical.pending=returning.duplicate(true)
@@ -3065,8 +3066,12 @@ static func doubleheader_d1_next_pair_hold(value: Variant) -> bool:
 	return OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE) and Paired.bound_shape(value) \
 		and value.human[0]==6
 
-# Admit both first-pair legs, their existing first Shop, and the first
-# leg of Pair 2. Its return remains a separately qualified transition.
+static func doubleheader_d1_pair_two_return_hold(value: Variant) -> bool:
+	return OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE) and Paired.bound_shape(value) \
+		and value.human[0]==9 and value.reports.is_empty()
+
+# Admit settled first-pair legs and the Pair 2 opener. The return
+# can be held independently; no return payment is admitted here.
 static func doubleheader_d1_opening_journal(value: Dictionary) -> Dictionary:
 	if not OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE) or not doubleheader_d1(value): return {}
 	var rounds: Variant=value.get("rounds")
@@ -3114,7 +3119,8 @@ static func _paired_current(session: SeasonState) -> bool:
 		if not OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE): return false
 		if session.round_index==3:
 			return session.phase==SeasonState.Phase.REGULAR and session.results.size()==9 and session.player_results.size()==3 \
-				and session.physical.reports.size()==6 and session.physical.pending.is_empty()
+				and session.physical.reports.size()==6 \
+				and (session.physical.pending.is_empty() or doubleheader_d1_pair_two_return_hold(session.physical.pending))
 		if session.round_index==2:
 			return session.phase==SeasonState.Phase.REGULAR and session.results.size()==6 and session.player_results.size()==2 \
 				and session.physical.reports.size()==4 \
