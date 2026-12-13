@@ -3032,7 +3032,13 @@ static func _local_doubleheader_d1(value: Dictionary) -> SeasonState:
 		var physical: Variant=value.current.get("physical")
 		if not physical is Dictionary or not physical.get("pending") is Dictionary: return null
 		var returning: Dictionary=physical.pending
-		if not returning.is_empty():
+		if value.rounds.size()==2:
+			var second:=doubleheader_d1_return_journal(value)
+			if second.is_empty() or not returning.is_empty(): return null
+			paid.physical.pending=second.pending.duplicate(true)
+			paid=Paired.materialize_settlement(paid,1)
+			if paid==null: return null
+		elif not returning.is_empty():
 			if not doubleheader_d1_return_hold(returning): return null
 			paid.physical.pending=returning.duplicate(true)
 		return paid if Archive.C.same(_capture_doubleheader_d1_opening_paid(paid),value.current) else null
@@ -3043,19 +3049,29 @@ static func doubleheader_d1_return_hold(value: Variant) -> bool:
 	return OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE) and Paired.bound_shape(value) \
 		and value.human[0]==3
 
-# Only the opening settlement and its existing Shop journal are admitted.
-# Later matches remain separate, unqualified save transitions.
+# Only the authored first pair and its first-leg Shop journal are admitted.
+# The next pair remains a separate, unqualified save transition.
 static func doubleheader_d1_opening_journal(value: Dictionary) -> Dictionary:
 	if not OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE) or not doubleheader_d1(value): return {}
 	var rounds: Variant=value.get("rounds")
-	if not rounds is Array or rounds.size()!=1: return {}
+	if not rounds is Array or rounds.size() not in [1,2]: return {}
+	if rounds.size()==2 and doubleheader_d1_return_journal(value).is_empty(): return {}
 	var row: Variant=rounds[0]
 	if not Archive.C.keys(row,["pending","shop"]) or not row.shop is Array or row.shop.size()>128 \
 			or not Paired.bound_shape(row.pending) or row.pending.human[0]!=0 or row.pending.reports.size()!=2: return {}
 	return row
 
+static func doubleheader_d1_return_journal(value: Dictionary) -> Dictionary:
+	if not OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE) or not doubleheader_d1(value): return {}
+	var rounds: Variant=value.get("rounds")
+	if not rounds is Array or rounds.size()!=2: return {}
+	var row: Variant=rounds[1]
+	if not Archive.C.keys(row,["pending","shop"]) or not row.shop is Array or not row.shop.is_empty() \
+			or not doubleheader_d1_return_hold(row.pending) or row.pending.reports.size()!=2: return {}
+	return row
+
 static func _capture_doubleheader_d1_opening_paid(session: SeasonState) -> Dictionary:
-	if not OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE) or not _paired_current(session) or session.round_index!=1: return {}
+	if not OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE) or not _paired_current(session) or session.round_index not in [1,2]: return {}
 	return Paired.Live.capture(session)
 
 static func _paired_opening(session: SeasonState) -> bool:
@@ -3069,7 +3085,11 @@ static func _paired_current(session: SeasonState) -> bool:
 	if session!=null and session.career!=null and Paired.Live.CommonStart.detached_earned_doubleheader_d1(session.career.start_basis):
 		if not Paired.Live.scope(session): return false
 		if session.round_index==0: return true
-		return OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE) and session.round_index==1 \
+		if not OS.has_feature(DOUBLEHEADER_D1_COMPAT_FEATURE): return false
+		if session.round_index==2:
+			return session.phase==SeasonState.Phase.REGULAR and session.results.size()==6 and session.player_results.size()==2 \
+				and session.physical.reports.size()==4 and session.physical.pending.is_empty()
+		return session.round_index==1 \
 			and session.phase==SeasonState.Phase.REGULAR and session.results.size()==3 and session.player_results.size()==1 \
 			and session.physical.reports.size()==2 \
 			and (session.physical.pending.is_empty() or doubleheader_d1_return_hold(session.physical.pending))
@@ -3090,6 +3110,7 @@ static func _paired_current(session: SeasonState) -> bool:
 
 static func paired_shop_window(session: SeasonState) -> bool:
 	if session==null or session.round_index<1 or not _paired_current(session) or not session.physical.pending.is_empty(): return false
+	if session.round_index>=2 and Paired.Live.CommonStart.detached_earned_doubleheader_d1(session.career.start_basis): return false
 	var fixture: Dictionary=session.pending_fixture()
 	if session.phase==SeasonState.Phase.SEMIFINAL:
 		return session.round_index==PAIRED_PAID_LIMIT and fixture.get("id") in [30,31] \
@@ -3122,7 +3143,8 @@ static func paired_shop_step(previous: SeasonState,command: Dictionary) -> Seaso
 static func capture_current(value: Dictionary,session: SeasonState) -> Dictionary:
 	if doubleheader_d1(value):
 		if value.has("rounds"):
-			return {} if doubleheader_d1_opening_journal(value).is_empty() else _capture_doubleheader_d1_opening_paid(session)
+			if session==null or doubleheader_d1_opening_journal(value).is_empty() or value.rounds.size()!=session.round_index: return {}
+			return _capture_doubleheader_d1_opening_paid(session)
 		return _capture_doubleheader_d1_draft(session)
 	var adapter: Script=Archive._owner().Adapter
 	if target(value)=="doubleheader":
