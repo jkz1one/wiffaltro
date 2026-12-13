@@ -52,8 +52,14 @@ verified old engine descriptor and checks the fixed installed sibling PCK and
 its directory pins before and after the read. This is an installed-package
 integrity check, not a sandbox against the owner of the installation. A
 caller must ignore even apparently valid child output on nonzero exit.
-This change does not stage archives, enable the dispatch in the normal
-builder, install a release key, or connect the Continue menu yet.
+The opt-in native staging command copies the two exact owner slots and three
+content-addressed history pages into a private, fsynced staging directory and
+publishes it without replacement. It never changes the active slots; a stale
+or blocked attempt must not promote staged files. The game must establish the
+signed pair and eligible D1 source before calling this command. The existing
+archive is never automatically replaced, and the old reader still verifies
+the staged contents independently. The normal builder and Continue still do
+not enable this compatibility path, and no release key is installed.
 
 Before enabling release use, test an approved A → B with no play or save, then
 B → C. Confirm that any local checkpoint renewal happens only after successful

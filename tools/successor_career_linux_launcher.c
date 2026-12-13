@@ -155,6 +155,7 @@ static int installed_recovery(const char *game, const char *path, const char *ex
 
 #if defined(WIFFALTRO_FORWARD_CATALOG) && defined(WIFFALTRO_COMPAT_READER)
 #include "successor_career_compat_linux.h"
+#include "successor_career_compat_stage_linux.h"
 #endif
 
 int main(int argc, char **argv) {
@@ -174,6 +175,7 @@ int main(int argc, char **argv) {
     const int worker = npc_worker || d1_worker || dynasty_worker;
 #ifdef WIFFALTRO_COMPAT_READER
     const int compat_read = argc == 2 && !strncmp(argv[1], COMPAT_PREFIX, sizeof COMPAT_PREFIX - 1);
+    const int compat_stage = argc == 2 && !strncmp(argv[1], COMPAT_STAGE_PREFIX, sizeof COMPAT_STAGE_PREFIX - 1);
 #endif
     const int recovery_probe = argc == 2 && !strcmp(argv[1], RECOVERY_PROBE);
     const int recovery_archive = argc == 2 &&
@@ -186,7 +188,7 @@ int main(int argc, char **argv) {
 #ifdef WIFFALTRO_FORWARD_CATALOG
         && !recovery_probe && !recovery_archive
 #ifdef WIFFALTRO_COMPAT_READER
-        && !compat_read
+        && !compat_read && !compat_stage
 #endif
 #endif
     ) {
@@ -210,6 +212,7 @@ int main(int argc, char **argv) {
 #ifdef WIFFALTRO_FORWARD_CATALOG
 #ifdef WIFFALTRO_COMPAT_READER
     if (compat_read) return installed_compat_read(game, path, argv[1]);
+    if (compat_stage) return installed_compat_stage(game, path, argv[1]);
 #endif
     if (recovery_probe || recovery_archive)
         return installed_recovery(game, path, recovery_archive ? argv[1] + sizeof RECOVERY_ARCHIVE - 1 : NULL);

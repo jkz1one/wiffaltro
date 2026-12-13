@@ -167,7 +167,71 @@ def test(root):
     run(good, success=True)
 
 
+def test_stage(root):
+    profile = root / "data" / PROFILE
+    pages = profile / "wiffaltro-installed-dugout-d1-pages-v1"
+    pages.mkdir(parents=True)
+    profile.chmod(0o700)
+    pages.chmod(0o700)
+    install = root / "install"
+    install.mkdir()
+    launcher = install / "Wiffaltro"
+    owner = install / "Wiffaltro.x86_64"
+    cur = TOOLS / "successor_career_linux_launcher.c"
+    subprocess.run([*FLAGS, FEATURE, COMPAT, cur, "-o", launcher, "-lcrypto"], check=True)
+    subprocess.run([*FLAGS, Path(__file__).with_name("test_owner.c"), "-o", owner], check=True)
+    contents = [b"current held", b"previous draft", b"page 1", b"page 2", b"page 3"]
+    hashes = [hashlib.sha256(b).hexdigest() for b in contents]
+    paths = [profile / NAME, profile / (NAME + ".bak"), *[pages / (h + ".json") for h in hashes[2:]]]
+    for f, body in zip(paths, contents):
+        f.write_bytes(body)
+        f.chmod(0o600)
+    final = profile / TRACK / PROFILE
+    exact = "--doubleheader-d1-compat-stage-v1=" + ":".join(hashes)
+    env = {**os.environ, "XDG_DATA_HOME": str(profile.parent)}
+
+    def run(arg, success=False, held=True):
+        cmd = [owner, launcher, arg] if held else [launcher, arg]
+        proc = subprocess.run(cmd, env=env, capture_output=True, check=False, timeout=5)
+        assert (proc.returncode == 0) == success, proc.returncode
+        assert proc.stdout == (b"compat archive staged\n" if success else b"")
+        assert all(f.read_bytes() == b for f, b in zip(paths, contents))
+
+    run(exact, held=False)
+    for n in range(5):
+        wrong = hashes[:]
+        wrong[n] = "0" * 64
+        run("--doubleheader-d1-compat-stage-v1=" + ":".join(wrong))
+        assert not final.exists()
+    for path in [paths[0], paths[-1]]:
+        moved = path.with_name(path.name + ".old")
+        path.rename(moved)
+        path.symlink_to(moved)
+        run(exact)
+        path.unlink()
+        moved.rename(path)
+        assert not final.exists()
+    stage = profile / (NAME + ".bak.tmp")
+    stage.write_bytes(b"unfinished transaction")
+    stage.chmod(0o600)
+    run(exact)
+    assert not final.exists() and stage.read_bytes() == b"unfinished transaction"
+    stage.unlink()
+    run(exact, success=True)
+    staged = [final / f.relative_to(profile) for f in paths]
+    assert all(f.read_bytes() == b for f, b in zip(staged, contents))
+    assert all(f.stat().st_mode & 0o777 == 0o600 for f in staged)
+    assert all(src.stat().st_ino != dst.stat().st_ino for src, dst in zip(paths, staged))
+    fingerprints = [(f.stat().st_ino, f.stat().st_mtime_ns) for f in staged]
+    run(exact)
+    assert fingerprints == [(f.stat().st_ino, f.stat().st_mtime_ns) for f in staged]
+    assert all(f.read_bytes() == b for f, b in zip(staged, contents))
+    assert not list((profile / "save-compat").glob(".pending-*"))
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as where:
         test(Path(where))
-    print("Native compatibility dispatch: exact owner and fixed legacy package passed; refusal controls passed")
+    with tempfile.TemporaryDirectory() as where:
+        test_stage(Path(where))
+    print("Native compatibility dispatch: exact owner and fixed legacy package and atomic archive staging passed; refusal controls passed")
