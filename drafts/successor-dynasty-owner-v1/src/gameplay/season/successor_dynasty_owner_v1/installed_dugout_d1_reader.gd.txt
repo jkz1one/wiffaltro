@@ -6,6 +6,8 @@ signal completed(outcome: String)
 
 const Store=preload("owner_store.gd")
 const Earned=preload("earned_dugout_d1.gd")
+const COMPAT_STAGE_ARG: String="--doubleheader-d1-compat-stage-v1="
+const COMPAT_STAGE_MS: int=30000
 const COMPAT_ARG: String="--doubleheader-d1-compat-read-v1="
 const COMPAT_GATE: String="res://career_linux_bootstrap/save_upgrade_installed_gate.gd"
 const ARG: String="--dugout-d1-read-v1="
@@ -108,6 +110,8 @@ var _verified_targets: Array=[]
 var _start_ms: int
 var _next_poll: int
 var _compat_backup: String=""
+var _compat_read_command: String=""
+var _compat_staging: bool=false
 
 static func _wire(job: Variant) -> String:
 	return JSON.stringify(job,"",true,true)
@@ -162,9 +166,9 @@ static func _split_headroom() -> bool:
 func start(expected: PackedByteArray) -> bool:
 	return _start_read(expected,true)
 
-# Read-only selection for a pre-staged legacy opener. No archive creation,
-# generic proof, save lease, or migration is authorized by this selection.
-static func _compat_source(expected: PackedByteArray) -> Dictionary:
+# Shape and exact live bytes only. The original read-only verifier still
+# proves this checkpoint; selecting it does not grant a save lease.
+static func _compat_live_source(expected: PackedByteArray) -> Dictionary:
 	if expected.is_empty() or not Store._installed_dugout_d1_lane(): return {}
 	var source:=Store._installed_dugout_d1_source()
 	var value: Variant=source.get("named_base")
@@ -175,6 +179,22 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	if not Store.EarnedNamedBase.Paired.bound_shape(pending) or pending.human[0]!=0 or not pending.reports.is_empty(): return {}
 	var pins:=Store.EarnedNamedBase.page_ids(value)
 	if pins.size()!=3 or source.get("pin")!=pins.back(): return {}
+	var primary:=Store._base_archive_member(Store.INSTALLED_PATH)
+	var previous:=Store._base_archive_member(Store.INSTALLED_PATH+".bak")
+	if not primary.get("present",false) or not previous.get("present",false) \
+			or Store._installed_payload(primary.bytes)!=expected: return {}
+	var backup:=Store._installed_payload(previous.bytes)
+	var draft: Variant=Store.Owner._bytes_value(backup)
+	if backup.is_empty() or not draft is Dictionary or not Store.EarnedNamedBase.doubleheader_d1(draft) \
+			or not Store.Codec.same(draft.get("offer"),value.offer) or not Store.Codec.same(draft.get("head"),value.head) \
+			or not draft.get("current") is Dictionary or not draft.current.get("physical") is Dictionary \
+			or draft.current.physical.get("pending")!={}: return {}
+	return {"bytes":expected,"pin":pins.back(),"backup":Store.Owner._hash(backup),
+		"stage_pins":[Store.Owner._hash(primary.bytes),Store.Owner._hash(previous.bytes)]+pins}
+
+static func _compat_source(expected: PackedByteArray) -> Dictionary:
+	var source:=_compat_live_source(expected)
+	if source.is_empty(): return {}
 	var archive: String="user://save-compat/doubleheader-d1-v1/".path_join(Store.LeagueAdmission.installed_career_directory())
 	var path:=archive
 	while path!="user://":
@@ -183,25 +203,19 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 		if parent==path or directory==null or directory.is_link(path.get_file()) or not directory.dir_exists(path.get_file()): return {}
 		path=parent
 	var chosen:=archive.path_join(Store.INSTALLED_PATH.get_file())
-	var original:=Store._base_archive_member(Store.INSTALLED_PATH+".bak")
-	var staged:=Store._base_archive_member(chosen)
+	var primary:=Store._base_archive_member(chosen)
 	var previous:=Store._base_archive_member(chosen+".bak")
-	if not original.get("present",false) or not staged.get("present",false) or not previous.get("present",false) \
-			or Store._installed_payload(staged.bytes)!=expected or previous.bytes!=original.bytes: return {}
-	var backup:=Store._installed_payload(previous.bytes)
-	var drafted: Variant=Store.Owner._bytes_value(backup)
-	if backup.is_empty() or not drafted is Dictionary or not Store.EarnedNamedBase.doubleheader_d1(drafted) \
-			or not Store.Codec.same(drafted.get("offer"),value.offer) or not Store.Codec.same(drafted.get("head"),value.head) \
-			or not drafted.get("current") is Dictionary or not drafted.current.get("physical") is Dictionary \
-			or drafted.current.physical.get("pending")!={}: return {}
-	return {"bytes":expected,"pin":pins.back(),"backup":Store.Owner._hash(backup)}
+	if not primary.get("present",false) or not previous.get("present",false) \
+			or Store.Owner._hash(primary.bytes)!=source.stage_pins[0] \
+			or Store.Owner._hash(previous.bytes)!=source.stage_pins[1]: return {}
+	return source
 
 # Archive-only proof for the future D1 migration caller. It never publishes
 # _verified, so ordinary Continue cannot consume a different engine's proof.
 func start_doubleheader_compat_archive(expected: PackedByteArray) -> bool:
 	if not _children.is_empty() or not is_inside_tree() or not _package() \
 			or not ResourceLoader.exists(COMPAT_GATE): return false
-	var source:=_compat_source(expected)
+	var source:=_compat_live_source(expected)
 	if source.is_empty(): return false
 	var gate: Script=load(COMPAT_GATE)
 	var approval: Dictionary=gate.installed_pair() if gate!=null else {}
@@ -212,10 +226,33 @@ func start_doubleheader_compat_archive(expected: PackedByteArray) -> bool:
 	if not _valid(job): return false
 	var command:=COMPAT_ARG+":".join([identities.engine,identities.pack,identities.launcher,Marshalls.utf8_to_base64(_wire(job))])
 	cancel()
-	if not _launch_ticket(job,command): return false
+	var staged:=_compat_source(expected)
+	if not staged.is_empty() and staged.stage_pins!=source.stage_pins: return false
+	var will_stage:=staged.is_empty()
+	# Existing incompatible files are never replaced; the native stage
+	# operation uses an owner-bound no-replace rename and exact pinned bytes.
+	var args:=COMPAT_STAGE_ARG+":".join(source.stage_pins) if will_stage else command
+	if not _launch_ticket(job,args): return false
 	_compat_backup=source.backup
+	_compat_staging=will_stage
+	_compat_read_command=command if will_stage else ""
 	_arm(expected)
 	return true
+
+func _complete_compat_stage(child: Dictionary, code: int) -> void:
+	if code!=0 or child.buffer.get_string_from_utf8()!="compat archive staged\n":
+		cancel(); completed.emit("refused"); return
+	var source:=_compat_source(_expected)
+	if source.get("backup")!=_compat_backup or not _matches(source,child.job):
+		cancel(); completed.emit("stale"); return
+	var ticket: Dictionary=child.job
+	var command:=_compat_read_command
+	_children.clear()
+	_compat_staging=false
+	_compat_read_command=""
+	if not _launch_ticket(ticket,command):
+		cancel(); completed.emit("refused"); return
+	_start_ms=Time.get_ticks_msec()
 
 static func _selected_source(part: String,worker: bool=false) -> Dictionary:
 	if part==STANDARD_SCRAMBLE_DRAFT_COLD: return Store._installed_standard_scramble_draft_source(worker)
@@ -459,6 +496,8 @@ func _stop_children() -> void:
 		if pid>0 and OS.is_process_running(pid): OS.kill(pid)
 	_children.clear()
 	_compat_backup=""
+	_compat_staging=false
+	_compat_read_command=""
 	_expected=PackedByteArray()
 	set_process(false)
 
@@ -669,7 +708,7 @@ func _process(_delta: float) -> void:
 	if now<_next_poll: return
 	_next_poll=now+80
 	var deadline: int=EQUIPMENT_D3_MAX_MS if _children[0].job.get("part") in [EQUIPMENT_D3_BIRTH,EQUIPMENT_D3_COLD,EQUIPMENT_D4_COLD] else MAX_MS
-	if now-_start_ms>deadline:
+	if now-_start_ms>(COMPAT_STAGE_MS if _compat_staging else deadline):
 		cancel(); completed.emit("failed"); return
 	var all_ready: bool=true
 	for child: Dictionary in _children:
@@ -681,6 +720,10 @@ func _process(_delta: float) -> void:
 			continue
 		var exit_code: int=OS.get_process_exit_code(child.pid)
 		child.pid=-1
+		if _compat_staging:
+			var valid_output:=_drain(child)
+			_complete_compat_stage(child,exit_code if valid_output else -1)
+			return
 		if exit_code==9 and child.job.get("part")=="dynasty" and _children.size()==2:
 			# A shape that needs the original native ordinary representation
 			# still gets the original full serial proof. This is never success.
