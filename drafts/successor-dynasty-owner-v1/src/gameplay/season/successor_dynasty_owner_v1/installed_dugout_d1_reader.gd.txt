@@ -112,6 +112,7 @@ var _next_poll: int
 var _compat_backup: String=""
 var _compat_read_command: String=""
 var _compat_staging: bool=false
+var _compat_proof: Dictionary={}
 
 static func _wire(job: Variant) -> String:
 	return JSON.stringify(job,"",true,true)
@@ -253,6 +254,79 @@ func _complete_compat_stage(child: Dictionary, code: int) -> void:
 	if not _launch_ticket(ticket,command):
 		cancel(); completed.emit("refused"); return
 	_start_ms=Time.get_ticks_msec()
+
+# These are comparison fields only. The saved output below is captured
+# from the reconstructed native state, never copied from this comparison.
+const COMPAT_CATALOG_FIELDS: Array[String]=[
+	"build.pitch_catalog", "career._pitch_catalog",
+	"career.runs.0.player_progress.exotic.catalog",
+	"career.runs.0.player_progress.pitch_catalog", "game_catalog",
+	"opponents.clubs.1.build.pitch_catalog", "opponents.clubs.2.build.pitch_catalog",
+	"opponents.clubs.3.build.pitch_catalog", "opponents.clubs.4.build.pitch_catalog",
+	"opponents.clubs.5.build.pitch_catalog",
+]
+
+static func _compat_compare_draft(current: Dictionary, from: String, to: String) -> Dictionary:
+	var candidate:=current.duplicate(true)
+	for field: String in COMPAT_CATALOG_FIELDS:
+		var names:=field.split(".")
+		var node: Variant=candidate
+		for i: int in range(names.size()-1):
+			var key: String=names[i]
+			if node is Dictionary:
+				node=node.get(key)
+			elif node is Array and key=="0" and node.size()==1:
+				node=node[0]
+			else:
+				return {}
+		if not node is Dictionary or node.get(names[-1])!=from: return {}
+		node[names[-1]]=to
+	return candidate
+
+# One operation-specific handoff from this reader's completed signed
+# legacy read. It prepares only the managed opener, still unpaid, and
+# neither writes nor hands out any generic restore or payout permission.
+func take_doubleheader_compat_held(expected: PackedByteArray) -> Dictionary:
+	if not _children.is_empty() or _compat_proof.is_empty() or not is_inside_tree() \
+			or Store.Owner._hash(expected)!=_compat_proof.revision: return {}
+	var proof:=_compat_proof
+	_compat_proof={}
+	var source:=_compat_source(expected)
+	if source.is_empty() or source.stage_pins!=proof.pins or source.backup!=proof.backup: return {}
+	var held: Variant=Store.Owner._bytes_value(expected)
+	var old_backup:=Store._base_archive_member(Store.INSTALLED_PATH+".bak")
+	var previous: Variant=Store.Owner._bytes_value(Store._installed_payload(old_backup.get("bytes",PackedByteArray())))
+	if not held is Dictionary or not previous is Dictionary: return {}
+	var pregame: Dictionary=held.duplicate(true)
+	var pending: Dictionary=pregame.current.physical.pending.duplicate(true)
+	pregame.current.physical.pending={}
+	if not Store.Codec.same(pregame,previous): return {}
+	var paired: Script=Store.EarnedNamedBase.Paired
+	var live: Script=paired.Live
+	var from: Variant=previous.current.get("game_catalog")
+	var fresh: String=live.Catalog.game_signature()
+	if not Store.BaseArchive._digest(from) or not Store.BaseArchive._digest(fresh) or from==fresh: return {}
+	var comparison:=_compat_compare_draft(previous.current,from,fresh)
+	if comparison.is_empty(): return {}
+	var session: SeasonState=live.Runtime.create_earned_doubleheader_d1_draft(previous.current.career.start_basis)
+	if session==null or not previous.current.state.picks is Array or previous.current.state.picks.size()!=4: return {}
+	for pick: Variant in previous.current.state.picks:
+		if not pick is String or not session.replay_doubleheader_d1_draft_pick(pick): return {}
+	if not Store.Codec.same(live._payload(session),comparison) or not paired.verify(session,pending.human): return {}
+	var start: Dictionary=paired.start(session)
+	if start.is_empty() or start.fixture.id!=0: return {}
+	session.physical.pending={"human":pending.human.duplicate(true),"reports":[],"binding":start.binding}
+	var captured: Dictionary=Store.EarnedNamedBase._capture_doubleheader_d1_draft(session)
+	if captured.is_empty() or not Store.Codec.same(captured.physical.pending.human,pending.human) \
+			or session.cash()!=0 or not session.results.is_empty(): return {}
+	var result: Dictionary=held.duplicate(true)
+	result.current=captured
+	var staged:=Store._native_materialize(result)
+	var still:=_compat_source(expected)
+	if staged.is_empty() or still.get("stage_pins")!=proof.pins or still.get("backup")!=proof.backup: return {}
+	var check: SeasonState=Store.EarnedNamedBase._local_doubleheader_d1(staged.value)
+	if check==null or not Store.Codec.same(check.physical.pending.human,pending.human): return {}
+	return {"expected":expected,"bytes":staged.bytes,"current":captured}
 
 static func _selected_source(part: String,worker: bool=false) -> Dictionary:
 	if part==STANDARD_SCRAMBLE_DRAFT_COLD: return Store._installed_standard_scramble_draft_source(worker)
@@ -482,6 +556,7 @@ func _launch_ticket(job: Dictionary,command: String) -> bool:
 
 func cancel() -> void:
 	_stop_children()
+	_compat_proof={}
 	_verified.clear()
 	_verified_wallet_types=""
 	_verified_market={}
@@ -738,6 +813,8 @@ func _process(_delta: float) -> void:
 	if not _compat_backup.is_empty():
 		var compat:=_compat_source(_expected)
 		var same_source: bool=compat.get("backup")==_compat_backup and _matches(compat,_children[0].job)
+		_compat_proof={"revision":_children[0].job.revision,"backup":_compat_backup,
+			"pins":compat.stage_pins.duplicate()} if same_source else {}
 		_stop_children()
 		completed.emit("compat_archive_verified" if same_source else "stale")
 		return
