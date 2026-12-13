@@ -29,6 +29,18 @@ engine, and pack, in order. Successful approval is not a save verdict and
 must never replace the old and new validators. The companion test uses only
 ephemeral in-memory keys. No macOS contract or production approval exists here.
 
+The installation gate in `tools/save_upgrade_installed_gate.gd` measures the
+running Linux package's six artifact files from a fixed layout; it does not
+accept an artifact identity or a path from a save or the menu. The public key
+belongs in the new PCK. The old package and detached approval and signature
+belong under `save-compat/doubleheader-d1-v1` beside the new package, so signing
+does not change the PCK being signed. Missing or rejected approval grants
+nothing. Only the normal full strict reader remains eligible at that point.
+This gate is not mounted by the current game; no release key is supplied.
+The next native integration must pin regular, non-replaceable installed
+artifacts for the actual worker launch. Measurement alone is not a native
+file lease, a verified archive, a save verdict, or a reason to write a profile.
+
 Before enabling release use, test an approved A → B with no play or save, then
 B → C. Confirm that any local checkpoint renewal happens only after successful
 restore and verification of both slots and all archive pages. Interrupt
