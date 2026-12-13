@@ -225,6 +225,8 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	var opening:=Store.EarnedNamedBase.doubleheader_d1_opening_journal(saved)
 	var second:=Store.EarnedNamedBase.doubleheader_d1_return_journal(saved)
 	var third:=Store.EarnedNamedBase.doubleheader_d1_next_pair_journal(saved)
+	var fourth:=Store.EarnedNamedBase.doubleheader_d1_pair_two_return_journal(saved)
+	var pair_two_return_paid:=not fourth.is_empty()
 	var return_paid:=not second.is_empty()
 	var next_paid:=not third.is_empty()
 	var paid:=not opening.is_empty()
@@ -241,7 +243,7 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	var current_pending: Variant=current.physical.get("pending")
 	var returning:=paid and not return_paid and Store.EarnedNamedBase.doubleheader_d1_return_hold(current_pending)
 	var next_hold:=return_paid and not next_paid and Store.EarnedNamedBase.doubleheader_d1_next_pair_hold(current_pending)
-	var pair_two_return:=next_paid and Store.EarnedNamedBase.doubleheader_d1_pair_two_return_hold(current_pending)
+	var pair_two_return:=next_paid and not pair_two_return_paid and Store.EarnedNamedBase.doubleheader_d1_pair_two_return_hold(current_pending)
 	if paid and not returning and not next_hold and not pair_two_return and not Store.Codec.same(current_pending,{}): return {}
 	var paired: Script=Store.EarnedNamedBase.Paired
 	if not paired.bound_shape(held_result) or not paired.bound_shape(converted_result) \
@@ -255,9 +257,18 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 		var prior_hold: Variant=Store.Owner._bytes_value(predecessor)
 		if not prior_hold is Dictionary or not Store.EarnedNamedBase._route_value(prior_hold): return {}
 		var prior_image: Dictionary=prior_hold.current
-		if pair_two_return:
+		if pair_two_return_paid:
 			var prior_return: Dictionary=saved.duplicate(true)
-			prior_return.current.physical.pending={}
+			if not prior_image.get("physical") is Dictionary or not Store.Codec.same(prior_image.physical.get("pending"),fourth.pending): return {}
+			prior_return.rounds.pop_back()
+			prior_return.current=prior_image
+			if not Store.Codec.same(prior_return,prior_hold): return {}
+		elif pair_two_return:
+			var prior_return: Dictionary=saved.duplicate(true)
+			if current_pending.reports.is_empty():
+				prior_return.current.physical.pending={}
+			else:
+				prior_return.current.physical.pending.reports.pop_back()
 			if not Store.Codec.same(prior_return,prior_hold): return {}
 		elif next_paid:
 			var prior_pair: Dictionary=saved.duplicate(true)
@@ -310,7 +321,7 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	if pins.size()!=3 or prior.is_empty(): return {}
 	return {"bytes":original,"pin":pins.back(),"backup":Store.Owner._hash(prior),
 		"stage_pins":[Store.Owner._hash(primary.bytes),Store.Owner._hash(previous.bytes)]+pins,
-		"prior":prior,"converted":true,"paid":paid,"returning":returning,"return_paid":return_paid,"next_hold":next_hold,"next_paid":next_paid,"pair_two_return":pair_two_return,"predecessor":predecessor}
+		"prior":prior,"converted":true,"paid":paid,"returning":returning,"return_paid":return_paid,"next_hold":next_hold,"next_paid":next_paid,"pair_two_return":pair_two_return,"pair_two_return_paid":pair_two_return_paid,"predecessor":predecessor}
 
 # Archive-only proof for the future D1 migration caller. It never publishes
 # _verified, so ordinary Continue cannot consume a different engine's proof.
@@ -448,7 +459,7 @@ func take_doubleheader_compat_held(expected: PackedByteArray) -> Dictionary:
 		return {"expected":expected,"bytes":expected,"current":saved.current,"converted":true,"paid":true,
 			"returning":source.get("returning",false),"return_paid":source.get("return_paid",false),
 			"next_hold":source.get("next_hold",false),"next_paid":source.get("next_paid",false),
-			"pair_two_return":source.get("pair_two_return",false)}
+			"pair_two_return":source.get("pair_two_return",false),"pair_two_return_paid":source.get("pair_two_return_paid",false)}
 	var staged:=Store._native_materialize(result)
 	var still:=_compat_source(expected)
 	if staged.is_empty() or still.get("stage_pins")!=proof.pins or still.get("backup")!=proof.backup \
@@ -472,7 +483,7 @@ func open_doubleheader_compat_held(app: Node, expected: PackedByteArray) -> Dict
 	if view.get("tier")!=1: return {}
 	if plan.paid:
 		var state: String="doubleheader_held" if plan.get("returning",false) or plan.get("next_hold",false) or plan.get("pair_two_return",false) else "doubleheader_paid"
-		var paid_round: int=3 if plan.get("next_paid",false) else (2 if plan.get("return_paid",false) else 1)
+		var paid_round: int=4 if plan.get("pair_two_return_paid",false) else (3 if plan.get("next_paid",false) else (2 if plan.get("return_paid",false) else 1))
 		if not plan.converted or view.get("state")!=state or view.get("round")!=paid_round: return {}
 	elif view.get("state")!="doubleheader_held" or view.get("cash")!=0: return {}
 	if not plan.converted:
