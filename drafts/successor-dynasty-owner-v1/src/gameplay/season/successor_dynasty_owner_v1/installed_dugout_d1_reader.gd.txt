@@ -234,7 +234,9 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 			or not legacy.get("physical") is Dictionary: return {}
 	var held_result: Variant=legacy.physical.get("pending")
 	var converted_result: Variant=opening.pending if paid else current.physical.get("pending")
-	if paid and not Store.Codec.same(current.physical.get("pending"),{}): return {}
+	var current_pending: Variant=current.physical.get("pending")
+	var returning:=paid and Store.EarnedNamedBase.doubleheader_d1_return_hold(current_pending)
+	if paid and not returning and not Store.Codec.same(current_pending,{}): return {}
 	var paired: Script=Store.EarnedNamedBase.Paired
 	if not paired.bound_shape(held_result) or not paired.bound_shape(converted_result) \
 			or held_result.human[0]!=0 or not held_result.reports.is_empty() \
@@ -247,7 +249,11 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 		var prior_hold: Variant=Store.Owner._bytes_value(predecessor)
 		if not prior_hold is Dictionary or not Store.EarnedNamedBase._route_value(prior_hold): return {}
 		var prior_image: Dictionary=prior_hold.current
-		if opening.shop.is_empty():
+		if returning:
+			var prior_paid: Dictionary=saved.duplicate(true)
+			prior_paid.current.physical.pending={}
+			if not Store.Codec.same(prior_paid,prior_hold): return {}
+		elif opening.shop.is_empty():
 			if not prior_image.get("physical") is Dictionary \
 					or not Store.Codec.same(prior_image.physical.get("pending"),opening.pending): return {}
 			outer.current=prior_image
@@ -269,7 +275,7 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	if pins.size()!=3 or prior.is_empty(): return {}
 	return {"bytes":original,"pin":pins.back(),"backup":Store.Owner._hash(prior),
 		"stage_pins":[Store.Owner._hash(primary.bytes),Store.Owner._hash(previous.bytes)]+pins,
-		"prior":prior,"converted":true,"paid":paid,"predecessor":predecessor}
+		"prior":prior,"converted":true,"paid":paid,"returning":returning,"predecessor":predecessor}
 
 # Archive-only proof for the future D1 migration caller. It never publishes
 # _verified, so ordinary Continue cannot consume a different engine's proof.
@@ -396,7 +402,7 @@ func take_doubleheader_compat_held(expected: PackedByteArray) -> Dictionary:
 		if not saved is Dictionary or not predecessor is Dictionary: return {}
 		var journal:=Store.EarnedNamedBase.doubleheader_d1_opening_journal(saved)
 		if journal.is_empty() or not Store.Codec.same(captured.physical.pending,journal.pending): return {}
-		if journal.shop.is_empty():
+		if journal.shop.is_empty() and not source.get("returning",false):
 			if not Store.Codec.same(result,predecessor): return {}
 		elif Store.EarnedNamedBase._local_doubleheader_d1(predecessor)==null: return {}
 		var settled: SeasonState=Store.EarnedNamedBase._local_doubleheader_d1(saved)
@@ -404,7 +410,7 @@ func take_doubleheader_compat_held(expected: PackedByteArray) -> Dictionary:
 		var current_paid_source:=_compat_source(expected)
 		if current_paid_source.get("stage_pins")!=proof.pins or current_paid_source.get("backup")!=proof.backup \
 				or current_paid_source.get("predecessor")!=source.predecessor: return {}
-		return {"expected":expected,"bytes":expected,"current":saved.current,"converted":true,"paid":true}
+		return {"expected":expected,"bytes":expected,"current":saved.current,"converted":true,"paid":true,"returning":source.get("returning",false)}
 	var staged:=Store._native_materialize(result)
 	var still:=_compat_source(expected)
 	if staged.is_empty() or still.get("stage_pins")!=proof.pins or still.get("backup")!=proof.backup \
@@ -427,7 +433,8 @@ func open_doubleheader_compat_held(app: Node, expected: PackedByteArray) -> Dict
 	var view:=Store._installed_named_base_view(plan.bytes,value,session)
 	if view.get("tier")!=1: return {}
 	if plan.paid:
-		if not plan.converted or view.get("state")!="doubleheader_paid" or view.get("round")!=1: return {}
+		var state: String="doubleheader_held" if plan.get("returning",false) else "doubleheader_paid"
+		if not plan.converted or view.get("state")!=state or view.get("round")!=1: return {}
 	elif view.get("state")!="doubleheader_held" or view.get("cash")!=0: return {}
 	if not plan.converted:
 		Store.saving=true
