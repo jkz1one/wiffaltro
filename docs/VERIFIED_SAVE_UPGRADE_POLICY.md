@@ -41,6 +41,20 @@ The next native integration must pin regular, non-replaceable installed
 artifacts for the actual worker launch. Measurement alone is not a native
 file lease, a verified archive, a save verdict, or a reason to write a profile.
 
+The optional Linux launcher dispatch is built only when both forward career
+and `WIFFALTRO_COMPAT_READER` are selected (requires `libcrypto`). It accepts
+only the measured old identities and an existing bounded read ticket from
+the actual installed game process holding its native owner lock. A separate
+already-staged private archive is locked before the legacy verifier starts;
+it receives no live profile access through the inherited career descriptor.
+The stock export disallows `--main-pack`, so the native helper executes the
+verified old engine descriptor and checks the fixed installed sibling PCK and
+its directory pins before and after the read. This is an installed-package
+integrity check, not a sandbox against the owner of the installation. A
+caller must ignore even apparently valid child output on nonzero exit.
+This change does not stage archives, enable the dispatch in the normal
+builder, install a release key, or connect the Continue menu yet.
+
 Before enabling release use, test an approved A → B with no play or save, then
 B → C. Confirm that any local checkpoint renewal happens only after successful
 restore and verification of both slots and all archive pages. Interrupt

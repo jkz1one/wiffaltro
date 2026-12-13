@@ -153,6 +153,10 @@ static int installed_recovery(const char *game, const char *path, const char *ex
 }
 #endif
 
+#if defined(WIFFALTRO_FORWARD_CATALOG) && defined(WIFFALTRO_COMPAT_READER)
+#include "successor_career_compat_linux.h"
+#endif
+
 int main(int argc, char **argv) {
 #ifdef WIFFALTRO_FORWARD_CATALOG
     /* A separate native profile; keep the original qualification behavior. */
@@ -168,6 +172,9 @@ int main(int argc, char **argv) {
     const int dynasty_worker = argc == 2 && strlen(argv[1]) <= 480 &&
                                !strncmp(argv[1], dynasty_arg, sizeof dynasty_arg - 1);
     const int worker = npc_worker || d1_worker || dynasty_worker;
+#ifdef WIFFALTRO_COMPAT_READER
+    const int compat_read = argc == 2 && !strncmp(argv[1], COMPAT_PREFIX, sizeof COMPAT_PREFIX - 1);
+#endif
     const int recovery_probe = argc == 2 && !strcmp(argv[1], RECOVERY_PROBE);
     const int recovery_archive = argc == 2 &&
         strlen(argv[1]) < sizeof RECOVERY_ARCHIVE + RECOVERY_PIN_LIMIT &&
@@ -178,6 +185,9 @@ int main(int argc, char **argv) {
     if (argc != 1 && !worker
 #ifdef WIFFALTRO_FORWARD_CATALOG
         && !recovery_probe && !recovery_archive
+#ifdef WIFFALTRO_COMPAT_READER
+        && !compat_read
+#endif
 #endif
     ) {
         fputs("Wiffaltro Career Qualification does not accept launch arguments.\n", stderr);
@@ -198,6 +208,9 @@ int main(int argc, char **argv) {
                          : home && *home ? snprintf(path, sizeof(path), "%s/.local/share/" DATA_LEAF, home) : -1;
     if (n < 0 || (size_t)n >= sizeof(path)) return 4;
 #ifdef WIFFALTRO_FORWARD_CATALOG
+#ifdef WIFFALTRO_COMPAT_READER
+    if (compat_read) return installed_compat_read(game, path, argv[1]);
+#endif
     if (recovery_probe || recovery_archive)
         return installed_recovery(game, path, recovery_archive ? argv[1] + sizeof RECOVERY_ARCHIVE - 1 : NULL);
 #endif
