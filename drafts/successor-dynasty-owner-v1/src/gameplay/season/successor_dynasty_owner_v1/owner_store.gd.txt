@@ -21973,6 +21973,42 @@ static func _installed_dugout_d1_round_app(app: Variant) -> bool:
 
 # Only the actual OrdinaryRunner's completion for the projected fixture can
 # append one receipt. No score/fixture selector or fallback save is exposed.
+static func _retain_doubleheader_d1_cpu_input(plan: Dictionary,expected: PackedByteArray) -> Dictionary:
+	if not plan.get("paired_game",false) or not OS.has_feature(EarnedNamedBase.DOUBLEHEADER_D1_COMPAT_FEATURE): return {}
+	var source: Dictionary=plan.source
+	var season: SeasonState=plan.session
+	if not EarnedNamedBase.doubleheader_d1(source.named_base) or season==null or season.round_index<2 \
+			or source.pages.size()!=3 or source.bytes!=expected or not _matches(expected): return {}
+	var previous:=_base_archive_member(INSTALLED_PATH+".bak")
+	if not previous.get("present",false): return {}
+	# Reuse only the input proved at launch, detached from the simulator.
+	# Neither this copy nor the lease is a persisted proof or writer authority.
+	var detached: SeasonState=season.fork_live()
+	if detached==null: return {}
+	var retained:=plan.duplicate()
+	retained.session=detached
+	retained.source=source.duplicate()
+	retained.source.erase("draft")
+	return {"plan":retained,"previous":Owner._hash(previous.bytes)}
+
+static func _take_doubleheader_d1_cpu_input(lease: Dictionary) -> Dictionary:
+	if not OS.has_feature(EarnedNamedBase.DOUBLEHEADER_D1_COMPAT_FEATURE) or saving or _ticket!=null \
+			or not lease.get("paired_game",false) or lease.bytes!=_installed_named_base_bound: return {}
+	var retained: Dictionary=lease.get("paired_input",{})
+	var plan: Dictionary=retained.get("plan",{})
+	if plan.is_empty(): return {}
+	var current:=_installed_dugout_d1_source()
+	var previous:=_base_archive_member(INSTALLED_PATH+".bak")
+	if current.get("bytes")!=lease.bytes or current.get("pages")!=plan.source.pages \
+			or not current.has("named_base") or not EarnedNamedBase.doubleheader_d1(current.named_base) \
+			or not previous.get("present",false) or Owner._hash(previous.bytes)!=retained.previous: return {}
+	if not Codec.same(Adapter.Ordinary._capture_structural(plan.session),current.named_base.current) or not _matches(lease.bytes):
+		return {}
+	# The normal report re-projection and independent canonical writer
+	# verification and compare-and-swap still run.
+	plan.source=current
+	return plan
+
 static func start_installed_dugout_d1_cpu(app: Variant) -> bool:
 	if not _installed_dugout_d1_round_app(app) or not _installed_dugout_d1_cpu.is_empty() or is_instance_valid(app.ai_runner): return false
 	var expected: PackedByteArray=app.saved_bytes
@@ -22014,6 +22050,9 @@ static func start_installed_dugout_d1_cpu(app: Variant) -> bool:
 	_installed_dugout_d1_cpu={"app":weakref(app),"runner":weakref(runner),"bytes":expected.duplicate(),"fixture":int(fixture.id),
 		"count":round_plan.count,"dynasty":dynasty,"named_game":round_plan.get("named_game",false),"paired_game":paired,
 		"pair_request":pair_job.get("binding",{}).get("request",""),"cpu_playoff":bracket,"club_other":club_other,"club_final":club_final}
+	if paired and not accelerated:
+		var retained:=_retain_doubleheader_d1_cpu_input(round_plan,expected)
+		if not retained.is_empty(): _installed_dugout_d1_cpu.paired_input=retained
 	if round_plan.get("equipment_d4_round",false):
 		var d4_request: String=fixtures.request_key(plan,fixture)
 		if not BaseArchive._digest(d4_request):
@@ -22095,7 +22134,7 @@ static func _stage_installed_dugout_d1_cpu(lease: Dictionary,report: Dictionary)
 	if lease.get("cpu_playoff",false):
 		var current:=_bound_installed_cpu_postseason(lease.bytes)
 		return {} if current.is_empty() else _stage_installed_doubleheader_postseason(current,lease,report)
-	var round_plan:=_installed_dugout_d1_pending(lease.bytes)
+	var round_plan:=_take_doubleheader_d1_cpu_input(lease) if lease.has("paired_input") else _installed_dugout_d1_pending(lease.bytes)
 	if round_plan.is_empty() or round_plan.count!=lease.count or not round_plan.projection.get("fixture") is Dictionary \
 			or round_plan.projection.fixture.id!=lease.fixture or lease.get("dynasty",false)!=round_plan.get("dynasty",false): return {}
 	if lease.has("equipment_d4_request")!=round_plan.get("equipment_d4_round",false): return {}
