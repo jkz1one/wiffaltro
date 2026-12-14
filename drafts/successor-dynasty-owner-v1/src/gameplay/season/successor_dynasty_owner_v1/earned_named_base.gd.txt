@@ -3001,7 +3001,7 @@ static func _attach_d1_opening_hold(session: SeasonState,current: Dictionary) ->
 # Restore a representation only after Store's verified read lease or the
 # strict reader has re-derived the title and complete staged draft.
 static func _local_doubleheader_d1(value: Dictionary) -> SeasonState:
-	if not Archive.C.keys(value.offer,["route","source_close","retry_pages","head_sha256","basis_sha256"]) \
+	if not _route_value(value) or not Archive.C.keys(value.offer,["route","source_close","retry_pages","head_sha256","basis_sha256"]) \
 			or value.receipt.get("finish")!="champion" or not Progress.valid(value.aggregate) \
 			or not value.aggregate.titles.get("doubleheader:0",false) or value.aggregate.titles.has("doubleheader:1"): return null
 	var saved_career: Variant=value.current.get("career")
@@ -3041,7 +3041,15 @@ static func _local_doubleheader_d1(value: Dictionary) -> SeasonState:
 		if not physical is Dictionary or not physical.get("pending") is Dictionary: return null
 		if not physical.pending.is_empty() and not doubleheader_d1_round_hold(physical.pending,rounds.size()): return null
 		paid.physical.pending=physical.pending.duplicate(true)
-		return paid if Archive.C.same(_capture_doubleheader_d1_opening_paid(paid),value.current) else null
+		var cpu: Array=value.get("cpu_playoffs",[])
+		if cpu.is_empty():
+			return paid if Archive.C.same(_capture_doubleheader_d1_opening_paid(paid),value.current) else null
+		var sealed:=_capture_doubleheader_d1_opening_paid(paid)
+		if sealed.is_empty(): return null
+		var playoff:=Paired._project_earned_cpu_bracket(paid,cpu)
+		if cpu.size()==3:
+			return playoff.get("settlement") if Archive.C.same(playoff.get("current"),value.current) else null
+		return paid if playoff.get("fixture",{}).get("id")==30+cpu.size() and Archive.C.same(sealed,value.current) else null
 
 	return session if _attach_d1_opening_hold(session,value.current) and Archive.C.same(_capture_doubleheader_d1_draft(session),value.current) else null
 
@@ -3330,6 +3338,13 @@ static func _route_value(value: Variant) -> bool:
 		if value.has("rounds"):
 			if doubleheader_d1_opening_journal(value).is_empty(): return false
 			d1_fields.append("rounds")
+		if value.has("cpu_playoffs"):
+			var rounds:=doubleheader_d1_journal(value)
+			var cpu: Variant=value.cpu_playoffs
+			if rounds.size()!=DOUBLEHEADER_D1_PAID_LIMIT or not cpu is Array or cpu.size() not in [1,2,3]: return false
+			for i: int in range(cpu.size()):
+				if not cpu[i] is Dictionary or not Paired._bound_report(cpu[i],30+i): return false
+			d1_fields.append("cpu_playoffs")
 		return Archive.C.keys(value,d1_fields) \
 			and value.kind==KIND and Archive.C.whole(value.version,1,1) and value.head is Dictionary \
 			and value.current is Dictionary and value.aggregate is Dictionary and value.receipt is Dictionary
