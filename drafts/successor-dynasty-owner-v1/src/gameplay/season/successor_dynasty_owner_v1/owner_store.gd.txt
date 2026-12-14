@@ -108,6 +108,7 @@ static var _owner_bytes: PackedByteArray = PackedByteArray()
 const EquipmentBase = preload("earned_equipment_base.gd")
 const EarnedNamedBase = preload("earned_named_base.gd")
 static var _installed_equipment_bound: PackedByteArray
+static var _d1_verified_shop: Dictionary={}
 static var _installed_named_base_bound: PackedByteArray
 static var _installed_equipment_d2_bound: PackedByteArray
 static var _installed_equipment_d3_bound: PackedByteArray
@@ -807,6 +808,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 	return same
 
 static func _invalidate() -> void:
+	_d1_verified_shop={}
 	_standard_scramble_pregame_pages=PackedStringArray()
 	_standard_d3_pregame_pages=PackedStringArray()
 	_dugout_d4_verified_carried_basis={}
@@ -24340,6 +24342,60 @@ static func _reopen_doubleheader_shop_checkpoint(expected: PackedByteArray) -> D
 	return {} if view.is_empty() or copy==null or not copy.build._visit.open or not _matches(expected) else {"view":view,"session":copy}
 
 
+# A completed strict read outlives its temporary worker, but only the
+# exact installed App/revision may consume this one-shot in-memory proof.
+static func _take_verified_d1_first_shop(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if _d1_verified_shop.is_empty() or _d1_verified_shop.expected!=expected \
+			or not _installed_dugout_d1_shop_app(app) or _d1_verified_shop.app.get_ref()!=app \
+			or _installed_named_base_bound!=expected or _ticket!=null: return {}
+	var proof:=_d1_verified_shop
+	_d1_verified_shop={}
+	var draft: SeasonState=proof.session
+	var reader: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+	var live: Dictionary=reader._doubleheader_first_pair_checkpoint_binding(expected,draft.round_index)
+	if live.get("pins")!=proof.pins or not _doubleheader_career_checkpoint_shape(draft,live.source) \
+			or not EarnedNamedBase.paired_shop_window(draft) or draft.build._visit.open: return {}
+	return {"session":draft,"source":live.source,"pins":proof.pins}
+
+
+# A first Visit Open changes only the deterministic shop journal. No purchase
+# or game result uses this proof. The write still compares the live revision.
+static func _open_verified_d1_first_shop(app: Variant,expected: PackedByteArray) -> Dictionary:
+	var proof:=_take_verified_d1_first_shop(app,expected)
+	if proof.is_empty(): return {}
+	var refuse: Dictionary={"handled":true}
+	var draft: SeasonState=proof.session
+	var leg: int=draft.round_index
+	var before: Dictionary=proof.source.named_base
+	if leg not in [3,5,7,9] or before.rounds.size()!=leg or not before.rounds.back().shop.is_empty(): return refuse
+	var rev: int=draft.build.revision()
+	var command: Dictionary={"id":"shop-open:%d"%rev,"rev":rev,"op":"open"}
+	var next:=EarnedNamedBase.paired_shop_step(draft,command)
+	if next==null or next.cash()!=draft.cash() or not Codec.same(next.build._bank.view(),draft.build._bank.view()): return refuse
+	var value:=before.duplicate(true)
+	value.current=Adapter.Ordinary._capture_structural(next)
+	if value.current.is_empty(): return refuse
+	for field: String in ["opponents","ownership","physical","state"]:
+		if not Codec.same(value.current[field],before.current[field]): return refuse
+	value.rounds[-1].shop.append(command.duplicate())
+	var staged:=_native_materialize(value)
+	if staged.is_empty() or not EarnedNamedBase._route_value(staged.value): return refuse
+	var native: SeasonState=Adapter.Ordinary._restore_shape(staged.value.current,false)
+	if native==null or native.cash()!=draft.cash() or not native.build._visit.open \
+			or not Codec.same(native.build._bank.view(),draft.build._bank.view()): return refuse
+	var copy: SeasonState=native.fork_live()
+	if copy==null or not copy.build._visit.open or saving or _ticket!=null or _installed_named_base_bound!=expected \
+			or not _matches(expected): return refuse
+	var reader: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+	if reader._doubleheader_first_pair_checkpoint_binding(expected,leg).get("pins")!=proof.pins: return refuse
+	saving=true
+	var committed:=_write_exact_bytes(staged.bytes,expected)
+	saving=false
+	if not committed: return refuse
+	_installed_named_base_bound=staged.bytes
+	return {"handled":true,"shop":{"view":_installed_named_base_view(staged.bytes,staged.value,native),"session":copy}}
+
+
 static func open_installed_dugout_d1_shop(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_shop_app(app) or app.season!=null: return {}
 	var expected: PackedByteArray=app.saved_bytes
@@ -24349,6 +24405,8 @@ static func open_installed_dugout_d1_shop(app: Variant) -> Dictionary:
 		var entry:=EarnedNamedBase.equipment_d4_shop_entry(d4.equipment_d4,EarnedNamedBase.local_equipment_d4(d4.equipment_d4))
 		return {} if entry.is_empty() else {"view":app.installed_dugout_d1_draft,"session":entry.session}
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_paid":
+		var exact:=_open_verified_d1_first_shop(app,expected)
+		if exact.get("handled",false): return exact.get("shop",{})
 		var paired:=_reopen_doubleheader_shop_checkpoint(expected)
 		if not paired.is_empty(): return paired
 	if app.installed_dugout_d1_draft.get("state") in ["equipment_d3_opening_paid","equipment_d3_game_two_paid","equipment_d3_later_paid"]:
