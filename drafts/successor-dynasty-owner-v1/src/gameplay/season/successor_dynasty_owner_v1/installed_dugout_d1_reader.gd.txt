@@ -448,8 +448,10 @@ func open_doubleheader_compat_held(app: Node, expected: PackedByteArray) -> Dict
 		if not committed or Store.raw()!=plan.bytes: return {}
 	Store._invalidate()
 	Store._installed_named_base_bound=plan.bytes
-	if plan.get("paid_round")==2 and not plan.get("active_hold",false):
-		_remember_doubleheader_first_pair(expected,session)
+	if plan.paid and not plan.active_hold:
+		var paid_leg:=_doubleheader_compat_checkpoint_round(plan.bytes)
+		if paid_leg!=0:
+			_remember_doubleheader_first_pair(plan.bytes,session,paid_leg)
 	Store._d1_verified_shop={}
 	if plan.paid and not plan.active_hold and session.round_index in [3,5,7,9] \
 			and Store.EarnedNamedBase.paired_shop_window(session) and not session.build._visit.open:
@@ -459,8 +461,20 @@ func open_doubleheader_compat_held(app: Node, expected: PackedByteArray) -> Dict
 	return view
 
 # The same disposable checkpoint format used by the other installed careers.
-# Only a proved complete D1 first pair is eligible. Bind the approved native
-# pair and every parked title input in addition to the live immutable pages.
+# Keep the original first-pair lane. The same storage also accepts the paid
+# ninth round after the first Shop visit; pre-visit still needs its strict
+# read for the one-use Shop handoff. No currency or game write uses this image.
+static func _doubleheader_compat_checkpoint_round(expected: PackedByteArray) -> int:
+	var record: Variant=Store.Owner._bytes_value(expected)
+	if not record is Dictionary or not Store.EarnedNamedBase.doubleheader_d1(record): return 0
+	var rows:=Store.EarnedNamedBase.doubleheader_d1_journal(record)
+	if rows.size()==2: return 2
+	if rows.size()==9:
+		var shop: Array=rows.back().shop
+		if shop.size()==1 and shop[0].get("op")=="open": return 9
+	return 0
+
+# Bind the approved native pair, every parked title input, and live pages.
 static func _doubleheader_first_pair_checkpoint_binding(expected: PackedByteArray, paid_leg: int=2) -> Dictionary:
 	if not OS.has_feature(Store.EarnedNamedBase.DOUBLEHEADER_D1_COMPAT_FEATURE) \
 			or not ResourceLoader.exists(COMPAT_GATE): return {}
@@ -490,33 +504,36 @@ static func _doubleheader_first_pair_checkpoint_binding(expected: PackedByteArra
 	pins.append_array(PackedStringArray(staged.stage_pins))
 	return {"source":active,"pins":pins}
 
-static func _doubleheader_first_pair_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+static func _doubleheader_first_pair_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray,paid_leg: int) -> bool:
 	if Store.saving or Store._installed_named_base_bound!=expected: return false
-	var live:=_doubleheader_first_pair_checkpoint_binding(expected)
+	var live:=_doubleheader_first_pair_checkpoint_binding(expected,paid_leg)
 	return live.get("pins")==pins
 
 # Only strict Continue calls the producer, after it has verified the old
 # archive and natively reconstructed the currently committed payout.
-static func _remember_doubleheader_first_pair(expected: PackedByteArray, session: SeasonState) -> void:
-	var live:=_doubleheader_first_pair_checkpoint_binding(expected)
+static func _remember_doubleheader_first_pair(expected: PackedByteArray,session: SeasonState,paid_leg: int) -> void:
+	if paid_leg==9 and not session.build._visit.open: return
+	var live:=_doubleheader_first_pair_checkpoint_binding(expected,paid_leg)
 	if live.is_empty(): return
 	var image:=Store.CareerCheckpointCodec.capture_checkpoint_image(session,Store._doubleheader_career_checkpoint_shape.bind(live.source))
 	if image.is_empty(): return
 	Store._publish_local_checkpoint(Store.CAREER_CHECKPOINT_IMAGE,Store.CAREER_CHECKPOINT_KEY,Store.CAREER_CHECKPOINT_DOMAIN,
-		Store.CAREER_CHECKPOINT_LIMIT,expected,live.pins,image,_doubleheader_first_pair_checkpoint_current.bind(expected,live.pins))
+		Store.CAREER_CHECKPOINT_LIMIT,expected,live.pins,image,_doubleheader_first_pair_checkpoint_current.bind(expected,live.pins,paid_leg))
 
 static func open_doubleheader_first_pair_checkpoint(expected: PackedByteArray) -> Dictionary:
 	if not FileAccess.file_exists(Store.CAREER_CHECKPOINT_IMAGE): return {}
-	var live:=_doubleheader_first_pair_checkpoint_binding(expected)
+	var paid_leg:=_doubleheader_compat_checkpoint_round(expected)
+	if paid_leg==0: return {}
+	var live:=_doubleheader_first_pair_checkpoint_binding(expected,paid_leg)
 	if live.is_empty(): return {}
 	var raw:=Store._read_local_checkpoint(Store.CAREER_CHECKPOINT_IMAGE,Store.CAREER_CHECKPOINT_KEY,Store.CAREER_CHECKPOINT_DOMAIN,
 		Store.CAREER_CHECKPOINT_LIMIT,expected,live.pins)
 	var draft:=Store.CareerCheckpointCodec.hydrate_checkpoint_image(raw,Store._doubleheader_career_checkpoint_shape.bind(live.source))
-	if draft==null or Store.raw()!=expected: return {}
-	var checked:=_doubleheader_first_pair_checkpoint_binding(expected)
+	if draft==null or (paid_leg==9 and not draft.build._visit.open) or Store.raw()!=expected: return {}
+	var checked:=_doubleheader_first_pair_checkpoint_binding(expected,paid_leg)
 	if checked.get("pins")!=live.pins: return {}
 	var view:=Store._installed_named_base_view(expected,live.source.named_base,draft)
-	if view.get("state")!="doubleheader_paid" or view.get("round")!=2 or view.get("tier")!=1: return {}
+	if view.get("state")!="doubleheader_paid" or view.get("round")!=paid_leg or view.get("tier")!=1: return {}
 	Store._invalidate()
 	Store._installed_named_base_bound=expected.duplicate()
 	return view
