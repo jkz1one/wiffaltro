@@ -2973,6 +2973,89 @@ static func stage_installed_doubleheader_d1(source: Dictionary,source_session: S
 		"current":current,"aggregate":staged.aggregate,"receipt":source.club_close.receipt.duplicate(true)},
 		"draft":staged.draft,"page":staged.page}
 
+const DOUBLEHEADER_D1_RETRY_SOURCE_IMAGE: String="doubleheader-d1-retry-source-v1"
+
+# All 23 report objects have a second representation in the paid and CPU
+# journals. Store one copy only, after exact equality, under the existing
+# immutable-page primitive limits. Restore must match the original digest.
+static func _doubleheader_d1_retry_reports(source: Dictionary) -> Array:
+	var rounds:=doubleheader_d1_journal(source)
+	var cpu: Variant=source.get("cpu_playoffs")
+	if rounds.size()!=10 or not cpu is Array or cpu.size()!=3: return []
+	var reports: Array=[]
+	for row: Dictionary in rounds: reports.append_array(row.pending.reports)
+	reports.append_array(cpu)
+	return reports if reports.size()==23 else []
+
+static func _doubleheader_d1_retry_source_image(source: Dictionary) -> Dictionary:
+	if not _route_value(source) or not doubleheader_d1(source) or not source.has("cpu_close") \
+			or not source.current.get("physical") is Dictionary: return {}
+	var reports:=_doubleheader_d1_retry_reports(source)
+	if reports.is_empty() or not Archive.C.same(source.current.physical.get("reports"),reports): return {}
+	var body:=source.duplicate()
+	body.current=source.current.duplicate()
+	body.current.physical=source.current.physical.duplicate()
+	body.current.physical.erase("reports")
+	return {"kind":DOUBLEHEADER_D1_RETRY_SOURCE_IMAGE,"source_sha256":Life.digest(source),"body":body}
+
+# Structural roundtrip only. It never replaces strict replay of this source
+# or further re-derivation of the banked close.
+static func restore_doubleheader_d1_retry_source(image: Dictionary) -> Dictionary:
+	if not Archive.C.keys(image,["kind","source_sha256","body"]) or image.kind!=DOUBLEHEADER_D1_RETRY_SOURCE_IMAGE \
+			or not Archive._digest(image.source_sha256) or not image.body is Dictionary: return {}
+	var body: Dictionary=image.body.duplicate()
+	if not _route_value(body) or not doubleheader_d1(body) or not body.has("cpu_close") \
+			or not body.current.get("physical") is Dictionary or body.current.physical.has("reports"): return {}
+	var reports:=_doubleheader_d1_retry_reports(body)
+	if reports.is_empty(): return {}
+	body.current=body.current.duplicate()
+	body.current.physical=body.current.physical.duplicate()
+	body.current.physical.reports=reports
+	return body if Life.digest(body)==image.source_sha256 else {}
+
+# Detached same-tier retry proposal. No installed offer or write authority
+# is issued. Re-derive the already banked missed close; never mint a title,
+# reward, or another receipt to make the next draft.
+static func stage_doubleheader_d1_missed_retry(source: Dictionary,terminal: SeasonState) -> Dictionary:
+	if not _route_value(source) or not doubleheader_d1(source) or not source.has("cpu_close") \
+			or terminal==null or terminal.career==null or terminal.phase!=SeasonState.Phase.COMPLETE \
+			or terminal.round_index!=DOUBLEHEADER_D1_PAID_LIMIT or terminal.results.size()!=33: return {}
+	var api:=Archive._owner()
+	var prior:=Archive._head(Archive._wire(source.head))
+	if prior.is_empty() or prior.ordinal!=4 or prior.pages!=page_ids(source) or prior.pages.size()!=3 \
+			or not Archive.C.same(api.Adapter.Ordinary._capture_structural(terminal),source.current): return {}
+	var closed: Dictionary=source.cpu_close
+	var exact:=cpu_close_record(source,terminal)
+	if exact.is_empty() or not Archive.C.same(exact,closed): return {}
+	var bank: Dictionary=closed.aggregate
+	if not Progress.valid(bank) or bank.closed!=4 or bank.titles!=source.aggregate.titles \
+			or Life.digest(bank)!=closed.aggregate_sha256: return {}
+	var record:=closed.duplicate()
+	record.erase("aggregate")
+	record.native_session_sha256=closed.session_sha256
+	var image:=_doubleheader_d1_retry_source_image(source)
+	if image.is_empty(): return {}
+	record.session_sha256=Life.digest(image)
+	var appended:=Archive.make_page_and_head(Archive._wire(prior),image,record)
+	if appended.is_empty(): return {}
+	var head:=Archive._head(appended.head)
+	if head.is_empty() or head.ordinal!=5 or head.pages.slice(0,3)!=prior.pages \
+			or head.pages.back()!=Archive._hash(appended.page): return {}
+	var old_basis: Dictionary=terminal.career.start_basis
+	var lineage: String=old_basis.lineage
+	var seed: int=("ordinary:%s:5:nextseed"%lineage).hash() & 0x7fffffff
+	var runtime: Script=api.Adapter.OrdinaryRuntime
+	var fresh: Dictionary=runtime.CommonStart.make(seed,lineage,5,4,Life.digest(bank),api.Common.projection_from(bank,old_basis))
+	var basis: Dictionary=runtime.CommonStart.bind_earned_doubleheader_d1_retry(fresh,head.pages,closed.id,Archive._hash(appended.head))
+	if basis.is_empty(): return {}
+	var draft: SeasonState=runtime.create_earned_doubleheader_d1_draft(basis)
+	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() \
+			or draft.build.cash()!=0 or not Archive.C.same(draft.career.start_basis,basis): return {}
+	var current:=_capture_doubleheader_d1_draft(draft)
+	if current.is_empty(): return {}
+	return {"draft":draft,"page":appended.page,"head":head,"aggregate":bank.duplicate(true),"current":current}
+
+
 # Reuse the ordinary canonical field shape, but never grant generic capture.
 # Only a native draft produced by the fixed constructor may be serialized.
 static func _capture_doubleheader_d1_draft(session: SeasonState) -> Dictionary:
