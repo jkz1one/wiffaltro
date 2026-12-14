@@ -3048,7 +3048,10 @@ static func _local_doubleheader_d1(value: Dictionary) -> SeasonState:
 		if sealed.is_empty(): return null
 		var playoff:=Paired._project_earned_cpu_bracket(paid,cpu)
 		if cpu.size()==3:
-			return playoff.get("settlement") if Archive.C.same(playoff.get("current"),value.current) else null
+			if not Archive.C.same(playoff.get("current"),value.current): return null
+			var terminal: SeasonState=playoff.get("settlement")
+			if value.has("cpu_close") and not Archive.C.same(value.cpu_close,cpu_close_record(value,terminal)): return null
+			return terminal
 		return paid if playoff.get("fixture",{}).get("id")==30+cpu.size() and Archive.C.same(sealed,value.current) else null
 
 	return session if _attach_d1_opening_hold(session,value.current) and Archive.C.same(_capture_doubleheader_d1_draft(session),value.current) else null
@@ -3178,9 +3181,11 @@ static func cpu_close_record(value: Dictionary, session: SeasonState) -> Diction
 	var basis: Dictionary=session.career.start_basis
 	var id: String="%s:%d:close"%[basis.get("lineage",""),int(basis.ordinal)]
 	if Life.digest(value.aggregate)!=basis.get("common_sha256"): return {}
-	var fold:=Progress.fold_installed_doubleheader_missed(value.aggregate,session,id)
+	var d1:=doubleheader_d1(value)
+	var fold:=Progress.fold_installed_doubleheader_d1_missed(value.aggregate,session,id) if d1 \
+		else Progress.fold_installed_doubleheader_missed(value.aggregate,session,id)
 	if fold.is_empty() or fold.receipt.get("finish")!="missed" or fold.aggregate.titles!=value.aggregate.titles: return {}
-	return {"id":id,"ordinal":int(basis.ordinal),"reason":"complete","league":"doubleheader","tier":0,
+	return {"id":id,"ordinal":int(basis.ordinal),"reason":"complete","league":"doubleheader","tier":int(d1),
 		"session_sha256":Life.digest(value.current),"aggregate_sha256":Life.digest(fold.aggregate),
 		"aggregate":fold.aggregate,"receipt":fold.receipt}
 
@@ -3238,10 +3243,10 @@ static func _club_managed_close_from_terminal(value: Dictionary,session: SeasonS
 static func _cpu_close_shape(close: Variant) -> bool:
 	return _cpu_close_shape_for(close,"missed")
 
-static func _cpu_close_shape_for(close: Variant,finish: String) -> bool:
+static func _cpu_close_shape_for(close: Variant,finish: String,ordinal: int=3,tier: int=0) -> bool:
 	return Archive.C.keys(close,["id","ordinal","reason","league","tier","session_sha256","aggregate_sha256","aggregate","receipt"]) \
-		and Progress._close_id(close.id) and Archive.C.whole(close.ordinal,3,3) and close.reason=="complete" \
-		and close.league=="doubleheader" and Archive.C.whole(close.tier,0,0) \
+		and Progress._close_id(close.id) and Archive.C.whole(close.ordinal,ordinal,ordinal) and close.reason=="complete" \
+		and close.league=="doubleheader" and Archive.C.whole(close.tier,tier,tier) \
 		and Archive._digest(close.session_sha256) and Archive._digest(close.aggregate_sha256) \
 		and close.aggregate is Dictionary and close.receipt is Dictionary and close.receipt.get("finish")==finish
 
@@ -3345,6 +3350,10 @@ static func _route_value(value: Variant) -> bool:
 			for i: int in range(cpu.size()):
 				if not cpu[i] is Dictionary or not Paired._bound_report(cpu[i],30+i): return false
 			d1_fields.append("cpu_playoffs")
+		if value.has("cpu_close"):
+			var close: Variant=value.cpu_close
+			if value.get("cpu_playoffs",[]).size()!=3 or not _cpu_close_shape_for(close,"missed",4,1): return false
+			d1_fields.append("cpu_close")
 		return Archive.C.keys(value,d1_fields) \
 			and value.kind==KIND and Archive.C.whole(value.version,1,1) and value.head is Dictionary \
 			and value.current is Dictionary and value.aggregate is Dictionary and value.receipt is Dictionary
