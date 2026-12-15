@@ -473,18 +473,19 @@ func open_doubleheader_compat_held(app: Node, expected: PackedByteArray) -> Dict
 			Store._d1_verified_shop={"app":weakref(app),"expected":expected,"session":session,"pins":pins.pins}
 	return view
 
-# Reuse the ordinary career checkpoint for the qualified paid pairs.
-# Odd legs still use strict Continue for the one-use Shop handoff, except
-# for the existing ninth-leg case after its first Shop visit. Held results
-# and postseason remain outside this route. No game write uses this image.
+# Reuse the ordinary career checkpoint at a fully paid regular boundary.
+# Before the between-game Shop opens, the exact installed App may recover
+# the same one-use visit proof as strict Continue. Keep the already-open
+# ninth-leg case. Held results, other Shop histories and postseason stay strict.
 static func _doubleheader_compat_checkpoint_round(expected: PackedByteArray) -> int:
 	var record: Variant=Store.Owner._bytes_value(expected)
 	if not record is Dictionary or not Store.EarnedNamedBase.doubleheader_d1(record): return 0
 	var rows:=Store.EarnedNamedBase.doubleheader_d1_journal(record)
-	if rows.size() in [2,4]: return rows.size()
-	if rows.size()==9:
+	if rows.size() in [2,4,6,8]: return rows.size()
+	if rows.size() in [3,5,7,9]:
 		var shop: Array=rows.back().shop
-		if shop.size()==1 and shop[0].get("op")=="open": return 9
+		if shop.is_empty() or (rows.size()==9 and shop.size()==1 and shop[0].get("op")=="open"):
+			return rows.size()
 	return 0
 
 # Bind the approved native pair, every parked title input, and live pages.
@@ -545,20 +546,31 @@ static func hydrate_doubleheader_compat_checkpoint(expected: PackedByteArray,req
 	var raw:=Store._read_local_checkpoint(Store.CAREER_CHECKPOINT_IMAGE,Store.CAREER_CHECKPOINT_KEY,Store.CAREER_CHECKPOINT_DOMAIN,
 		Store.CAREER_CHECKPOINT_LIMIT,expected,live.pins)
 	var draft:=Store.CareerCheckpointCodec.hydrate_checkpoint_image(raw,Store._doubleheader_career_checkpoint_shape.bind(live.source))
-	if draft==null or (paid_leg==9 and not draft.build._visit.open) or Store.raw()!=expected: return {}
+	if draft==null or Store.raw()!=expected: return {}
+	var between_games: bool=paid_leg in [3,5,7,9]
+	if between_games:
+		var rows:=Store.EarnedNamedBase.doubleheader_d1_journal(live.source.named_base)
+		var shop: Array=rows.back().shop
+		if draft.build._visit.open!=(not shop.is_empty()): return {}
 	var checked:=_doubleheader_first_pair_checkpoint_binding(expected,paid_leg)
 	if checked.get("pins")!=live.pins: return {}
 	var view:=Store._installed_named_base_view(expected,live.source.named_base,draft)
 	if view.get("state")!="doubleheader_paid" or view.get("round")!=paid_leg or view.get("tier")!=1: return {}
 	var source: Dictionary=checked.source
 	source.draft=draft
-	return {"view":view,"source":source}
+	return {"view":view,"source":source,"pins":checked.pins}
 
-static func open_doubleheader_first_pair_checkpoint(expected: PackedByteArray) -> Dictionary:
+static func open_doubleheader_first_pair_checkpoint(expected: PackedByteArray,app: Node=null) -> Dictionary:
 	var proof:=hydrate_doubleheader_compat_checkpoint(expected)
 	if proof.is_empty(): return {}
+	var draft: SeasonState=proof.source.draft
+	var first_shop: bool=draft.round_index in [3,5,7,9] and not draft.build._visit.open
+	if first_shop and (not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
+			or not Store.EarnedNamedBase.paired_shop_window(draft)): return {}
 	Store._invalidate()
 	Store._installed_named_base_bound=expected.duplicate()
+	if first_shop:
+		Store._d1_verified_shop={"app":weakref(app),"expected":expected,"session":draft,"pins":proof.pins}
 	return proof.view
 
 static func _selected_source(part: String,worker: bool=false) -> Dictionary:
