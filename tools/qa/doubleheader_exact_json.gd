@@ -42,6 +42,17 @@ func _ready() -> void:
 		ok=ok and next_file!=null and next_file.store_buffer(materialized.get("bytes",PackedByteArray()))
 		if next_file!=null: next_file.close()
 		ok=ok and Store.Codec.same(Owner._bytes_value(FileAccess.get_file_as_bytes(PATH+".next")),fixture)
+		# Postseason appends must also re-encode older paid workload unchanged.
+		# These are synthetic shapes, not admitted reports or close records.
+		var history: Dictionary={"rounds":[source],"offer":{"route":Store.EarnedNamedBase.DOUBLEHEADER_TO_D1}}
+		history.cpu_playoffs=[{"fixture":30,"score":[17,12]}]
+		var playoff:=Store._native_materialize(history,Store.EarnedNamedBase.doubleheader_d1(history))
+		ok=ok and not playoff.is_empty() and Store.Codec.same(playoff.value,history)
+		if not playoff.is_empty():
+			var closed: Dictionary=Owner._bytes_value(playoff.bytes)
+			closed.cpu_close={"bank":39}
+			var banked:=Store._native_materialize(closed,Store.EarnedNamedBase.doubleheader_d1(closed))
+			ok=ok and not banked.is_empty() and Store.Codec.same(banked.value,closed)
 	else:
 		var ordinary_fixture:=Store._native_materialize(source)
 		if Engine.get_version_info().get("hex")==0x040603:
