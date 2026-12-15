@@ -747,14 +747,53 @@ static func _native_encoded(data: Dictionary) -> PackedByteArray:
 	return _native_materialize(data).get("bytes",PackedByteArray())
 
 
-static func _native_materialize(data: Dictionary) -> Dictionary:
-	var bytes: PackedByteArray=JSON.stringify(data,"",true,true).to_utf8_buffer()
+static func _native_materialize(data: Dictionary, repair_doubleheader: bool=false) -> Dictionary:
+	var wire:=JSON.stringify(data,"",true,true)
+	var bytes:=wire.to_utf8_buffer()
 	if bytes.is_empty() or bytes.size()>MAX_BYTES: return {}
-	# The checked native JSON object and bytes come from this one parse. A
-	# caller that also needs the materialization must not parse it again.
 	var parser:=JSON.new()
-	if parser.parse(bytes.get_string_from_utf8())!=OK or not Codec.same(parser.data,data): return {}
+	if parser.parse(wire)!=OK: return {}
+	if Codec.same(parser.data,data): return {"bytes":bytes,"value":parser.data}
+	if not repair_doubleheader: return {}
+
+	# Godot 4.6 can parse some of its own scientific notation one ULP
+	# away. Try an equivalent decimal spelling, never a rounded value.
+	var tokens: Dictionary={}
+	if not _doubleheader_json_numbers(data,parser.data,tokens) or tokens.is_empty(): return {}
+	for token: String in tokens:
+		# Ignore keys and strings, including escaped quotes and numeric lookalikes.
+		var pattern:=r'"(?:[^"\\]|\\.)*"(*SKIP)(*F)|(?<=[\[:,])'+token.replace(".","\\.")+r'(?=[,\]}])'
+		var scanner:=RegEx.create_from_string(pattern)
+		if not scanner.is_valid(): return {}
+		wire=scanner.sub(wire,tokens[token],true)
+	bytes=wire.to_utf8_buffer()
+	if bytes.size()>MAX_BYTES or parser.parse(wire)!=OK or not Codec.same(parser.data,data): return {}
 	return {"bytes":bytes,"value":parser.data}
+
+static func _doubleheader_json_numbers(source: Variant, parsed: Variant, tokens: Dictionary) -> bool:
+	if source is Dictionary and parsed is Dictionary:
+		if source.size()!=parsed.size(): return false
+		for key: Variant in source:
+			var json_key:=str(key) if key is int else key as String
+			if not (key is int or key is String) or not parsed.has(json_key) \
+					or not _doubleheader_json_numbers(source[key],parsed[json_key],tokens): return false
+		return true
+	if source is Array and parsed is Array:
+		if source.size()!=parsed.size(): return false
+		for i in range(source.size()):
+			if not _doubleheader_json_numbers(source[i],parsed[i],tokens): return false
+		return true
+	if Codec.same(source,parsed): return true
+	if typeof(source)!=TYPE_FLOAT or typeof(parsed)!=TYPE_FLOAT or not is_finite(source) or not is_finite(parsed): return false
+	var token:=JSON.stringify(source,"",true,true)
+	var exponent:=token.find("e")
+	if exponent<0 or token.find(".")<0: return false
+	if tokens.has(token): return JSON.parse_string(tokens[token])==source
+	if tokens.size()>=8: return false
+	var alternate:=token.insert(exponent,"0")
+	if JSON.parse_string(alternate)!=source: return false
+	tokens[token]=alternate
+	return true
 
 static func _write_data(data: Dictionary, expected: PackedByteArray) -> bool:
 	var bytes := _native_encoded(data)
@@ -20636,7 +20675,7 @@ static func _write_installed_doubleheader_checkpoint(source: Dictionary,expected
 	if not rounds.is_empty(): value.rounds=rounds.duplicate(true)
 	value.current=EarnedNamedBase.capture_current(value,candidate)
 	if value.current.is_empty(): return {}
-	var materialized:=_native_materialize(value)
+	var materialized:=_native_materialize(value,EarnedNamedBase.doubleheader_d1(value))
 	if materialized.is_empty(): return {}
 	var native:=EarnedNamedBase.local_draft(materialized.value,true)
 	# Compare only the single captured native image, already checked against
