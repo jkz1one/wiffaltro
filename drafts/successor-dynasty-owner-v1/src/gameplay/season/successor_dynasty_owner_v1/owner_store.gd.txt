@@ -20566,9 +20566,10 @@ static func _open_installed_doubleheader_match(app: Variant,expected: PackedByte
 	var postseason: bool=not app.installed_dugout_d1_draft.get("club_semifinal",{}).is_empty()
 	var source: Dictionary={}
 	if not postseason and expected==_installed_named_base_bound and _installed_dugout_d1_lane() \
-			and app.installed_dugout_d1_draft.get("round")==9 and app.installed_dugout_d1_draft.get("tier")==1:
+			and app.installed_dugout_d1_draft.get("tier")==1:
 		var reader: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
-		var verified: Dictionary=reader.hydrate_doubleheader_compat_checkpoint(expected,9)
+		var leg: int=int(app.installed_dugout_d1_draft.get("round",-1))
+		var verified: Dictionary=reader.hydrate_doubleheader_compat_checkpoint(expected,leg)
 		if not verified.is_empty() and _matches(expected): source=verified.source
 	if source.is_empty():
 		source=_bound_installed_club_semifinal(expected) if postseason else _bound_installed_named_game(expected)
@@ -20594,13 +20595,39 @@ static func _open_installed_doubleheader_match(app: Variant,expected: PackedByte
 	_installed_dugout_d1_play={"app":weakref(app),"bytes":expected.duplicate(),"season":live,"state":state,
 		"lab":weakref(app.lab),"field":field,"fixture":int(opening.fixture.id),
 		"club_semifinal":postseason,"pair_binding":opening.binding.duplicate(true)}
+	if not postseason and EarnedNamedBase.doubleheader_d1(source.named_base) \
+			and OS.has_feature(EarnedNamedBase.DOUBLEHEADER_D1_COMPAT_FEATURE) and source.pages.size()==3:
+		var backup:=_base_archive_member(INSTALLED_PATH+".bak")
+		if backup.get("present",false) and _matches(expected):
+			# The pregame owner is not the match's mutable fork. Recheck
+			# custody before reusing this one exact detached source.
+			_installed_dugout_d1_play.verified_pair_source={"draft":paired,"previous":Owner._hash(backup.bytes),"pages":source.pages.duplicate()}
 	return installed_dugout_d1_match_bound(app)
+
+static func _take_managed_doubleheader_d1_source(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not installed_dugout_d1_match_bound(app) or expected!=_installed_named_base_bound \
+			or not OS.has_feature(EarnedNamedBase.DOUBLEHEADER_D1_COMPAT_FEATURE) or not _installed_dugout_d1_lane(): return {}
+	var retained: Dictionary=_installed_dugout_d1_play.get("verified_pair_source",{})
+	if retained.is_empty(): return {}
+	var live:=_installed_dugout_d1_source()
+	var backup:=_base_archive_member(INSTALLED_PATH+".bak")
+	if live.get("bytes")!=expected or live.get("pages")!=retained.pages \
+			or not live.has("named_base") or not EarnedNamedBase.doubleheader_d1(live.named_base) \
+			or not backup.get("present",false) or Owner._hash(backup.bytes)!=retained.previous or not _matches(expected):
+		return {}
+	var detached: SeasonState=retained.draft
+	if detached==null or detached==app.season or not detached.physical.pending.is_empty() \
+			or not Codec.same(Adapter.Ordinary._capture_structural(detached),live.named_base.current):
+		return {}
+	live.draft=detached
+	return live
 
 static func _save_installed_doubleheader_managed(app: Variant,expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or not installed_dugout_d1_match_bound(app): return {}
 	if _installed_dugout_d1_play.get("club_managed_final",false): return _save_installed_club_managed_final(app,expected)
 	if _installed_dugout_d1_play.get("club_semifinal",false): return _save_installed_club_semifinal(app,expected)
-	var source:=_bound_installed_named_game(expected)
+	var source:=_take_managed_doubleheader_d1_source(app,expected) if _installed_dugout_d1_play.has("verified_pair_source") \
+		else _bound_installed_named_game(expected)
 	if source.is_empty() or not source.has("named_base") or EarnedNamedBase.target(source.named_base)!="doubleheader" \
 			or not source.draft.physical.pending.is_empty() \
 			or not Codec.same(EarnedNamedBase.capture_current(source.named_base,app.season),source.named_base.current): return {}
