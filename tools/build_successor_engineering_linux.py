@@ -42,6 +42,7 @@ CAREER_BOOTSTRAP = 'res://career_linux_bootstrap/entry.tscn'
 CAREER_FEATURE = 'wiffaltro_linux_career_qualification'
 FORWARD_CAREER_FEATURE = 'wiffaltro_catalog_forward_v1'
 FORWARD_CAREER_DIR = 'WiffaltroCareerForwardQualification-v1'
+DOUBLEHEADER_D1_FEATURE = 'wiffaltro_doubleheader_d1_compat_v1'
 FORWARD_CATALOG_PATHS = {
     'src/gameplay/pitching/working_pitch_catalog_v6_forward.gd': (
         'src/gameplay/pitching/working_pitch_catalog_v6.gd', 'working_pitch_catalog_v6.gd.txt'),
@@ -142,10 +143,11 @@ def apply_forward_catalog(repo, project, assembly):
 
 
 def qualify(repo, root, editor, templates, paid=None, backup=None, starter=False, archive_read=False,
-            career=False, career_forward=False):
+            career=False, career_forward=False, doubleheader_d1=False):
     no_save = paid is None
     assert no_save == (backup is None) and (not (starter or archive_read or career) or no_save)
     assert sum((starter, archive_read, career)) <= 1 and (not career_forward or career)
+    assert not doubleheader_d1 or career_forward
     identity = clean_identity(repo) if no_save else None
     user_dir = STARTER_DIR if starter else USER_DIR
     bootstrap = STARTER_BOOTSTRAP if starter else BOOTSTRAP
@@ -165,6 +167,9 @@ def qualify(repo, root, editor, templates, paid=None, backup=None, starter=False
         user_dir = FORWARD_CAREER_DIR
         app_name = 'Wiffaltro Forward Career Qualification'
         feature = CAREER_FEATURE + ',' + FORWARD_CAREER_FEATURE
+    if doubleheader_d1:
+        app_name = 'Wiffaltro Doubleheader D1 Qualification'
+        feature += ',' + DOUBLEHEADER_D1_FEATURE
 
     def build_environment(path):
         env = environment(path)
@@ -352,6 +357,7 @@ binary_format/architecture="x86_64"
         audit_mode='archive-read-pack-no-save' if archive_read else ('starter-pack-no-save' if starter else 'pack-no-save')
         if career: audit_mode='career-pack-no-save'
         if career_forward: audit_mode='forward-career-pack-no-save'
+        if doubleheader_d1: audit_mode='doubleheader-d1-pack-no-save'
         result=run([*engine,'--path',str(empty),'--main-pack',str(pack),'--script',str(audit),'--',audit_mode,str(expected)],
             empty,inspect_env,root/'pack-audit.log',f'PACKED_REVIEWED_PROFILE_NO_SAVE_PASS {len(inventory)}')
         # Conservative refusal: a new broad digest must not appear as any exact
@@ -401,6 +407,9 @@ binary_format/architecture="x86_64"
         if career_forward:
             metadata['scope'] = 'Separate forward Linux qualification; no runtime, legacy migration or release claim'
             metadata['catalog_overlay'] = forward_inventory
+        if doubleheader_d1:
+            metadata['scope'] = 'Private Doubleheader D1 compile and mount audit; no legacy bridge, gameplay or release claim'
+            metadata['career_profile']['native_defines'] = ['WIFFALTRO_FORWARD_CATALOG']
     else:
         assert metadata['pack_broad_sha256'] == PACK_BROAD_SHA
     (root/'result.json').write_text(json.dumps(metadata,indent=2)+'\n')
@@ -418,10 +427,13 @@ def main():
     mode.add_argument('--career-qualification',action='store_true',help='Build the private writable Linux qualification package; runtime acceptance is separate')
     mode.add_argument('--career-forward-qualification', action='store_true',
                       help='Build the separate private forward catalogue package without loading saves')
+    mode.add_argument('--career-doubleheader-d1-qualification', action='store_true',
+                      help='Build the private Doubleheader D1 forward profile; use a separate, empty XDG_DATA_HOME')
     parser.add_argument('--templates',type=Path,required=True,help='Verified vendor non-Mono 4.6.3 release template archive')
     parser.add_argument('--godot',type=Path,required=True,help='Verified vendor x86_64 Godot 4.6.3 editor binary')
     o=parser.parse_args()
-    no_save = o.no_save or o.starter_beta or o.archive_read_playtest or o.career_qualification or o.career_forward_qualification
+    forward = o.career_forward_qualification or o.career_doubleheader_d1_qualification
+    no_save = o.no_save or o.starter_beta or o.archive_read_playtest or o.career_qualification or forward
     if no_save and (not sys.platform.startswith("linux") or sys.flags.optimize):
         parser.error("use ordinary Python 3 on Linux with the pinned x86-64 editor")
     paid,backup=(None,None) if no_save else evidence(o.evidence)
@@ -429,8 +441,8 @@ def main():
     root.mkdir(mode=0o700)
     qualify(Path(__file__).resolve().parents[1], root, o.godot.resolve(), o.templates.resolve(), paid, backup,
             starter=o.starter_beta, archive_read=o.archive_read_playtest,
-            career=o.career_qualification or o.career_forward_qualification,
-            career_forward=o.career_forward_qualification)
+            career=o.career_qualification or forward, career_forward=forward,
+            doubleheader_d1=o.career_doubleheader_d1_qualification)
 
 
 if __name__=='__main__':
