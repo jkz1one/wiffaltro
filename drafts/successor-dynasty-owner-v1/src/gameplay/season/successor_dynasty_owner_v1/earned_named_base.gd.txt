@@ -3106,6 +3106,10 @@ static func _d1_champion_page_close(source: Dictionary,image: Dictionary) -> Dic
 # Return detached bytes only. No owner, new season, unlock, or write authority.
 static func stage_doubleheader_d1_champion_page(source: Dictionary,pages: Array) -> Dictionary:
 	if _prove_d1_champion_prefix(source,pages)==null: return {}
+	return _link_doubleheader_d1_champion_page(source)
+
+# Only callers that independently proved the exact three-page source may use this.
+static func _link_doubleheader_d1_champion_page(source: Dictionary) -> Dictionary:
 	var image:=_compact_d1_managed_archive(source)
 	if image.is_empty(): return {}
 	var linked:=Archive.make_page_and_head(Archive._wire(source.head),image,_d1_champion_page_close(source,image))
@@ -3137,14 +3141,20 @@ static func prove_doubleheader_d1_champion_page(head_bytes: PackedByteArray,page
 static func preview_doubleheader_d2_draft(head_bytes: PackedByteArray,pages: Array) -> SeasonState:
 	var proved:=prove_doubleheader_d1_champion_page(head_bytes,pages)
 	if proved.is_empty(): return null
-	var owned: Dictionary=proved.source
+	return _build_doubleheader_d2_draft(head_bytes,proved.source,proved.regular)
+
+# Used by both strict cold restore and the source-bound season-close transaction.
+# Neither caller may substitute its own bank or a different ancestor.
+static func _build_doubleheader_d2_draft(head_bytes: PackedByteArray,owned: Dictionary,regular: SeasonState) -> SeasonState:
+	if regular==null: return null
 	var closed: Dictionary=owned.club_close
 	var bank: Dictionary=closed.aggregate
 	if bank.closed!=4 or not bank.titles.get("doubleheader:1",false) or bank.titles.has("doubleheader:2") \
 			or Life.digest(bank)!=closed.aggregate_sha256: return null
 	var head:=Archive._head(head_bytes)
+	if head.is_empty() or head.ordinal!=5 or head.pages.size()!=4 or head.pages.slice(0,3)!=page_ids(owned): return null
 	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
-	var inherited: Dictionary=proved.regular.career.start_basis
+	var inherited: Dictionary=regular.career.start_basis
 	var lineage: String=inherited.lineage
 	var seed: int=("ordinary:%s:5:nextseed"%lineage).hash() & 0x7fffffff
 	var fresh: Dictionary=runtime.CommonStart.make(seed,lineage,5,4,Life.digest(bank),Archive._owner().Common.projection_from(bank,inherited))
@@ -3161,6 +3171,20 @@ static func preview_doubleheader_d2_draft(head_bytes: PackedByteArray,pages: Arr
 # cold replay derives them all from the four immutable championship pages.
 const DOUBLEHEADER_D2_DRAFT_WIRE := "doubleheader-d2-draft-v1"
 const DOUBLEHEADER_D2_DRAFT_MAX := 4096
+
+# Produce all transaction inputs from one strict proof. The caller must
+# still recheck the installed source revision and independently read back
+# the durable page before publishing the head via the existing owner writer.
+static func stage_doubleheader_d2_birth(source: Dictionary,pages: Array) -> Dictionary:
+	var regular:=_prove_d1_champion_prefix(source,pages)
+	if regular==null: return {}
+	var linked:=_link_doubleheader_d1_champion_page(source)
+	if linked.is_empty(): return {}
+	var draft:=_build_doubleheader_d2_draft(linked.head,source,regular)
+	if draft==null: return {}
+	var bytes:=encode_doubleheader_d2_draft(linked.head,[])
+	if bytes.is_empty() or _decode_doubleheader_d2_draft(bytes).get("head_bytes")!=linked.head: return {}
+	return {"bytes":bytes,"draft":draft,"page":linked.page}
 
 static func _doubleheader_d2_draft_picks(picks: Variant) -> bool:
 	if not picks is Array or picks.size()>4: return false
