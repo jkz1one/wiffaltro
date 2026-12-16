@@ -225,10 +225,13 @@ static func projected_npc_fixture(season: SeasonState, fixture: Dictionary) -> D
 	if season==null or season.picks.size()!=4: return {}
 	if season.get_script()==PrivateEarnedCpuBracket:
 		return _projected_earned_cpu_postseason(season,fixture) if _earned_regular_bracket(season) else {}
-	if not _first_game_pair_rules(season): return {}
 	if season.get_script()==PrivateEarnedClubSemifinal:
+		# The private earned bracket is already past every regular leg.
+		# Only an exact signed D1 basis may extend this preexisting route.
+		if not _first_game_pair_rules(season) and not _earned_club_d1_projection_rules(season): return {}
 		return _projected_earned_club_cpu_final(season,fixture) if season.phase==SeasonState.Phase.FINAL \
 			else _projected_earned_club_other_semifinal(season,fixture)
+	if not _first_game_pair_rules(season): return {}
 	if season.round_index==10:
 		return _projected_final_npc(season,fixture) if season.phase==SeasonState.Phase.FINAL else _projected_semifinal_npc(season,fixture)
 	if season.phase!=SeasonState.Phase.REGULAR: return {}
@@ -360,8 +363,13 @@ static func _project_earned_cpu_bracket(source: SeasonState, reports: Array) -> 
 # geometry. Leave the earlier sealed (1-v-4 only) private draft unchanged.
 static func _earned_club_semifinal_pair(source: SeasonState) -> Dictionary:
 	if source==null or source.career==null or not Live.scope(source) \
-			or not Live.CommonStart.detached_earned_doubleheader(source.career.start_basis) \
 			or not _unplayed_semifinals(source) or source.physical.reports.size()!=20: return {}
+	var basis: Dictionary=source.career.start_basis
+	var base: bool=Live.CommonStart.detached_earned_doubleheader(basis)
+	var d1: bool=OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") \
+		and Live.CommonStart.detached_earned_doubleheader_d1(basis) \
+		and Live.same(source.league_rules,LeagueRules.capture_tier("doubleheader",1))
+	if not base and not d1: return {}
 	var position: int=source.playoff_seeds.find(0)
 	if position<0 or position>3: return {}
 	var slot: int=mini(position,3-position)
@@ -386,7 +394,13 @@ static func _earned_club_semifinal_opening_bound(source: SeasonState) -> Diction
 	var bracket:=_earned_club_semifinal_pair(source)
 	if bracket.is_empty(): return {}
 	var fixture: Dictionary=bracket.human
+	# The ordinary installed D1 runtime normally admits only regular
+	# fixtures. Scope native match construction to this earned semifinal;
+	# release the permission before returning the bound opening.
+	var d1: bool=Live.CommonStart.detached_earned_doubleheader_d1(source.career.start_basis)
+	if d1: source.set_meta("doubleheader_d1_managed_semifinal_opening",true)
 	var state: MatchState=GeneralOps._source_public_make_match(source)
+	if d1: source.remove_meta("doubleheader_d1_managed_semifinal_opening")
 	var field: FieldDefinition=SeasonState.field_for_fixture(fixture,source)
 	if state==null or field==null or not state.stadium.is_empty() or not state.sure_shot.enable_current_evidence(): return {}
 	var hash:=Request._for_materialized_wallet(source,fixture,state,field)
@@ -517,7 +531,7 @@ static func _earned_club_semifinals_paid_bound(source: SeasonState,held: Variant
 # Its type is never accepted by the live codec's persistence scope.
 static func earned_club_managed_final_context(season: SeasonState) -> bool:
 	if season==null or season.get_script()!=PrivateEarnedClubSemifinal or season.career==null \
-			or not Live.CommonStart.detached_earned_doubleheader(season.career.start_basis) \
+			or not _earned_regular_bracket(season) \
 			or season.phase!=SeasonState.Phase.FINAL or season.round_index!=10 or season.picks.size()!=4 \
 			or season.champion!=-1 or not season.playoff_seeds.has(0) or season.semifinals.size()!=2 \
 			or season.results.size()!=32 or season.player_results.size()!=11 or season.physical==null \
@@ -596,7 +610,7 @@ static func _earned_club_managed_final_result(paid: Dictionary,value: Variant) -
 # Only the detached terminal managed Final can feed the installed Close.
 static func _earned_club_managed_final_close_scope(season: SeasonState) -> bool:
 	if season==null or season.get_script()!=PrivateEarnedClubSemifinal or season.career==null \
-			or not Live.CommonStart.detached_earned_doubleheader(season.career.start_basis) \
+			or not _earned_regular_bracket(season) \
 			or season.phase!=SeasonState.Phase.COMPLETE or season.round_index!=10 or season.champion<0 or season.champion>5 \
 			or season.results.size()!=33 or season.player_results.size()!=12 or season.physical==null \
 			or season.physical.projecting or not season.physical.pending.is_empty() or not season.physical.needed.is_empty() \
@@ -654,7 +668,7 @@ static func _earned_club_cpu_final_result(paid: Dictionary,row: Variant) -> Dict
 
 static func _earned_club_cpu_final_close_scope(season: SeasonState) -> bool:
 	if season==null or season.get_script()!=PrivateEarnedClubSemifinal or season.career==null \
-			or not Live.CommonStart.detached_earned_doubleheader(season.career.start_basis) \
+			or not _earned_regular_bracket(season) \
 			or season.phase!=SeasonState.Phase.COMPLETE or season.round_index!=10 or season.picks.size()!=4 \
 			or season.physical==null or season.physical.projecting or not season.physical.pending.is_empty() \
 			or not season.physical.needed.is_empty() or not season.physical.error.is_empty() \
@@ -695,6 +709,13 @@ static func earned_club_semifinal_projection(season: SeasonState) -> bool:
 		and season.phase==SeasonState.Phase.SEMIFINAL and season.playoff_seeds.has(0) \
 		and _unplayed_semifinals(season) \
 		and (season.physical.reports.size()==20 or _prequeued_other_semifinal(season))
+
+static func _earned_club_d1_projection_rules(season: SeasonState) -> bool:
+	return season.get_script()==PrivateEarnedClubSemifinal and season.round_index==10 \
+		and season.career!=null and OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") \
+		and Live.CommonStart.detached_earned_doubleheader_d1(season.career.start_basis) \
+		and Live.CommonStart.valid(season.career.start_basis) \
+		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",1))
 
 static func _prequeued_other_semifinal(season: SeasonState) -> bool:
 	var human: Dictionary=season.pending_fixture()

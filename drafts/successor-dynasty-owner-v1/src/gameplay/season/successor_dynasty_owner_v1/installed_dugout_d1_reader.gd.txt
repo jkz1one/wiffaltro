@@ -230,6 +230,9 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	outer.erase("rounds")
 	outer.erase("cpu_playoffs")
 	outer.erase("cpu_close")
+	for key: String in ["club_semifinal","club_other_semifinal","club_semifinals_paid", \
+			"club_cpu_final","club_managed_final","club_managed_final_paid","club_close"]:
+		outer.erase(key)
 	outer.current=held.current
 	if not Store.Codec.same(outer,held): return {}
 	var current: Variant=saved.get("current")
@@ -256,7 +259,13 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 		# Copy only the branch being rolled back. The exact predecessor
 		# comparison covers every field, including the untouched history.
 		var expected_prior: Dictionary=saved.duplicate()
-		if saved.has("cpu_close"):
+		var club_suffix:=Store.EarnedNamedBase.d1_club_postseason_suffix(saved)
+		if not club_suffix.is_empty():
+			# One suffix only; the paid regular snapshot is immutable.
+			if active_hold or paid_round!=Store.EarnedNamedBase.PAIRED_PAID_LIMIT \
+					or not Store.Codec.same(prior_image,current): return {}
+			expected_prior.erase(club_suffix)
+		elif saved.has("cpu_close"):
 			if active_hold or not Store.Codec.same(prior_image,current): return {}
 			expected_prior.erase("cpu_close")
 		elif saved.has("cpu_playoffs"):
@@ -467,7 +476,19 @@ func open_doubleheader_compat_held(app: Node, expected: PackedByteArray) -> Dict
 	if plan.paid:
 		var state: String="doubleheader_held" if plan.get("active_hold",false) else "doubleheader_paid"
 		var paid_round: int=plan.get("paid_round",-1)
-		if paid_round==10 and not plan.active_hold and not session.playoff_seeds.has(0):
+		var club_suffix:=Store.EarnedNamedBase.d1_club_postseason_suffix(value)
+		if paid_round==10 and not plan.active_hold and not club_suffix.is_empty():
+			const CLUB_STATES: Dictionary={"club_semifinal":"doubleheader_club_semifinal_held", \
+				"club_other_semifinal":"doubleheader_club_semifinals_held", \
+				"club_semifinals_paid":"doubleheader_club_semifinals_paid", \
+				"club_cpu_final":"doubleheader_club_cpu_complete", \
+				"club_managed_final":"doubleheader_club_managed_final_held", \
+				"club_managed_final_paid":"doubleheader_club_managed_final_paid"}
+			if club_suffix=="club_close":
+				state="doubleheader_club_cpu_closed" if value.has("club_cpu_final") else "doubleheader_club_managed_final_closed"
+			else:
+				state=CLUB_STATES[club_suffix]
+		elif paid_round==10 and not plan.active_hold and not session.playoff_seeds.has(0):
 			state="doubleheader_cpu_closed" if value.has("cpu_close") else \
 				("doubleheader_cpu_complete" if value.get("cpu_playoffs",[]).size()==3 else "doubleheader_cpu_playoffs")
 		if not plan.converted or view.get("state")!=state or view.get("round")!=paid_round: return {}

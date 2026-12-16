@@ -3126,7 +3126,10 @@ static func _local_doubleheader_d1(value: Dictionary) -> SeasonState:
 		paid.physical.pending=physical.pending.duplicate(true)
 		var cpu: Array=value.get("cpu_playoffs",[])
 		if cpu.is_empty():
-			return paid if Archive.C.same(_capture_doubleheader_d1_opening_paid(paid),value.current) else null
+			if not Archive.C.same(_capture_doubleheader_d1_opening_paid(paid),value.current): return null
+			if value.has("club_semifinal") and not _valid_d1_club_postseason(paid,value):
+				return null
+			return paid
 		var sealed:=_capture_doubleheader_d1_opening_paid(paid)
 		if sealed.is_empty(): return null
 		var playoff:=Paired._project_earned_cpu_bracket(paid,cpu)
@@ -3284,13 +3287,15 @@ static func club_cpu_close_record(value: Dictionary,source: SeasonState) -> Dict
 static func _club_cpu_close_record_from_terminal(value: Dictionary,session: SeasonState) -> Dictionary:
 	if not Paired._earned_club_cpu_final_close_scope(session) or not value.get("aggregate") is Dictionary: return {}
 	var basis: Dictionary=session.career.start_basis
-	var id: String="%s:3:close"%basis.get("lineage","")
+	var tier: int=1 if doubleheader_d1(value) else 0
+	var ordinal: int=4 if tier==1 else 3
+	var id: String="%s:%d:close"%[basis.get("lineage",""),ordinal]
 	if Life.digest(value.aggregate)!=basis.get("common_sha256"): return {}
-	var folded:=Progress.fold_installed_doubleheader_qualified_loss(value.aggregate,session,id)
+	var folded:=Progress.fold_installed_doubleheader_d1_qualified(value.aggregate,session,id,false) if tier==1 else Progress.fold_installed_doubleheader_qualified_loss(value.aggregate,session,id)
 	if folded.is_empty() or folded.receipt.get("finish")!="semifinal" or not Archive.C.same(folded.aggregate.titles,value.aggregate.titles): return {}
 	var exact: Dictionary={"regular":value.current,"managed":value.club_semifinal,"other":value.club_other_semifinal,
 		"paid":value.club_semifinals_paid,"final":value.club_cpu_final}
-	return {"id":id,"ordinal":3,"reason":"complete","league":"doubleheader","tier":0,
+	return {"id":id,"ordinal":ordinal,"reason":"complete","league":"doubleheader","tier":tier,
 		"session_sha256":Life.digest(exact),"aggregate_sha256":Life.digest(folded.aggregate),
 		"aggregate":folded.aggregate,"receipt":folded.receipt}
 
@@ -3308,18 +3313,20 @@ static func club_managed_close_record(value: Dictionary,source: SeasonState) -> 
 static func _club_managed_close_from_terminal(value: Dictionary,session: SeasonState) -> Dictionary:
 	if not Paired._earned_club_managed_final_close_scope(session) or not value.get("aggregate") is Dictionary: return {}
 	var basis: Dictionary=session.career.start_basis
-	var id: String="%s:3:close"%basis.get("lineage","")
+	var tier: int=1 if doubleheader_d1(value) else 0
+	var ordinal: int=4 if tier==1 else 3
+	var id: String="%s:%d:close"%[basis.get("lineage",""),ordinal]
 	if Life.digest(value.aggregate)!=basis.get("common_sha256"): return {}
-	var folded:=Progress.fold_installed_doubleheader_managed_final(value.aggregate,session,id)
+	var folded:=Progress.fold_installed_doubleheader_d1_qualified(value.aggregate,session,id,true) if tier==1 else Progress.fold_installed_doubleheader_managed_final(value.aggregate,session,id)
 	if folded.is_empty(): return {}
 	var won: bool=session.champion==0
 	var expected_titles: Dictionary=value.aggregate.titles.duplicate(true)
-	if won: expected_titles["doubleheader:0"]=true
+	if won: expected_titles["doubleheader:%d"%tier]=true
 	if folded.receipt.get("finish")!=("champion" if won else "runner_up") \
 			or not Archive.C.same(folded.aggregate.titles,expected_titles): return {}
 	var exact: Dictionary={"regular":value.current,"managed":value.club_semifinal,"other":value.club_other_semifinal,
 		"semifinals_paid":value.club_semifinals_paid,"final":value.club_managed_final,"final_paid":value.club_managed_final_paid}
-	return {"id":id,"ordinal":3,"reason":"complete","league":"doubleheader","tier":0,
+	return {"id":id,"ordinal":ordinal,"reason":"complete","league":"doubleheader","tier":tier,
 		"session_sha256":Life.digest(exact),"aggregate_sha256":Life.digest(folded.aggregate),
 		"aggregate":folded.aggregate,"receipt":folded.receipt}
 
@@ -3419,6 +3426,64 @@ static func _club_managed_final_payment_shape(receipt: Variant,value: Dictionary
 	return receipt.before==prior.cash and receipt.champion==winner and receipt.club_won==(winner==0) \
 		and Archive.C.same(receipt.wallet.rewards,keys)
 
+# The exact append order is shared with the signed predecessor reader.
+# This is a shape index only; it cannot issue a matchup, payment or title.
+static func d1_club_postseason_suffix(value: Dictionary) -> String:
+	for key: String in ["club_close","club_managed_final_paid","club_managed_final","club_cpu_final", \
+			"club_semifinals_paid","club_other_semifinal","club_semifinal"]:
+		if value.has(key): return key
+	return ""
+
+static func _append_d1_club_postseason_fields(value: Dictionary,fields: Array) -> bool:
+	if value.has("club_other_semifinal"):
+		if not fields.has("club_semifinal") \
+				or not Paired._bound_report(value.club_other_semifinal,61-int(value.club_semifinal.human[0])): return false
+		fields.append("club_other_semifinal")
+	if value.has("club_semifinals_paid"):
+		if not fields.has("club_other_semifinal") or not _club_semifinal_payment_shape(value.club_semifinals_paid,value.club_semifinal): return false
+		fields.append("club_semifinals_paid")
+	if value.has("club_cpu_final"):
+		if not fields.has("club_semifinals_paid") or value.club_semifinals_paid.club_won \
+				or not Paired._bound_report(value.club_cpu_final,32): return false
+		fields.append("club_cpu_final")
+	if value.has("club_managed_final"):
+		if not fields.has("club_semifinals_paid") or not value.club_semifinals_paid.club_won \
+				or fields.has("club_cpu_final") or not Paired.earned_club_managed_final_held_shape(value.club_managed_final): return false
+		fields.append("club_managed_final")
+	if value.has("club_managed_final_paid"):
+		if not fields.has("club_managed_final") or not _club_managed_final_payment_shape(value.club_managed_final_paid,value): return false
+		fields.append("club_managed_final_paid")
+	if value.has("club_close"):
+		var finish: String="semifinal"
+		if fields.has("club_managed_final_paid"):
+			finish="champion" if value.club_managed_final_paid.club_won else "runner_up"
+		elif not fields.has("club_cpu_final"): return false
+		if not _cpu_close_shape_for(value.club_close,finish,4,1) or not Progress.valid(value.club_close.aggregate): return false
+		fields.append("club_close")
+	return true
+
+# Never trust an outer receipt as proof: reconstruct the same native
+# suffix from the paid regular snapshot, but keep the snapshot immutable.
+static func _valid_d1_club_postseason(session: SeasonState,value: Dictionary) -> bool:
+	match d1_club_postseason_suffix(value):
+		"club_close":
+			var close:=club_cpu_close_record(value,session) if value.has("club_cpu_final") else club_managed_close_record(value,session)
+			return not close.is_empty() and Archive.C.same(close,value.club_close)
+		"club_managed_final_paid":
+			return not _club_managed_paid_terminal(session,value).is_empty()
+		"club_managed_final":
+			return Paired._earned_club_managed_final_held(_club_managed_final_projection(session,value),value.club_managed_final)
+		"club_cpu_final":
+			return not Paired._earned_club_cpu_final_result(_club_cpu_final_projection(session,value),value.club_cpu_final).is_empty()
+		"club_semifinals_paid":
+			var receipt:=club_semifinal_payment(session,value.club_semifinal,value.club_other_semifinal)
+			return not receipt.is_empty() and Archive.C.same(receipt,value.club_semifinals_paid)
+		"club_other_semifinal":
+			return Paired._earned_club_other_semifinal_held_bound(session,value.club_semifinal,value.club_other_semifinal)
+		"club_semifinal":
+			return Paired._earned_club_semifinal_held_bound(session,value.club_semifinal)
+	return false
+
 static func _route_value(value: Variant) -> bool:
 	if not value is Dictionary: return false
 	if doubleheader_d1(value):
@@ -3437,6 +3502,12 @@ static func _route_value(value: Variant) -> bool:
 			var close: Variant=value.cpu_close
 			if value.get("cpu_playoffs",[]).size()!=3 or not _cpu_close_shape_for(close,"missed",4,1): return false
 			d1_fields.append("cpu_close")
+		if value.has("club_semifinal"):
+			if d1_fields.has("cpu_playoffs") or d1_fields.has("cpu_close") \
+					or doubleheader_d1_journal(value).size()!=DOUBLEHEADER_D1_PAID_LIMIT \
+					or not Paired.earned_club_semifinal_held_shape(value.club_semifinal): return false
+			d1_fields.append("club_semifinal")
+		if not _append_d1_club_postseason_fields(value,d1_fields): return false
 		return Archive.C.keys(value,d1_fields) \
 			and value.kind==KIND and Archive.C.whole(value.version,1,1) and value.head is Dictionary \
 			and value.current is Dictionary and value.aggregate is Dictionary and value.receipt is Dictionary
