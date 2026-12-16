@@ -20691,21 +20691,56 @@ static func _save_installed_club_managed_final(app: Variant,expected: PackedByte
 	_remember_verified_doubleheader({"bytes":staged.bytes,"named_base":staged.value})
 	return _installed_named_base_view(staged.bytes,staged.value,source.draft)
 
-static func _write_installed_doubleheader_held(source: Dictionary,expected: PackedByteArray,candidate: SeasonState) -> Dictionary:
+static func _write_installed_doubleheader_held(source: Dictionary,expected: PackedByteArray,candidate: SeasonState,cpu_prefix: SeasonState=null) -> Dictionary:
 	if candidate==null or candidate.round_index<0 or candidate.round_index>=EarnedNamedBase.PAIRED_PAID_LIMIT or candidate.physical.pending.is_empty(): return {}
 	var rounds: Array=source.named_base.get("rounds",[])
-	return _write_installed_doubleheader_checkpoint(source,expected,candidate,rounds)
+	return _write_installed_doubleheader_checkpoint(source,expected,candidate,rounds,cpu_prefix)
 
-static func _write_installed_doubleheader_checkpoint(source: Dictionary,expected: PackedByteArray,candidate: SeasonState,rounds: Array) -> Dictionary:
+# An installed CPU lease already proved an immutable held input. Verify
+# that the only logical change is one ordered report, then re-verify the
+# canonical typed hold. Shop, managed, payout and migration paths are not
+# eligible for this append-only writer optimization.
+static func _doubleheader_d1_cpu_append_image(source: Dictionary,expected: PackedByteArray,prefix: SeasonState,candidate: SeasonState,rounds: Array) -> Dictionary:
+	if prefix==null or prefix==candidate or prefix.round_index<2 or prefix.round_index!=candidate.round_index \
+			or source.get("bytes")!=expected or source.get("pages",[]).size()!=3 \
+			or not OS.has_feature(EarnedNamedBase.DOUBLEHEADER_D1_COMPAT_FEATURE) \
+			or not EarnedNamedBase.doubleheader_d1(source.named_base) \
+			or not EarnedNamedBase._paired_current(prefix) or not EarnedNamedBase._paired_current(candidate) \
+			or not Codec.same(rounds,source.named_base.get("rounds",[])): return {}
+	var previous: Dictionary=source.named_base.current
+	if not Codec.same(Adapter.Ordinary._capture_structural(prefix),previous): return {}
+	var image:=Adapter.Ordinary._capture_structural(candidate)
+	if image.is_empty(): return {}
+	var before: Dictionary=previous.physical.pending
+	var after: Dictionary=image.physical.pending
+	if not EarnedNamedBase.doubleheader_d1_round_hold(before,prefix.round_index) \
+			or not EarnedNamedBase.doubleheader_d1_round_hold(after,prefix.round_index) \
+			or after.reports.size()!=before.reports.size()+1: return {}
+	var row: Dictionary=after.reports.back()
+	if row.get("fixture")!=3*prefix.round_index+after.reports.size(): return {}
+	var reconstructed:=previous.duplicate()
+	reconstructed.physical=previous.physical.duplicate()
+	reconstructed.physical.pending=before.duplicate()
+	reconstructed.physical.pending.reports=before.reports+[row]
+	return image if Codec.same(reconstructed,image) else {}
+
+static func _write_installed_doubleheader_checkpoint(source: Dictionary,expected: PackedByteArray,candidate: SeasonState,rounds: Array,cpu_prefix: SeasonState=null) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_named_base_bound or not _installed_dugout_d1_lane() \
 			or candidate==null or rounds.size()!=candidate.round_index: return {}
 	var value: Dictionary=source.named_base.duplicate(true)
 	if not rounds.is_empty(): value.rounds=rounds.duplicate(true)
-	value.current=EarnedNamedBase.capture_current(value,candidate)
+	var append_image:=_doubleheader_d1_cpu_append_image(source,expected,cpu_prefix,candidate,rounds)
+	value.current=EarnedNamedBase.capture_current(value,candidate) if append_image.is_empty() else append_image
 	if value.current.is_empty(): return {}
 	var materialized:=_native_materialize(value,EarnedNamedBase.doubleheader_d1(value))
 	if materialized.is_empty(): return {}
-	var native:=EarnedNamedBase.local_draft(materialized.value,true)
+	var native: SeasonState
+	if not append_image.is_empty():
+		var typed:=Adapter.Ordinary._restore_shape(materialized.value.current,false)
+		# Run the original bound fixture/report verifier on exact wire
+		# values. Only whole-season reconstruction is redundant here.
+		if typed!=null and EarnedNamedBase.Paired.verify_bound(typed): native=typed
+	if native==null: native=EarnedNamedBase.local_draft(materialized.value,true)
 	# Compare only the single captured native image, already checked against
 	# the signed physical source and the same typed archive. A live float
 	# (for example, exit speed) need not be bit-identical after Godot's
@@ -22748,7 +22783,8 @@ static func _stage_installed_doubleheader_cpu(plan: Dictionary,lease: Dictionary
 	if candidate==null: return {}
 	candidate.physical.pending.reports.append({"fixture":int(lease.fixture),"request":job.binding.request,"report":report.duplicate(true)})
 	if candidate.physical.pending.reports.size()!=int(lease.count)+1: return {}
-	return _write_installed_doubleheader_held(plan.source,lease.bytes,candidate)
+	var prefix: SeasonState=source if lease.get("paired_input",{}).get("plan",{}).get("session")==source else null
+	return _write_installed_doubleheader_held(plan.source,lease.bytes,candidate,prefix)
 
 # CPU reports enter only through the exact native runner lease. Payment
 # is separate and replays the whole held opening with both saved reports.
