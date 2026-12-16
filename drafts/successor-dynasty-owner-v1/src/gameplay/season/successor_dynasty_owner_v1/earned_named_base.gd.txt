@@ -3156,6 +3156,49 @@ static func preview_doubleheader_d2_draft(head_bytes: PackedByteArray,pages: Arr
 			or not Archive.C.same(draft.career.start_basis,basis): return null
 	return draft
 
+# Compact command-only format for the future installed draft reader. No
+# aggregate, balance, roster, or phase in these bytes can grant authority:
+# cold replay derives them all from the four immutable championship pages.
+const DOUBLEHEADER_D2_DRAFT_WIRE := "doubleheader-d2-draft-v1"
+const DOUBLEHEADER_D2_DRAFT_MAX := 4096
+
+static func _doubleheader_d2_draft_picks(picks: Variant) -> bool:
+	if not picks is Array or picks.size()>4: return false
+	var seen: Dictionary={}
+	for id: Variant in picks:
+		if not id is String or id.is_empty() or id.length()>128 or seen.has(id): return false
+		seen[id]=true
+	return true
+
+static func encode_doubleheader_d2_draft(head_bytes: PackedByteArray,picks: Array) -> PackedByteArray:
+	var head:=Archive._head(head_bytes)
+	if head.is_empty() or head.ordinal!=5 or not _doubleheader_d2_draft_picks(picks): return PackedByteArray()
+	var wire:=Archive._wire({"kind":DOUBLEHEADER_D2_DRAFT_WIRE,"head":head,"picks":picks})
+	return wire if wire.size()<=DOUBLEHEADER_D2_DRAFT_MAX else PackedByteArray()
+
+static func _decode_doubleheader_d2_draft(wire: PackedByteArray) -> Dictionary:
+	var value:=Archive._decode(wire,DOUBLEHEADER_D2_DRAFT_MAX)
+	if not Archive.C.keys(value,["kind","head","picks"]) or value.kind!=DOUBLEHEADER_D2_DRAFT_WIRE or not value.head is Dictionary \
+			or not _doubleheader_d2_draft_picks(value.picks): return {}
+	var head_bytes:=Archive._wire(value.head)
+	return {"head_bytes":head_bytes,"picks":value.picks} if encode_doubleheader_d2_draft(head_bytes,value.picks)==wire else {}
+
+static func _apply_doubleheader_d2_draft_picks(draft: SeasonState,picks: Array) -> bool:
+	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() \
+			or not _doubleheader_d2_draft_picks(picks): return false
+	for id: String in picks:
+		if not draft.replay_doubleheader_d2_draft_pick(id): return false
+	return Archive.C.same(draft.picks,picks) and draft.round_index==0 and draft.results.is_empty() \
+		and draft.build.cash()==0 and draft.physical.pending.is_empty() \
+		and draft.phase==(SeasonState.Phase.REGULAR if picks.size()==4 else SeasonState.Phase.DRAFT)
+
+static func restore_doubleheader_d2_draft(wire: PackedByteArray,pages: Array) -> SeasonState:
+	var read:=_decode_doubleheader_d2_draft(wire)
+	if read.is_empty(): return null
+	var draft:=preview_doubleheader_d2_draft(read.head_bytes,pages)
+	return draft if _apply_doubleheader_d2_draft_picks(draft,read.picks) else null
+
+
 # Detached same-tier retry proposal. No installed offer or write authority
 # is issued. Re-derive the already banked missed close; never mint a title,
 # reward, or another receipt to make the next draft.
