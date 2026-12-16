@@ -3013,6 +3013,69 @@ static func restore_doubleheader_d1_retry_source(image: Dictionary) -> Dictionar
 	body.current.physical.reports=reports
 	return body if Life.digest(body)==image.source_sha256 else {}
 
+# This image is distinct from the missed-season retry format. Managed
+# postseason suffixes are not duplicated and must remain byte-equivalent.
+const DOUBLEHEADER_D1_CHAMPION_SOURCE_IMAGE: String="doubleheader-d1-champion-source-v1"
+
+static func _d1_managed_archive_reports(source: Dictionary) -> Array:
+	var rounds: Variant=source.get("rounds")
+	if not rounds is Array or rounds.size()!=DOUBLEHEADER_D1_PAID_LIMIT: return []
+	var reports: Array=[]
+	for leg: int in DOUBLEHEADER_D1_PAID_LIMIT:
+		var row: Variant=rounds[leg]
+		if not row is Dictionary or not row.get("pending") is Dictionary: return []
+		var pair: Variant=row.pending.get("reports")
+		if not pair is Array or pair.size()!=2: return []
+		for index: int in 2:
+			if not Paired._bound_report(pair[index],3*leg+index+1): return []
+			reports.append(pair[index])
+	return reports
+
+# Pure representation transform only. The caller still owns verification.
+static func _compact_d1_managed_archive(source: Dictionary) -> Dictionary:
+	if not source.get("current") is Dictionary or not source.current.get("physical") is Dictionary: return {}
+	var reports:=_d1_managed_archive_reports(source)
+	if reports.is_empty() or Life.digest(source.current.physical.get("reports"))!=Life.digest(reports): return {}
+	var body:=source.duplicate()
+	body.current=source.current.duplicate()
+	body.current.physical=source.current.physical.duplicate()
+	body.current.physical.erase("reports")
+	var image: Dictionary={"kind":DOUBLEHEADER_D1_CHAMPION_SOURCE_IMAGE,"source_sha256":Life.digest(source),"body":body}
+	return image if Archive.C.primitive(image) else {}
+
+static func _expand_d1_managed_archive(image: Dictionary) -> Dictionary:
+	if not Archive.C.keys(image,["kind","source_sha256","body"]) or image.kind!=DOUBLEHEADER_D1_CHAMPION_SOURCE_IMAGE \
+			or not Archive._digest(image.source_sha256) or not image.body is Dictionary or not Archive.C.primitive(image): return {}
+	var body: Dictionary=image.body.duplicate()
+	if not body.get("current") is Dictionary or not body.current.get("physical") is Dictionary \
+			or body.current.physical.has("reports"): return {}
+	var reports:=_d1_managed_archive_reports(body)
+	if reports.is_empty(): return {}
+	body.current=body.current.duplicate()
+	body.current.physical=body.current.physical.duplicate()
+	body.current.physical.reports=reports
+	return body if Life.digest(body)==image.source_sha256 else {}
+
+# A structural reader cannot admit a tier or prove a champion by itself.
+static func _d1_managed_champion_archive_shape(source: Dictionary) -> bool:
+	return doubleheader_d1(source) and _route_value(source) and d1_club_postseason_suffix(source)=="club_close" \
+		and source.club_close.receipt.finish=="champion" and source.club_managed_final_paid.club_won
+
+# Detached writer: reconstruct the exact banked close from the same verified
+# regular state. The existing replay and save gates are left unchanged.
+static func _doubleheader_d1_champion_source_image(source: Dictionary,regular: SeasonState) -> Dictionary:
+	if regular==null or not _d1_managed_champion_archive_shape(source): return {}
+	if not Paired.Live._paid_history_valid(regular) \
+			or not Archive.C.same(Archive._owner().Adapter.Ordinary._capture_structural(regular),source.current): return {}
+	var closed:=club_managed_close_record(source,regular)
+	if closed.is_empty() or not Archive.C.same(closed,source.club_close): return {}
+	return _compact_d1_managed_archive(source)
+
+static func restore_doubleheader_d1_champion_source(image: Dictionary) -> Dictionary:
+	var source:=_expand_d1_managed_archive(image)
+	return source if not source.is_empty() and _d1_managed_champion_archive_shape(source) else {}
+
+
 # Detached same-tier retry proposal. No installed offer or write authority
 # is issued. Re-derive the already banked missed close; never mint a title,
 # reward, or another receipt to make the next draft.
