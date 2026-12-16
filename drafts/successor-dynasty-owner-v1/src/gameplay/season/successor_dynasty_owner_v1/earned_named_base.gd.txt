@@ -3061,19 +3061,75 @@ static func _d1_managed_champion_archive_shape(source: Dictionary) -> bool:
 	return doubleheader_d1(source) and _route_value(source) and d1_club_postseason_suffix(source)=="club_close" \
 		and source.club_close.receipt.finish=="champion" and source.club_managed_final_paid.club_won
 
-# Detached writer: reconstruct the exact banked close from the same verified
-# regular state. The existing replay and save gates are left unchanged.
-static func _doubleheader_d1_champion_source_image(source: Dictionary,regular: SeasonState) -> Dictionary:
-	if regular==null or not _d1_managed_champion_archive_shape(source): return {}
-	if not Paired.Live._paid_history_valid(regular) \
-			or not Archive.C.same(Archive._owner().Adapter.Ordinary._capture_structural(regular),source.current): return {}
-	var closed:=club_managed_close_record(source,regular)
-	if closed.is_empty() or not Archive.C.same(closed,source.club_close): return {}
-	return _compact_d1_managed_archive(source)
-
 static func restore_doubleheader_d1_champion_source(image: Dictionary) -> Dictionary:
 	var source:=_expand_d1_managed_archive(image)
 	return source if not source.is_empty() and _d1_managed_champion_archive_shape(source) else {}
+
+
+# Read-only preflight: hash the exact ordered pages before expensive replay.
+# The caller supplies the expected head from the relevant installed revision.
+static func _d1_champion_ordered_head(head_bytes: PackedByteArray,pages: Array,count: int) -> Dictionary:
+	if count not in [3,4] or pages.size()!=count: return {}
+	var head:=Archive._head(head_bytes)
+	if head.is_empty() or int(head.ordinal)!=count+1 or head.pages.size()!=count: return {}
+	for index: int in count:
+		if not pages[index] is PackedByteArray or pages[index].is_empty() or pages[index].size()>Archive.MAX_PAGE \
+				or Archive._hash(pages[index])!=head.pages[index]: return {}
+	return head
+
+# The Base title produced page three. Prove its two predecessors, recreate
+# that exact page and basis, then replay the D1 journal and managed close.
+static func _prove_d1_champion_prefix(source: Dictionary,pages: Array) -> SeasonState:
+	if not _d1_managed_champion_archive_shape(source): return null
+	var head_bytes:=Archive._wire(source.head)
+	var head:=_d1_champion_ordered_head(head_bytes,pages,3)
+	if head.is_empty() or head.pages!=page_ids(source) or Archive._hash(head_bytes)!=source.offer.get("head_sha256"): return null
+	var third:=Archive._page(pages[2],head,3)
+	if third.is_empty() or third.close.get("league")!="doubleheader" or third.close.get("tier")!=0 \
+			or not doubleheader_d1_available(third.image): return null
+	var base:=replay(third.image,pages.slice(0,2))
+	if base.is_empty(): return null
+	var derived:=stage_installed_doubleheader_d1(third.image,base.draft)
+	if derived.is_empty() or derived.page!=pages[2]: return null
+	for key: String in ["head","offer","aggregate","receipt"]:
+		if not Archive.C.same(source.get(key),derived.value.get(key)): return null
+	# This is a strict detached reconstruction, not a current-hash shortcut.
+	return _local_doubleheader_d1(source)
+
+static func _d1_champion_page_close(source: Dictionary,image: Dictionary) -> Dictionary:
+	var record: Dictionary=source.club_close.duplicate()
+	record.erase("aggregate")
+	record.native_session_sha256=record.session_sha256
+	record.session_sha256=Life.digest(image)
+	return record
+
+# Return detached bytes only. No owner, new season, unlock, or write authority.
+static func stage_doubleheader_d1_champion_page(source: Dictionary,pages: Array) -> Dictionary:
+	if _prove_d1_champion_prefix(source,pages)==null: return {}
+	var image:=_compact_d1_managed_archive(source)
+	if image.is_empty(): return {}
+	var linked:=Archive.make_page_and_head(Archive._wire(source.head),image,_d1_champion_page_close(source,image))
+	if linked.is_empty(): return {}
+	var head:=Archive._head(linked.head)
+	if head.is_empty() or head.ordinal!=5 or head.pages.slice(0,3)!=page_ids(source) \
+			or head.pages[3]!=Archive._hash(linked.page): return {}
+	return linked
+
+# Future four-page reader: this only proves the ancestry and prior banked
+# champion. It neither reads an installed D2 draft nor changes a slot.
+static func prove_doubleheader_d1_champion_page(head_bytes: PackedByteArray,pages: Array) -> Dictionary:
+	var head:=_d1_champion_ordered_head(head_bytes,pages,4)
+	if head.is_empty(): return {}
+	var last:=Archive._page(pages[3],head,4)
+	if last.is_empty(): return {}
+	var source:=restore_doubleheader_d1_champion_source(last.image)
+	if source.is_empty() or head.pages.slice(0,3)!=page_ids(source) \
+			or not Archive.C.same(last.close,_d1_champion_page_close(source,last.image)): return {}
+	var linked:=Archive.append_head(Archive._wire(source.head),pages[3])
+	if linked!=head_bytes: return {}
+	var regular:=_prove_d1_champion_prefix(source,pages.slice(0,3))
+	if regular==null: return {}
+	return {"source":source,"regular":regular}
 
 
 # Detached same-tier retry proposal. No installed offer or write authority
