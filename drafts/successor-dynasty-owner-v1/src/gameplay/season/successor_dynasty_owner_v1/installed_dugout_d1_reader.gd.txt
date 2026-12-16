@@ -225,7 +225,8 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 	var rounds:=Store.EarnedNamedBase.doubleheader_d1_journal(saved)
 	var paid_round: int=rounds.size()
 	var paid: bool=paid_round>0
-	var outer: Dictionary=saved.duplicate(true)
+	# Only these outer keys change; keep the paid journal intact.
+	var outer: Dictionary=saved.duplicate()
 	outer.erase("rounds")
 	outer.erase("cpu_playoffs")
 	outer.erase("cpu_close")
@@ -252,28 +253,45 @@ static func _compat_source(expected: PackedByteArray) -> Dictionary:
 		var prior_hold: Variant=Store.Owner._bytes_value(predecessor)
 		if not prior_hold is Dictionary or not Store.EarnedNamedBase._route_value(prior_hold): return {}
 		var prior_image: Dictionary=prior_hold.current
-		var expected_prior: Dictionary=saved.duplicate(true)
+		# Copy only the branch being rolled back. The exact predecessor
+		# comparison covers every field, including the untouched history.
+		var expected_prior: Dictionary=saved.duplicate()
 		if saved.has("cpu_close"):
 			if active_hold or not Store.Codec.same(prior_image,current): return {}
 			expected_prior.erase("cpu_close")
 		elif saved.has("cpu_playoffs"):
 			if active_hold or not prior_image.get("physical") is Dictionary or prior_image.physical.get("pending")!={}: return {}
-			expected_prior.cpu_playoffs.pop_back()
-			if expected_prior.cpu_playoffs.is_empty(): expected_prior.erase("cpu_playoffs")
+			var playoff_prefix: Array=saved.cpu_playoffs.duplicate()
+			playoff_prefix.pop_back()
+			if playoff_prefix.is_empty(): expected_prior.erase("cpu_playoffs")
+			else: expected_prior.cpu_playoffs=playoff_prefix
 			expected_prior.current=prior_image
 		elif active_hold:
-			if current_pending.reports.is_empty():
-				expected_prior.current.physical.pending={}
-			else:
-				expected_prior.current.physical.pending.reports.pop_back()
+			var before_current: Dictionary=current.duplicate()
+			var before_physical: Dictionary=current.physical.duplicate()
+			before_physical.pending={}
+			if not current_pending.reports.is_empty():
+				var before_pending: Dictionary=current_pending.duplicate()
+				var reports: Array=current_pending.reports.duplicate()
+				reports.pop_back()
+				before_pending.reports=reports
+				before_physical.pending=before_pending
+			before_current.physical=before_physical
+			expected_prior.current=before_current
 		else:
+			var regular_prefix: Array=rounds.duplicate()
 			var last: Dictionary=rounds.back()
 			if last.shop.is_empty():
 				if not prior_image.get("physical") is Dictionary or not Store.Codec.same(prior_image.physical.get("pending"),last.pending): return {}
-				expected_prior.rounds.pop_back()
-				if expected_prior.rounds.is_empty(): expected_prior.erase("rounds")
+				regular_prefix.pop_back()
 			else:
-				expected_prior.rounds[-1].shop.pop_back()
+				var row: Dictionary=last.duplicate()
+				var shop: Array=last.shop.duplicate()
+				shop.pop_back()
+				row.shop=shop
+				regular_prefix[-1]=row
+			if regular_prefix.is_empty(): expected_prior.erase("rounds")
+			else: expected_prior.rounds=regular_prefix
 			expected_prior.current=prior_image
 		if not Store.Codec.same(expected_prior,prior_hold): return {}
 	elif converted_result.reports.is_empty():
@@ -547,10 +565,13 @@ static func _remember_doubleheader_first_pair(expected: PackedByteArray,session:
 	if not held and paid_leg==9 and not session.build._visit.open: return
 	var live:=_doubleheader_first_pair_checkpoint_binding(expected,paid_leg,held)
 	if live.is_empty(): return
+	var pins: PackedStringArray=live.pins
 	var image:=Store.CareerCheckpointCodec.capture_checkpoint_image(session,Store._doubleheader_career_checkpoint_shape.bind(live.source))
 	if image.is_empty(): return
+	# Release the decoded archive before the independent final recheck.
+	live.clear()
 	Store._publish_local_checkpoint(Store.CAREER_CHECKPOINT_IMAGE,Store.CAREER_CHECKPOINT_KEY,Store.CAREER_CHECKPOINT_DOMAIN,
-		Store.CAREER_CHECKPOINT_LIMIT,expected,live.pins,image,_doubleheader_first_pair_checkpoint_current.bind(expected,live.pins,paid_leg,held))
+		Store.CAREER_CHECKPOINT_LIMIT,expected,pins,image,_doubleheader_first_pair_checkpoint_current.bind(expected,pins,paid_leg,held))
 
 # Read only: same authenticated snapshot for Continue or fixture setup.
 # Does not clear the owner, bind a live match or authorize any save.
