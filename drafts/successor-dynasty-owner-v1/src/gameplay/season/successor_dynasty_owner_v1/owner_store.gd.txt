@@ -20086,6 +20086,17 @@ static func _bind_installed_doubleheader_d2(body: PackedByteArray,head: PackedBy
 	return view
 
 
+# Same-process reuse only. The ordinary source reader still checks the exact
+# owner slot and every immutable archive page before returning this source.
+static func _doubleheader_d2_warm_prefix(warm: Dictionary,source: Dictionary,paid_count: int) -> SeasonState:
+	if paid_count<1 or paid_count>=10 or warm.is_empty() or source.is_empty() \
+			or warm.get("bytes")!=source.get("bytes") or warm.get("pin")!=source.get("pin") \
+			or warm.get("head")!=source.get("doubleheader_d2",{}).get("head_bytes"): return null
+	var prefix: SeasonState=warm.get("session")
+	return prefix if prefix!=null and prefix.round_index==paid_count \
+		and EarnedNamedBase.Paired._earned_d2_rematch_context(prefix) else null
+
+
 static func _open_installed_doubleheader_d2_game(app: Variant,expected: PackedByteArray) -> bool:
 	if not _installed_dugout_d1_entry_app(app) or _ticket!=null: return false
 	var bound:=_installed_doubleheader_d2_bound
@@ -20100,6 +20111,8 @@ static func _open_installed_doubleheader_d2_game(app: Variant,expected: PackedBy
 		else EarnedNamedBase.Paired.earned_doubleheader_d2_regular(bound.draft,paid)
 	if opening.is_empty() or not Codec.same(opening.session.picks,read.picks): return false
 	var live: SeasonState=opening.session
+	# Never retain the same object the match can mutate.
+	var pristine: SeasonState=live._fork_materialized_live(CareerCheckpointCodec) if not paid.is_empty() else null
 	var state: MatchState=opening.state
 	var field: FieldDefinition=opening.field
 	app.season=live
@@ -20111,6 +20124,9 @@ static func _open_installed_doubleheader_d2_game(app: Variant,expected: PackedBy
 	_installed_dugout_d1_play={"app":weakref(app),"bytes":expected.duplicate(),"season":live,"state":state,
 		"lab":weakref(app.lab),"field":field,"fixture":int(opening.fixture.id),"doubleheader_d2":true,
 		"pair_binding":opening.binding.duplicate(true)}
+	if pristine!=null:
+		_installed_dugout_d1_play.d2_warm={"session":pristine,"bytes":expected.duplicate(),
+			"head":read.head_bytes,"pin":source.pin}
 	return installed_dugout_d1_match_bound(app)
 
 
@@ -20126,7 +20142,9 @@ static func _save_installed_doubleheader_d2_game(app: Variant,expected: PackedBy
 			or not Codec.same(read.get("picks"),bound.draft.picks): return {}
 	var held: Dictionary={"human":human,"reports":[],"binding":_installed_dugout_d1_play.pair_binding}
 	var paid:=_doubleheader_d2_paid_prefix(read)
-	var stage:=_stage_installed_doubleheader_d2_round(bound,paid,held)
+	var warm: Dictionary=_installed_dugout_d1_play.get("d2_warm",{})
+	var pristine:=_doubleheader_d2_warm_prefix(warm,source,paid.size())
+	var stage:=_stage_installed_doubleheader_d2_round(bound,paid,held,false,pristine)
 	if stage.is_empty() or not installed_dugout_d1_match_bound(app) or not _matches(expected): return {}
 	saving=true
 	var outcome:=_write_exact_result(stage.bytes,expected,false)
@@ -20135,7 +20153,11 @@ static func _save_installed_doubleheader_d2_game(app: Variant,expected: PackedBy
 		_invalidate()
 		return {"state":"doubleheader_d2_recheck","bytes":stage.bytes}
 	if outcome!="saved": return {}
-	return _bind_installed_doubleheader_d2(stage.bytes,bound.head,bound.draft,bound.credits,stage.held,{},paid.size())
+	var view:=_bind_installed_doubleheader_d2(stage.bytes,bound.head,bound.draft,bound.credits,stage.held,{},paid.size())
+	if pristine!=null:
+		_installed_doubleheader_d2_bound.d2_warm={"session":pristine,"bytes":stage.bytes.duplicate(),
+			"head":read.head_bytes,"pin":source.pin}
+	return view
 
 
 static func start_installed_doubleheader_d2(app: Variant,expected: PackedByteArray,reader: Node) -> Dictionary:
@@ -22517,9 +22539,11 @@ static func _start_installed_doubleheader_d2_cpu(app: Variant,expected: PackedBy
 	if saved.get("paid") is Array:
 		var paid: Array=saved.paid
 		if not paid.is_empty() and paid.size()<10:
-			var opening:=EarnedNamedBase.Paired.earned_doubleheader_d2_regular(draft,paid)
-			if opening.is_empty(): return false
-			retained=opening.get("session")
+			retained=_doubleheader_d2_warm_prefix(_installed_doubleheader_d2_bound.get("d2_warm",{}),source,paid.size())
+			if retained==null:
+				var opening:=EarnedNamedBase.Paired.earned_doubleheader_d2_regular(draft,paid)
+				if opening.is_empty(): return false
+				retained=opening.get("session")
 			if retained!=null: proof=EarnedNamedBase.Paired.project_retained_d2_regular(retained,paid.back(),saved.held)
 		if proof.is_empty():
 			retained=null
