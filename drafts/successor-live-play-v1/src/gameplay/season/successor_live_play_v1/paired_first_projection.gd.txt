@@ -137,7 +137,34 @@ static func earned_doubleheader_d2_opening(source: SeasonState) -> Dictionary:
 	if opening.is_empty(): return {}
 	opening.fixture=fixture
 	opening.session=fresh
+	opening.binding={"version":1,"request":JSON.stringify(["earned-doubleheader-d2-opening-v1",
+		opening.request,fresh.career.start_basis,fresh.picks],"",true,true).sha256_text()}
 	return opening
+
+
+# Validate a held D2 result against a fresh copy of the exact match issued by
+# the owner. Only the next native CPU job (never the projected season or cash)
+# can leave this boundary. The draft remains untouched and cannot self-save.
+static func earned_doubleheader_d2_held(source: SeasonState, held: Dictionary) -> Dictionary:
+	if not bound_shape(held) or not Live.whole(held.human[0],0,0) or not held.reports.is_empty(): return {}
+	if not GeneralPending._doubleheader_shape({"human":held.human,"reports":[]},Live.Catalog.game_signature()): return {}
+	var opening:=earned_doubleheader_d2_opening(source)
+	if opening.is_empty() or not Live.same(opening.binding,held.binding): return {}
+	var fresh: SeasonState=opening.session
+	var candidate: SeasonState=PrivateEarnedD2Opening.new()
+	if not Live.install_fields(candidate,Live.FIELDS,Live.data_fields(fresh,Live.FIELDS)): return {}
+	for key: String in Live.OBJECTS:
+		candidate.set(key,fresh.get(key)) # Owned solely by this reconstruction.
+	var projected:=GeneralPending._project_candidate(candidate,{"human":held.human.duplicate(true),"reports":[]})
+	var needed: Dictionary=_round_fixtures(0).npc[0]
+	if projected.has("error") or projected.get("candidate")!=candidate or not Live.same(projected.get("fixture"),needed) \
+			or Live.scope(candidate) or candidate.physical.cursor!=0 or not candidate.physical.reports.is_empty() \
+			or candidate.player_results.size()!=1 or candidate.results.size()!=1 or candidate.results[0].get("id")!=0: return {}
+	var won: bool=(held.human[2]>held.human[1])==(opening.fixture.home==0)
+	if not Live.same(candidate.build._bank.view().rewards,{"0":won}): return {}
+	for club: Dictionary in candidate.opponents.clubs.values():
+		if not club.build._bank.view().rewards.is_empty(): return {}
+	return _job(candidate,needed)
 
 
 static func verify_bound(source: SeasonState) -> bool:
@@ -265,12 +292,13 @@ static func projected_npc_fixture(season: SeasonState, fixture: Dictionary) -> D
 		if not _first_game_pair_rules(season) and not _earned_club_d1_projection_rules(season): return {}
 		return _projected_earned_club_cpu_final(season,fixture) if season.phase==SeasonState.Phase.FINAL \
 			else _projected_earned_club_other_semifinal(season,fixture)
-	if not _first_game_pair_rules(season): return {}
+	var earned_d2: bool=season.get_script()==PrivateEarnedD2Opening
+	if not (_earned_d2_projection_rules(season) if earned_d2 else _first_game_pair_rules(season)): return {}
 	if season.round_index==10:
 		return _projected_final_npc(season,fixture) if season.phase==SeasonState.Phase.FINAL else _projected_semifinal_npc(season,fixture)
 	if season.phase!=SeasonState.Phase.REGULAR: return {}
 	var leg: int=season.round_index
-	if not ((leg==0 and season.get_script()==PrivateFirstFork) or (leg==1 and season.get_script()==PrivateReturnFork) or (leg>=2 and report_limit(leg)>0 and season.get_script()==PrivateFollowupFork)): return {}
+	if not ((leg==0 and (season.get_script()==PrivateFirstFork or earned_d2)) or (leg==1 and season.get_script()==PrivateReturnFork) or (leg>=2 and report_limit(leg)>0 and season.get_script()==PrivateFollowupFork)): return {}
 	var fixtures: Dictionary=_round_fixtures(leg)
 	var human: int=fixtures.human.id
 	var archive: int=fixtures.prior_npcs.size()
@@ -293,6 +321,22 @@ class PrivateFirstFork extends "res://src/gameplay/season/successor_live_play_v1
 
 	func record_doubleheader_result(human: Array) -> bool:
 		return load("res://src/gameplay/season/successor_league_general_v2/runtime_operations.gd")._source_public_record_doubleheader_result(self,human)
+
+# Context is restricted to the private opening projection created above; it
+# never admits a general Runtime, another round, a Shop, or a save writer.
+static func _earned_d2_projection_rules(season: SeasonState) -> bool:
+	return OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and season.get_script()==PrivateEarnedD2Opening \
+		and season.career!=null and Live.CommonStart.detached_earned_doubleheader_d2(season.career.start_basis) \
+		and Live.CommonStart.valid(season.career.start_basis) and season.picks.size()==4 and season.league_live \
+		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2)) \
+		and season.phase==SeasonState.Phase.REGULAR and season.round_index==0 \
+		and season.physical!=null and season.physical.projecting and season.physical.pending.is_empty()
+
+
+class PrivateEarnedD2Opening extends PrivateFirstFork:
+	func league_context_consistent() -> bool:
+		return load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")._earned_d2_projection_rules(self)
+
 
 class PrivateReturnFork extends PrivateFirstFork:
 	pass
