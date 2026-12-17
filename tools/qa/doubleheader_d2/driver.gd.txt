@@ -1,0 +1,110 @@
+# Append to the private Linux QA bootstrap in place of _launch. No worker
+# dispatch, game controls, save codecs or production launchers are changed.
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const QASlot=QAStore.INSTALLED_PATH
+
+func _qa_slots() -> Array:
+	return [FileAccess.get_sha256(QASlot),FileAccess.get_sha256(QASlot+".bak")]
+
+func _qa_button(root: Node,label: String) -> Button:
+	for node: Node in root.find_children("*","Button",true,false):
+		if node.text==label and node.is_visible_in_tree() and not node.disabled: return node
+	return null
+
+func _qa_check(ok: bool, message: String) -> bool:
+	if not ok:
+		printerr("D2_QA_FAIL ",message)
+		get_tree().quit(2)
+	return ok
+
+func _qa_pages(pins: Array) -> bool:
+	for pin: String in pins:
+		if not QAStore.BaseArchive._digest(pin) or FileAccess.get_sha256(QAStore._installed_dugout_d1_page_path(pin))!=pin: return false
+	return true
+
+func _qa_stage_clear() -> bool:
+	return not FileAccess.file_exists(QASlot+".tmp") and not FileAccess.file_exists(QASlot+QAStore.INSTALLED_BACKUP_STAGE)
+
+func _qa_click_read(app: Node,button: Button,dialog: ConfirmationDialog=null) -> bool:
+	var start:=Time.get_ticks_msec()
+	print("D2_QA_READ_CLICK ",start)
+	button.pressed.emit()
+	if dialog!=null:
+		if not dialog.visible: return false
+		dialog.get_ok_button().pressed.emit()
+	var reader: Node=app.get("_installed_dugout_d1_reader")
+	if is_instance_valid(reader):
+		print("D2_QA_WORKER_STARTED ",Time.get_ticks_msec()-start)
+		# Observe completion before the existing callback adopts the draft.
+		# Only the private QA observer changes order; restore the same callback and flags.
+		var done: Signal=Signal(reader,"completed")
+		var existing:=done.get_connections()
+		if not _qa_check(existing.size()==1,"one native completion callback required"): return false
+		var original: Callable=existing[0].callable
+		var flags: int=existing[0].flags
+		done.disconnect(original)
+		done.connect(func(outcome: String): print("D2_QA_WORKER_COMPLETED ",Time.get_ticks_msec()-start," ",outcome),CONNECT_ONE_SHOT)
+		done.connect(original,flags)
+	while app.installed_dugout_d1_reading() and Time.get_ticks_msec()-start<2130000:
+		await get_tree().process_frame
+	print("D2_QA_MENU_READY ",Time.get_ticks_msec()-start)
+	return not app.installed_dugout_d1_reading()
+
+func _launch() -> void:
+	var mode:=OS.get_environment("WIFFALTRO_D2_QA_MODE")
+	var expected: Variant=JSON.parse_string(OS.get_environment("WIFFALTRO_D2_QA_EXPECTED"))
+	var seed_record: Variant=JSON.parse_string(OS.get_environment("WIFFALTRO_D2_QA_RECORD")) if mode=="cold" else null
+	if not _qa_check(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-d2-qa-") and mode in ["smoke","birth","cold"] and expected is Array and expected==_qa_slots() and _qa_stage_clear(),"exact isolated slots required"): return
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var ctl:=_qa_button(app,"CONTINUE SAVED CAREER")
+	if mode=="smoke":
+		if not _qa_check(expected==["",""] and ctl==null and _qa_button(app,"START DOUBLEHEADER D2")==null and _qa_slots()==expected,"empty menu must not expose Continue or D2"): return
+		print("D2_QA_SMOKE_PASS")
+		get_tree().quit()
+		return
+	if not _qa_check(ctl!=null,"native Continue unavailable"): return
+	var before_read:=await _qa_click_read(app,ctl)
+	if not _qa_check(before_read and _qa_slots()==expected and _qa_stage_clear(),"Continue must leave both slots intact"): return
+	var view: Dictionary=app.installed_dugout_d1_draft
+	if mode=="cold":
+		var state:=QAStore.EarnedNamedBase._decode_doubleheader_d2_draft(QAStore.raw())
+		var pins: Array=QAStore.BaseArchive._head(state.get("head_bytes",PackedByteArray())).get("pages",[])
+		if not _qa_check(seed_record is Dictionary and view.get("state")=="doubleheader_d2_draft" \
+				and view.get("picks")==seed_record.get("picks") and view.get("offers")==seed_record.get("offers") \
+				and view.get("credits")==seed_record.get("credits") and view.get("cash")==0 and pins==seed_record.get("pages") \
+				and pins.size()==4 and _qa_pages(pins),"fresh-process draft, legal offers, bank and ancestry"): return
+		print("D2_QA_COLD_PASS")
+		get_tree().quit()
+		return
+	ctl=_qa_button(app,"START DOUBLEHEADER D2")
+	if not _qa_check(view.get("state")=="doubleheader_club_managed_final_closed" and ctl!=null and view.get("close_receipt",{}).get("finish")=="champion","earned managed D1 champion required"): return
+	var origin: Dictionary=QAStore.Owner._bytes_value(QAStore.raw())
+	var prior_pins:=QAStore.EarnedNamedBase.page_ids(origin)
+	var credits: int=view.credits
+	if not _qa_check(prior_pins.size()==3 and _qa_pages(prior_pins),"exact D1 title history"): return
+	var dialog: ConfirmationDialog=app.get("_lifecycle_dialog")
+	if not _qa_check(is_instance_valid(dialog),"native confirmation unavailable"): return
+	var born:=await _qa_click_read(app,ctl,dialog)
+	view=app.installed_dugout_d1_draft
+	var birth:=_qa_slots()
+	var zero:=QAStore.EarnedNamedBase._decode_doubleheader_d2_draft(QAStore.raw())
+	var pins: Array=QAStore.BaseArchive._head(zero.get("head_bytes",PackedByteArray())).get("pages",[])
+	if not _qa_check(born and view.get("state")=="doubleheader_d2_draft" and view.get("picks")==[] and view.get("cash")==0 \
+			and view.get("credits")==credits and birth[0]!=expected[0] and birth[1]==expected[0] and _qa_stage_clear() \
+			and pins.size()==4 and pins.slice(0,3)==prior_pins and _qa_pages(pins),"birth slot, prior champion, archive and bank"): return
+	var offers: Array=view.get("offers",[])
+	var pick: String=offers[0] if not offers.is_empty() else ""
+	var choice:=_qa_button(app,pick)
+	if not _qa_check(choice!=null,"first native draft pick unavailable"): return
+	var pick_start:=Time.get_ticks_msec()
+	choice.pressed.emit()
+	await get_tree().process_frame
+	view=app.installed_dugout_d1_draft
+	var after:=_qa_slots()
+	if not _qa_check(after[0]!=birth[0] and after[1]==birth[0] and view.get("picks")==[pick] and view.get("credits")==credits \
+			and view.get("cash")==0 and not view.get("offers",[]).is_empty() and _qa_stage_clear() and _qa_pages(pins),"one durable pick and unchanged bank/history"): return
+	print("D2_QA_COLD_INPUT ",JSON.stringify({"slots":after,"picks":[pick],"offers":view.offers,"credits":credits,"pages":pins,"pick_ms":Time.get_ticks_msec()-pick_start}))
+	get_tree().quit()
