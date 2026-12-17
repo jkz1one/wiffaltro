@@ -34,7 +34,8 @@ class AssemblyTests(unittest.TestCase):
                              'sha256': hashlib.sha256(data).hexdigest()})
             manifest = folder / 'DRAFT_MANIFEST.json'
             manifest.write_text(json.dumps({'files': rows}))
-            with patch.object(assembly, 'FAMILIES', ('test',)):
+            with patch.object(assembly, 'FAMILIES', ('test',)), \
+                    patch.object(assembly, 'derive_doubleheader_d2_cpu', return_value={}):
                 target = root / 'build'
                 result = assembly.assemble(repo, target)
                 self.assertNotIn('src/private-save.json', result['files'])
@@ -86,7 +87,8 @@ class AssemblyTests(unittest.TestCase):
                        'restore_path': 'src/dependency%d.gd' % index,
                        'bytes': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
                 (folder/'DRAFT_MANIFEST.json').write_text(json.dumps({'files': [row]}))
-            with patch.object(assembly, 'FAMILIES', ()):
+            with patch.object(assembly, 'FAMILIES', ()), \
+                    patch.object(assembly, 'derive_doubleheader_d2_cpu', return_value={}):
                 result = assembly.assemble(repo, root/'dynasty', dynasty_owner=True)
                 self.assertTrue(all('src/dependency%d.gd' % i in result['files'] for i in range(len(names))))
                 ordinary = assembly.assemble(repo, root/'ordinary', live_play=True)
@@ -113,7 +115,8 @@ class AssemblyTests(unittest.TestCase):
             with patch.object(assembly, 'FAMILIES', ()), patch.object(assembly, 'LIVE_FAMILY', 'fixture'), \
                     patch.object(assembly, 'PLAY_FAMILY', 'fixture'), patch.object(assembly, 'SELECTOR_FAMILY', 'fixture'), \
                     patch.object(assembly, 'DYNASTY_FAMILY', 'fixture'), patch.object(assembly, 'PAIRED_HISTORY_FAMILIES', ()), \
-                    patch.object(assembly, 'AUTHORED_PROJECT_SHA256', hashlib.sha256(raw).hexdigest()):
+                    patch.object(assembly, 'AUTHORED_PROJECT_SHA256', hashlib.sha256(raw).hexdigest()), \
+                    patch.object(assembly, 'derive_doubleheader_d2_cpu', return_value={}):
                 folder = repo/'drafts'/'fixture'
                 folder.mkdir(parents=True)
                 (folder/'DRAFT_MANIFEST.json').write_text('{"files":[]}')
@@ -131,6 +134,23 @@ class AssemblyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     assembly.assemble(repo, root/'modified', dynasty_owner=True, preserve_authored_project=True)
                 self.assertFalse((root/'modified').exists())
+
+    def test_d2_generated_dialect_never_changes_pinned_stock_sources(self):
+        from assemble_doubleheader_d2_cpu import D2, GENERAL, PINS, derive
+        root = Path(__file__).resolve().parents[1]
+        source = root/'drafts'/'successor-league-general-v2'
+        payload = {GENERAL + name + '.gd': (source/(GENERAL + name + '.gd.txt')).read_bytes()
+                   for name in PINS}
+        frozen = payload.copy()
+        generated = derive(payload)
+        self.assertEqual(payload, frozen)
+        self.assertEqual(generated, derive(payload))
+        self.assertEqual(set(generated), {D2 + name + '.gd' for name in PINS})
+        self.assertIn(b'physical-doubleheader-d2-opening-v1', generated[D2 + 'physical_report.gd'])
+        self.assertIn(b'LeagueRules.capture_tier("doubleheader",2)', generated[D2 + 'physical_context.gd'])
+        payload[GENERAL + 'physical_context.gd'] += b'\n'
+        with self.assertRaises(ValueError):
+            derive(payload)
 
     def test_unsafe_paths(self):
         for path in ['../save', '/tmp/save', 'src/../../save']:

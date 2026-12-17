@@ -10,6 +10,8 @@ import json
 from pathlib import Path, PurePosixPath
 import subprocess
 
+from assemble_doubleheader_d2_cpu import derive as derive_doubleheader_d2_cpu
+
 FAMILIES = (
     'successor-career-completion-v1', 'successor-career-assets-v1',
     'successor-owner-live-v1', 'successor-owner-general-v1',
@@ -79,6 +81,8 @@ def assemble(repo, destination, tests=(), live_owner=False, live_play=False, dyn
             payload[name] = data
             if name in requested:
                 found.add(name)
+    if live_play or dynasty_owner:
+        payload.update(derive_doubleheader_d2_cpu(payload))
     if found != requested:
         raise ValueError(f'Tests not found in manifests: {sorted(requested-found)}')
     config = payload['project.godot'].decode()

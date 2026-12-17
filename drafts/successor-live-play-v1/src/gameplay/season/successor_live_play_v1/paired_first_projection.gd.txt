@@ -1,6 +1,7 @@
 extends RefCounted
 ## Pair boundary verification and detached concrete settlement construction.
 const Live = preload("codec.gd")
+const D2Report = preload("d2_cpu/physical_report.gd")
 const GeneralPending = preload("res://src/gameplay/season/successor_league_general_v2/pending.gd")
 const GeneralOps = preload("res://src/gameplay/season/successor_league_general_v2/runtime_operations.gd")
 const Physical = preload("physical_fixtures.gd")
@@ -142,12 +143,16 @@ static func earned_doubleheader_d2_opening(source: SeasonState) -> Dictionary:
 	return opening
 
 
-# Validate a held D2 result against a fresh copy of the exact match issued by
-# the owner. Only the next native CPU job (never the projected season or cash)
-# can leave this boundary. The draft remains untouched and cannot self-save.
+# Replay only the exact current opening: human plus at most the two
+# scheduled CPU reports. The draft never mutates or receives the payout.
 static func earned_doubleheader_d2_held(source: SeasonState, held: Dictionary) -> Dictionary:
-	if not bound_shape(held) or not Live.whole(held.human[0],0,0) or not held.reports.is_empty(): return {}
-	if not GeneralPending._doubleheader_shape({"human":held.human,"reports":[]},Live.Catalog.game_signature()): return {}
+	if not bound_shape(held) or not Live.whole(held.human[0],0,0): return {}
+	var reports: Array=held.reports
+	var shape: Dictionary={"human":held.human.duplicate(true),"reports":reports.duplicate(true)}
+	var catalog: String=Live.Catalog.game_signature()
+	if not GeneralPending._doubleheader_shape({"human":shape.human,"reports":[]},catalog): return {}
+	for row: Dictionary in reports:
+		if not D2Report.valid(row.report,catalog): return {}
 	var opening:=earned_doubleheader_d2_opening(source)
 	if opening.is_empty() or not Live.same(opening.binding,held.binding): return {}
 	var fresh: SeasonState=opening.session
@@ -155,17 +160,27 @@ static func earned_doubleheader_d2_held(source: SeasonState, held: Dictionary) -
 	if not Live.install_fields(candidate,Live.FIELDS,Live.data_fields(fresh,Live.FIELDS)): return {}
 	for key: String in Live.OBJECTS:
 		candidate.set(key,fresh.get(key)) # Owned solely by this reconstruction.
-	var projected:=GeneralPending._project_candidate(candidate,{"human":held.human.duplicate(true),"reports":[]})
-	var needed: Dictionary=_round_fixtures(0).npc[0]
-	if projected.has("error") or projected.get("candidate")!=candidate or not Live.same(projected.get("fixture"),needed) \
-			or Live.scope(candidate) or candidate.physical.cursor!=0 or not candidate.physical.reports.is_empty() \
-			or candidate.player_results.size()!=1 or candidate.results.size()!=1 or candidate.results[0].get("id")!=0: return {}
+	var projected:=GeneralPending._project_candidate(candidate,shape)
+	if projected.has("error") or projected.get("candidate")!=candidate or Live.scope(candidate) \
+			or candidate.physical.cursor!=reports.size() or not Live.same(candidate.physical.reports,reports) \
+			or candidate.player_results.size()!=1 or candidate.results.size()!=1+reports.size(): return {}
+	for index: int in range(candidate.results.size()):
+		if candidate.results[index].get("id")!=index: return {}
 	var won: bool=(held.human[2]>held.human[1])==(opening.fixture.home==0)
 	if not Live.same(candidate.build._bank.view().rewards,{"0":won}): return {}
+	if reports.size()==2:
+		if projected.has("fixture") or candidate.round_index!=1 or candidate.phase!=SeasonState.Phase.REGULAR \
+				or candidate.physical.projecting or not candidate.physical.needed.is_empty() \
+				or not candidate.physical.error.is_empty() or not GeneralPending._receipts(candidate): return {}
+		var scores: Array=[]
+		for game: Dictionary in candidate.results:
+			scores.append([int(game.id),int(game.away_runs),int(game.home_runs)])
+		return {"accepted":true,"settlement":{"scores":scores,"cash":candidate.cash()}}
+	var needed: Dictionary=_round_fixtures(0).npc[reports.size()]
+	if candidate.round_index!=0 or not Live.same(projected.get("fixture"),needed): return {}
 	for club: Dictionary in candidate.opponents.clubs.values():
 		if not club.build._bank.view().rewards.is_empty(): return {}
 	return _job(candidate,needed)
-
 
 static func verify_bound(source: SeasonState) -> bool:
 	return not _inspect_bound(source).is_empty()
@@ -273,7 +288,8 @@ static func replay_earned_regular_archive(opening: SeasonState, journal: Array, 
 # Frozen Pending queues its already shape-checked archive before recording
 # the human result. Only this exact private projection can carry that queue.
 static func npc_queue(season: SeasonState) -> bool:
-	if season==null or season.get_script()!=PrivateFirstFork or season.physical==null or not season.physical.projecting or season.physical.cursor!=0: return false
+	if season==null or season.physical==null or not season.physical.projecting or season.physical.cursor!=0: return false
+	if season.get_script()!=PrivateFirstFork and not _earned_d2_projection_rules(season): return false
 	if season.physical.reports.size() not in [1,2]: return false
 	for index: int in range(season.physical.reports.size()):
 		var row: Dictionary=season.physical.reports[index]
