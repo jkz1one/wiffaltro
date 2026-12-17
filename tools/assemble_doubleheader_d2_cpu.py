@@ -41,7 +41,8 @@ def derive(payload):
             ))
             code += '''
 static func scheduled_cpu(id: Variant) -> bool:
-	if not SeasonOwnership._whole(id,0,29): return false
+	if not SeasonOwnership._whole(id,0,30): return false
+	if id==30: return true # First CPU semifinal; match admission still requires two AI teams.
 	for fixture: Dictionary in SeasonDoubleheaderRules.schedule():
 		if fixture.id==id: return fixture.away!=0 and fixture.home!=0
 	return false

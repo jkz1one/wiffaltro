@@ -179,6 +179,49 @@ static func earned_doubleheader_d2_regular(source: SeasonState,paid: Array,held:
 	return opening
 
 
+# Entry for the exact regular replay, with no save or result authority.
+static func earned_d2_postseason_opening(source: SeasonState,paid: Array) -> Dictionary:
+	if paid.size()!=10: return {}
+	var terminal:=earned_doubleheader_d2_regular(source,paid)
+	if not terminal.has("settlement"): return {}
+	return _earned_d2_postseason_opening_bound(terminal.session)
+
+static func _earned_d2_postseason_context(season: SeasonState) -> bool:
+	return OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and season!=null \
+		and season.get_script()==PrivateEarnedD2Opening and season.career!=null and season.league_live \
+		and Live.CommonStart.detached_earned_doubleheader_d2(season.career.start_basis) \
+		and Live.CommonStart.valid(season.career.start_basis) and season.picks.size()==4 \
+		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2)) \
+		and season.physical!=null and season.physical.pending.is_empty() and season.physical.needed.is_empty() \
+		and season.physical.error.is_empty() and season.physical.reports.size()==20 \
+		and season.round_index==10 and _unplayed_bracket(season,true)
+
+static func _earned_d2_postseason_opening_bound(season: SeasonState) -> Dictionary:
+	if not _earned_d2_postseason_context(season) or season.physical.projecting: return {}
+	if not season.playoff_seeds.has(0):
+		var cpu: Dictionary=season.semifinals.front()
+		season.physical.projecting=true
+		var first:=_job(season,cpu)
+		season.physical.projecting=false
+		return first
+	var fixture: Dictionary=season.pending_fixture()
+	if fixture.is_empty() or 0 not in [fixture.home,fixture.away]: return {}
+	season.set_meta("doubleheader_d2_semifinal_build",true)
+	var opening:=_materialize_paired_match(season,fixture,true)
+	season.remove_meta("doubleheader_d2_semifinal_build")
+	if opening.is_empty(): return {}
+	var club: TeamMatchState=opening.state.home_team if fixture.home==0 else opening.state.away_team
+	var identity: Array=["earned-doubleheader-d2-semifinal-v1",opening.request,season.playoff_seeds,
+		opening.state.gear_usage.equipped,club.tactics.held,
+		[club.field_supply.receipt,club.field_supply.retired,club.field_supply.capacity],
+		club.scouted_recipe,club.copy_source,club.tactics.insured_receipt,club.tactics.track_walks]
+	opening.binding={"version":1,"request":JSON.stringify(identity,"",true,true).sha256_text()}
+	opening.fixture=fixture.duplicate(true)
+	opening.other=season.semifinals[1-(int(fixture.id)-30)].duplicate(true)
+	opening.session=season
+	return opening
+
+
 static func _earned_d2_next_field(next: SeasonState,prior: Dictionary) -> Dictionary:
 	if not _earned_d2_rematch_context(next): return {}
 	var fixture: Dictionary=_round_fixtures(next.round_index).get("human",{})
@@ -369,6 +412,10 @@ static func projected_npc_fixture(season: SeasonState, fixture: Dictionary) -> D
 		return _projected_earned_club_cpu_final(season,fixture) if season.phase==SeasonState.Phase.FINAL \
 			else _projected_earned_club_other_semifinal(season,fixture)
 	var earned_d2: bool=season.get_script()==PrivateEarnedD2Opening
+	if earned_d2 and season.physical!=null and season.physical.projecting and _earned_d2_postseason_context(season) \
+			and not season.playoff_seeds.has(0):
+		var first: Dictionary=season.semifinals.front()
+		return first if Live.same(first,fixture) else {}
 	if not (_earned_d2_projection_rules(season) if earned_d2 else _first_game_pair_rules(season)): return {}
 	if season.round_index==10:
 		return _projected_final_npc(season,fixture) if season.phase==SeasonState.Phase.FINAL else _projected_semifinal_npc(season,fixture)
@@ -434,7 +481,8 @@ class PrivateEarnedD2Opening extends PrivateFirstFork:
 	func league_context_consistent() -> bool:
 		var paired: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
 		return paired._earned_d2_projection_rules(self) or (has_meta("doubleheader_d2_rematch_build") \
-			and paired._earned_d2_rematch_context(self))
+			and paired._earned_d2_rematch_context(self)) or (has_meta("doubleheader_d2_semifinal_build") \
+			and paired._earned_d2_postseason_context(self) and playoff_seeds.has(0))
 
 
 class PrivateReturnFork extends PrivateFirstFork:
