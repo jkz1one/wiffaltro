@@ -156,7 +156,7 @@ static func earned_doubleheader_d2_rematch(source: SeasonState,held: Dictionary)
 
 
 static func earned_doubleheader_d2_regular(source: SeasonState,paid: Array,held: Dictionary={}) -> Dictionary:
-	if paid.size()>=10: return {}
+	if paid.size()>10 or (paid.size()==10 and not held.is_empty()): return {}
 	var opening:=earned_doubleheader_d2_opening(source)
 	if opening.is_empty(): return {}
 	var fresh: SeasonState=opening.session
@@ -167,7 +167,11 @@ static func earned_doubleheader_d2_regular(source: SeasonState,paid: Array,held:
 	for prior: Variant in paid:
 		if not prior is Dictionary: return {}
 		var settled:=_project_earned_d2_regular(detached,opening,prior)
-		if not settled.has("settlement") or detached.phase!=SeasonState.Phase.REGULAR: return {}
+		if not settled.has("settlement"): return {}
+		if detached.round_index==10:
+			if paid.size()!=10 or not _unplayed_bracket(detached,true): return {}
+			return {"session":detached,"settlement":settled.settlement}
+		if detached.phase!=SeasonState.Phase.REGULAR: return {}
 		opening=_earned_d2_next_field(detached,prior)
 		if opening.is_empty(): return {}
 	if not held.is_empty(): return _project_earned_d2_regular(detached,opening,held)
@@ -225,7 +229,8 @@ static func _project_earned_d2_regular(candidate: SeasonState,opening: Dictionar
 		if projected.has("fixture") or candidate.round_index!=date+1 \
 				or candidate.phase!=(SeasonState.Phase.SEMIFINAL if date==9 else SeasonState.Phase.REGULAR) \
 				or candidate.physical.projecting or not candidate.physical.needed.is_empty() \
-				or not candidate.physical.error.is_empty() or not GeneralPending._receipts(candidate): return {}
+				or not candidate.physical.error.is_empty() or not GeneralPending._receipts(candidate) \
+				or (date==9 and not _unplayed_bracket(candidate,true)): return {}
 		var scores: Array=[]
 		for game: Dictionary in candidate.results:
 			scores.append([int(game.id),int(game.away_runs),int(game.home_runs)])
@@ -418,6 +423,14 @@ static func _earned_d2_rematch_context(season: SeasonState) -> bool:
 
 
 class PrivateEarnedD2Opening extends PrivateFirstFork:
+	func _begin_playoffs() -> bool:
+		var paired: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
+		if not OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") or career==null \
+				or not paired.Live.CommonStart.detached_earned_doubleheader_d2(career.start_basis) \
+				or not paired.Live.CommonStart.valid(career.start_basis) \
+				or not paired.Live.same(league_rules,LeagueRules.capture_tier("doubleheader",2)): return false
+		return paired._seed_earned_regular_bracket(self)
+
 	func league_context_consistent() -> bool:
 		var paired: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
 		return paired._earned_d2_projection_rules(self) or (has_meta("doubleheader_d2_rematch_build") \
@@ -433,19 +446,24 @@ class PrivateFollowupFork extends PrivateFirstFork:
 		if career==null or not (codec.CommonStart.detached_earned_doubleheader(career.start_basis) \
 				or (OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and codec.CommonStart.detached_earned_doubleheader_d1(career.start_basis))):
 			return super._begin_playoffs()
-		# The owned last regular operation stops after exact authored seeding,
-		# even when every playoff game is CPU-only. Future bracket transactions
-		# consume physical reports; never create automatic/fallback scores here.
-		if round_index!=10 or phase!=Phase.REGULAR or results.size()!=30 or player_results.size()!=10 \
-				or not playoff_seeds.is_empty() or not semifinals.is_empty() or not final_fixture.is_empty() or champion!=-1 \
-				or not physical.projecting or physical.cursor!=20 or physical.cursor!=physical.reports.size(): return false
-		var ranked: Array[Dictionary]=standings()
-		if ranked.size()!=6: return false
-		for row: Dictionary in ranked.slice(0,4): playoff_seeds.append(int(row.team))
-		for pair: int in range(2):
-			semifinals.append({"id":30+pair,"round":10,"home":playoff_seeds[pair],"away":playoff_seeds[3-pair]})
-		phase=Phase.SEMIFINAL
-		return true
+		var paired: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
+		return paired._seed_earned_regular_bracket(self)
+
+# Freeze the native standings into an unplayed bracket. Do not auto-simulate
+# eliminated clubs' playoff games inside a regular-round transaction.
+static func _seed_earned_regular_bracket(candidate: SeasonState) -> bool:
+	if candidate==null or candidate.physical==null or candidate.round_index!=10 or candidate.phase!=SeasonState.Phase.REGULAR \
+			or candidate.results.size()!=30 or candidate.player_results.size()!=10 or candidate.champion!=-1 \
+			or not candidate.playoff_seeds.is_empty() or not candidate.semifinals.is_empty() or not candidate.final_fixture.is_empty() \
+			or not candidate.physical.projecting or candidate.physical.cursor!=20 \
+			or candidate.physical.cursor!=candidate.physical.reports.size(): return false
+	var ranked: Array[Dictionary]=candidate.standings()
+	if ranked.size()!=6: return false
+	for row: Dictionary in ranked.slice(0,4): candidate.playoff_seeds.append(int(row.team))
+	for pair: int in range(2):
+		candidate.semifinals.append({"id":30+pair,"round":10,"home":candidate.playoff_seeds[pair],"away":candidate.playoff_seeds[3-pair]})
+	candidate.phase=SeasonState.Phase.SEMIFINAL
+	return true
 
 class PrivateSemifinalFork extends PrivateFirstFork:
 	pass
@@ -1076,11 +1094,11 @@ static func _earned_regular_bracket(candidate: SeasonState) -> bool:
 static func _unplayed_semifinals(candidate: SeasonState) -> bool:
 	return candidate.physical.pending.is_empty() and _unplayed_bracket(candidate)
 
-static func _unplayed_bracket(candidate: SeasonState) -> bool:
+static func _unplayed_bracket(candidate: SeasonState,earned_d2: bool=false) -> bool:
 	if candidate.phase!=SeasonState.Phase.SEMIFINAL or candidate.results.size()!=30 or candidate.player_results.size()!=10 or candidate.physical.cursor!=20 or not candidate.final_fixture.is_empty() or candidate.champion!=-1: return false
 	var seeds: Array=[]
 	for row: Dictionary in candidate.standings().slice(0,4): seeds.append(int(row.team))
-	var earned: bool=_earned_regular_bracket(candidate)
+	var earned: bool=earned_d2 or _earned_regular_bracket(candidate)
 	if seeds.size()!=4 or (not earned and not seeds.has(0)) or not Live.same(candidate.playoff_seeds,seeds): return false
 	var games: Array=[]
 	for pair: int in range(2):
