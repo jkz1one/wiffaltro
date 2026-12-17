@@ -2032,8 +2032,8 @@ func request_installed_scramble(expected: PackedByteArray) -> void:
 	_lifecycle_dialog.get_cancel_button().grab_focus()
 
 func _doubleheader_base_retry_ready(expected: PackedByteArray,tier: int=0) -> bool:
-	if tier not in [0,1]: return false
-	var gate: String="doubleheader_d1_available" if tier==1 else "doubleheader_base_retry_available"
+	if tier not in [0,1,2]: return false
+	var gate: String=["doubleheader_base_retry_available","doubleheader_d1_available","doubleheader_d2_available"][tier]
 	return not _busy and not installed_dugout_d1_reading() and not installed_dugout_d1_cpu_running() \
 		and _lifecycle_action.is_empty() and saved_bytes==expected \
 		and installed_dugout_d1_draft.get(gate,false) \
@@ -2041,12 +2041,34 @@ func _doubleheader_base_retry_ready(expected: PackedByteArray,tier: int=0) -> bo
 
 func request_doubleheader_base_retry(expected: PackedByteArray,tier: int=0) -> void:
 	if not _doubleheader_base_retry_ready(expected,tier): return
-	_lifecycle_action="installed_doubleheader_d1" if tier==1 else "installed_doubleheader_base_retry"
+	_lifecycle_action=["installed_doubleheader_base_retry","installed_doubleheader_d1","installed_doubleheader_d2"][tier]
 	_lifecycle_bytes=expected.duplicate()
-	_lifecycle_dialog.title="Start Doubleheader D1?" if tier==1 else "Play another Doubleheader Base season?"
+	_lifecycle_dialog.title=["Play another Doubleheader Base season?","Start Doubleheader D1?","Start Doubleheader D2?"][tier]
 	_lifecycle_dialog.dialog_text="Keep the closed season and your banked Club Credits. Start a fresh four-player draft with new Season Cash. No additional payout."
 	_lifecycle_dialog.popup_centered(Vector2i(640,240))
 	_lifecycle_dialog.get_cancel_button().grab_focus()
+
+func _begin_doubleheader_d2(expected: PackedByteArray) -> void:
+	if not _doubleheader_base_retry_ready(expected,2): return
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_doubleheader_d2.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking the championship and preparing the Doubleheader D2 draft."
+	show_season()
+	if not reader.start_doubleheader_d2_birth(expected):
+		_finish_doubleheader_d2("refused",reader,_installed_dugout_d1_epoch,expected)
+
+
+func _finish_doubleheader_d2(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var view:=Store.start_installed_doubleheader_d2(self,expected,reader) if outcome=="verified" else {}
+	_drop_installed_dugout_d1()
+	if view.is_empty(): notice="The next draft was not confirmed. Use Continue to check the saved season."
+	else: _open_installed_dugout_d1(view)
+	show_season()
+
 
 func _installed_doubleheader_entry_ready(expected: PackedByteArray) -> bool:
 	return not _busy and not installed_dugout_d1_reading() and _lifecycle_action.is_empty() \
@@ -2148,6 +2170,7 @@ func _continue_installed_dugout_d1() -> bool:
 		return _begin_standard_scramble_draft_read(expected)
 	if Store._installed_academy_history_shape(value): return _begin_installed_academy(expected)
 	var equipment: bool=value.get("kind")==Store.EquipmentBase.DRAFT_KIND
+	var doubleheader_d2: bool=value.get("kind")==Store.EarnedNamedBase.DOUBLEHEADER_D2_DRAFT_WIRE and OS.has_feature(Store.EarnedNamedBase.DOUBLEHEADER_D1_COMPAT_FEATURE)
 	var named: bool=value.get("kind")==Store.EarnedNamedBase.KIND
 	var equipment_d2: bool=value.get("kind")==Store.EarnedNamedBase.INSTALLED_EQUIPMENT_D2_DRAFT
 	var equipment_d3: bool=value.get("kind")==Store.EarnedNamedBase.EQUIPMENT_D3_DRAFT
@@ -2160,7 +2183,7 @@ func _continue_installed_dugout_d1() -> bool:
 	if value.get("kind")==Store.INSTALLED_DUGOUT_D1_KIND and value.get("version")==1:
 		if _try_installed_resume_checkpoint(expected,Store.open_installed_dugout_d1_pregame): return true
 		if _try_installed_resume_checkpoint(expected,Store.open_installed_career_checkpoint): return true
-	if not equipment and not named and not equipment_d2 and not equipment_d3 and not equipment_d4 and value.get("kind")!=Store.INSTALLED_DUGOUT_D1_KIND: return false
+	if not doubleheader_d2 and not equipment and not named and not equipment_d2 and not equipment_d3 and not equipment_d4 and value.get("kind")!=Store.INSTALLED_DUGOUT_D1_KIND: return false
 	_installed_dugout_d1_epoch+=1
 	var reader:=InstalledD1Reader.new()
 	_installed_dugout_d1_reader=reader
@@ -2169,6 +2192,7 @@ func _continue_installed_dugout_d1() -> bool:
 	var parts:=Store._installed_dugout_d1_parts(value)
 	var tier: int=int(parts.get("tier",1))
 	if named: notice="Checking your earned %s season and its championship history. Nothing is being written."%Store.EarnedNamedBase.target(value).capitalize()
+	elif doubleheader_d2: notice="Checking your Doubleheader D2 draft and its championship history. Nothing is being written."
 	elif equipment_d2: notice="Checking your Equipment D2 draft and its championship history. Nothing is being written."
 	elif equipment_d3: notice="Checking your Equipment D3 draft and its championship history. Nothing is being written."
 	elif equipment_d4: notice="Checking your Equipment D4 draft and its championship history. Nothing is being written."
@@ -5008,6 +5032,11 @@ func _confirm_lifecycle() -> void:
 		if view.is_empty(): notice="The next draft was not confirmed. Use Continue to check the saved season."
 		else: _open_installed_dugout_d1(view)
 		show_season()
+		return
+	if action=="installed_doubleheader_d2":
+		var before:=_lifecycle_bytes.duplicate()
+		_cancel_lifecycle()
+		_begin_doubleheader_d2(before)
 		return
 	if action in ["installed_doubleheader_base_retry","installed_doubleheader_d1"]:
 		var before:=_lifecycle_bytes.duplicate()

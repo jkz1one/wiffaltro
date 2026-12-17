@@ -3141,12 +3141,12 @@ static func prove_doubleheader_d1_champion_page(head_bytes: PackedByteArray,page
 static func preview_doubleheader_d2_draft(head_bytes: PackedByteArray,pages: Array) -> SeasonState:
 	var proved:=prove_doubleheader_d1_champion_page(head_bytes,pages)
 	if proved.is_empty(): return null
-	return _build_doubleheader_d2_draft(head_bytes,proved.source,proved.regular)
+	return _build_doubleheader_d2_draft(head_bytes,proved.source,proved.regular.career.start_basis)
 
 # Used by both strict cold restore and the source-bound season-close transaction.
 # Neither caller may substitute its own bank or a different ancestor.
-static func _build_doubleheader_d2_draft(head_bytes: PackedByteArray,owned: Dictionary,regular: SeasonState) -> SeasonState:
-	if regular==null: return null
+static func _build_doubleheader_d2_draft(head_bytes: PackedByteArray,owned: Dictionary,inherited: Dictionary) -> SeasonState:
+	if Life.digest(inherited)!=owned.offer.basis_sha256: return null
 	var closed: Dictionary=owned.club_close
 	var bank: Dictionary=closed.aggregate
 	if bank.closed!=4 or not bank.titles.get("doubleheader:1",false) or bank.titles.has("doubleheader:2") \
@@ -3154,7 +3154,6 @@ static func _build_doubleheader_d2_draft(head_bytes: PackedByteArray,owned: Dict
 	var head:=Archive._head(head_bytes)
 	if head.is_empty() or head.ordinal!=5 or head.pages.size()!=4 or head.pages.slice(0,3)!=page_ids(owned): return null
 	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
-	var inherited: Dictionary=regular.career.start_basis
 	var lineage: String=inherited.lineage
 	var seed: int=("ordinary:%s:5:nextseed"%lineage).hash() & 0x7fffffff
 	var fresh: Dictionary=runtime.CommonStart.make(seed,lineage,5,4,Life.digest(bank),Archive._owner().Common.projection_from(bank,inherited))
@@ -3180,7 +3179,12 @@ static func stage_doubleheader_d2_birth(source: Dictionary,pages: Array) -> Dict
 	if regular==null: return {}
 	var linked:=_link_doubleheader_d1_champion_page(source)
 	if linked.is_empty(): return {}
-	var draft:=_build_doubleheader_d2_draft(linked.head,source,regular)
+	return _stage_verified_doubleheader_d2_birth(source,linked,regular.career.start_basis)
+
+
+# Installed callers may only use this after the exact revision passed the strict worker.
+static func _stage_verified_doubleheader_d2_birth(source: Dictionary,linked: Dictionary,basis: Dictionary) -> Dictionary:
+	var draft:=_build_doubleheader_d2_draft(linked.head,source,basis)
 	if draft==null: return {}
 	var bytes:=encode_doubleheader_d2_draft(linked.head,[])
 	if bytes.is_empty() or _decode_doubleheader_d2_draft(bytes).get("head_bytes")!=linked.head: return {}
