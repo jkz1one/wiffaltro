@@ -4664,7 +4664,7 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 	if stored.is_empty() or not stored.present: return {}
 	var before:=_installed_payload(stored.bytes)
 	var decoded: Variant=Owner._bytes_value(before)
-	if decoded is Dictionary and decoded.get("kind")==EarnedNamedBase.DOUBLEHEADER_D2_DRAFT_WIRE:
+	if decoded is Dictionary and decoded.get("kind") in [EarnedNamedBase.DOUBLEHEADER_D2_DRAFT_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_HELD_WIRE]:
 		return _installed_doubleheader_d2_source(before)
 	if decoded is Dictionary and decoded.get("kind")==EquipmentBase.DRAFT_KIND:
 		return _installed_equipment_source(before,decoded)
@@ -6352,6 +6352,10 @@ static func installed_dugout_d1_view(expected: PackedByteArray) -> Dictionary:
 	return _installed_dugout_d1_view_with_reader(expected,null)
 
 static func _installed_dugout_d1_view_with_reader(expected: PackedByteArray,reader: Node) -> Dictionary:
+	if not expected.is_empty() and expected==_installed_doubleheader_d2_bound.get("bytes"):
+		var d2:=_installed_dugout_d1_source()
+		if d2.get("bytes")!=expected or not _matches(expected): return {}
+		return _installed_doubleheader_d2_bound.view.duplicate(true)
 	if not expected.is_empty() and expected==_installed_equipment_d4_bound:
 		var source:=_installed_dugout_d1_source()
 		if source.is_empty() or source.bytes!=expected or not source.has("equipment_d4"): return {}
@@ -17171,7 +17175,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 		var d2:=EarnedNamedBase._build_doubleheader_d2_draft(saved.head_bytes,champion,champion.current.career.start_basis)
 		if not EarnedNamedBase._apply_doubleheader_d2_draft_picks(d2,saved.picks) or not _matches(expected): return {}
 		_invalidate()
-		return _bind_installed_doubleheader_d2(expected,saved.head_bytes,d2,int(champion.club_close.aggregate.currency))
+		return _bind_installed_doubleheader_d2(expected,saved.head_bytes,d2,int(champion.club_close.aggregate.currency),saved.get("held",{}))
 	if source.has("equipment_d4"):
 		if not reader.equipment_d4_cold_verified(expected): return {}
 		var d4:=EarnedNamedBase.local_equipment_d4(source.equipment_d4)
@@ -20024,6 +20028,7 @@ static var _installed_doubleheader_d2_bound: Dictionary={}
 static func _installed_doubleheader_d2_source(body: PackedByteArray) -> Dictionary:
 	if not OS.has_feature(EarnedNamedBase.DOUBLEHEADER_D1_COMPAT_FEATURE): return {}
 	var read:=EarnedNamedBase._decode_doubleheader_d2_draft(body)
+	if read.is_empty(): read=EarnedNamedBase._decode_doubleheader_d2_held(body)
 	if read.is_empty() or not _installed_dugout_d1_page_root(false): return {}
 	var head:=BaseArchive._head(read.head_bytes)
 	if head.pages.size()!=4: return {}
@@ -20037,10 +20042,62 @@ static func _installed_doubleheader_d2_source(body: PackedByteArray) -> Dictiona
 	return {"bytes":body,"pin":head.pages.back(),"pages":pages,"doubleheader_d2":read}
 
 
-static func _bind_installed_doubleheader_d2(body: PackedByteArray,head: PackedByteArray,draft: SeasonState,credits: int) -> Dictionary:
-	_installed_doubleheader_d2_bound={"bytes":body.duplicate(),"head":head.duplicate(),"draft":draft,"credits":credits}
-	return {"state":"doubleheader_d2_draft","bytes":body.duplicate(),"picks":draft.picks.duplicate(),
-		"offers":draft.offers(),"credits":credits,"cash":draft.cash(),"tier":2}
+static func _bind_installed_doubleheader_d2(body: PackedByteArray,head: PackedByteArray,draft: SeasonState,credits: int,held: Dictionary={}) -> Dictionary:
+	var view: Dictionary={"state":"doubleheader_d2_draft" if held.is_empty() else "doubleheader_d2_held",
+		"bytes":body.duplicate(),"picks":draft.picks.duplicate(),"offers":draft.offers(),
+		"credits":credits,"cash":draft.cash(),"tier":2,"can_play":held.is_empty() and draft.picks.size()==4}
+	if not held.is_empty(): view.score=held.human.slice(1,3)
+	_installed_doubleheader_d2_bound={"bytes":body.duplicate(),"head":head.duplicate(),"draft":draft,
+		"credits":credits,"view":view.duplicate(true)}
+	return view
+
+
+static func _open_installed_doubleheader_d2_game(app: Variant,expected: PackedByteArray) -> bool:
+	if not _installed_dugout_d1_entry_app(app) or _ticket!=null: return false
+	var bound:=_installed_doubleheader_d2_bound
+	if expected.is_empty() or expected!=bound.get("bytes"): return false
+	var source:=_installed_dugout_d1_source()
+	var read: Dictionary=source.get("doubleheader_d2",{})
+	if source.get("bytes")!=expected or read.get("head_bytes")!=bound.head or read.has("held") or not _matches(expected): return false
+	var opening:=EarnedNamedBase.Paired.earned_doubleheader_d2_opening(bound.draft)
+	if opening.is_empty() or not Codec.same(opening.session.picks,read.picks): return false
+	var live: SeasonState=opening.session
+	var state: MatchState=opening.state
+	var field: FieldDefinition=opening.field
+	app.season=live
+	app._fixture_id=int(opening.fixture.id)
+	app._result_recorded=false
+	app._result_saved=false
+	app._open_match(state,int(opening.fixture.home)==0,true,field.id)
+	if not is_instance_valid(app.lab) or app.lab._match_state!=state or app.season!=live: return false
+	_installed_dugout_d1_play={"app":weakref(app),"bytes":expected.duplicate(),"season":live,"state":state,
+		"lab":weakref(app.lab),"field":field,"fixture":int(opening.fixture.id),"doubleheader_d2":true,
+		"pair_binding":opening.binding.duplicate(true)}
+	return installed_dugout_d1_match_bound(app)
+
+
+static func _save_installed_doubleheader_d2_game(app: Variant,expected: PackedByteArray) -> Dictionary:
+	var bound:=_installed_doubleheader_d2_bound
+	if saving or _ticket!=null or expected.is_empty() or expected!=bound.get("bytes") \
+			or not installed_dugout_d1_match_bound(app): return {}
+	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func(): return installed_dugout_d1_match_bound(app))
+	if human.size()!=14 or not installed_dugout_d1_match_bound(app): return {}
+	var stage:=EarnedNamedBase.stage_doubleheader_d2_held(bound.head,bound.draft,{"human":human,"reports":[],
+		"binding":_installed_dugout_d1_play.pair_binding})
+	if stage.is_empty(): return {}
+	var source:=_installed_dugout_d1_source()
+	var read: Dictionary=source.get("doubleheader_d2",{})
+	if source.get("bytes")!=expected or read.get("head_bytes")!=bound.head or read.has("held") \
+			or not Codec.same(read.get("picks"),bound.draft.picks) \
+			or not installed_dugout_d1_match_bound(app) or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(stage.bytes,expected,false)
+	saving=false
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"state":"doubleheader_d2_recheck","bytes":stage.bytes}
+	if outcome!="saved": return {}
+	return _bind_installed_doubleheader_d2(stage.bytes,bound.head,bound.draft,bound.credits,stage.held)
 
 
 static func start_installed_doubleheader_d2(app: Variant,expected: PackedByteArray,reader: Node) -> Dictionary:
@@ -21386,6 +21443,8 @@ static func open_installed_dugout_d1_match(app: Variant) -> bool:
 	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 			or app.career_owner!=null or app.season!=null or is_instance_valid(app.lab): return false
 	var expected: PackedByteArray=app.saved_bytes
+	if app.installed_dugout_d1_draft.get("state")=="doubleheader_d2_draft":
+		return _open_installed_doubleheader_d2_game(app,expected)
 	if app.installed_dugout_d1_draft.get("state") in ["equipment_d4_draft","equipment_d4_opening_paid","equipment_d4_second_paid","equipment_d4_regular_paid","equipment_d4_semifinal_paid"]:
 		return _open_installed_equipment_d4_game(app,expected)
 	if app.installed_dugout_d1_draft.get("state")in ["equipment_d3_draft","equipment_d3_opening_paid","equipment_d3_game_two_paid","equipment_d3_later_paid","equipment_d3_semifinal_paid"]:
@@ -21858,6 +21917,7 @@ static func save_installed_dugout_d1_managed(app: Variant) -> Dictionary:
 	if _installed_dugout_d1_play.has("d4_later_start") and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_game_two_paid","dugout_d4_retry_regular_paid","dugout_d4_retry_next_game_two_paid","dugout_d4_retry_next_regular_paid"]:
 		var retry:=_bound_installed_dugout_d1(expected,false,true)
 		return {} if retry.is_empty() else _save_dugout_d4_retry_regular(app,retry,expected)
+	if _installed_dugout_d1_play.get("doubleheader_d2",false): return _save_installed_doubleheader_d2_game(app,expected)
 	if _installed_dugout_d1_play.has("pair_binding"): return _save_installed_doubleheader_managed(app,expected)
 	if _installed_dugout_d1_play.get("standard_scramble_new_opening",false): return _save_installed_standard_scramble_new_opening(app,expected)
 	if _installed_dugout_d1_play.get("standard_scramble_next_round_two",false): return _save_installed_standard_scramble_next_round_two(app,expected)
