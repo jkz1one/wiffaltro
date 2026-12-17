@@ -87,11 +87,11 @@ static func start(source: SeasonState) -> Dictionary:
 	if authored.is_empty(): return {}
 	var fixture: Dictionary=authored.human
 	if not Live.same(fixture,source.pending_fixture()): return {}
-	var field: FieldDefinition=SeasonState.field_for_fixture(fixture,source)
-	var state: MatchState=GeneralOps._source_public_make_match(source)
-	if field==null or state==null or not state.stadium.is_empty() or not state.sure_shot.enable_current_evidence(): return {}
-	var hash: String=Request._for_materialized_wallet(source,fixture,state,field) if semifinal else Request.for_live_regular(source,fixture,state,field)
-	if hash.is_empty(): return {}
+	var start_spec:=_materialize_paired_match(source,fixture,semifinal)
+	if start_spec.is_empty(): return {}
+	var field: FieldDefinition=start_spec.field
+	var state: MatchState=start_spec.state
+	var hash: String=start_spec.request
 	var club: TeamMatchState=state.home_team if fixture.home==0 else state.away_team
 	var format: String="private-semifinal-human-start-v1" if semifinal else "private-late-regular-human-start-v1" if LATE_REGULAR.has(source.round_index) else ["private-first-human-start-v1","private-return-human-start-v1","private-next-first-human-start-v1","private-next-return-human-start-v1","private-pair3-first-human-start-v1","private-pair3-return-human-start-v1","private-pair4-first-human-start-v1"][source.round_index]
 	if source.round_index==1:
@@ -105,6 +105,40 @@ static func start(source: SeasonState) -> Dictionary:
 		if not unpurchased.is_empty(): format="private-unpurchased-next-reverse-"+unpurchased+"-v1"
 	var live: Dictionary={"format":format,"request":hash,"equipped":state.gear_usage.equipped,"held":club.tactics.held,"field_supply":[club.field_supply.receipt,club.field_supply.retired,club.field_supply.capacity],"scout":club.scouted_recipe,"copy":club.copy_source,"insurance":club.tactics.insured_receipt,"track_walks":club.tactics.track_walks}
 	return {"state":state,"field":field,"fixture":fixture.duplicate(true),"binding":{"version":1,"request":JSON.stringify(live,"",true,true).sha256_text()}}
+
+# Shared match setup for the original paired routes and the next earned tier.
+static func _materialize_paired_match(source: SeasonState,fixture: Dictionary,semifinal: bool=false) -> Dictionary:
+	var field: FieldDefinition=SeasonState.field_for_fixture(fixture,source)
+	var state: MatchState=GeneralOps._source_public_make_match(source)
+	if field==null or state==null or not state.stadium.is_empty() or not state.sure_shot.enable_current_evidence(): return {}
+	var hash: String=Request._for_materialized_wallet(source,fixture,state,field) if semifinal else Request.for_live_regular(source,fixture,state,field)
+	return {} if hash.is_empty() else {"state":state,"field":field,"request":hash}
+
+
+# Build the actual authored D2 opener without making a draft an ordinary
+# save owner. Re-create from basis and picks; caller owns title admission.
+static func earned_doubleheader_d2_opening(source: SeasonState) -> Dictionary:
+	if not OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") or source==null or source.get_script()!=Live.Runtime \
+			or source.career==null or not Live.CommonStart.detached_earned_doubleheader_d2(source.career.start_basis) \
+			or not Live.CommonStart.valid(source.career.start_basis) or source.picks.size()!=4 \
+			or source.round_index!=0 or source.phase!=SeasonState.Phase.REGULAR: return {}
+	var fresh:=Live.Runtime.create_earned_doubleheader_d2_draft(source.career.start_basis)
+	if fresh==null: return {}
+	for id: String in source.picks:
+		if not fresh.replay_doubleheader_d2_draft_pick(id): return {}
+	# Only this replay-built instance can enter the native match builder.
+	# Any caller data other than the already-authenticated basis and choices
+	# (balances, roster, fixture, stats, prior results) is unused.
+	var fixture: Dictionary=_round_fixtures(0).get("human",{})
+	if fixture.is_empty() or not Live.same(fresh.pending_fixture(),fixture): return {}
+	fresh.set_meta("doubleheader_d2_opening_build",true)
+	var opening:=_materialize_paired_match(fresh,fixture)
+	fresh.remove_meta("doubleheader_d2_opening_build")
+	if opening.is_empty(): return {}
+	opening.fixture=fixture
+	opening.session=fresh
+	return opening
+
 
 static func verify_bound(source: SeasonState) -> bool:
 	return not _inspect_bound(source).is_empty()
