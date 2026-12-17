@@ -222,6 +222,53 @@ static func _earned_d2_postseason_opening_bound(season: SeasonState) -> Dictiona
 	return opening
 
 
+# Only the exact paid regular replay enters the eliminated path. The
+# candidate is already a fresh private instance owned by this call.
+static func earned_d2_cpu_postseason(source: SeasonState,paid: Array,reports: Array) -> Dictionary:
+	if paid.size()!=10 or reports.size()>3: return {}
+	var terminal:=earned_doubleheader_d2_regular(source,paid)
+	if not terminal.has("settlement"): return {}
+	return _project_d2_cpu_postseason(terminal.session,reports)
+
+static func _project_d2_cpu_postseason(candidate: SeasonState,reports: Array) -> Dictionary:
+	if not _earned_d2_postseason_context(candidate) or candidate.playoff_seeds.has(0) \
+			or candidate.physical.projecting or reports.size()>3: return {}
+	var catalog: String=Live.Catalog.game_signature()
+	for index: int in reports.size():
+		if not _bound_report(reports[index],30+index) or not D2Report.valid(reports[index].report,catalog): return {}
+	var scores: Array=candidate.results.duplicate(true)
+	var receipts: Dictionary=candidate.build._bank.view()
+	var seeds: Array=candidate.playoff_seeds.duplicate()
+	var semis: Array=candidate.semifinals.duplicate(true)
+	candidate.phase=SeasonState.Phase.REGULAR
+	candidate.playoff_seeds.clear()
+	candidate.semifinals.clear()
+	candidate.physical.projecting=true
+	candidate.physical.reports.append_array(reports.duplicate(true))
+	candidate.set_meta("doubleheader_d2_cpu_postseason",true)
+	var general: Script=preload("res://src/gameplay/season/successor_league_general_v2/runtime_commit.gd")
+	var complete: bool=general._source_private_begin_playoffs(candidate)
+	if not Live.same(candidate.playoff_seeds,seeds) or not Live.same(candidate.semifinals,semis) \
+			or not Live.same(candidate.results.slice(0,30),scores) or candidate.player_results.size()!=10 \
+			or not Live.same(candidate.build._bank.view(),receipts) or candidate.physical.cursor!=20+reports.size() \
+			or not candidate.physical.error.is_empty(): return {}
+	if reports.size()<3:
+		if complete or candidate.champion!=-1 or candidate.results.size()!=30+reports.size(): return {}
+		var needed:=_projected_earned_cpu_postseason(candidate,candidate.physical.needed)
+		return {} if needed.is_empty() else _job(candidate,needed)
+	if not complete or not candidate.physical.needed.is_empty() or _complete_geometry(candidate,true).is_empty() \
+			or not GeneralPending._receipts(candidate): return {}
+	return {"complete":true,"champion":candidate.champion,
+		"scores":candidate.results.slice(30).duplicate(true),"cash":candidate.cash()}
+
+static func _earned_d2_cpu_postseason_scope(season: SeasonState) -> bool:
+	return season!=null and season.get_script()==PrivateEarnedD2Opening \
+		and season.get_meta("doubleheader_d2_cpu_postseason",false)==true and season.career!=null \
+		and OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and season.league_live \
+		and Live.CommonStart.detached_earned_doubleheader_d2(season.career.start_basis) \
+		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2))
+
+
 static func _earned_d2_next_field(next: SeasonState,prior: Dictionary) -> Dictionary:
 	if not _earned_d2_rematch_context(next): return {}
 	var fixture: Dictionary=_round_fixtures(next.round_index).get("human",{})
@@ -412,6 +459,7 @@ static func projected_npc_fixture(season: SeasonState, fixture: Dictionary) -> D
 		return _projected_earned_club_cpu_final(season,fixture) if season.phase==SeasonState.Phase.FINAL \
 			else _projected_earned_club_other_semifinal(season,fixture)
 	var earned_d2: bool=season.get_script()==PrivateEarnedD2Opening
+	if _earned_d2_cpu_postseason_scope(season): return _projected_earned_cpu_postseason(season,fixture)
 	if earned_d2 and season.physical!=null and season.physical.projecting and _earned_d2_postseason_context(season) \
 			and not season.playoff_seeds.has(0):
 		var first: Dictionary=season.semifinals.front()
@@ -522,7 +570,7 @@ class PrivateEarnedCpuBracket extends PrivateFirstFork:
 	pass
 
 static func _projected_earned_cpu_postseason(season: SeasonState, fixture: Dictionary) -> Dictionary:
-	if season==null or season.get_script()!=PrivateEarnedCpuBracket or season.round_index!=10 \
+	if season==null or (season.get_script()!=PrivateEarnedCpuBracket and not _earned_d2_cpu_postseason_scope(season)) or season.round_index!=10 \
 			or season.champion!=-1 or season.player_results.size()!=10 or season.playoff_seeds.size()!=4 \
 			or 0 in season.playoff_seeds or season.semifinals.size()!=2 or season.physical==null \
 			or not season.physical.projecting or not season.physical.pending.is_empty(): return {}
@@ -1056,13 +1104,13 @@ static func _inspect_postseason_settlement(source: SeasonState, candidate: Seaso
 
 # Author the exact finalized geometry from regular standings and actual
 # semifinal winners. Called only on the sealed eliminated-owner format.
-static func _complete_geometry(season: SeasonState) -> Dictionary:
+static func _complete_geometry(season: SeasonState,d2_cpu: bool=false) -> Dictionary:
 	if season.phase!=SeasonState.Phase.COMPLETE or season.round_index!=10 or season.results.size()!=33 or season.teams.size()!=6 or not Live._results_valid(season): return {}
 	for team: Dictionary in season.teams:
 		if typeof(team.get("draw")) not in [TYPE_FLOAT,TYPE_INT] or not is_finite(float(team.draw)): return {}
 	var seeds: Array=[]
 	for row: Dictionary in season.standings().slice(0,4): seeds.append(int(row.team))
-	var earned_cpu: bool=_earned_regular_bracket(season) and 0 not in seeds
+	var earned_cpu: bool=(_earned_regular_bracket(season) or (d2_cpu and _earned_d2_cpu_postseason_scope(season))) and 0 not in seeds
 	if seeds.size()!=4 or not Live.same(season.playoff_seeds,seeds) or (not earned_cpu and 0 not in [seeds[0],seeds[3]]): return {}
 	var semis: Array=[]
 	for pair: int in range(2): semis.append({"id":30+pair,"round":10,"home":seeds[pair],"away":seeds[3-pair]})
