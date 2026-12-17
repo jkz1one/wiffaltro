@@ -37,14 +37,21 @@ def derive(payload):
             code = replace(code, 'or state.away_team == null or state.home_team == null:', (
                 'or state.away_team == null or state.home_team == null:\n\t\treturn false\n'
                 '\tif not state.away_team.ai_base or not state.home_team.ai_base \\\n'
-                '\t\tor state.away_team.league_pair.get("game",-1) not in [1,2]:'
+                '\t\tor not scheduled_cpu(state.away_team.league_pair.get("game",-1)):'
             ))
+            code += '''
+static func scheduled_cpu(id: Variant) -> bool:
+	if not SeasonOwnership._whole(id,0,29): return false
+	for fixture: Dictionary in SeasonDoubleheaderRules.schedule():
+		if fixture.id==id: return fixture.away!=0 and fixture.home!=0
+	return false
+'''
             code = replace(code, 'preload("physical_workload.gd")', f'preload("res://{GENERAL}physical_workload.gd")')
         elif name == 'physical_report':
             code = replace(code, 'VERSION: int = 114', 'VERSION: int = 214')
             code = replace(code, 'physical-successor-general-v7-r2', 'physical-doubleheader-d2-opening-v1')
             code = replace(code, 'if value.pair[0].game != value.pair[1].game:',
-                           'if value.pair[0].game not in [1,2] or value.pair[0].game != value.pair[1].game:')
+                           'if not Context.scheduled_cpu(value.pair[0].game) or value.pair[0].game != value.pair[1].game:')
         elif name == 'physical_runner':
             core = f'load("res://{GENERAL}physical_core.gd")'
             report = f'load("res://{D2}physical_report.gd")'

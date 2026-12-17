@@ -146,67 +146,96 @@ static func earned_doubleheader_d2_opening(source: SeasonState) -> Dictionary:
 # Replay only the exact current opening: human plus at most the two
 # scheduled CPU reports. The draft never mutates or receives the payout.
 static func earned_doubleheader_d2_held(source: SeasonState, held: Dictionary) -> Dictionary:
-	return _replay_earned_d2_opening(source,held,false)
+	return {} if held.is_empty() else earned_doubleheader_d2_regular(source,[],held)
 
 
-# Only the exact paid-wire reader and preparation for the rematch may
-# request the detached continuation; no save owner or Shop is admitted.
+# All regular dates share one paid-prefix replay. Store supplies the exact
+# prior paid revisions; history is never accepted from an editable season.
 static func earned_doubleheader_d2_rematch(source: SeasonState,held: Dictionary) -> Dictionary:
-	if not bound_shape(held) or held.reports.size()!=2: return {}
-	var verified:=_replay_earned_d2_opening(source,held,true)
-	var next: SeasonState=verified.get("next_session")
-	if next==null or not _earned_d2_rematch_context(next): return {}
-	var fixture: Dictionary=_round_fixtures(1).get("human",{})
+	return earned_doubleheader_d2_regular(source,[held])
+
+
+static func earned_doubleheader_d2_regular(source: SeasonState,paid: Array,held: Dictionary={}) -> Dictionary:
+	if paid.size()>=10: return {}
+	var opening:=earned_doubleheader_d2_opening(source)
+	if opening.is_empty(): return {}
+	var fresh: SeasonState=opening.session
+	var detached: SeasonState=PrivateEarnedD2Opening.new()
+	if not Live.install_fields(detached,Live.FIELDS,Live.data_fields(fresh,Live.FIELDS)): return {}
+	for key: String in Live.OBJECTS:
+		detached.set(key,fresh.get(key)) # This reconstruction owns the objects.
+	for prior: Variant in paid:
+		if not prior is Dictionary: return {}
+		var settled:=_project_earned_d2_regular(detached,opening,prior)
+		if not settled.has("settlement") or detached.phase!=SeasonState.Phase.REGULAR: return {}
+		opening=_earned_d2_next_field(detached,prior)
+		if opening.is_empty(): return {}
+	if not held.is_empty(): return _project_earned_d2_regular(detached,opening,held)
+	opening.session=detached
+	return opening
+
+
+static func _earned_d2_next_field(next: SeasonState,prior: Dictionary) -> Dictionary:
+	if not _earned_d2_rematch_context(next): return {}
+	var fixture: Dictionary=_round_fixtures(next.round_index).get("human",{})
 	if fixture.is_empty() or not Live.same(next.pending_fixture(),fixture): return {}
 	next.set_meta("doubleheader_d2_rematch_build",true)
 	var opening:=_materialize_paired_match(next,fixture)
 	next.remove_meta("doubleheader_d2_rematch_build")
 	if opening.is_empty(): return {}
-	var digest: String=JSON.stringify([held.binding,held.human,held.reports],"",true,true).sha256_text()
+	var digest: String=JSON.stringify([prior.binding,prior.human,prior.reports],"",true,true).sha256_text()
 	opening.binding={"version":1,"request":JSON.stringify(["earned-doubleheader-d2-rematch-v1",opening.request,digest],"",true,true).sha256_text()}
 	opening.fixture=fixture
-	opening.session=next
 	return opening
 
 
-static func _replay_earned_d2_opening(source: SeasonState,held: Dictionary,retain_next: bool) -> Dictionary:
-	if not bound_shape(held) or not Live.whole(held.human[0],0,0): return {}
+static func _project_earned_d2_regular(candidate: SeasonState,opening: Dictionary,held: Dictionary) -> Dictionary:
+	if not bound_shape(held) or not Live.same(opening.binding,held.binding): return {}
+	var fixture: Dictionary=opening.fixture
+	if not Live.whole(held.human[0],fixture.id,fixture.id): return {}
+	var date: int=candidate.round_index
+	var authored: Dictionary=_round_fixtures(date)
 	var reports: Array=held.reports
 	var shape: Dictionary={"human":held.human.duplicate(true),"reports":reports.duplicate(true)}
 	var catalog: String=Live.Catalog.game_signature()
 	if not GeneralPending._doubleheader_shape({"human":shape.human,"reports":[]},catalog): return {}
 	for row: Dictionary in reports:
 		if not D2Report.valid(row.report,catalog): return {}
-	var opening:=earned_doubleheader_d2_opening(source)
-	if opening.is_empty() or not Live.same(opening.binding,held.binding): return {}
-	var fresh: SeasonState=opening.session
-	var candidate: SeasonState=PrivateEarnedD2Opening.new()
-	if not Live.install_fields(candidate,Live.FIELDS,Live.data_fields(fresh,Live.FIELDS)): return {}
-	for key: String in Live.OBJECTS:
-		candidate.set(key,fresh.get(key)) # Owned solely by this reconstruction.
+	var scores_before: Array=candidate.results.duplicate(true)
+	var human_before: Array=candidate.player_results.duplicate(true)
+	var reports_before: Array=candidate.physical.reports.duplicate(true)
+	var rewards: Dictionary=candidate.build._bank.view().rewards.duplicate(true)
+	var wallets: Dictionary={}
+	for club: String in candidate.opponents.clubs:
+		wallets[club]=candidate.opponents.clubs[club].build._bank.view().rewards.duplicate(true)
 	var projected:=GeneralPending._project_candidate(candidate,shape)
+	var count: int=scores_before.size()
 	if projected.has("error") or projected.get("candidate")!=candidate or Live.scope(candidate) \
-			or candidate.physical.cursor!=reports.size() or not Live.same(candidate.physical.reports,reports) \
-			or candidate.player_results.size()!=1 or candidate.results.size()!=1+reports.size(): return {}
-	for index: int in range(candidate.results.size()):
+			or candidate.physical.cursor!=reports_before.size()+reports.size() \
+			or not Live.same(candidate.physical.reports,reports_before+reports) \
+			or candidate.player_results.size()!=human_before.size()+1 \
+			or candidate.results.size()!=count+1+reports.size() \
+			or not Live.same(candidate.results.slice(0,count),scores_before) \
+			or not Live.same(candidate.player_results.slice(0,human_before.size()),human_before): return {}
+	for index: int in range(count,candidate.results.size()):
 		if candidate.results[index].get("id")!=index: return {}
-	var won: bool=(held.human[2]>held.human[1])==(opening.fixture.home==0)
-	if not Live.same(candidate.build._bank.view().rewards,{"0":won}): return {}
+	rewards[str(int(fixture.id))]=(held.human[2]>held.human[1])==(fixture.home==0)
+	if not Live.same(candidate.build._bank.view().rewards,rewards): return {}
 	if reports.size()==2:
-		if projected.has("fixture") or candidate.round_index!=1 or candidate.phase!=SeasonState.Phase.REGULAR \
+		if projected.has("fixture") or candidate.round_index!=date+1 \
+				or candidate.phase!=(SeasonState.Phase.SEMIFINAL if date==9 else SeasonState.Phase.REGULAR) \
 				or candidate.physical.projecting or not candidate.physical.needed.is_empty() \
 				or not candidate.physical.error.is_empty() or not GeneralPending._receipts(candidate): return {}
 		var scores: Array=[]
 		for game: Dictionary in candidate.results:
 			scores.append([int(game.id),int(game.away_runs),int(game.home_runs)])
-		var result: Dictionary={"accepted":true,"settlement":{"scores":scores,"cash":candidate.cash()}}
-		if retain_next: result.next_session=candidate
-		return result
-	var needed: Dictionary=_round_fixtures(0).npc[reports.size()]
-	if candidate.round_index!=0 or not Live.same(projected.get("fixture"),needed): return {}
-	for club: Dictionary in candidate.opponents.clubs.values():
-		if not club.build._bank.view().rewards.is_empty(): return {}
+		return {"accepted":true,"settlement":{"scores":scores,"cash":candidate.cash()}}
+	var needed: Dictionary=authored.npc[reports.size()]
+	if candidate.round_index!=date or not Live.same(projected.get("fixture"),needed): return {}
+	for club: String in candidate.opponents.clubs:
+		if not Live.same(candidate.opponents.clubs[club].build._bank.view().rewards,wallets[club]): return {}
 	return _job(candidate,needed)
+
 
 static func verify_bound(source: SeasonState) -> bool:
 	return not _inspect_bound(source).is_empty()
@@ -340,7 +369,7 @@ static func projected_npc_fixture(season: SeasonState, fixture: Dictionary) -> D
 		return _projected_final_npc(season,fixture) if season.phase==SeasonState.Phase.FINAL else _projected_semifinal_npc(season,fixture)
 	if season.phase!=SeasonState.Phase.REGULAR: return {}
 	var leg: int=season.round_index
-	if not ((leg==0 and (season.get_script()==PrivateFirstFork or earned_d2)) or (leg==1 and season.get_script()==PrivateReturnFork) or (leg>=2 and report_limit(leg)>0 and season.get_script()==PrivateFollowupFork)): return {}
+	if not (earned_d2 or (leg==0 and season.get_script()==PrivateFirstFork) or (leg==1 and season.get_script()==PrivateReturnFork) or (leg>=2 and report_limit(leg)>0 and season.get_script()==PrivateFollowupFork)): return {}
 	var fixtures: Dictionary=_round_fixtures(leg)
 	var human: int=fixtures.human.id
 	var archive: int=fixtures.prior_npcs.size()
@@ -371,7 +400,7 @@ static func _earned_d2_projection_rules(season: SeasonState) -> bool:
 		and season.career!=null and Live.CommonStart.detached_earned_doubleheader_d2(season.career.start_basis) \
 		and Live.CommonStart.valid(season.career.start_basis) and season.picks.size()==4 and season.league_live \
 		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2)) \
-		and season.phase==SeasonState.Phase.REGULAR and season.round_index==0 \
+		and season.phase==SeasonState.Phase.REGULAR and season.round_index in range(10) \
 		and season.physical!=null and season.physical.projecting and season.physical.pending.is_empty()
 
 
@@ -380,10 +409,11 @@ static func _earned_d2_rematch_context(season: SeasonState) -> bool:
 		and season.career!=null and Live.CommonStart.detached_earned_doubleheader_d2(season.career.start_basis) \
 		and Live.CommonStart.valid(season.career.start_basis) and season.picks.size()==4 and season.league_live \
 		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2)) \
-		and season.phase==SeasonState.Phase.REGULAR and season.round_index==1 \
-		and season.results.size()==3 and season.player_results.size()==1 and season.pending_fixture().get("id")==3 \
-		and season.physical!=null and not season.physical.projecting and season.physical.cursor==2 \
-		and season.physical.reports.size()==2 and season.physical.pending.is_empty() \
+		and season.phase==SeasonState.Phase.REGULAR and season.round_index in range(1,10) \
+		and season.results.size()==3*season.round_index and season.player_results.size()==season.round_index \
+		and season.pending_fixture().get("id")==3*season.round_index \
+		and season.physical!=null and not season.physical.projecting and season.physical.cursor==2*season.round_index \
+		and season.physical.reports.size()==2*season.round_index and season.physical.pending.is_empty() \
 		and season.physical.needed.is_empty() and season.physical.error.is_empty()
 
 
