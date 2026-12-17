@@ -3267,7 +3267,11 @@ static func _doubleheader_d2_revision_matches(read: Dictionary,draft: SeasonStat
 	if draft==null or draft.career==null or not Archive.C.same(draft.picks,read.get("picks")): return false
 	var head_bytes: Variant=read.get("head_bytes")
 	var held: Variant=read.get("held")
-	if not head_bytes is PackedByteArray or not held is Dictionary: return false
+	if not held is Dictionary: return false
+	return _doubleheader_d2_origin_matches(head_bytes,draft)
+
+static func _doubleheader_d2_origin_matches(head_bytes: Variant,draft: SeasonState) -> bool:
+	if not head_bytes is PackedByteArray or draft==null or draft.career==null: return false
 	var head:=Archive._head(head_bytes)
 	if head.is_empty() or head.ordinal!=5: return false
 	var origin: Variant=draft.career.start_basis.get("archive_origin")
@@ -3305,6 +3309,57 @@ static func stage_doubleheader_d2_held(head_bytes: PackedByteArray,draft: Season
 	if verified.has("job"): result.next=verified.job.binding
 	else: result.settlement=verified.settlement
 	return result
+
+
+# A continuation keeps the opener formats readable and uses the same exact
+# archive origin. Paid reports are never inferred from a cached wallet.
+const DOUBLEHEADER_D2_CONTINUATION_WIRE := "doubleheader-d2-regular-continuation-v1"
+const DOUBLEHEADER_D2_CONTINUATION_RAW_MAX := 45 * 1024 * 1024
+const DOUBLEHEADER_D2_CONTINUATION_MAX := 61 * 1024 * 1024
+
+static func _doubleheader_d2_regular_row(row: Variant,date: int) -> bool:
+	return Paired.bound_shape(row) and Archive.C.whole(row.human[0],3*date,3*date) \
+		and Archive.C.primitive(row)
+
+static func _doubleheader_d2_continuation_shape(paid: Variant,held: Variant) -> bool:
+	if not paid is Array or paid.is_empty() or paid.size()>9 or not held is Dictionary: return false
+	for date: int in paid.size():
+		if not _doubleheader_d2_regular_row(paid[date],date) or paid[date].reports.size()!=2: return false
+	return held.is_empty() or _doubleheader_d2_regular_row(held,paid.size())
+
+static func _encode_doubleheader_d2_continuation(head_bytes: PackedByteArray,picks: Array,paid: Array,held: Dictionary) -> PackedByteArray:
+	if picks.size()!=4 or encode_doubleheader_d2_draft(head_bytes,picks).is_empty() \
+			or not _doubleheader_d2_continuation_shape(paid,held): return PackedByteArray()
+	var raw:=var_to_bytes([paid,held]) # Keep the native flight/physical report precision.
+	if raw.is_empty() or raw.size()>DOUBLEHEADER_D2_CONTINUATION_RAW_MAX: return PackedByteArray()
+	var wire:=Archive._wire({"kind":DOUBLEHEADER_D2_CONTINUATION_WIRE,"head":Archive._head(head_bytes),
+		"picks":picks,"evidence":Marshalls.raw_to_base64(raw)})
+	return wire if wire.size()<=DOUBLEHEADER_D2_CONTINUATION_MAX else PackedByteArray()
+
+static func _decode_doubleheader_d2_continuation(wire: PackedByteArray) -> Dictionary:
+	var value:=Archive._decode(wire,DOUBLEHEADER_D2_CONTINUATION_MAX)
+	if not Archive.C.keys(value,["kind","head","picks","evidence"]) or value.kind!=DOUBLEHEADER_D2_CONTINUATION_WIRE \
+			or not value.head is Dictionary or not value.picks is Array or not value.evidence is String: return {}
+	var raw:=Marshalls.base64_to_raw(value.evidence)
+	if raw.size()<4 or raw.size()>DOUBLEHEADER_D2_CONTINUATION_RAW_MAX: return {}
+	var rows: Variant=bytes_to_var(raw) # Never deserialize objects.
+	if not rows is Array or rows.size()!=2 or not rows[0] is Array or not rows[1] is Dictionary: return {}
+	var head_bytes:=Archive._wire(value.head)
+	if _encode_doubleheader_d2_continuation(head_bytes,value.picks,rows[0],rows[1])!=wire: return {}
+	return {"head_bytes":head_bytes,"picks":value.picks,"paid":rows[0],"held":rows[1]}
+
+static func verify_doubleheader_d2_continuation(wire: PackedByteArray,draft: SeasonState) -> Dictionary:
+	var read:=_decode_doubleheader_d2_continuation(wire)
+	if read.is_empty() or not _doubleheader_d2_origin_matches(read.head_bytes,draft) \
+			or not Archive.C.same(read.picks,draft.picks): return {}
+	return Paired.earned_doubleheader_d2_regular(draft,read.paid,read.held)
+
+# Returns staged bytes only. Store still owns writes, leases and slot checks.
+static func stage_doubleheader_d2_continuation(head_bytes: PackedByteArray,draft: SeasonState,paid: Array,held: Dictionary={}) -> PackedByteArray:
+	if not _doubleheader_d2_origin_matches(head_bytes,draft): return PackedByteArray()
+	var wire:=_encode_doubleheader_d2_continuation(head_bytes,draft.picks,paid,held)
+	if wire.is_empty() or Paired.earned_doubleheader_d2_regular(draft,paid,held).is_empty(): return PackedByteArray()
+	return wire
 
 
 # Detached same-tier retry proposal. No installed offer or write authority
