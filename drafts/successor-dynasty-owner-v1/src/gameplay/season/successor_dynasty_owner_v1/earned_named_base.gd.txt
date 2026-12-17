@@ -3227,6 +3227,61 @@ static func restore_doubleheader_d2_draft(wire: PackedByteArray,pages: Array) ->
 	return draft if _apply_doubleheader_d2_draft_picks(draft,read.picks) else null
 
 
+const DOUBLEHEADER_D2_HELD_WIRE := "doubleheader-d2-opening-held-v1"
+const DOUBLEHEADER_D2_HELD_MAX := 1024 * 1024
+const DOUBLEHEADER_D2_EVIDENCE_MAX := 512 * 1024
+
+static func _doubleheader_d2_held_shape(held: Variant) -> bool:
+	return Paired.bound_shape(held) and Archive.C.whole(held.human[0],0,0) \
+		and held.reports.is_empty() and Archive.C.primitive(held)
+
+# A separate exact revision leaves all previously saved draft bytes unchanged.
+# The outer wire points to the same four immutable, already banked pages.
+static func _encode_doubleheader_d2_held(head: Dictionary,picks: Array,held: Dictionary) -> PackedByteArray:
+	if picks.size()!=4 or encode_doubleheader_d2_draft(Archive._wire(head),picks).is_empty() \
+			or not _doubleheader_d2_held_shape(held): return PackedByteArray()
+	# Retain native checkpoint precision; JSON is only the outer envelope.
+	var raw:=var_to_bytes(held)
+	if raw.is_empty() or raw.size()>DOUBLEHEADER_D2_EVIDENCE_MAX: return PackedByteArray()
+	var wire:=Archive._wire({"kind":DOUBLEHEADER_D2_HELD_WIRE,"head":head,"picks":picks,
+		"evidence":Marshalls.raw_to_base64(raw)})
+	return wire if wire.size()<=DOUBLEHEADER_D2_HELD_MAX else PackedByteArray()
+
+static func _decode_doubleheader_d2_held(wire: PackedByteArray) -> Dictionary:
+	var value:=Archive._decode(wire,DOUBLEHEADER_D2_HELD_MAX)
+	if not Archive.C.keys(value,["kind","head","picks","evidence"]) or value.kind!=DOUBLEHEADER_D2_HELD_WIRE \
+			or not value.head is Dictionary or not value.picks is Array \
+			or not value.evidence is String or value.evidence.is_empty(): return {}
+	var raw:=Marshalls.base64_to_raw(value.evidence)
+	if raw.size()<4 or raw.size()>DOUBLEHEADER_D2_EVIDENCE_MAX: return {}
+	var held: Variant=bytes_to_var(raw) # Never deserialize objects.
+	if not held is Dictionary or _encode_doubleheader_d2_held(value.head,value.picks,held)!=wire: return {}
+	return {"head_bytes":Archive._wire(value.head),"picks":value.picks,"held":held}
+
+
+# Cold readers must first reconstruct the roster from verified history.
+# This method returns a CPU job, not wallet authority or an editable season.
+static func _verify_doubleheader_d2_held(read: Dictionary,draft: SeasonState) -> Dictionary:
+	if draft==null or draft.career==null or not Archive.C.same(draft.picks,read.get("picks")): return {}
+	var head_bytes: Variant=read.get("head_bytes")
+	var held: Variant=read.get("held")
+	if not head_bytes is PackedByteArray or not held is Dictionary: return {}
+	var head:=Archive._head(head_bytes)
+	if head.is_empty() or head.ordinal!=5: return {}
+	var origin: Variant=draft.career.start_basis.get("archive_origin")
+	if not origin is Dictionary or origin.get("target_head_sha256")!=Archive._hash(head_bytes) \
+			or not Archive.C.same(origin.get("ordered_sha256"),head.pages): return {}
+	return Paired.earned_doubleheader_d2_held(draft,held)
+
+static func stage_doubleheader_d2_held(head_bytes: PackedByteArray,draft: SeasonState,held: Dictionary) -> Dictionary:
+	if draft==null: return {}
+	var body:=_encode_doubleheader_d2_held(Archive._head(head_bytes),draft.picks,held)
+	var read:=_decode_doubleheader_d2_held(body)
+	if read.is_empty(): return {}
+	var verified:=_verify_doubleheader_d2_held(read,draft)
+	return {"bytes":body,"held":read.held,"next":verified.job.binding} if not verified.is_empty() else {}
+
+
 # Detached same-tier retry proposal. No installed offer or write authority
 # is issued. Re-derive the already banked missed close; never mint a title,
 # reward, or another receipt to make the next draft.
