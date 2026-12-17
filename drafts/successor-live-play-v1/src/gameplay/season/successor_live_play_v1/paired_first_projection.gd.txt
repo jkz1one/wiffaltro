@@ -146,6 +146,30 @@ static func earned_doubleheader_d2_opening(source: SeasonState) -> Dictionary:
 # Replay only the exact current opening: human plus at most the two
 # scheduled CPU reports. The draft never mutates or receives the payout.
 static func earned_doubleheader_d2_held(source: SeasonState, held: Dictionary) -> Dictionary:
+	return _replay_earned_d2_opening(source,held,false)
+
+
+# Only the exact paid-wire reader and preparation for the rematch may
+# request the detached continuation; no save owner or Shop is admitted.
+static func earned_doubleheader_d2_rematch(source: SeasonState,held: Dictionary) -> Dictionary:
+	if not bound_shape(held) or held.reports.size()!=2: return {}
+	var verified:=_replay_earned_d2_opening(source,held,true)
+	var next: SeasonState=verified.get("next_session")
+	if next==null or not _earned_d2_rematch_context(next): return {}
+	var fixture: Dictionary=_round_fixtures(1).get("human",{})
+	if fixture.is_empty() or not Live.same(next.pending_fixture(),fixture): return {}
+	next.set_meta("doubleheader_d2_rematch_build",true)
+	var opening:=_materialize_paired_match(next,fixture)
+	next.remove_meta("doubleheader_d2_rematch_build")
+	if opening.is_empty(): return {}
+	var digest: String=JSON.stringify([held.binding,held.human,held.reports],"",true,true).sha256_text()
+	opening.binding={"version":1,"request":JSON.stringify(["earned-doubleheader-d2-rematch-v1",opening.request,digest],"",true,true).sha256_text()}
+	opening.fixture=fixture
+	opening.session=next
+	return opening
+
+
+static func _replay_earned_d2_opening(source: SeasonState,held: Dictionary,retain_next: bool) -> Dictionary:
 	if not bound_shape(held) or not Live.whole(held.human[0],0,0): return {}
 	var reports: Array=held.reports
 	var shape: Dictionary={"human":held.human.duplicate(true),"reports":reports.duplicate(true)}
@@ -175,7 +199,9 @@ static func earned_doubleheader_d2_held(source: SeasonState, held: Dictionary) -
 		var scores: Array=[]
 		for game: Dictionary in candidate.results:
 			scores.append([int(game.id),int(game.away_runs),int(game.home_runs)])
-		return {"accepted":true,"settlement":{"scores":scores,"cash":candidate.cash()}}
+		var result: Dictionary={"accepted":true,"settlement":{"scores":scores,"cash":candidate.cash()}}
+		if retain_next: result.next_session=candidate
+		return result
 	var needed: Dictionary=_round_fixtures(0).npc[reports.size()]
 	if candidate.round_index!=0 or not Live.same(projected.get("fixture"),needed): return {}
 	for club: Dictionary in candidate.opponents.clubs.values():
@@ -349,9 +375,23 @@ static func _earned_d2_projection_rules(season: SeasonState) -> bool:
 		and season.physical!=null and season.physical.projecting and season.physical.pending.is_empty()
 
 
+static func _earned_d2_rematch_context(season: SeasonState) -> bool:
+	return OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and season.get_script()==PrivateEarnedD2Opening \
+		and season.career!=null and Live.CommonStart.detached_earned_doubleheader_d2(season.career.start_basis) \
+		and Live.CommonStart.valid(season.career.start_basis) and season.picks.size()==4 and season.league_live \
+		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2)) \
+		and season.phase==SeasonState.Phase.REGULAR and season.round_index==1 \
+		and season.results.size()==3 and season.player_results.size()==1 and season.pending_fixture().get("id")==3 \
+		and season.physical!=null and not season.physical.projecting and season.physical.cursor==2 \
+		and season.physical.reports.size()==2 and season.physical.pending.is_empty() \
+		and season.physical.needed.is_empty() and season.physical.error.is_empty()
+
+
 class PrivateEarnedD2Opening extends PrivateFirstFork:
 	func league_context_consistent() -> bool:
-		return load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")._earned_d2_projection_rules(self)
+		var paired: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
+		return paired._earned_d2_projection_rules(self) or (has_meta("doubleheader_d2_rematch_build") \
+			and paired._earned_d2_rematch_context(self))
 
 
 class PrivateReturnFork extends PrivateFirstFork:
