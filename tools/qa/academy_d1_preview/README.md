@@ -79,3 +79,11 @@ refused null and false readers, a real reader with no proof, and unbound pick
 writes without touching the synthetic slot or its archive. Expect
 `ACADEMY_D1_ADOPTION_GUARD_PASS null wrong_reader unverified unbound no_write`.
 No positive earned read, pick write or match launch was demonstrated.
+
+The opening-model check materializes the native managed fixture-zero model
+after four authored picks, with the exact roster and Academy D1 rules.
+A later round and unbound Store request are refused. The ordinary match
+launcher and generic codec still refuse this detached draft. No result or
+career save is written. Expected:
+`ACADEMY_D1_OPENING_MODEL_PASS roster rules wrong_round unbound no_write`.
+This constructs the matchup; it does not play Opening Day.
