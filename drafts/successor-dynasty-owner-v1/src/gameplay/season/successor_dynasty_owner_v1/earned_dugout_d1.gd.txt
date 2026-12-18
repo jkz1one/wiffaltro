@@ -169,11 +169,13 @@ static func _stage_birth(image: Dictionary,head: Dictionary,expected_offer: Dict
 # Cold provenance from ordered immutable pages. The rotating backup is not an
 # input. Reconstruct every completed native boundary and do not grant authority
 # from structural page shape, a stored offer, or a supplied digest alone.
-static func _draft_birth_from_pages(head: PackedByteArray, pages: Array[PackedByteArray], installed_forward_first: bool=false) -> Dictionary:
+static func _draft_birth_from_pages(head: PackedByteArray,pages: Array[PackedByteArray],installed_forward_first: bool=false,
+		installed_forward_retry: bool=false) -> Dictionary:
 	var checked: Dictionary=Archive._head(head)
 	if checked.is_empty() or pages.is_empty() or pages.size()!=checked.pages.size(): return {}
-	if installed_forward_first and (checked.ordinal!=2 or pages.size()!=1 \
-			or not OS.has_feature("wiffaltro_catalog_forward_v1")): return {}
+	if installed_forward_retry and (not installed_forward_first or pages.size()<2): return {}
+	if installed_forward_first and (not OS.has_feature("wiffaltro_catalog_forward_v1") \
+			or (not installed_forward_retry and (checked.ordinal!=2 or pages.size()!=1))): return {}
 	# Authenticate shape/digests before the expensive native replay and keep
 	# only the already checked final page for this same transaction.
 	var final_index: int=pages.size()-1
@@ -190,7 +192,9 @@ static func _draft_birth_from_pages(head: PackedByteArray, pages: Array[PackedBy
 	var authenticated: RefCounted=Archive.Core.root(int(checked.seed),checked.league)
 	if authenticated==null: return {}
 	for i: int in final_index:
-		if not Archive._advance_closed_page(authenticated,pages[i],old,i): return {}
+		if installed_forward_retry:
+			if not Archive.advance_installed_forward_predecessor(authenticated,pages[i],old,i): return {}
+		elif not Archive._advance_closed_page(authenticated,pages[i],old,i): return {}
 	if authenticated.current_ordinal()!=final_index+1 \
 			or not Archive.Core._apply_closed(authenticated,last.image,last.close,false,installed_forward_first): return {}
 	var api:=Archive._owner()
@@ -200,6 +204,75 @@ static func _draft_birth_from_pages(head: PackedByteArray, pages: Array[PackedBy
 	# entire rebuilt page and head. No outside offer was supplied here.
 	var staged:=_stage_birth(real,old,{},true)
 	if staged.is_empty() or staged.page!=pages[final_index] or Archive._wire(staged.head)!=head: return {}
+	if installed_forward_retry: staged.proof_source=real
+	return staged
+
+
+# Turn exact retained native Base seasons into the same ordered proof format
+# as the first title. No title, entitlement, or Store write comes from this
+# structural bridge; the full replay must independently reproduce the source.
+static func installed_retry_pages(current: Dictionary,predecessors: Array[Dictionary]) -> Dictionary:
+	if predecessors.is_empty() or predecessors.size()>=ClubCareer.MAX_RUNS-1 \
+			or current.get("active")!="ordinary" or not current.get("ordinary_state") is Dictionary \
+			or not current.get("ordinary") is Dictionary: return {}
+	var c: Script=Archive._owner().Codec
+	var state: Dictionary=current.ordinary_state
+	if not c.whole(state.get("ordinal"),predecessors.size()+1,predecessors.size()+1) \
+			or not state.get("lineage") is String or not state.get("archive") is Dictionary \
+			or not Archive._owner().Common.ordinary_repeat_reference(state.archive,"dugout"): return {}
+	var oldest:=predecessors[0]
+	var first: Variant=oldest.get("ordinary",{}).get("state",{}) if oldest.get("ordinary") is Dictionary else {}
+	var seed: Variant=first.get("season_seed") if first is Dictionary else null
+	if not c.whole(seed,0,2147483647): return {}
+	var head:=Archive.make_head(int(seed),"dugout")
+	var pages: Array[PackedByteArray]=[]
+	for i: int in predecessors.size():
+		var prior:=predecessors[i]
+		var local: Variant=prior.get("ordinary_state")
+		var season: Variant=prior.get("ordinary")
+		if prior.get("active")!="ordinary" or not local is Dictionary or not season is Dictionary \
+				or local.get("ordinal")!=i+1 or local.get("lineage")!=state.lineage \
+				or local.get("status")!="closed" or not local.get("proposal") is Dictionary or not local.get("last_close") is Dictionary \
+				or (i==0 and local.has("archive")): return {}
+		var close: Dictionary=local.last_close
+		if close.get("ordinal")!=i+1 or close.get("league")!="dugout" \
+				or close.get("tier")!=0 or close.get("reason")!="complete": return {}
+		# An ordinary retry can pin the exact confirmed proposal rather than
+		# the earlier unprepared close. Require the proposal to describe the
+		# actual already validated transition, not a different seed or target.
+		if not local.proposal.is_empty():
+			var successor: Variant=predecessors[i+1].get("ordinary_state") if i+1<predecessors.size() else state
+			if not successor is Dictionary or not successor.get("last_transition") is Dictionary: return {}
+			var moved: Dictionary=successor.last_transition
+			var proposal:= {"id":moved.get("id"),"source":moved.get("source"),"league":"dugout",
+				"tier":0,"basis":moved.get("basis")}
+			if moved.get("source")!=close.get("session_sha256") or moved.get("league")!="dugout" \
+					or moved.get("from")!=i+1 or moved.get("to")!=i+2 or not c.same(local.proposal,proposal): return {}
+		var joined:=Archive.make_page_and_head(head,season,close)
+		if joined.is_empty(): return {}
+		head=joined.head
+		pages.append(joined.page)
+	return {"head":head,"pages":pages}
+
+
+# Pure stage for the later title. The installed Store must bind the exact
+# native source and read its private archive references before calling here.
+static func stage_installed_retry_birth(current: Dictionary,predecessors: Array[Dictionary]) -> Dictionary:
+	var context:=installed_retry_pages(current,predecessors)
+	if context.is_empty(): return {}
+	var earned:=_offer_and_page(current,Archive._head(context.head))
+	if earned.is_empty(): return {}
+	var ordered: Array[PackedByteArray]=context.pages
+	ordered.append(earned.page)
+	var staged:=_draft_birth_from_pages(earned.head,ordered,true,true)
+	if staged.is_empty(): return {}
+	var exact:=current.duplicate(true)
+	# The exact same history now lives in the strictly rederived page chain.
+	# No other native data may differ, and nothing here touches the source.
+	exact.ordinary_state.erase("archive")
+	if not Archive._owner().Codec.same(staged.proof_source,exact): return {}
+	staged.erase("proof_source")
+	staged.pages=ordered
 	return staged
 
 
