@@ -8040,12 +8040,36 @@ static func _earned_chain_checkpoint_pins(source: Dictionary) -> PackedStringArr
 	var round: Variant=current.get("round_index")
 	var regular:=Codec.whole(phase,SeasonState.Phase.REGULAR,SeasonState.Phase.REGULAR)
 	if archive.kind==Owner.Common.ACADEMY_CHAIN:
-		if not regular or not Codec.whole(round,1,2): return PackedStringArray()
+		if not regular or not Codec.whole(round,1,9): return PackedStringArray()
+		if int(round)>2 and not _earned_academy_paid_marker_shape(value.ordinary,int(round)): return PackedStringArray()
 	elif archive.kind==Owner.Common.SPONSOR_D1_CHAIN:
 		var draft:=Codec.whole(phase,SeasonState.Phase.DRAFT,SeasonState.Phase.DRAFT) and Codec.whole(round,0,0)
 		if not draft and not (regular and Codec.whole(round,0,1)): return PackedStringArray()
 	else: return PackedStringArray()
 	return PackedStringArray([archive.entries[0].sha256,archive.entries[1].sha256])
+
+# Late-round reuse applies only to exact fully paid regular revisions.
+# This is eligibility, not proof: first opening still requires a verified
+# worker and every cache hit still re-materializes the canonical current season.
+static func _earned_academy_paid_marker_shape(ordinary: Dictionary,round: int) -> bool:
+	var state: Variant=ordinary.get("state")
+	var physical: Variant=ordinary.get("physical")
+	if round<3 or round>9 or not state is Dictionary or not physical is Dictionary: return false
+	var results: Variant=state.get("results")
+	var managed: Variant=state.get("player_results")
+	var reports: Variant=physical.get("reports")
+	if not results is Array or results.size()!=3*round or not managed is Array or managed.size()!=round \
+			or not reports is Array or reports.size()!=2*round or physical.get("cursor")!=2*round \
+			or physical.get("pending")!={} or physical.get("needed")!={} or physical.get("error")!="" \
+			or physical.get("projecting")!=false: return false
+	for n: int in round:
+		var first: int=3*n
+		if not managed[n] is Dictionary or managed[n].get("id")!=first: return false
+		for j: int in 3:
+			if not results[first+j] is Dictionary or results[first+j].get("id")!=first+j: return false
+		for j: int in 2:
+			if not reports[2*n+j] is Dictionary or reports[2*n+j].get("fixture")!=first+j+1: return false
+	return true
 
 static func _earned_chain_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
 	if _owner_bytes!=expected: return false
