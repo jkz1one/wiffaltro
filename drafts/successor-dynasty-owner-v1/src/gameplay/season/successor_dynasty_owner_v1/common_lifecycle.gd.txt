@@ -225,6 +225,7 @@ static func _archive_shape(owner) -> bool:
 	if a is Dictionary and a.get("kind")==StandardArchive.KIND: return StandardArchive.shape(owner)
 	if a is Dictionary and a.get("kind")==StandardChain.KIND: return StandardChain.shape(owner)
 	if a is Dictionary and a.get("kind")==STARTER_DUGOUT_CHAIN: return starter_dugout_chain_scope(owner)
+	if a is Dictionary and a.get("kind")==DUGOUT_REPEAT_ARCHIVE: return dugout_repeat_scope(owner)
 	if a is Dictionary and a.get("kind") in [ACADEMY_CHAIN,SPONSOR_D1_CHAIN,ACADEMY_REPEAT_ARCHIVE,SPONSOR_REPEAT_ARCHIVE]: return sponsor_successor_chain_scope(owner)
 	if a is Dictionary and a.get("kind")==ARCHIVE_CHAIN:
 		return owner.active=="ordinary" and owner.paused.is_empty() and owner._missing_dynasty(owner) \
@@ -345,14 +346,19 @@ static func _academy_chain_identity(owner,sponsor_d1: bool) -> bool:
 
 # Share the repeat archive transport; the typed owner still proves the
 # predecessor and native title ledger on cold admission.
+const DUGOUT_REPEAT_ARCHIVE := "installed-dugout-base-repeat-v1"
+
 static func ordinary_repeat_archive_kind(league: String) -> String:
 	if league=="academy": return ACADEMY_REPEAT_ARCHIVE
+	if league=="dugout": return DUGOUT_REPEAT_ARCHIVE
 	return SPONSOR_REPEAT_ARCHIVE if league=="sponsorship" else ""
 
 static func ordinary_repeat_archive_shape(state: Variant,league: String) -> bool:
-	if league not in ["academy","sponsorship"] or not state is Dictionary \
-		or not C.whole(state.get("ordinal"),4 if league=="academy" else 3,ClubCareer.MAX_RUNS) \
-		or state.get("status") not in ["active","closed"] or state.get("proposal")!={}: return false
+	var floor: int=4 if league=="academy" else (2 if league=="dugout" else 3)
+	if league not in ["academy","sponsorship","dugout"] or not state is Dictionary \
+		or not C.whole(state.get("ordinal"),floor,ClubCareer.MAX_RUNS) \
+		or state.get("status") not in ["active","closed"] \
+		or (state.get("proposal")!={} and (league!="dugout" or state.status!="closed")): return false
 	return ordinary_repeat_reference(state.get("archive"),league)
 
 static func academy_repeat_archive_shape(state: Variant) -> bool:
@@ -380,6 +386,27 @@ static func _ordinary_repeat_identity(owner,league: String) -> bool:
 		and t.basis.get("ordinal")==n and t.basis.get("common_sequence")==n-1 \
 		and C.same(t.basis,season.career.start_basis) and C.same(season.league_rules,LeagueRules.capture(league))
 
+static func dugout_repeat_scope(owner) -> bool:
+	return _ordinary_repeat_identity(owner,"dugout")
+
+static func dugout_repeat_complete_scope(owner,season: SeasonState) -> bool:
+	if not dugout_repeat_scope(owner) or season!=owner.session: return false
+	var s: Dictionary=owner.ordinary_state
+	return (s.status=="active" or s.last_close.get("reason")=="complete") and _archived_ordinary_paid_terminal(season)
+
+# Older plain retries remain readable, but cannot claim a predecessor page
+# their installed save never recorded. New retries use the exact bound Close.
+static func _dugout_repeat_source(owner) -> bool:
+	if owner==null or owner.active!="ordinary" or owner.session==null or not owner.paused.is_empty() \
+			or not owner._missing_dynasty(owner) or not owner.migration_v3.is_empty() \
+			or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE): return false
+	var s: Dictionary=owner.ordinary_state
+	var season: SeasonState=owner.session
+	if (s.get("ordinal")!=1 or s.has("archive")) and not dugout_repeat_scope(owner): return false
+	return s.last_close.get("league")=="dugout" and s.last_close.get("tier")==0 \
+		and season.league_live and C.same(season.league_rules,LeagueRules.capture("dugout")) \
+		and _archived_ordinary_paid_terminal(season)
+
 static func _academy_repeat_identity(owner) -> bool:
 	return _ordinary_repeat_identity(owner,"academy")
 
@@ -389,6 +416,7 @@ static func academy_repeat_scope(owner) -> bool:
 static func ordinary_repeat_available(owner,league: String) -> bool:
 	if owner==null or owner.ordinary_state.get("status")!="closed" or owner.ordinary_state.get("last_close",{}).get("reason")!="complete":
 		return false
+	if league=="dugout": return _dugout_repeat_source(owner)
 	if league=="academy": return academy_complete_scope(owner,owner.session)
 	return league=="sponsorship" and sponsorship_complete_scope(owner,owner.session)
 
@@ -581,7 +609,8 @@ static func starter_dugout_complete_scope(owner, season: SeasonState) -> bool:
 
 # Shared native completion checks stay separate from the archived league identity.
 static func archived_complete_scope(owner, season: SeasonState) -> bool:
-	return starter_dugout_complete_scope(owner,season) or sponsorship_complete_scope(owner,season) or academy_complete_scope(owner,season)
+	return starter_dugout_complete_scope(owner,season) or dugout_repeat_complete_scope(owner,season) \
+		or sponsorship_complete_scope(owner,season) or academy_complete_scope(owner,season)
 
 static func academy_complete_scope(owner,season: SeasonState) -> bool:
 	if season==null or not (_academy_chain_identity(owner,false) or _academy_repeat_identity(owner)) or season!=owner.session: return false
@@ -960,6 +989,8 @@ static func _ordinary_proposal_valid(owner) -> bool:
 	return true
 
 static func next_block_reason(owner) -> String:
+	if dugout_repeat_scope(owner):
+		return "" if ordinary_repeat_available(owner,"dugout") else "Complete the current Dugout season before drafting again."
 	if owner.ordinary_state.has("archive"):
 		if StandardChain.eligible(owner): return ""
 		if StandardChain.marked(owner.session): return "Season 4 is not available for this archived career yet."

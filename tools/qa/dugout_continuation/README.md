@@ -71,3 +71,19 @@ confirmation to open an empty same-tier draft. The tested Dugout Base
 campaign carried the exact bank, started with zero Season Cash, and did not
 grant a title or D1. This is not a claim that an in-game old score archive
 is exposed by the new draft.
+
+## Archived Dugout retry
+
+The native installed Dugout Base retry pins the exact verified closed owner
+before replacing the active season. Keep the compressed, immutable
+predecessor page with the slot pair. A missing or altered required page
+must not admit or rewrite the new save. This retains the preceding
+season's native record; it does not change the title requirement or enable
+a later-season Dugout D1 entry.
+
+Use `retry_archive.gd.txt` with the same isolated Linux export setup.
+Its `start` mode starts from a verified prepared proposal and checks the
+actual confirmation, exact bank balance, and byte-for-byte predecessor.
+Its `cold` mode checks normal Continue with the exact page; its `missing`
+mode exercises refusal on a disposable copy with the required page absent
+or damaged. Never alter an approved source fixture or original player save.
