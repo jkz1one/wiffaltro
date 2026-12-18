@@ -72,3 +72,8 @@ at the wrong fixture. It preserves the managed score and any finished
 CPU games without simulating them or granting a payout. Keep generated
 archives outside Git and verify the private copy before resuming after
 an interruption.
+
+CPU stage logs sample fixed-step frame progress and elapsed wall time.
+Their completed interval includes the native report admission/write.
+Continue and settlement are reported separately. These observations do
+not alter the runner, its timestep, the outcome, or file validation.
