@@ -1969,15 +1969,36 @@ static func _academy_d1_regular_frame(base: Dictionary,paid: Array,held: Diction
 	frame.regular={"paid":paid.duplicate(true),"held":held.duplicate(true)}
 	return frame
 
+static func _academy_d1_shop_frame(base: Dictionary,paid: Array,held: Dictionary,shops: Array) -> Dictionary:
+	var frame:=_academy_d1_regular_frame(base,paid,held)
+	if frame.is_empty() or shops.is_empty() or shops.size()>8: return {}
+	var latest:=0
+	for row: Variant in shops:
+		if not Codec.keys(row,["date","commands"]) or not Codec.whole(row.date,latest+1,mini(8,paid.size())) \
+			or not row.commands is Array or row.commands.is_empty() or row.commands.size()>4: return {}
+		latest=int(row.date)
+		for command: Variant in row.commands:
+			if not command is Dictionary or not Codec.primitive(command) or not command.get("id") is String \
+				or command.get("op") not in ["open","pack_open","pack_pick","pack_skip"] \
+				or not Codec.whole(command.get("rev"),0,SeasonBuild.MAX_EVENTS): return {}
+	frame.version=5
+	frame.regular.shops=shops.duplicate(true)
+	return frame
+
 static func _academy_d1_frame_shape(value: Variant) -> bool:
 	if _academy_d1_draft_frame_shape(value): return true
-	if value is Dictionary and value.get("version")==4:
+	if value is Dictionary and Codec.whole(value.get("version"),4,5):
 		if not Codec.keys(value,["kind","version","archive","basis","picks","regular"]) \
 			or value.kind!=ACADEMY_D1_FRAME_KIND or not value.archive is Dictionary or not value.basis is Dictionary \
-			or not value.picks is Array or not Codec.keys(value.regular,["paid","held"]) \
+			or not value.picks is Array or not Codec.keys(value.regular,["paid","held","shops"] if value.version==5 else ["paid","held"]) \
 			or not value.regular.paid is Array or not value.regular.held is Dictionary: return false
 		var start:=_academy_d1_draft_frame(value.archive,value.basis,value.picks)
-		var regular:=_academy_d1_regular_frame(start,value.regular.paid,value.regular.held)
+		var regular: Dictionary={}
+		if value.version==5:
+			if not value.regular.shops is Array: return false
+			regular=_academy_d1_shop_frame(start,value.regular.paid,value.regular.held,value.regular.shops)
+		else:
+			regular=_academy_d1_regular_frame(start,value.regular.paid,value.regular.held)
 		return not regular.is_empty() and Codec.same(regular,value)
 	if not Codec.keys(value,["kind","version","archive","basis","picks","opening"]) \
 			or value.kind!=ACADEMY_D1_FRAME_KIND or not Codec.whole(value.version,3,3) \
@@ -2011,6 +2032,10 @@ static func _verify_academy_d1_progress(frame: Dictionary,draft: SeasonState) ->
 		var completed: Dictionary=current.project_academy_d1_regular(pending)
 		if completed.is_empty() or completed.has("fixture"): return {}
 		current=completed.candidate
+		for shop: Dictionary in journal.get("shops",[]):
+			if shop.date!=current.round_index: continue
+			for command: Dictionary in shop.commands:
+				if not current.apply_academy_d1_shop(command): return {}
 	var active: Dictionary={}
 	if not journal.held.is_empty():
 		active=current.project_academy_d1_regular(journal.held)
@@ -2044,7 +2069,7 @@ static func _installed_academy_d1_frame_source(worker: bool=false) -> Dictionary
 	var bytes:=_installed_payload(slot.bytes)
 	if bytes.is_empty() or bytes.size()>ACADEMY_D1_REGULAR_LIMIT: return {}
 	var frame: Variant=Owner._bytes_value(bytes)
-	if not _academy_d1_frame_shape(frame) or (frame.version!=4 and bytes.size()>ACADEMY_D1_FRAME_LIMIT): return {}
+	if not _academy_d1_frame_shape(frame) or (frame.version<4 and bytes.size()>ACADEMY_D1_FRAME_LIMIT): return {}
 	var old:=_read_installed_academy_d1_source(frame.archive)
 	if old.is_empty(): return {}
 	var value: Variant=Owner._bytes_value(old)
@@ -2151,6 +2176,8 @@ static func _academy_d1_progress_view(expected: PackedByteArray,credits: int,pro
 	elif paid:
 		view.opening.next_game=session.pending_fixture().get("id",-1)
 		view.opening.can_play=session.round_index<9 and not session.build.pack_pending()
+		view.opening.pack_pending=session.build.pack_pending()
+		if session.round_index<9: view.shop=session.build.view()
 	return view
 
 static func write_installed_academy_d1_pick(expected: PackedByteArray,id: String) -> Dictionary:
@@ -2304,8 +2331,11 @@ static func _write_academy_d1_opening(source: Dictionary,expected: PackedByteArr
 	if current.is_empty() or not Codec.same(current.frame,source.get("frame")): return {}
 	var frame:=_advance_academy_d1_regular(current.frame,pending,paid)
 	if frame.is_empty(): return {}
+	return _write_academy_d1_verified_frame(current,expected,frame)
+
+static func _write_academy_d1_verified_frame(current: Dictionary,expected: PackedByteArray,frame: Dictionary) -> Dictionary:
 	var wire:=_native_materialize(frame,true)
-	var limit: int=ACADEMY_D1_REGULAR_LIMIT if frame.version==4 else ACADEMY_D1_FRAME_LIMIT
+	var limit: int=ACADEMY_D1_REGULAR_LIMIT if frame.version>=4 else ACADEMY_D1_FRAME_LIMIT
 	if wire.is_empty() or wire.bytes.size()>limit: return {}
 	var progress:=_verify_academy_d1_progress(wire.value,_replay_academy_d1_draft(wire.value,current.frame.basis))
 	if progress.is_empty() or not _matches(expected): return {}
@@ -2334,7 +2364,29 @@ static func _advance_academy_d1_regular(frame: Dictionary,pending: Dictionary,pa
 		or not Codec.same(pending.reports.slice(0,-1),old.reports))): return {}
 	var base:=_academy_d1_draft_frame(frame.archive,frame.basis,frame.picks)
 	if journal.paid.is_empty(): return _academy_d1_opening_frame(base,pending,paid)
-	return _academy_d1_regular_frame(base,journal.paid+[pending] if paid else journal.paid,{} if paid else pending)
+	var prefix: Array=journal.paid+[pending] if paid else journal.paid
+	var held: Dictionary={} if paid else pending
+	return _academy_d1_shop_frame(base,prefix,held,journal.shops) if not journal.get("shops",[]).is_empty() else _academy_d1_regular_frame(base,prefix,held)
+
+static func _advance_academy_d1_shop(frame: Dictionary,command: Dictionary) -> Dictionary:
+	if not _academy_d1_frame_shape(frame): return {}
+	var journal:=_academy_d1_round_journal(frame)
+	if not journal.held.is_empty() or journal.paid.is_empty() or journal.paid.size()>8: return {}
+	var shops: Array=journal.get("shops",[])
+	if shops.is_empty() or shops.back().date!=journal.paid.size():
+		shops.append({"date":journal.paid.size(),"commands":[]})
+	var row: Dictionary=shops.back()
+	if row.commands.any(func(previous: Dictionary) -> bool: return previous.id==command.get("id")): return {}
+	row.commands.append(command.duplicate(true))
+	var base:=_academy_d1_draft_frame(frame.archive,frame.basis,frame.picks)
+	return _academy_d1_shop_frame(base,journal.paid,{},shops)
+
+static func write_installed_academy_d1_shop(expected: PackedByteArray,command: Dictionary) -> Dictionary:
+	if not _academy_d1_cpu.is_empty() or not _academy_d1_match.is_empty(): return {}
+	var source:=_bound_academy_d1_source(expected)
+	if source.is_empty(): return {}
+	var frame:=_advance_academy_d1_shop(source.frame,command)
+	return {} if frame.is_empty() else _write_academy_d1_verified_frame(source,expected,frame)
 
 static func prepare_installed_ordinary_repeat_and_write(owner: RefCounted,expected: PackedByteArray,league: String) -> RefCounted:
 	forget_projection()

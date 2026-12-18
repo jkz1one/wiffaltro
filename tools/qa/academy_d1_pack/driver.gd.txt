@@ -1,0 +1,88 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+
+func _require(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("ACADEMY_D1_PACK_FAIL ",message)
+	get_tree().quit(3)
+	return false
+
+func _launch() -> void:
+	var evidence_path: String="user://academy-d1-two-rounds-qa.json"
+	if not _require(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-academy-d1-pack.") \
+		and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"private empty slot"): return
+	var raw: Variant=JSON.parse_string(FileAccess.get_file_as_string(evidence_path))
+	if not _require(raw is Dictionary and raw.get("scope")=="synthetic_no_career_write" and raw.rounds.size()==2,"isolated evidence missing"): return
+	# The predecessor here is a shape-only probe, not a Career or a title.
+	# Bind the exact generated source digest using the existing archive contract.
+	var pointer_api:=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+	var one:=pointer_api.retry_page("synthetic regular frame shape".to_utf8_buffer())
+	var basis: Dictionary=raw.basis
+	var archive: Dictionary={"kind":QAOwner.Common.ACADEMY_D1_ARCHIVE,"source":one,"body_bytes":1,"body_sha256":basis.archive_origin.sha256}
+	var state:=QAStore._academy_d1_draft_frame(archive,basis,raw.picks)
+	if not _require(not state.is_empty(),"canonical draft shell"): return
+	# Use the exact Opening Day receipts, not manufactured cash.
+	state=QAStore._academy_d1_opening_frame(state,raw.rounds[0],true)
+	var initial:=_project(state,basis)
+	if not _require(not initial.is_empty() and initial.session.cash()==18,"paid native opening not recovered"): return
+	var native: SeasonState=initial.session
+	var debit: int=native.build.pack_price()
+	var opened:=_command(native,"open")
+	if not _require(native.apply_academy_d1_shop(opened),"authored shop opens"): return
+	state=QAStore._advance_academy_d1_shop(state,opened)
+	var buy:=_command(native,"pack_open")
+	if not _require(native.apply_academy_d1_shop(buy) and native.build.pack_pending() and native.cash()==18-debit \
+		and native.preview_academy_d1_regular()==null and not native.apply_academy_d1_shop(buy),"pack charge, block Play, duplicate refusal"): return
+	state=QAStore._advance_academy_d1_shop(state,buy)
+	var first:=_pick(native)
+	if not _require(not first.is_empty() and native.apply_academy_d1_shop(first) and native.build.pack_pending(),"first authored pack upgrade"): return
+	state=QAStore._advance_academy_d1_shop(state,first)
+	var resumed:=_project(state,basis)
+	if not _require(not resumed.is_empty(),"unresolved paid pack failed exact reopen"): return
+	var continued: SeasonState=resumed.session
+	if not _require(continued.build.pack_pending() and continued.cash()==native.cash() \
+		and QAStore.Codec.same(continued.build.view(),native.build.view()) and continued.preview_academy_d1_regular()==null,"exact first upgrade or held pick lost"): return
+	var same:=first.duplicate()
+	same.id="qa-duplicate-card"; same.rev=continued.build.revision()
+	if not _require(not continued.apply_academy_d1_shop(same),"first card accepted twice"): return
+	var second:=_pick(continued)
+	var skipped:=_command(continued,"pack_skip")
+	var final:=QAStore._advance_academy_d1_shop(state,second)
+	if not _require(not final.is_empty() and continued.apply_academy_d1_shop(second) and not continued.build.pack_pending() \
+		and continued.preview_academy_d1_regular()!=null and continued.cash()==18-debit,"second native upgrade or next Play"): return
+	var proof:=_project(final,basis)
+	if not _require(not proof.is_empty() and QAStore.Codec.same(proof.session.build.view(),continued.build.view()) \
+		and proof.session.build._visit.pack_picked.size()==2 and first.item!=second.item,"two exact distinct upgrades did not carry"): return
+	var alternative:=_project(QAStore._advance_academy_d1_shop(state,skipped),basis)
+	if not _require(not alternative.is_empty() and not alternative.session.build.pack_pending() and alternative.session.cash()==continued.cash() \
+		and alternative.session.build._visit.pack_picked.size()==1 and alternative.session.preview_academy_d1_regular()!=null,"skip failed or refunded the spent cash"): return
+	if not _require(not FileAccess.file_exists(QAStore.INSTALLED_PATH) and QAStore.write_installed_academy_d1_shop("test-only".to_utf8_buffer(),buy).is_empty(),"isolated no-write"): return
+	print("ACADEMY_D1_PACK_PASS pack_cost=",debit," cash=",continued.cash()," two_picks skip play_ready no_gameplay no_write")
+	get_tree().quit()
+
+func _command(session: SeasonState,op: String) -> Dictionary:
+	return {"id":"qa-shop-%d"%session.build.revision(),"rev":session.build.revision(),"op":op}
+
+func _pick(session: SeasonState) -> Dictionary:
+	for item: String in session.build._visit.cards:
+		if session.build._visit.pack_picked.has(item): continue
+		var targets:=session.build.targets(item)
+		if targets.is_empty(): continue
+		var command:=_command(session,"pack_pick")
+		command.item=item
+		command.merge(targets[0])
+		return command
+	return {}
+
+func _project(frame: Dictionary,basis: Dictionary) -> Dictionary:
+	var wire:=QAStore._native_materialize(frame,true)
+	if wire.is_empty():
+		print("ACADEMY_D1_PACK_DIAG no wire source_shape=",QAStore._academy_d1_frame_shape(frame))
+		return {}
+	var draft:=QAStore._replay_academy_d1_draft(wire.value,basis)
+	if draft==null:
+		print("ACADEMY_D1_PACK_DIAG no draft version=",wire.value.get("version")," source_shape=",QAStore._academy_d1_frame_shape(frame)," encoded_shape=",QAStore._academy_d1_frame_shape(wire.value))
+		return {}
+	var result:=QAStore._verify_academy_d1_progress(wire.value,draft)
+	if result.is_empty(): print("ACADEMY_D1_PACK_DIAG projection refused version=",wire.value.get("version"))
+	return result
