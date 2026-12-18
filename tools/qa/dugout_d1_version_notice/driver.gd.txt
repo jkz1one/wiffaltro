@@ -1,0 +1,44 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const NOTICE="This Dugout D1 save uses different gameplay rules. Use the original build to open it. Neither save file was changed."
+const CHAMP="d2858a1543cd43782d85896f37c5c71aec06ac966c7a3965df1b7efaa4d77349"
+const BASE="ec6e7cf59b93230341a5ae7cec986a0386da524c628931bc3cf0ce1b2ba74172"
+
+func _qa_mismatch_ok(ok: bool,why: String) -> bool:
+	if ok: return true
+	printerr("QA_ARCHIVED_D1_MISMATCH_FAIL ",why)
+	get_tree().quit(2)
+	return false
+
+func _launch() -> void:
+	var mode:=OS.get_environment("WIFFALTRO_QA_MISMATCH_MODE")
+	var pin:=OS.get_environment("WIFFALTRO_QA_MISMATCH_PIN")
+	var path:=QAStore.INSTALLED_PATH
+	var page:=QAStore.INSTALLED_DUGOUT_D1_PAGES+"/"+BASE+".json"
+	if not _qa_mismatch_ok(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-d1-mismatch-notice.") and mode in ["old","damaged"] and FileAccess.get_sha256(path)==pin and not FileAccess.file_exists(path+".bak"),"exact isolated profile required"): return
+	if not _qa_mismatch_ok(mode!="old" or (pin==CHAMP and FileAccess.get_sha256(page)==BASE),"exact champion inputs required"): return
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var button: Button
+	for node: Node in app.find_children("*","Button",true,false):
+		if node.text=="CONTINUE SAVED CAREER" and node.is_visible_in_tree() and not node.disabled: button=node;break
+	if not _qa_mismatch_ok(button!=null,"Continue missing"): return
+	if mode=="old":
+		var value: Dictionary=QAStore.Owner._bytes_value(QAStore.raw())
+		var parts: Dictionary=QAStore._installed_dugout_d1_parts(value)
+		if not _qa_mismatch_ok(app._archived_dugout_d1_catalog_mismatch(value,parts),"persisted older shape not recognized"): return
+		var preview: Dictionary=parts.duplicate(true)
+		preview.current.ordinary.game_catalog=QAStore.EarnedNamedBase.Paired.Live.Catalog.game_signature()
+		if not _qa_mismatch_ok(not app._archived_dugout_d1_catalog_mismatch(value,preview),"same runtime recognized as old"): return
+		preview=parts.duplicate(true)
+		preview.current.ordinary.player_catalog=""
+		if not _qa_mismatch_ok(not app._archived_dugout_d1_catalog_mismatch(value,preview),"wrong player catalog recognized as old"): return
+	var start:=Time.get_ticks_msec()
+	button.pressed.emit()
+	await get_tree().process_frame
+	var elapsed:=Time.get_ticks_msec()-start
+	if not _qa_mismatch_ok((app.notice==NOTICE)==(mode=="old") and app.career_owner==null and app.season==null and not app.installed_dugout_d1_reading() and not app._busy,"notice or reader state: "+app.notice): return
+	if not _qa_mismatch_ok(FileAccess.get_sha256(path)==pin and not FileAccess.file_exists(path+".bak") and not FileAccess.file_exists(path+".tmp") and (mode!="old" or FileAccess.get_sha256(page)==BASE),"save bytes changed"): return
+	print("QA_ARCHIVED_D1_MISMATCH_PASS ",mode," ",elapsed," ms")
+	get_tree().quit()

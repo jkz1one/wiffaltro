@@ -2221,6 +2221,23 @@ func _open_installed_academy(candidate: RefCounted,expected: PackedByteArray) ->
 	career_owner=candidate; season=candidate.session; saved_bytes=expected
 	_base_archive_view=false; notice=""
 
+# A checked closed archive with a different gameplay fingerprint cannot
+# pass the ordinary D1 reader. This is a notice, not migration authority.
+func _archived_dugout_d1_catalog_mismatch(value: Dictionary,parts: Dictionary) -> bool:
+	if value.get("kind")!=Store.INSTALLED_DUGOUT_D1_KIND or value.get("version")!=2 \
+			or not parts.get("closed",false) or parts.get("tier")!=1:
+		return false
+	var ordinary: Dictionary=parts.current.ordinary
+	var state: Variant=ordinary.get("state")
+	var catalog=Store.EarnedNamedBase.Paired.Live.Catalog
+	if ordinary.get("format")!=Adapter.OrdinaryRuntime.CommonStart.FORMAT or ordinary.get("version")!=1 \
+			or ordinary.get("player_catalog")!=catalog.player_signature() or not state is Dictionary \
+			or not Store.Codec.same(state.get("league_rules"),LeagueRules.capture_tier("dugout",1)):
+		return false
+	var active: String=catalog.game_signature()
+	var stored: Variant=ordinary.get("game_catalog")
+	return not active.is_empty() and Store.BaseArchive._digest(stored) and stored!=active
+
 func _continue_installed_dugout_d1() -> bool:
 	if season!=null or not Store._installed_dugout_d1_lane(): return false
 	var expected:=Store.raw()
@@ -2247,12 +2264,16 @@ func _continue_installed_dugout_d1() -> bool:
 		if _try_installed_resume_checkpoint(expected,Store.open_installed_dugout_d1_pregame): return true
 		if _try_installed_resume_checkpoint(expected,Store.open_installed_career_checkpoint): return true
 	if not doubleheader_d2 and not equipment and not named and not equipment_d2 and not equipment_d3 and not equipment_d4 and value.get("kind")!=Store.INSTALLED_DUGOUT_D1_KIND: return false
+	var parts:=Store._installed_dugout_d1_parts(value)
+	if _archived_dugout_d1_catalog_mismatch(value,parts):
+		notice="This Dugout D1 save uses different gameplay rules. Use the original build to open it. Neither save file was changed."
+		show_season()
+		return true
 	_installed_dugout_d1_epoch+=1
 	var reader:=InstalledD1Reader.new()
 	_installed_dugout_d1_reader=reader
 	add_child(reader)
 	reader.completed.connect(_finish_installed_dugout_d1.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
-	var parts:=Store._installed_dugout_d1_parts(value)
 	var tier: int=int(parts.get("tier",1))
 	if named: notice="Checking your earned %s season and its championship history. Nothing is being written."%Store.EarnedNamedBase.target(value).capitalize()
 	elif doubleheader_d2: notice="Checking your Doubleheader D2 save and its championship history. Nothing is being written."
