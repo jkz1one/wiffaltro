@@ -315,17 +315,39 @@ static func _ordinary_repeat_archive_valid(owner,current: Dictionary,league: Str
 	var prior: Dictionary=value.ordinary_state
 	# Bounded chronological descent before any recursive strict restore.
 	if prior.get("ordinal")!=int(state.ordinal)-1 or prior.get("lineage")!=state.lineage or prior.get("status")!="closed": return false
+	if league=="dugout":
+		var hit: Dictionary=store._read_dugout_repeat_prior_proof(state.archive,raw,value)
+		# A hit only replaces rehydrating an already strictly closed older
+		# season. The current canonical snapshot and fold are still checked.
+		if not hit.is_empty() and _ordinary_repeat_matches_proof(owner,current,hit): return true
 	var predecessor: RefCounted=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd").restore(value)
 	if predecessor==null or not Common.ordinary_repeat_available(predecessor,league): return false
 	var basis:=Common.ordinary_repeat_basis(predecessor,league)
-	if basis.is_empty() or not Codec.same(state.last_transition.basis,basis) \
-			or state.last_transition.source!=predecessor.ordinary_state.last_close.session_sha256 \
-			or not Codec.same(owner.paused,predecessor.paused): return false
-	var now: Dictionary=Codec.data_fields(owner,META_FIELDS)
+	if basis.is_empty(): return false
 	var old: Dictionary=Codec.data_fields(predecessor,META_FIELDS)
 	for field: String in ["ordinary_state","common"]:
-		now.erase(field);old.erase(field)
-	return Codec.same(now,old) and _archive_fold_matches(owner,predecessor,current)
+		old.erase(field)
+	var proof: Dictionary={"basis":basis,"source":predecessor.ordinary_state.last_close.session_sha256,
+		"paused":predecessor.paused,"owner_meta":old,"common":predecessor.common}
+	if not _ordinary_repeat_matches_proof(owner,current,proof): return false
+	# In-memory only from a strict pass; the Store publishes after binding
+	# the unchanged real slot. The worker and unbound candidates never write.
+	if league=="dugout" and store.LeagueAdmission.installed_career_owned():
+		owner.set_meta("_dugout_repeat_prior_proof",{"prior":raw,"value":value,"proof":proof})
+	return true
+
+
+static func _ordinary_repeat_matches_proof(owner,current: Dictionary,proof: Dictionary) -> bool:
+	var state: Dictionary=owner.ordinary_state
+	if not Codec.keys(proof,["basis","source","paused","owner_meta","common"]) \
+			or not proof.basis is Dictionary or not proof.paused is Dictionary \
+			or not proof.owner_meta is Dictionary or not proof.common is Dictionary \
+			or not Codec.same(state.last_transition.basis,proof.basis) or state.last_transition.source!=proof.source \
+			or not Codec.same(owner.paused,proof.paused): return false
+	var now: Dictionary=Codec.data_fields(owner,META_FIELDS)
+	for field: String in ["ordinary_state","common"]:
+		now.erase(field)
+	return Codec.same(now,proof.owner_meta) and _archive_fold_matches_common(owner,proof.common,current)
 
 static func _academy_archive_valid(owner,current: Dictionary) -> bool:
 	if not Common.sponsor_successor_chain_scope(owner): return false
@@ -383,12 +405,16 @@ static func _archive_chain_valid(owner, current: Dictionary) -> bool:
 # remain Abandon-only; typed Dugout and Sponsorship custody can complete.
 # The current snapshot already passed full ordinary restore; reuse it.
 static func _archive_fold_matches(owner, predecessor, current: Dictionary) -> bool:
-	if owner.ordinary_state.status=="active": return Codec.same(owner.common,predecessor.common)
+	return _archive_fold_matches_common(owner,predecessor.common,current)
+
+
+static func _archive_fold_matches_common(owner,before: Dictionary,current: Dictionary) -> bool:
+	if owner.ordinary_state.status=="active": return Codec.same(owner.common,before)
 	if owner.ordinary_state.status!="closed" or current.is_empty(): return false
 	var expected=_new()
 	expected.session=owner.session
 	if not Codec.install_fields(expected,DATA_FIELDS,Codec.data_fields(owner,DATA_FIELDS)): return false
-	expected.common=predecessor.common.duplicate(true)
+	expected.common=before.duplicate(true)
 	expected.ordinary_state.status="active"
 	expected.ordinary_state.last_close={}
 	expected.ordinary_state.proposal={}

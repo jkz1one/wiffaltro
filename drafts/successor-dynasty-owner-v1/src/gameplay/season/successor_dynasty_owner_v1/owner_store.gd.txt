@@ -586,6 +586,7 @@ static func _read_common_slot(flat: bool, recovery_expected: PackedByteArray=Pac
 	_owner = season; _owner_session = season.session; _owner_raw = snapshot; _owner_bytes = bytes.duplicate()
 	_paused = season.paused.duplicate(true); _active = season.active
 	_metadata = Codec.data_fields(season,Owner.META_FIELDS); _imported_sha256 = season.imported_sha256
+	_remember_dugout_repeat_prior_proof(season,bytes)
 	return season
 
 # Diagnostic only: the ordinary reader must already have refused a checked
@@ -9958,6 +9959,66 @@ static func _publish_local_checkpoint(path: String,key_path: String,domain: Stri
 			and DirAccess.rename_absolute(tmp,path)==OK: return true
 	DirAccess.remove_absolute(tmp)
 	return false
+
+# A disposable proof of one immutable Dugout predecessor, not a save
+# authority. The same summary can serve later rounds of the current season
+# while every referenced earlier source remains present and digest-exact.
+const DUGOUT_REPEAT_PRIOR_IMAGE: String="user://.wiffaltro-dugout-repeat-prior-v1.local"
+const DUGOUT_REPEAT_PRIOR_KEY: String="user://.wiffaltro-dugout-repeat-prior-v1.key"
+const DUGOUT_REPEAT_PRIOR_DOMAIN: String="wiffaltro:dugout-repeat-prior:v1"
+const DUGOUT_REPEAT_PRIOR_LIMIT: int=512*1024
+
+static func _dugout_repeat_prior_files(archive: Dictionary,value: Dictionary) -> PackedStringArray:
+	var files:=PackedStringArray()
+	if not Owner.Common.ordinary_repeat_reference(archive,"dugout") \
+			or not value.get("ordinary_state") is Dictionary: return files
+	var state: Dictionary=value.ordinary_state
+	if not Codec.whole(state.get("ordinal"),1,ClubCareer.MAX_RUNS-1) or not state.get("lineage") is String: return files
+	var lineage: String=state.lineage
+	var seen: Dictionary={}
+	var ref: Dictionary=archive
+	for ordinal: int in range(int(state.ordinal),0,-1):
+		if state.get("ordinal")!=ordinal or state.get("lineage")!=lineage or state.get("status")!="closed": return PackedStringArray()
+		var id: String=ref.source.source_sha256
+		if seen.has(id): return PackedStringArray()
+		seen[id]=true
+		files.append(id)
+		if ordinal==1: return PackedStringArray() if state.has("archive") else files
+		var next: Variant=state.get("archive")
+		if not next is Dictionary or not Owner.Common.ordinary_repeat_reference(next,"dugout"): return PackedStringArray()
+		ref=next
+		var older:=_read_installed_ordinary_repeat_source(ref,"dugout")
+		if older.is_empty(): return PackedStringArray()
+		var v: Variant=Owner._bytes_value(older)
+		if not v is Dictionary or not v.get("ordinary_state") is Dictionary: return PackedStringArray()
+		state=v.ordinary_state
+	return PackedStringArray()
+
+
+static func _read_dugout_repeat_prior_proof(archive: Dictionary,body: PackedByteArray,value: Dictionary) -> Dictionary:
+	if OS.get_name()!="Linux" or not _installed_dugout_d1_lane() \
+			or not FileAccess.file_exists(DUGOUT_REPEAT_PRIOR_IMAGE): return {}
+	var files:=_dugout_repeat_prior_files(archive,value)
+	var input:=_read_local_checkpoint(DUGOUT_REPEAT_PRIOR_IMAGE,DUGOUT_REPEAT_PRIOR_KEY,
+		DUGOUT_REPEAT_PRIOR_DOMAIN,DUGOUT_REPEAT_PRIOR_LIMIT,body,files)
+	var proof: Variant=Owner._bytes_value(input) if not input.is_empty() else null
+	return proof if proof is Dictionary and Codec.primitive(proof) else {}
+
+
+static func _remember_dugout_repeat_prior_proof(owner: RefCounted,expected: PackedByteArray) -> void:
+	if owner==null or not owner.has_meta("_dugout_repeat_prior_proof"): return
+	var witnessed: Variant=owner.get_meta("_dugout_repeat_prior_proof")
+	owner.remove_meta("_dugout_repeat_prior_proof")
+	if OS.get_name()!="Linux" or not _installed_dugout_d1_lane() or owner!=_owner or owner.session!=_owner_session \
+			or expected!=_owner_bytes or not Owner.Common.dugout_repeat_scope(owner) or not _matches(expected) \
+			or not Codec.keys(witnessed,["prior","value","proof"]): return
+	var files:=_dugout_repeat_prior_files(owner.ordinary_state.archive,witnessed.value)
+	if files.is_empty(): return
+	var image:=_standard_scramble_draft_wire(witnessed.proof)
+	_publish_local_checkpoint(DUGOUT_REPEAT_PRIOR_IMAGE,DUGOUT_REPEAT_PRIOR_KEY,DUGOUT_REPEAT_PRIOR_DOMAIN,
+		DUGOUT_REPEAT_PRIOR_LIMIT,witnessed.prior,files,image,
+		func()->bool: return owner==_owner and owner.session==_owner_session and expected==_owner_bytes and _matches(expected))
+
 
 # Shared slot for typed career images; the exact canonical slot and ordered
 # immutable pages are still authoritative. Legacy Scramble cache is preserved.
