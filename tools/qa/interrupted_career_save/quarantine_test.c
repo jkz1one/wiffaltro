@@ -110,6 +110,30 @@ int main(int argc, char **argv) {
     assert(wiff_recovery_quarantine_one(dir, &set, WIFF_SAVE_STAGE, token) == WIFF_REFUSED);
     check_exact(dir, head, "committed current result");
     check_exact(dir, back, "committed previous result");
+    /* Backup inspection does not move the primary, backup or any stage.
+     * A missing/empty primary is allowed only in this new read-only probe. */
+    assert(wiff_recovery_inspect_backup(dir, &set));
+    assert(set.slots[WIFF_PRIMARY].present && set.slots[WIFF_PREVIOUS].present);
+    assert(wiff_recovery_inspect_backup(dir, &fresh) &&
+           wiff_member_same(&fresh.slots[WIFF_PRIMARY], &set.slots[WIFF_PRIMARY]) &&
+           wiff_member_same(&fresh.slots[WIFF_PREVIOUS], &set.slots[WIFF_PREVIOUS]));
+    assert(unlinkat(dir, head, 0) == 0);
+    assert(!wiff_recovery_inspect(dir, &set));
+    assert(wiff_recovery_inspect_backup(dir, &set) && !set.slots[WIFF_PRIMARY].present);
+    check_exact(dir, back, "committed previous result");
+    write_exact(dir, head, "");
+    assert(!wiff_recovery_inspect(dir, &set) && wiff_recovery_inspect_backup(dir, &set));
+    check_exact(dir, head, "");
+    write_exact(dir, temp, "unfinished test fixture");
+    assert(!wiff_recovery_inspect_backup(dir, &set));
+    check_exact(dir, temp, "unfinished test fixture");
+    assert(unlinkat(dir, temp, 0) == 0 && unlinkat(dir, back, 0) == 0);
+    assert(!wiff_recovery_inspect_backup(dir, &set));
+    assert(symlinkat(head, dir, back) == 0);
+    assert(!wiff_recovery_inspect_backup(dir, &set));
+    assert(unlinkat(dir, back, 0) == 0);
+    assert(mkfifoat(dir, back, 0600) == 0 && !wiff_recovery_inspect_backup(dir, &set));
+    assert(unlinkat(dir, back, 0) == 0);
     assert(close(dir) == 0);
     puts("WIFFALTRO_INTERRUPTED_SAVE_FILESYSTEM_PASS");
     return 0;

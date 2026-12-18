@@ -86,6 +86,7 @@ static int installed_worker(char *game, char *arg, const char *path) {
 
 #ifdef WIFFALTRO_FORWARD_CATALOG
 #define RECOVERY_PROBE "--career-recovery-probe-v1"
+#define BACKUP_PROBE "--career-backup-probe-v1"
 #define RECOVERY_ARCHIVE "--career-recovery-archive-v1="
 #define RECOVERY_PIN_LIMIT 1024
 
@@ -111,7 +112,7 @@ static bool recovery_pin(const struct wiff_recovery_set *set, char out[RECOVERY_
     return true;
 }
 
-static int installed_recovery(const char *game, const char *path, const char *expected) {
+static int installed_recovery(const char *game, const char *path, const char *expected, bool backup_only) {
     const pid_t parent = getppid();
     char executable[64];
     int length = snprintf(executable, sizeof executable, "/proc/%ld/exe", (long)parent);
@@ -122,6 +123,11 @@ static int installed_recovery(const char *game, const char *path, const char *ex
         prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != parent) return 3;
     struct wiff_recovery_set set;
     char pin[RECOVERY_PIN_LIMIT];
+    if (backup_only) {
+        if (expected || !wiff_recovery_inspect_backup(LOCK_FD, &set) || !recovery_pin(&set, pin)) return 3;
+        puts(pin);
+        return 0;
+    }
     if (!wiff_recovery_inspect(LOCK_FD, &set) ||
         (!set.slots[WIFF_SAVE_STAGE].present && !set.slots[WIFF_BACKUP_STAGE].present) ||
         !recovery_pin(&set, pin)) return 3;
@@ -178,6 +184,7 @@ int main(int argc, char **argv) {
     const int compat_stage = argc == 2 && !strncmp(argv[1], COMPAT_STAGE_PREFIX, sizeof COMPAT_STAGE_PREFIX - 1);
 #endif
     const int recovery_probe = argc == 2 && !strcmp(argv[1], RECOVERY_PROBE);
+    const int backup_probe = argc == 2 && !strcmp(argv[1], BACKUP_PROBE);
     const int recovery_archive = argc == 2 &&
         strlen(argv[1]) < sizeof RECOVERY_ARCHIVE + RECOVERY_PIN_LIMIT &&
         !strncmp(argv[1], RECOVERY_ARCHIVE, sizeof RECOVERY_ARCHIVE - 1);
@@ -186,7 +193,7 @@ int main(int argc, char **argv) {
 #endif
     if (argc != 1 && !worker
 #ifdef WIFFALTRO_FORWARD_CATALOG
-        && !recovery_probe && !recovery_archive
+        && !recovery_probe && !recovery_archive && !backup_probe
 #ifdef WIFFALTRO_COMPAT_READER
         && !compat_read && !compat_stage
 #endif
@@ -214,8 +221,8 @@ int main(int argc, char **argv) {
     if (compat_read) return installed_compat_read(game, path, argv[1]);
     if (compat_stage) return installed_compat_stage(game, path, argv[1]);
 #endif
-    if (recovery_probe || recovery_archive)
-        return installed_recovery(game, path, recovery_archive ? argv[1] + sizeof RECOVERY_ARCHIVE - 1 : NULL);
+    if (recovery_probe || recovery_archive || backup_probe)
+        return installed_recovery(game, path, recovery_archive ? argv[1] + sizeof RECOVERY_ARCHIVE - 1 : NULL, backup_probe);
 #endif
     if (worker) return installed_worker(game, argv[1], path);
     int fd = open_data_leaf(path);

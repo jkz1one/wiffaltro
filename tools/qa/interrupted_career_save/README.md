@@ -66,3 +66,25 @@ process with that exact profile, mode `cold` verifies both committed slots
 and both quarantined stage bodies unchanged. No match is replayed or paid
 again. This does not admit a missing/corrupt primary, an older catalog,
 a later-season archive, or a Mac runtime.
+
+## Read-only backup verification for a missing or unreadable primary
+
+A separate Linux probe checks the same installed owner lock, requires
+the exact private previous slot and no staged write, and does not write
+anything. The game only tries it if the primary envelope is missing or
+unreadable. An intact primary on a different gameplay version retains its
+existing mismatch notice; the backup never silently replaces it.
+
+Use `backup_preview_driver.gd.txt` only in an isolated native Linux QA
+export. For each mode, set `WIFFALTRO_QA_PINS` to the expected SHA-256
+pair (empty for an absent slot) and `WIFFALTRO_QA_CAMPAIGN_MODE` to:
+
+- `corrupt` or `missing`: respectively invalid primary bytes or no primary,
+  with the exact paid first-season Dugout Base fixture as the backup.
+- `invalid_backup`: absent primary and invalid backup bytes.
+- `intact`: the exact working first-season Dugout Base committed pair.
+- `older`: both exact slots from the incompatible older Standard fixture.
+
+Every case preserves both slots, including absences. The first two show
+what the verified prior round retained; they do not restore the backup or
+enable gameplay from it. The other cases never offer a backup notice.

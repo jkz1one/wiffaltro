@@ -1,0 +1,40 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const VERIFIED_NOTE="The current save cannot open. The backup passed verification (settled rounds: 1; Season Cash: 12). Neither file was changed."
+
+func _pins() -> Array:
+	return [FileAccess.get_sha256(QAStore.INSTALLED_PATH),FileAccess.get_sha256(QAStore.INSTALLED_PATH+".bak")]
+
+func _go(root: Node) -> Button:
+	for node: Node in root.find_children("*","Button",true,false):
+		if node.text=="CONTINUE SAVED CAREER" and node.is_visible_in_tree() and not node.disabled: return node
+	return null
+
+func _check(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("BACKUP_PREVIEW_QA_FAIL ",message)
+	get_tree().quit(1)
+	return false
+
+func _launch() -> void:
+	var mode:=OS.get_environment("WIFFALTRO_QA_CAMPAIGN_MODE")
+	if not _check(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-backup-preview.") and mode in ["corrupt","missing","invalid_backup","intact","older"],"isolated fixtures only"): return
+	var pins: Variant=JSON.parse_string(OS.get_environment("WIFFALTRO_QA_PINS"))
+	if not _check(pins is Array and _pins()==pins,"exact fixture mismatch"): return
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var ctl:=_go(app)
+	if not _check(ctl!=null,"missing Continue"): return
+	ctl.pressed.emit()
+	for frame: int in range(5): await get_tree().process_frame
+	var expected:=mode in ["corrupt","missing"]
+	var notice:=app.notice.find("backup passed verification")>=0
+	if not _check(notice==expected and (app.season!=null)==(mode=="intact")
+		and (not expected or app.notice==VERIFIED_NOTE)
+		and _pins()==pins and not QAStore.interrupted_career_present(),"incorrect notice or save change: "+app.notice): return
+	var dir:=DirAccess.open("user://")
+	for leaf: String in dir.get_files():
+		if not _check(not leaf.begins_with("wiffaltro-recovery-"),"read-only review wrote a quarantine file"): return
+	print("BACKUP_PREVIEW_QA_PASS ",mode," notice=",expected," unchanged=true")
+	get_tree().quit()

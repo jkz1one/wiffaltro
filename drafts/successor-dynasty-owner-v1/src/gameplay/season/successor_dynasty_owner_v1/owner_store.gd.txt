@@ -677,9 +677,10 @@ static func _recovery_native(argument: String, output: Array) -> int:
 	output.append(reply.get_string_from_ascii())
 	return OS.get_process_exit_code(pid)
 
-static func _recovery_pin() -> String:
+static func _recovery_pin(backup_only: bool=false) -> String:
 	var output: Array=[]
-	if _recovery_native("--career-recovery-probe-v1",output)!=0 or output.size()!=1: return ""
+	var command: String="--career-backup-probe-v1" if backup_only else "--career-recovery-probe-v1"
+	if _recovery_native(command,output)!=0 or output.size()!=1: return ""
 	var value: String=str(output[0]).strip_edges()
 	if value.is_empty() or value.length()>=1024 or value.count(";")!=4: return ""
 	for i: int in value.length():
@@ -694,6 +695,34 @@ static func _interrupted_starter_rules(rules: Dictionary) -> bool:
 	return rules.is_empty() or Codec.same(rules,LeagueRules.capture("dugout"))
 
 
+static func _first_ordinary_recovery_candidate(bytes: PackedByteArray) -> RefCounted:
+	var candidate: RefCounted=_checked_common_candidate(false,bytes)
+	if candidate==null or not candidate.playable() or candidate.active!="ordinary" \
+			or candidate.current_ordinal()!=1 or not candidate.paused.is_empty() \
+			or not Owner._missing_dynasty(candidate) or not _interrupted_starter_rules(candidate.session.league_rules) \
+			or not Codec.keys(candidate.ordinary_state,["last_close","last_transition","lineage","ordinal","proposal","start_basis_sha256","status"]) \
+			or candidate.ordinary_state.status!="active" or RawGuard.capture(candidate).is_empty(): return null
+	return candidate
+
+# A previous revision cannot replace either slot. This read-only notice is
+# restricted to an absent/unreadable primary and the exact ordinary backup.
+static func review_previous_complete_backup() -> Dictionary:
+	if saving or _ticket!=null or _owner!=null or not _recovery_profile() or OS.get_name()!="Linux": return {}
+	var pin:=_recovery_pin(true)
+	if pin.is_empty() or not raw().is_empty(): return {}
+	var path:=INSTALLED_PATH+".bak"
+	var member:=_base_archive_member(path)
+	if not member.get("present",false): return {}
+	var bytes:=_installed_payload(member.bytes)
+	if bytes.is_empty(): return {}
+	var error:=last_error
+	var candidate:=_first_ordinary_recovery_candidate(bytes)
+	last_error=error
+	if candidate==null or _recovery_pin(true)!=pin or not raw().is_empty() \
+			or _base_archive_member(path).get("bytes")!=member.bytes: return {}
+	return {"round":candidate.session.round_index,"cash":candidate.session.cash()}
+
+
 static func review_interrupted_primary() -> String:
 	forget_interrupted_review()
 	if saving or _ticket!=null or _owner!=null or not interrupted_career_present(): return ""
@@ -701,16 +730,8 @@ static func review_interrupted_primary() -> String:
 	if pin.is_empty(): return ""
 	var expected_bytes:=raw()
 	if expected_bytes.is_empty(): return ""
-	# The first Standard and Dugout Base share this ordinary load authority.
-	# Specialized installed, paused, carried, and archive readers stay untouched.
-	var candidate: RefCounted=_checked_common_candidate(false,expected_bytes)
-	if candidate==null or not candidate.playable() or candidate.active!="ordinary" \
-			or candidate.current_ordinal()!=1 or not candidate.paused.is_empty() \
-			or not Owner._missing_dynasty(candidate) or not _interrupted_starter_rules(candidate.session.league_rules) \
-			or not Codec.keys(candidate.ordinary_state,["last_close","last_transition","lineage","ordinal","proposal","start_basis_sha256","status"]) \
-			or candidate.ordinary_state.status!="active" or RawGuard.capture(candidate).is_empty() \
-			or _recovery_pin()!=pin or raw()!=expected_bytes:
-		return ""
+	var candidate:=_first_ordinary_recovery_candidate(expected_bytes)
+	if candidate==null or _recovery_pin()!=pin or raw()!=expected_bytes: return ""
 	_interrupted_pin=pin
 	_interrupted_primary=expected_bytes
 	return pin

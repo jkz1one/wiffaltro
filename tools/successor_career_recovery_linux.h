@@ -59,21 +59,33 @@ static inline bool wiff_recovery_regular(const struct stat *st) {
            !(st->st_mode & 0077) && st->st_size >= 0 && st->st_size <= WIFF_RECOVERY_LIMIT;
 }
 
-static inline bool wiff_recovery_inspect(int fd, struct wiff_recovery_set *result) {
+static inline bool wiff_recovery_inspect_mode(int fd, struct wiff_recovery_set *result, bool backup_review) {
     struct wiff_recovery_set value = {0};
     if (!result || !wiff_recovery_private_dir(fd, &value.directory)) return false;
     for (int i = 0; i < WIFF_SLOTS; ++i) {
         struct wiff_member *member = &value.slots[i];
         if (fstatat(fd, wiff_recovery_members[i], &member->stamp, AT_SYMLINK_NOFOLLOW)) {
-            if (errno != ENOENT || i == WIFF_PRIMARY) return false;
+            if (errno != ENOENT || (i == WIFF_PRIMARY && !backup_review)) return false;
             continue;
         }
         if (!wiff_recovery_regular(&member->stamp) ||
-            (i <= WIFF_PREVIOUS && member->stamp.st_size == 0)) return false;
+            (i <= WIFF_PREVIOUS && member->stamp.st_size == 0 && !(backup_review && i == WIFF_PRIMARY))) return false;
         member->present = true;
     }
+    if (backup_review && (!value.slots[WIFF_PREVIOUS].present ||
+        value.slots[WIFF_SAVE_STAGE].present || value.slots[WIFF_BACKUP_STAGE].present)) return false;
     *result = value;
     return true;
+}
+
+static inline bool wiff_recovery_inspect(int fd, struct wiff_recovery_set *result) {
+    return wiff_recovery_inspect_mode(fd, result, false);
+}
+
+/* Read-only inspection with no promotion. The engine must still verify the
+ * exact previous payload, and never offer it over an intact primary. */
+static inline bool wiff_recovery_inspect_backup(int fd, struct wiff_recovery_set *result) {
+    return wiff_recovery_inspect_mode(fd, result, true);
 }
 
 static inline bool wiff_recovery_pins(int fd, const struct wiff_recovery_set *expected) {
