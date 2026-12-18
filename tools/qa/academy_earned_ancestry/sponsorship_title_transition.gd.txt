@@ -1,0 +1,99 @@
+# Exact generated qualifier only. Production App owns purchase, title and saves.
+const App = preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store = preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const TITLE := {"0":true,"sponsorship:0":true}
+const APPROVED_ACTIONS := ["academy","sponsor-d1","cold-academy","cold-sponsor-d1","deny"]
+const FRAME_LIMIT := 150000
+
+func check(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("EARNED_SPONSOR_TRANSITION_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _revisions() -> Array[PackedByteArray]:
+	return [FileAccess.get_file_as_bytes(Store.INSTALLED_PATH),FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")]
+
+func _native_write(prior: PackedByteArray) -> bool:
+	var current:=_revisions()
+	return current[0]!=prior and current[1]==prior and not FileAccess.file_exists(Store.INSTALLED_PATH+".tmp")
+
+func _request(app: Variant, d1: bool) -> void:
+	if d1: app.request_installed_sponsorship_d1()
+	else: app.request_installed_academy()
+
+func _launch() -> void:
+	var scope:=OS.get_user_data_dir()
+	var a:=FileAccess.get_file_as_string("user://sponsor-title-transition-request.txt").strip_edges().split(" ",false)
+	if not check(scope.contains("/wiffaltro-academy-ancestry-qual.") and not scope.contains("/wiffaltro-academy-ancestry-qual.shop-")
+			and Store.LeagueAdmission.starter_player() and a.size()==2 and a[0] in APPROVED_ACTIONS
+			and a[1].length()==64 and FileAccess.get_sha256(Store.INSTALLED_PATH)==a[1]
+			and not FileAccess.file_exists("user://season-v1.json") and not FileAccess.file_exists(Store.PATH),
+			"exact generated qualification slot only"): return
+	var original:=_revisions()
+	if not check(not original[1].is_empty(),"existing exact backup"): return
+	var app:=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var opened:=Time.get_ticks_msec()
+	app.reload_save()
+	for step: int in range(FRAME_LIMIT):
+		if not app.installed_dugout_d1_reading() and not app.mixed_continue_running() and not app._busy: break
+		await get_tree().physics_frame
+	if not check(app.career_owner!=null and app.season!=null and app._owned() and _revisions()==original,
+			"native Continue, both saved revisions unmodified"): return
+	var open_ms:int=Time.get_ticks_msec()-opened
+	var d1: bool=a[0].ends_with("sponsor-d1")
+	var destination: String="sponsorship" if d1 else "academy"
+	if a[0]=="deny":
+		if not check(app.career_owner.current_ordinal()==2 and not app.career_owner.common.aggregate.titles.has("sponsorship:0")
+				and not app.installed_academy_available(),"no earned sponsorship crown, both destinations locked"): return
+		_request(app,false)
+		var academy_denied: bool=app._lifecycle_action.is_empty()
+		_request(app,true)
+		if not check(academy_denied and app._lifecycle_action.is_empty() and _revisions()==original,
+				"both menu requests are byte-inert without title"): return
+		print("EARNED_SPONSOR_TRANSITION_DENIED")
+		app.queue_free()
+		await get_tree().process_frame
+		get_tree().quit()
+		return
+	if not check(ClubCareer.same(app.career_owner.common.aggregate.titles,TITLE),
+			"the normal installed owner has both actual Base crowns only"): return
+	var credits: int=app.career_owner.common.aggregate.currency
+	if not a[0].begins_with("cold-"):
+		if not check(app.career_owner.current_ordinal()==2 and app.career_owner.lifecycle_status()=="closed"
+				and app.season.phase==SeasonState.Phase.COMPLETE and app.season.results.size()==33 and app.season.champion==0
+				and app.season.league_rules.get("league")=="sponsorship" and app.season.league_rules.get("tier")==0
+				and app.installed_academy_available(),"exact banked Sponsorship Base title source"): return
+		var action: String="installed_sponsorship_d1" if d1 else "installed_academy"
+		_request(app,d1)
+		if not check(app._lifecycle_action==action,"native confirmation presented"): return
+		app._cancel_lifecycle()
+		if not check(_revisions()==original and app._lifecycle_action.is_empty(),"cancel byte-inert"): return
+		_request(app,d1)
+		if not check(app._lifecycle_action==action,"native confirmation reopened"): return
+		app._confirm_lifecycle()
+		if not check(_native_write(original[0]) and app.retained==null and app.season.phase==SeasonState.Phase.DRAFT
+				and app.season.picks.is_empty() and app.season.cash()==0,"native transition and exact prior archived"): return
+		print("EARNED_SPONSOR_TRANSITION_STAGE draft ",FileAccess.get_sha256(Store.INSTALLED_PATH))
+		for i: int in 4:
+			var prior:=_revisions()
+			var offers: Array[String]=app.season.offers()
+			if not check(not offers.is_empty(),"authored offer"): return
+			app.draft(offers[0])
+			if not check(_native_write(prior[0]) and app.retained==null and app.season.picks.size()==i+1,
+				"one actual pick/native write"): return
+			print("EARNED_SPONSOR_TRANSITION_STAGE pick ",i+1," ",FileAccess.get_sha256(Store.INSTALLED_PATH))
+	if not check(app.career_owner.current_ordinal()==3 and app.career_owner.lifecycle_status()=="active"
+			and app.season.league_rules.get("league")==destination and app.season.league_rules.get("tier")==int(d1)
+			and app.season.picks.size()==4 and app.season.phase==SeasonState.Phase.REGULAR
+			and app.season.pending_fixture().get("id")==0 and app.season.cash()==0
+			and app.career_owner.common.aggregate.currency==credits and ClubCareer.same(app.career_owner.common.aggregate.titles,TITLE),
+			"next earned authored opener ready, prior rights and both crowns intact"): return
+	print("EARNED_SPONSOR_TRANSITION_PASS ",JSON.stringify({"mode":a[0],"league":destination,"tier":int(d1),
+		"primary":FileAccess.get_sha256(Store.INSTALLED_PATH),"backup":FileAccess.get_sha256(Store.INSTALLED_PATH+".bak"),
+		"credits":credits,"titles":app.career_owner.common.aggregate.titles,"picks":app.season.picks,"open_ms":open_ms}))
+	app.queue_free()
+	await get_tree().process_frame
+	get_tree().quit()

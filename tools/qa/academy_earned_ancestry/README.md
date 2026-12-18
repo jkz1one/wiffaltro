@@ -100,3 +100,15 @@ reward journal, and verifies title, Club Credits, and the unchanged
 prior results at season close. The optional missed-playoff audit is not
 qualified by a managed championship. Never include native save bodies
 or logs in Git.
+
+## Earned Academy entry
+
+The title-transition driver starts from an exact isolated Career slot
+and uses the installed menu actions. It checks cancel, confirmed entry,
+and four normal draft writes before running Continue in a fresh process.
+The companion audit reconstructs the exact predecessor pages and checks
+titles, currency, draft picks, and both generated save revisions.
+
+Qualified: the first Sponsorship Base championship opens Academy Base
+and survives cold Continue. The optional Sponsor D1 and denial modes are
+not qualified by this result. This does not test the Academy opener.
