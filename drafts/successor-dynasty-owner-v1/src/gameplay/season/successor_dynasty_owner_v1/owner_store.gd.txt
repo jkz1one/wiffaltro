@@ -4303,6 +4303,14 @@ static func _remember_equipment_d3_origin(source: Dictionary,wire: String) -> vo
 	var family:=EarnedNamedBase.equipment_d3_opening_chain(source.equipment_d3,source.pages)
 	if not family.is_empty(): _publish_equipment_d2_origin(source.bytes,family.base,wire)
 
+static func _remember_equipment_d4_origin(source: Dictionary,wire: String) -> void:
+	if not _installed_dugout_d1_lane() or _installed_equipment_d4_bound!=source.bytes or not _matches(source.bytes): return
+	var chain:=EarnedNamedBase.equipment_d4_opening_chain(source.equipment_d4,source.pages)
+	if chain.is_empty(): return
+	var family:=EarnedNamedBase.equipment_d3_opening_chain(chain.ancestor,chain.ancestor_pages)
+	if not family.is_empty(): _publish_equipment_d2_origin(source.bytes,family.base,wire)
+
+
 static func _publish_equipment_d2_origin(expected: PackedByteArray,chain: Dictionary,wire: String) -> void:
 	if _equipment_d2_origin_aggregate(chain,wire).is_empty():return
 	var message:=_equipment_d2_origin_message(chain,wire)
@@ -17468,6 +17476,8 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 				and not EarnedNamedBase.verified_equipment_d4_close(source.equipment_d4,d4,_equipment_d4_verified_start_projection(source))): return {}
 		_invalidate()
 		_installed_equipment_d4_bound=expected.duplicate()
+		var strict_origin: String=reader.equipment_d4_strict_origin_wire(expected)
+		if not strict_origin.is_empty(): _remember_equipment_d4_origin(source,strict_origin)
 		return _installed_equipment_d4_view(expected,source.equipment_d4,d4)
 	if source.has("equipment_d3"):
 		if not reader.equipment_d3_cold_verified(expected): return {}
@@ -18222,25 +18232,27 @@ static func worker_equipment_d3_cold(source: Dictionary) -> Dictionary:
 	return {} if origin.is_empty() else {"wire":origin.wire}
 
 
-static func worker_equipment_d4_cold(source: Dictionary) -> bool:
-	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d4"): return false
+static func worker_equipment_d4_cold(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d4"): return {}
 	var target: Dictionary=source.equipment_d4
 	var chain:=EarnedNamedBase.equipment_d4_opening_chain(target,source.pages)
-	if chain.is_empty(): return false
+	if chain.is_empty(): return {}
 	var prev: Dictionary=chain.ancestor
 	var origin:=_equipment_d3_worker_archive(prev,chain.ancestor_pages)
-	if origin.is_empty(): return false
+	if origin.is_empty(): return {}
 	var parent:=EarnedNamedBase.local_equipment_d3_draft(prev)
 	var expected:=EarnedNamedBase.stage_equipment_d4_draft(prev,parent,origin.before)
-	if expected.is_empty() or expected.page!=chain.root_page or not Codec.same(expected.value.descriptor,chain.root.descriptor): return false
+	if expected.is_empty() or expected.page!=chain.root_page or not Codec.same(expected.value.descriptor,chain.root.descriptor): return {}
 	var before: Dictionary=prev.managed_close.aggregate
 	for step: Dictionary in chain.retries:
 		var draft:=EarnedNamedBase.local_equipment_d4(step.parent)
 		var staged:=EarnedNamedBase.stage_equipment_d4_rollover(step.parent,draft,before)
-		if staged.is_empty() or staged.page!=step.page or not Codec.same(staged.value.descriptor,step.next.descriptor): return false
+		if staged.is_empty() or staged.page!=step.page or not Codec.same(staged.value.descriptor,step.next.descriptor): return {}
 		before=step.parent.managed_close.aggregate
 	var current:=EarnedNamedBase.local_equipment_d4(target)
-	return current!=null and (not target.has("managed_close") or EarnedNamedBase.verified_equipment_d4_close(target,current,before))
+	if current==null or (target.has("managed_close") and not EarnedNamedBase.verified_equipment_d4_close(target,current,before)): return {}
+	# Only the immutable D1 origin is reusable, not the later closes or journal.
+	return {"wire":origin.wire}
 
 
 static func _equipment_d3_worker_archive(value: Dictionary,pages: Array) -> Dictionary:
