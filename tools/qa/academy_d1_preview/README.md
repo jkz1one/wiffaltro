@@ -20,3 +20,12 @@ Expected: `ACADEMY_D1_PREVIEW_PASS synthetic_basis_ordinals=4,6`.
 A synthetic basis is not an earned championship. The installed handoff
 still needs a verified Base title, an exact archived source, a save writer
 and a strict cold reader before the player can start Academy D1.
+
+With the title-preparation layer installed, the same driver also checks
+the detached owner boundary. An active Academy owner, a title flag
+without an earned close, an unbound or empty revision, a wrong league,
+a null owner and a malformed source pin all refuse. Expected:
+`ACADEMY_D1_TITLE_GUARD_PASS active title_only stale wrong_league`.
+This does not validate acceptance with a genuine champion; no such
+fixture is created or played by the driver. The authority comes from
+the existing strict paid-close and earned-title reducers.
