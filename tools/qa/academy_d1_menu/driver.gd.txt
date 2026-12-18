@@ -1,0 +1,59 @@
+const QStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const QApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn")
+
+func _require(ok: bool,detail: String) -> bool:
+	if ok: return true
+	printerr("ACADEMY_D1_MENU_FAIL ",detail)
+	get_tree().quit(3)
+	return false
+
+func _button_labels(parent: Node) -> Array[String]:
+	var result: Array[String]=[]
+	if parent is Button: result.append(parent.text)
+	for child: Node in parent.get_children():
+		if not child.is_queued_for_deletion(): result.append_array(_button_labels(child))
+	return result
+
+func _launch() -> void:
+	if not _require(OS.get_user_data_dir().contains("/wiffaltro-academy-d1-menu.") and not FileAccess.file_exists(QStore.INSTALLED_PATH),"isolated empty slot"): return
+	var app:=QApp.instantiate()
+	add_child(app)
+	if not _require(is_instance_valid(app.menu) and not app.installed_academy_d1_available(),"fresh Career cannot enter D1"): return
+	var file: String="user://academy-d1-native-test-frame.json"
+	if not _require(FileAccess.get_sha256(file)=="489b56e5ef46c8289184bf1bfacd88cafb1b2f529f49d4b4899b66e4b46b29c3","verified synthetic frame"): return
+	var frame: Dictionary=QOwner._bytes_value(FileAccess.get_file_as_bytes(file))
+	var draft:=QStore._replay_academy_d1_draft(QStore._academy_d1_draft_frame(frame.archive,frame.basis),frame.basis)
+	if not _require(draft!=null and not draft.offers().is_empty(),"authored draft"): return
+	var marker: PackedByteArray="presentation-only".to_utf8_buffer()
+	var view:=QStore._academy_d1_view(marker,draft,0)
+	app._open_installed_dugout_d1(view)
+	app.show_season()
+	var labels:=_button_labels(app.menu)
+	for id: String in draft.offers():
+		if not _require(view.draft_names[id] in labels,"authored draft name missing"): return
+	if not _require("PLAY OPENING DAY" not in labels and not app._pick_academy_d1(marker,draft.offers()[0]),"draft gate or missing installed owner rejection"): return
+	draft=QStore._replay_academy_d1_draft(frame,frame.basis)
+	if not _require(draft!=null and draft.picks.size()==4,"four picks"): return
+	app._open_installed_dugout_d1(QStore._academy_d1_view(marker,draft,0))
+	app.show_season()
+	if not _require("PLAY OPENING DAY" in _button_labels(app.menu),"opener missing"): return
+	var journal:=QStore._academy_d1_round_journal(frame)
+	var opening:=QStore._academy_d1_opening_frame(QStore._academy_d1_draft_frame(frame.archive,frame.basis,frame.picks),journal.paid[0],true)
+	var state:=QStore._verify_academy_d1_progress(opening,draft)
+	if not _require(not state.is_empty(),"strict paid opening"): return
+	view=QStore._academy_d1_progress_view(marker,0,state)
+	app._open_installed_dugout_d1(view)
+	app.show_season()
+	if not _require("OPEN DEVELOPMENT SHOP" in _button_labels(app.menu) and "PLAY NEXT GAME" in _button_labels(app.menu),"paid opening choices"): return
+	var native: SeasonState=state.session
+	for op: String in ["open","pack_open"]:
+		if not _require(native.apply_academy_d1_shop({"id":"qa-%d"%native.build.revision(),"rev":native.build.revision(),"op":op}),"authored "+op): return
+	view=QStore._academy_d1_progress_view(marker,0,state)
+	app._open_installed_dugout_d1(view)
+	app.show_season()
+	labels=_button_labels(app.menu)
+	if not _require(view.shop.options.size()>0 and view.shop.picks_remaining==2 and "SKIP REMAINING PICKS · NO REFUND" in labels and "PLAY NEXT GAME" not in labels,"paid reveal actions or held pack gate"): return
+	if not _require(not FileAccess.file_exists(QStore.INSTALLED_PATH),"no installed Career write"): return
+	print("ACADEMY_D1_MENU_PASS draft_names four_pick_gate authored_paid_pack no_installed_career_write")
+	get_tree().quit()

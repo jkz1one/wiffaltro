@@ -120,6 +120,8 @@ func render() -> void:
 	if app.installed_dugout_d1_available():
 		_label(_body,"DUGOUT BASE CHAMPION",24)
 		_bound_button(_body,"START DUGOUT D1…",Callable(app,"request_installed_dugout_d1"))
+	if app.installed_academy_d1_available():
+		_bound_button(_body,"START ACADEMY D1…",Callable(app,"request_installed_academy_d1"))
 	if app.installed_equipment_base_available():
 		_bound_button(_body,"START EQUIPMENT BASE…",Callable(app,"request_installed_equipment"))
 	if app.installed_standard_d1_available():
@@ -820,9 +822,76 @@ func _doubleheader_d2_close_action(draft: Dictionary) -> void:
 		_bound_button(_body,"CLOSE SEASON",Callable(app,"request_installed_dugout_d1_close").bind(draft.bytes.duplicate()))
 
 
+func _academy_d1_command(expected: PackedByteArray,op: String,rev: int,fields: Dictionary={}) -> void:
+	var command: Dictionary={"id":"academy-d1-shop-%d"%rev,"op":op,"rev":rev}
+	command.merge(fields)
+	if not app._shop_academy_d1(expected,command):
+		app.notice="That Academy shop action was not saved."
+		app.show_season()
+
+func _academy_d1_home(draft: Dictionary) -> void:
+	var expected: PackedByteArray=draft.bytes
+	_label(_body,"ACADEMY D1",24)
+	_note("%d Season Cash · %d Club Credits"%[draft.cash,draft.credits])
+	if app._busy:
+		_note("Finishing the CPU game…")
+		return
+	if not draft.draft_full:
+		_label(_body,"DRAFT · %d / 4 selected"%draft.picks.size(),20)
+		for id: String in draft.picks:
+			_note(draft.draft_names.get(id,id))
+		for id: String in draft.offers:
+			_bound_button(_body,draft.draft_names.get(id,id),Callable(app,"_pick_academy_d1").bind(expected,id))
+		return
+	var round_view: Dictionary=draft.get("opening",{})
+	if not round_view.is_empty():
+		var score: Array=round_view.score
+		_note("Last game: Away %d · Home %d · %s"%[score[0],score[1],"Settled" if round_view.paid else "Saved, not settled"])
+	var finish: Dictionary=draft.get("finish",{})
+	if not finish.is_empty():
+		_label(_body,"CHAMPIONS" if finish.club_won else "SEASON COMPLETE",20)
+		if finish.get("banked",false):
+			_note("%d Club Credits banked."%finish.receipt.total)
+		else:
+			_bound_button(_body,"BANK SEASON",Callable(app,"_bank_academy_d1_season").bind(expected))
+		return
+	if round_view.has("next_cpu"):
+		_bound_button(_body,"PLAY CPU GAME",Callable(app,"_play_academy_d1_cpu").bind(expected))
+		return
+	if not round_view.is_empty() and not round_view.paid:
+		_bound_button(_body,"SETTLE ROUND",Callable(app,"_settle_academy_d1").bind(expected))
+		return
+	var shop: Dictionary=draft.get("shop",{})
+	if not shop.is_empty():
+		var rev: int=shop.revision
+		match shop.status:
+			"sealed":
+				var buy:=_bound_button(_body,"BUY DEVELOPMENT PACK · %d CASH"%shop.price,_academy_d1_command.bind(expected,"pack_open",rev))
+				buy.disabled=draft.cash<shop.price or shop.choice_count==0
+			"open":
+				_note("Choose up to %d more upgrades from the paid pack."%shop.picks_remaining)
+				for row: Dictionary in shop.options:
+					var item: Dictionary=PitchCatalogPresentation.display_item(row.item)
+					var target: Dictionary=row.target
+					var detail:=str(target.pitch).replace("_"," ").capitalize() if not str(target.pitch).is_empty() else ""
+					if not str(target.replace).is_empty():
+						detail+=" · replaces "+str(target.replace).replace("_"," ").capitalize()
+					var label: String="%s · %s%s"%[item.get("name",row.item),row.name," · "+detail if not detail.is_empty() else ""]
+					_bound_button(_body,label,_academy_d1_command.bind(expected,"pack_pick",rev,target))
+				_bound_button(_body,"SKIP REMAINING PICKS · NO REFUND",_academy_d1_command.bind(expected,"pack_skip",rev))
+			"":
+				_bound_button(_body,"OPEN DEVELOPMENT SHOP",_academy_d1_command.bind(expected,"open",rev))
+	if round_view.is_empty() or round_view.get("can_play",false):
+		_bound_button(_body,"PLAY OPENING DAY" if round_view.is_empty() else "PLAY NEXT GAME",Callable(app,"_play_academy_d1").bind(expected))
+	elif draft.get("playoffs",{}).get("qualified",true)==false:
+		_note("Club did not qualify for the playoffs.")
+
 func _installed_dugout_d1() -> void:
 	var draft: Dictionary=app.installed_dugout_d1_draft
 	var lane: String=draft.get("state","")
+	if lane=="academy_d1":
+		_academy_d1_home(draft)
+		return
 	if lane.begins_with("doubleheader_") and not app._busy and not app.installed_dugout_d1_cpu_running():
 		_bound_button(_footer,"RETURN TO MAIN MENU",Callable(self,"_leave_installed_doubleheader").bind(draft.bytes.duplicate()))
 	if draft.has("career_collection") and not app._busy and not app.installed_dugout_d1_reading():
