@@ -4684,7 +4684,7 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 	if stored.is_empty() or not stored.present: return {}
 	var before:=_installed_payload(stored.bytes)
 	var decoded: Variant=Owner._bytes_value(before)
-	if decoded is Dictionary and decoded.get("kind") in [EarnedNamedBase.DOUBLEHEADER_D2_DRAFT_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_HELD_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_PAID_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CONTINUATION_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CPU_POSTSEASON_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_SEMIFINAL_HELD_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_SEMIFINAL_PAID_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CLUB_CPU_FINAL_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CLUB_MANAGED_FINAL_HELD_WIRE]:
+	if decoded is Dictionary and decoded.get("kind") in [EarnedNamedBase.DOUBLEHEADER_D2_DRAFT_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_HELD_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_PAID_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CONTINUATION_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CPU_POSTSEASON_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_SEMIFINAL_HELD_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_SEMIFINAL_PAID_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CLUB_CPU_FINAL_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CLUB_MANAGED_FINAL_HELD_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CLUB_MANAGED_FINAL_PAID_WIRE]:
 		return _installed_doubleheader_d2_source(before)
 	if decoded is Dictionary and decoded.get("kind")==EquipmentBase.DRAFT_KIND:
 		return _installed_equipment_source(before,decoded)
@@ -20087,6 +20087,7 @@ static func _installed_doubleheader_d2_source(body: PackedByteArray) -> Dictiona
 	if read.is_empty(): read=EarnedNamedBase._decode_doubleheader_d2_semifinal_held(body,true)
 	if read.is_empty(): read=EarnedNamedBase._decode_doubleheader_d2_semifinal_held(body,true,true)
 	if read.is_empty(): read=EarnedNamedBase._decode_doubleheader_d2_semifinal_held(body,true,true,true)
+	if read.is_empty(): read=EarnedNamedBase._decode_doubleheader_d2_semifinal_held(body,true,true,true,true)
 	if read.is_empty() or not _installed_dugout_d1_page_root(false): return {}
 	var head:=BaseArchive._head(read.head_bytes)
 	if head.pages.size()!=4: return {}
@@ -20153,6 +20154,12 @@ static func _bind_installed_d2_semifinals_paid(source: Dictionary,draft: SeasonS
 	elif proof.has("managed_final"):
 		view.state="doubleheader_d2_club_managed_final_held"
 		view.final_score=proof.managed_final.duplicate()
+		if proof.has("final_payment"):
+			view.state="doubleheader_d2_club_managed_final_paid"
+			view.cash=proof.final_payment.cash
+			view.cash_paid=proof.final_payment.cash_paid
+			view.champion=proof.final_payment.champion
+			view.club_won=proof.final_payment.club_won
 	_installed_doubleheader_d2_bound={"bytes":source.bytes.duplicate(),"head":source.doubleheader_d2.head_bytes.duplicate(),
 		"draft":draft,"credits":credits,"view":view.duplicate(true),"terminal":terminal}
 	return view
@@ -22992,6 +22999,37 @@ static func _save_installed_d2_managed_final(app: Variant,expected: PackedByteAr
 	return _bind_installed_d2_semifinals_paid({"bytes":wire,"doubleheader_d2":read},bound.draft,bound.credits,bound.terminal,proof)
 
 
+static func _settle_installed_d2_managed_final(expected: PackedByteArray) -> Dictionary:
+	var bound:=_installed_doubleheader_d2_bound
+	if saving or _ticket!=null or expected.is_empty() or expected!=bound.get("bytes") \
+			or bound.view.get("state")!="doubleheader_d2_club_managed_final_held": return {}
+	var source:=_installed_dugout_d1_source()
+	var held: Dictionary=source.get("doubleheader_d2",{})
+	if source.get("bytes")!=expected or held.get("head_bytes")!=bound.head or not held.has("managed_final") \
+			or held.get("final_paid",false) or not Codec.same(held.picks,bound.draft.picks) or not _matches(expected): return {}
+	var previous:=_base_archive_member(INSTALLED_PATH+".bak")
+	var parent:=EarnedNamedBase._encode_doubleheader_d2_semifinal_held(held.head_bytes,held.picks,held.paid,held.held,held.other,true)
+	if parent.is_empty() or not previous.get("present",false) or _installed_payload(previous.bytes)!=parent: return {}
+	var settled:=held.duplicate()
+	settled.final_paid=true
+	var proof:=EarnedNamedBase._project_doubleheader_d2_club_paid(bound.terminal,settled)
+	if not proof.has("final_payment"): return {}
+	var wire:=EarnedNamedBase._encode_doubleheader_d2_semifinal_held(held.head_bytes,held.picks,held.paid,
+		held.held,held.other,true,held.managed_final,true,true)
+	if wire.is_empty(): return {}
+	var again:=_installed_dugout_d1_source()
+	var prior_now:=_base_archive_member(INSTALLED_PATH+".bak")
+	if again.get("bytes")!=expected or again.get("pages")!=source.pages or prior_now!=previous or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(wire,expected,false)
+	saving=false
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"state":"doubleheader_d2_recheck","bytes":wire}
+	if outcome!="saved": return {}
+	return _bind_installed_d2_semifinals_paid({"bytes":wire,"doubleheader_d2":settled},bound.draft,bound.credits,bound.terminal,proof)
+
+
 static func _start_installed_d2_managed_cpu_final(app: Variant,expected: PackedByteArray) -> bool:
 	var source:=_bound_installed_d2_club_final(expected,false)
 	if source.is_empty(): return false
@@ -24289,6 +24327,9 @@ static func _settle_equipment_d3_checkpoint_round(expected: PackedByteArray) -> 
 
 
 static func settle_installed_dugout_d1_round(app: Variant) -> Dictionary:
+	if _installed_dugout_d1_entry_app(app) and app.season==null and _installed_dugout_d1_cpu.is_empty() \
+			and app.installed_dugout_d1_draft.get("state")=="doubleheader_d2_club_managed_final_held":
+		return _settle_installed_d2_managed_final(app.saved_bytes)
 	if is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 			and app.installed_dugout_d1_draft.get("state")=="doubleheader_club_managed_final_held":
 		return _settle_installed_club_managed_final(app,app.saved_bytes)
