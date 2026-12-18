@@ -2285,15 +2285,21 @@ static func _academy_d1_resume_shape(session: SeasonState,frame: Dictionary) -> 
 	var reports: Array=[]
 	var games: Array=journal.paid+playoffs
 	for row: Dictionary in games: reports.append_array(row.reports)
+	var cpu_rows: Array=frame.get("cpu_post",[])
+	var cpu_complete: bool=not cpu_rows.is_empty() and cpu_rows.back().fixture==32
+	if not cpu_rows.is_empty() and not cpu_complete: return false
+	reports.append_array(cpu_rows)
 	if session.round_index!=rounds or session.player_results.size()!=games.size() \
-		or session.results.size()!=3*rounds+(2 if playoffs.size()>=1 else 0)+(1 if playoffs.size()==2 else 0) \
+		or session.results.size()!=3*rounds+(2 if playoffs.size()>=1 else 0)+(1 if playoffs.size()==2 else 0)+cpu_rows.size() \
 		or session.physical.cursor!=reports.size() or not Codec.same(session.physical.reports,reports): return false
 	for i: int in games.size():
 		var actual: Dictionary=session.player_results[i]
 		var human: Array=games[i].human
 		if actual.id!=human[0] or actual.away_runs!=human[1] or actual.home_runs!=human[2]: return false
 	var phase: int=SeasonState.Phase.REGULAR if rounds<10 else [SeasonState.Phase.SEMIFINAL,SeasonState.Phase.FINAL,SeasonState.Phase.COMPLETE][playoffs.size()]
-	return session.phase==phase and ((session.champion in range(6)) if phase==SeasonState.Phase.COMPLETE else session.champion==-1)
+	if cpu_complete: phase=SeasonState.Phase.COMPLETE
+	return session.phase==phase and ((session.champion in range(1 if cpu_complete else 0,6)) \
+		if phase==SeasonState.Phase.COMPLETE else session.champion==-1)
 
 # Use the shared authenticated image codec. Neither this shape nor an image
 # alone grants authority: the caller must read it through the local MAC.
@@ -2420,9 +2426,16 @@ static func _academy_d1_progress_view(expected: PackedByteArray,credits: int,pro
 		if session.phase==SeasonState.Phase.COMPLETE:
 			view.finish={"champion":session.champion,"club_won":session.champion==0}
 			var close: Dictionary=progress.get("close",{})
+			view.finish.cpu_only_final=session.player_results.back().id!=32
 			if not close.is_empty():
 				view.finish.banked=true
 				view.finish.receipt=close.receipt.duplicate(true)
+		if not view.has("finish"):
+			var fixture: Dictionary=progress.get("cpu_fixture",{})
+			if fixture.is_empty():
+				var first: int=session._academy_d1_cpu_bracket_start()
+				if first>=0: fixture=SeasonVenues.fixture_for_id(session,first)
+			if not fixture.is_empty(): view.opening.next_cpu=fixture.id
 	return view
 
 static func write_installed_academy_d1_pick(expected: PackedByteArray,id: String) -> Dictionary:
@@ -2478,7 +2491,9 @@ static func _academy_d1_retained_progress(bound: Dictionary,source: Dictionary) 
 		if projected==null: return {}
 		held={"candidate":projected}
 		if cached.held.has("fixture"): held.fixture=cached.held.fixture.duplicate(true)
-	return {"session":live,"held":held,"journal":cached.journal.duplicate(true)}
+	var result: Dictionary={"session":live,"held":held,"journal":cached.journal.duplicate(true)}
+	if cached.get("cpu_fixture") is Dictionary: result.cpu_fixture=cached.cpu_fixture.duplicate(true)
+	return result
 
 # This lookup alone authorizes no saved result.
 static func preview_installed_academy_d1_opening(expected: PackedByteArray) -> Dictionary:
@@ -2545,8 +2560,12 @@ static func start_installed_academy_d1_cpu(app: Variant,expected: PackedByteArra
 	var source:=_bound_academy_d1_source(expected)
 	if source.is_empty(): return false
 	var progress:=_academy_d1_progress_for_source(source)
-	if progress.is_empty() or not progress.held.has("fixture"): return false
+	if progress.is_empty(): return false
+	var cpu_bracket: bool=progress.held.is_empty()
 	var projected: Dictionary=progress.held
+	if cpu_bracket:
+		projected=progress.session.project_academy_d1_cpu_bracket(source.frame.get("cpu_post",[]))
+	if not projected.has("fixture"): return false
 	var fixture: Dictionary=projected.fixture
 	var candidate: SeasonState=projected.candidate
 	var api: Script=Adapter.OrdinaryFixtures
@@ -2557,7 +2576,7 @@ static func start_installed_academy_d1_cpu(app: Variant,expected: PackedByteArra
 	var runner: Node=Adapter.runner("ordinary").new()
 	var lease: RefCounted=RefCounted.new()
 	_academy_d1_cpu={"lease":lease,"app":weakref(app),"runner":weakref(runner),"expected":expected.duplicate(), \
-		"row":{"fixture":int(fixture.id),"request":key},"done":done}
+		"row":{"fixture":int(fixture.id),"request":key},"done":done,"cpu_bracket":cpu_bracket}
 	app.ai_runner=runner
 	app.add_child(runner)
 	runner.finished.connect(func(report: Dictionary): _finish_academy_d1_cpu(lease,report),CONNECT_ONE_SHOT)
@@ -2580,7 +2599,11 @@ static func _finish_academy_d1_cpu(lease: RefCounted,report: Dictionary) -> void
 	if _academy_d1_app(app,job.expected) and not report.is_empty():
 		var source:=_bound_academy_d1_source(job.expected)
 		var pending: Dictionary={} if source.is_empty() else _academy_d1_active_held(_academy_d1_round_journal(source.frame))
-		if not pending.is_empty():
+		if job.cpu_bracket and not source.is_empty():
+			var row: Dictionary=job.row.duplicate()
+			row.report=report
+			view=_write_academy_d1_cpu_bracket(source,job.expected,row)
+		elif not pending.is_empty():
 			var row: Dictionary=job.row.duplicate()
 			var id: int=int(pending.human[0])
 			if row.fixture==(id+1+pending.reports.size() if id<30 else 61-id):
@@ -2588,6 +2611,42 @@ static func _finish_academy_d1_cpu(lease: RefCounted,report: Dictionary) -> void
 				pending.reports.append(row)
 				view=_write_academy_d1_opening(source,job.expected,pending,false)
 	if job.done.is_valid(): job.done.call(view)
+
+# Re-check the canonical delta against an already authenticated revision.
+# The predecessor and all old bytes are exact, so only this CPU suffix needs
+# physical verification while the same save remains admitted.
+static func _academy_d1_checked_cpu_append(current: Dictionary,frame: Dictionary,progress: Dictionary) -> Dictionary:
+	if not _academy_d1_frame_shape(frame) or frame.version!=8 or not progress.get("session") is SeasonState \
+		or not progress.get("held",{}).is_empty() or not progress.get("journal") is Dictionary \
+		or not Codec.same(_academy_d1_cpu_prefix(frame),_academy_d1_cpu_prefix(current)): return {}
+	var old_rows: Array=current.get("cpu_post",[])
+	if frame.cpu_post.size()!=old_rows.size()+1 or not Codec.same(frame.cpu_post.slice(0,-1),old_rows): return {}
+	var original: SeasonState=progress.session
+	var projected: Dictionary=original.project_academy_d1_cpu_bracket(frame.cpu_post)
+	if projected.is_empty(): return {}
+	if projected.has("fixture"):
+		return {"session":original,"held":{},"journal":progress.journal,"cpu_fixture":projected.fixture.duplicate(true)}
+	return {"session":projected.candidate,"held":{},"journal":progress.journal}
+
+static func _write_academy_d1_cpu_bracket(source: Dictionary,expected: PackedByteArray,row: Dictionary) -> Dictionary:
+	var current:=_bound_academy_d1_source(expected)
+	if current.is_empty() or current.bytes!=source.bytes: return {}
+	var frame:=_append_academy_d1_cpu_frame(current.frame,row)
+	var wire:=_native_materialize(frame,true)
+	if wire.is_empty() or wire.bytes.size()>ACADEMY_D1_REGULAR_LIMIT: return {}
+	var progress:=_academy_d1_checked_cpu_append(current.frame,wire.value,_academy_d1_progress_for_source(current))
+	if progress.is_empty() or not _matches(expected): return {}
+	var credits: int=_academy_d1_bound.credits
+	saving=true
+	var outcome:=_write_exact_result(wire.bytes,expected,false)
+	saving=false
+	if outcome!="not_renamed": _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	var readback:=_installed_academy_d1_frame_source()
+	if readback.get("bytes")!=wire.bytes or readback.get("pin")!=current.pin: return {"outcome":"renamed_unverified"}
+	_academy_d1_bound={"bytes":wire.bytes.duplicate(),"pin":current.pin,"credits":credits,"progress":progress}
+	_remember_academy_d1_resume(readback,progress)
+	return {"outcome":"saved","view":_academy_d1_progress_view(wire.bytes,credits,progress)}
 
 static func settle_installed_academy_d1_opening(expected: PackedByteArray) -> Dictionary:
 	if not _academy_d1_cpu.is_empty(): return {}
