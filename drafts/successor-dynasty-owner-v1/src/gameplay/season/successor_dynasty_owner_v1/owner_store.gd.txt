@@ -2008,14 +2008,15 @@ static func _academy_d1_post_frame(regular: Dictionary,paid: Array,held: Diction
 	return frame
 
 static func _academy_d1_closed_frame(post: Dictionary,close: Dictionary) -> Dictionary:
-	if not Codec.whole(post.get("version"),6,6) or not _academy_d1_frame_shape(post) \
-		or post.post.paid.size()!=2 or not post.post.held.is_empty() \
+	if not _academy_d1_frame_shape(post) or not _academy_d1_terminal_frame(post) \
 		or not Codec.keys(close,["id","receipt","ledger_sha256"]) \
 		or close.id!="%s:%d:close"%[post.basis.lineage,int(post.basis.ordinal)] \
 		or not BaseArchive._digest(close.ledger_sha256) or not close.receipt is Dictionary \
-		or close.receipt.get("finish") not in ["runner_up","champion"] or not Codec.whole(close.receipt.get("version"),2,2): return {}
+		or close.receipt.get("finish") not in (["runner_up","champion"] if post.version==6 else \
+			["semifinal"] if post.has("post") else ["missed"]) \
+		or not Codec.whole(close.receipt.get("version"),2,2): return {}
 	var frame:=post.duplicate(true)
-	frame.version=7
+	frame.version=7 if post.version==6 else 9
 	frame.close=close.duplicate(true)
 	return frame
 
@@ -2055,17 +2056,22 @@ static func _append_academy_d1_cpu_frame(frame: Dictionary,row: Dictionary) -> D
 	reports.append(row)
 	return _academy_d1_cpu_frame(_academy_d1_cpu_prefix(frame),reports)
 
+static func _academy_d1_terminal_frame(frame: Dictionary) -> bool:
+	if frame.get("version")==6: return frame.post.paid.size()==2 and frame.post.held.is_empty()
+	if frame.get("version")!=8: return false
+	return frame.cpu_post.size()==(1 if frame.has("post") else 3) and frame.cpu_post.back().fixture==32
+
 static func _academy_d1_frame_shape(value: Variant) -> bool:
 	if _academy_d1_draft_frame_shape(value): return true
 	if value is Dictionary and Codec.whole(value.get("version"),8,8):
 		if not value.get("cpu_post") is Array: return false
 		var candidate:=_academy_d1_cpu_frame(_academy_d1_cpu_prefix(value),value.cpu_post)
 		return not candidate.is_empty() and Codec.same(candidate,value)
-	if value is Dictionary and Codec.whole(value.get("version"),7,7):
+	if value is Dictionary and (value.get("version")==7 or value.get("version")==9):
 		if not value.get("close") is Dictionary: return false
 		var post: Dictionary=value.duplicate()
 		post.erase("close")
-		post.version=6
+		post.version=6 if value.version==7 else 8
 		var frame:=_academy_d1_closed_frame(post,value.close)
 		return not frame.is_empty() and Codec.same(frame,value)
 	if value is Dictionary and Codec.whole(value.get("version"),6,6):
@@ -2426,7 +2432,6 @@ static func _academy_d1_progress_view(expected: PackedByteArray,credits: int,pro
 		if session.phase==SeasonState.Phase.COMPLETE:
 			view.finish={"champion":session.champion,"club_won":session.champion==0}
 			var close: Dictionary=progress.get("close",{})
-			view.finish.cpu_only_final=session.player_results.back().id!=32
 			if not close.is_empty():
 				view.finish.banked=true
 				view.finish.receipt=close.receipt.duplicate(true)
@@ -2751,8 +2756,7 @@ static func _academy_d1_fold_checked_close(frame: Dictionary,progress: Dictionar
 static func close_installed_academy_d1(expected: PackedByteArray) -> Dictionary:
 	if not _academy_d1_cpu.is_empty() or not _academy_d1_match.is_empty(): return {}
 	var source:=_bound_academy_d1_source(expected)
-	if source.is_empty() or source.frame.version!=6 or source.frame.post.paid.size()!=2 \
-		or not source.frame.post.held.is_empty(): return {}
+	if source.is_empty() or not _academy_d1_terminal_frame(source.frame): return {}
 	var progress:=_academy_d1_progress_for_source(source)
 	if progress.is_empty(): return {}
 	var original:=Owner._restore_canonical(source.older)
