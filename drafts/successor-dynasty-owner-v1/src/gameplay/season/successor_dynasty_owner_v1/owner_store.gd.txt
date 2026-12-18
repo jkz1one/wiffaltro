@@ -2202,7 +2202,7 @@ static func adopt_installed_academy_d1_draft(reader: Node,expected: PackedByteAr
 	if progress.is_empty() or not _academy_d1_has_exact_proof(reader,expected): return {}
 	var credits: int=int(native.owner.common.aggregate.currency)
 	_invalidate()
-	_academy_d1_bound={"bytes":expected.duplicate(),"pin":source.pin,"credits":credits}
+	_academy_d1_bound={"bytes":expected.duplicate(),"pin":source.pin,"credits":credits,"progress":progress}
 	return _academy_d1_progress_view(expected,credits,progress)
 
 static func _academy_d1_progress_view(expected: PackedByteArray,credits: int,progress: Dictionary) -> Dictionary:
@@ -2260,11 +2260,37 @@ static func _bound_academy_d1_source(expected: PackedByteArray) -> Dictionary:
 		or not _academy_d1_predecessor_pages_present(source.older): return {}
 	return source
 
+# This cache is process-local and only issued after actual Store adoption or
+# a read-back checked write. _bound_academy_d1_source has already re-read
+# the exact slot and all immutable title predecessor pages. There is no
+# persisted cache or caller-supplied validation marker.
+static func _academy_d1_progress_for_source(source: Dictionary) -> Dictionary:
+	var retained:=_academy_d1_retained_progress(_academy_d1_bound,source)
+	if not retained.is_empty(): return retained
+	return _verify_academy_d1_progress(source.frame,_replay_academy_d1_draft(source.frame,source.frame.basis))
+
+static func _academy_d1_retained_progress(bound: Dictionary,source: Dictionary) -> Dictionary:
+	if not source.get("bytes") is PackedByteArray or source.bytes.is_empty() \
+		or not source.get("pin") is String or source.pin.is_empty() \
+		or bound.get("bytes")!=source.bytes or bound.get("pin")!=source.pin: return {}
+	var cached: Variant=bound.get("progress")
+	if not cached is Dictionary or not cached.get("session") is SeasonState \
+		or not cached.get("held") is Dictionary or not cached.get("journal") is Dictionary: return {}
+	var live: SeasonState=cached.session.fork_academy_d1_verified_progress()
+	if live==null: return {}
+	var held: Dictionary={}
+	if not cached.held.is_empty():
+		var projected: SeasonState=cached.held.candidate.fork_academy_d1_verified_progress()
+		if projected==null: return {}
+		held={"candidate":projected}
+		if cached.held.has("fixture"): held.fixture=cached.held.fixture.duplicate(true)
+	return {"session":live,"held":held,"journal":cached.journal.duplicate(true)}
+
 # This lookup alone authorizes no saved result.
 static func preview_installed_academy_d1_opening(expected: PackedByteArray) -> Dictionary:
 	var source:=_bound_academy_d1_source(expected)
 	if source.is_empty() or source.frame.picks.size()!=4: return {}
-	var progress:=_verify_academy_d1_progress(source.frame,_replay_academy_d1_draft(source.frame,source.frame.basis))
+	var progress:=_academy_d1_progress_for_source(source)
 	if progress.is_empty() or not _academy_d1_active_held(progress.journal).is_empty(): return {}
 	var draft: SeasonState=progress.session
 	var match_state: MatchState=draft.preview_academy_d1_regular() if draft.phase==SeasonState.Phase.REGULAR \
@@ -2324,7 +2350,7 @@ static func start_installed_academy_d1_cpu(app: Variant,expected: PackedByteArra
 		or is_instance_valid(app.ai_runner) or not _academy_d1_cpu.is_empty(): return false
 	var source:=_bound_academy_d1_source(expected)
 	if source.is_empty(): return false
-	var progress:=_verify_academy_d1_progress(source.frame,_replay_academy_d1_draft(source.frame,source.frame.basis))
+	var progress:=_academy_d1_progress_for_source(source)
 	if progress.is_empty() or not progress.held.has("fixture"): return false
 	var projected: Dictionary=progress.held
 	var fixture: Dictionary=projected.fixture
@@ -2403,7 +2429,7 @@ static func _write_academy_d1_verified_frame(current: Dictionary,expected: Packe
 	if outcome!="saved": return {"outcome":outcome}
 	var readback:=_installed_academy_d1_frame_source()
 	if readback.get("bytes")!=wire.bytes or readback.get("pin")!=current.pin: return {"outcome":"renamed_unverified"}
-	_academy_d1_bound={"bytes":wire.bytes.duplicate(),"pin":current.pin,"credits":credits}
+	_academy_d1_bound={"bytes":wire.bytes.duplicate(),"pin":current.pin,"credits":credits,"progress":progress}
 	return {"outcome":"saved","view":_academy_d1_progress_view(wire.bytes,credits,progress)}
 
 # No synthetic title is accepted here; this is only the exact next wire

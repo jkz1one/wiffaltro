@@ -1,0 +1,44 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const QA_FRAME: String="user://academy-d1-native-test-frame.json"
+
+func _require(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("ACADEMY_D1_WARM_FAIL ",message)
+	get_tree().quit(3)
+	return false
+
+func _evidence(file: String) -> Variant:
+	return JSON.parse_string(FileAccess.get_file_as_string("user://"+file))
+
+func _launch() -> void:
+	if not _require(OS.get_user_data_dir().contains("/wiffaltro-academy-d1-warm.") and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"isolated profile"): return
+	var raw:=FileAccess.get_file_as_bytes(QA_FRAME)
+	if not _require(not raw.is_empty() and FileAccess.get_sha256(QA_FRAME)=="489b56e5ef46c8289184bf1bfacd88cafb1b2f529f49d4b4899b66e4b46b29c3","exact generated completed-season frame"): return
+	var frame: Variant=QAOwner._bytes_value(raw)
+	var verify_start:=Time.get_ticks_msec()
+	var checked:=QAStore._verify_academy_d1_progress(frame,QAStore._replay_academy_d1_draft(frame,frame.basis))
+	if not _require(not checked.is_empty(),"strict prior proof"): return
+	var strict_ms:=Time.get_ticks_msec()-verify_start
+	var source: Dictionary={"bytes":raw,"pin":frame.archive.source.source_sha256}
+	var bound: Dictionary={"bytes":raw.duplicate(),"pin":source.pin,"progress":checked}
+	if not _require(QAStore._academy_d1_retained_progress(bound,{"bytes":raw,"pin":"wrong"}).is_empty() \
+		and QAStore._academy_d1_retained_progress(bound,{"bytes":"stale".to_utf8_buffer(),"pin":source.pin}).is_empty() \
+		and QAStore._academy_d1_retained_progress({"bytes":raw,"pin":source.pin},source).is_empty(),"stale or unverified cache admitted"): return
+	var warm_start:=Time.get_ticks_msec()
+	var first:=QAStore._academy_d1_retained_progress(bound,source)
+	var checkpoint:=QAStore._academy_d1_retained_progress(bound,source)
+	var warm_ms:=Time.get_ticks_msec()-warm_start
+	if not _require(not first.is_empty() and not checkpoint.is_empty() and first.session!=checkpoint.session \
+		and first.session!=checked.session and first.session.build!=checked.session.build \
+		and first.session.physical!=checked.session.physical and QAStore.Codec.same(first.session.results,checked.session.results) \
+		and first.session.cash()==180 and first.session.champion==1,"unaliased retained result"): return
+	first.session.results.clear()
+	first.session.physical.reports.clear()
+	first.journal.paid.clear()
+	if not _require(checked.session.results.size()==33 and checked.journal.paid.size()==10 \
+		and checked.session.physical.reports.size()==21 and checkpoint.session.results.size()==33 \
+		and checkpoint.session.physical.reports.size()==21 and checkpoint.session.cash()==180 and warm_ms<9000 \
+		and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"cache mutation or timing budget"): return
+	print("ACADEMY_D1_WARM_PASS 33_scores cash=180 runner_up strict_ms=",strict_ms," two_copies_ms=",warm_ms," stale_refused")
+	get_tree().quit()
