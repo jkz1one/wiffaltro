@@ -2171,6 +2171,52 @@ static func stage_installed_academy_d1_frame(owner: RefCounted,expected: PackedB
 
 # Fixed cold input. The compact slot and the predecessor are pinned
 # separately; a valid envelope or filename does not certify gameplay.
+# Walk exact immutable predecessors newest to oldest. Each season must
+# step back one ordinal, share lineage, and be a banked close—not merely
+# a valid detached frame. Reading bytes grants no earned admission.
+static func _academy_d1_history(frame: Dictionary) -> Dictionary:
+	if not _academy_d1_frame_shape(frame): return {}
+	var item: Dictionary=frame
+	var past: Array[Dictionary]=[]
+	var pins:=PackedStringArray()
+	for ignored: int in range(ClubCareer.MAX_RUNS):
+		var old:=_read_installed_academy_d1_source(item.archive)
+		if old.is_empty() or pins.has(item.archive.source.source_sha256): return {}
+		pins.append(item.archive.source.source_sha256)
+		var decoded: Variant=Owner._bytes_value(old)
+		var ordinal: int=int(item.basis.ordinal)-1
+		if _installed_academy_history_shape(decoded) and decoded.ordinary_state.status=="closed":
+			if decoded.ordinary_state.ordinal!=ordinal or decoded.ordinary_state.lineage!=item.basis.lineage: return {}
+			return {"older":decoded,"past":past,"pins":pins}
+		if not _academy_d1_frame_shape(decoded) or not decoded.has("close") \
+			or decoded.basis.ordinal!=ordinal or decoded.basis.lineage!=item.basis.lineage \
+			or item.basis.archive_origin.close_id!=decoded.close.id: return {}
+		past.push_front(decoded)
+		item=decoded
+	return {}
+
+# Verify the chain from its actual Base owner; a child cannot assert its
+# own playable basis, first title, carried rights or starting balance.
+static func _academy_d1_history_authority(frame: Dictionary,history: Dictionary,owner: RefCounted) -> Dictionary:
+	if owner==null or not installed_owner_shape(owner) or not history.get("past") is Array: return {}
+	var past: Array=history.past
+	var first: Dictionary=frame if past.is_empty() else past.front()
+	var preview:=Owner.Common.academy_d1_title_preview(owner,first.archive.body_sha256)
+	if preview.is_empty() or not Codec.same(preview.basis,first.basis): return {}
+	var before: Dictionary=owner.common.aggregate
+	var basis: Dictionary=preview.basis
+	for index: int in past.size():
+		var closed: Dictionary=past[index]
+		if not Codec.same(closed.basis,basis): return {}
+		var prior:=_verify_academy_d1_progress(closed,_replay_academy_d1_draft(closed,basis))
+		if prior.is_empty() or not prior.held.is_empty(): return {}
+		var child: Dictionary=frame if index+1==past.size() else past[index+1]
+		var next:=Owner.Common.academy_d1_repeat_basis(prior.session,before,closed.close,child.archive.body_sha256)
+		if next.is_empty() or not Codec.same(next.basis,child.basis): return {}
+		basis=next.basis
+		before=next.aggregate
+	return {"basis":basis,"before":before} if Codec.same(frame.basis,basis) else {}
+
 static func _installed_academy_d1_frame_source(worker: bool=false) -> Dictionary:
 	if saving or _ticket!=null: return {}
 	if worker:
@@ -2184,11 +2230,9 @@ static func _installed_academy_d1_frame_source(worker: bool=false) -> Dictionary
 	if bytes.is_empty() or bytes.size()>ACADEMY_D1_REGULAR_LIMIT: return {}
 	var frame: Variant=Owner._bytes_value(bytes)
 	if not _academy_d1_frame_shape(frame) or (frame.version<4 and bytes.size()>ACADEMY_D1_FRAME_LIMIT): return {}
-	var old:=_read_installed_academy_d1_source(frame.archive)
-	if old.is_empty(): return {}
-	var value: Variant=Owner._bytes_value(old)
-	if not _installed_academy_history_shape(value) or value.ordinary_state.status!="closed": return {}
-	return {"bytes":bytes,"pin":frame.archive.source.source_sha256,"frame":frame,"older":value}
+	var history:=_academy_d1_history(frame)
+	if history.is_empty(): return {}
+	return {"bytes":bytes,"pin":frame.archive.source.source_sha256,"frame":frame,"older":history.older,"history":history}
 
 # Replay the ordered draft only, never start a fixture or adopt a save.
 static func _replay_academy_d1_draft(frame: Dictionary,basis: Dictionary) -> SeasonState:
@@ -2203,16 +2247,17 @@ static func _replay_academy_d1_draft(frame: Dictionary,basis: Dictionary) -> Sea
 
 static func worker_verify_academy_d1_frame(source: Dictionary) -> bool:
 	if not _installed_dugout_d1_read_worker() or not source.get("frame") is Dictionary \
+			or not source.get("history") is Dictionary or not source.get("older") is Dictionary \
 			or not _academy_d1_frame_shape(source.frame): return false
 	var owner: RefCounted=Owner.restore(source.older)
 	if owner==null or not installed_owner_shape(owner) or not Owner.Common.sponsor_successor_chain_scope(owner):
 		return false
-	var preview:=Owner.Common.academy_d1_title_preview(owner,source.frame.archive.body_sha256)
-	if preview.is_empty() or not Codec.same(preview.basis,source.frame.basis): return false
-	var draft:=_replay_academy_d1_draft(source.frame,preview.basis)
+	var authority:=_academy_d1_history_authority(source.frame,source.history,owner)
+	if authority.is_empty(): return false
+	var draft:=_replay_academy_d1_draft(source.frame,authority.basis)
 	var progress:=_verify_academy_d1_progress(source.frame,draft)
 	return not progress.is_empty() and (not source.frame.has("close") \
-		or not _academy_d1_fold_checked_close(source.frame,progress,owner.common.aggregate).is_empty())
+		or not _academy_d1_fold_checked_close(source.frame,progress,authority.before).is_empty())
 
 # Locked write boundary for an already admitted Academy Base champion.
 # An interruption after keeping the archive can leave an orphan immutable
@@ -2263,6 +2308,9 @@ static func _academy_d1_resume_pins(source: Dictionary) -> PackedStringArray:
 	if journal.paid.is_empty() or not _academy_d1_active_held(journal).is_empty(): return PackedStringArray()
 	var catalog: Script=CareerCheckpointCodec.Catalog
 	var pins:=PackedStringArray([source.pin,source.frame.archive.body_sha256,catalog.game_signature(),catalog.player_signature()])
+	var history: Dictionary=source.get("history",{})
+	var prior: PackedStringArray=history.get("pins",PackedStringArray())
+	if prior.size()>1: pins.append_array(prior.slice(1))
 	var older: Dictionary=source.older
 	for i: int in range(ClubCareer.MAX_RUNS):
 		if not _installed_academy_history_shape(older): return PackedStringArray()
@@ -2390,15 +2438,15 @@ static func adopt_installed_academy_d1_draft(reader: Node,expected: PackedByteAr
 	if source.get("bytes")!=expected or not _academy_d1_predecessor_pages_present(source.older): return {}
 	var native:=Owner._restore_canonical(source.older)
 	if native==null or not installed_owner_shape(native.owner): return {}
-	var preview:=Owner.Common.academy_d1_title_preview(native.owner,source.frame.archive.body_sha256)
-	if preview.is_empty() or not Codec.same(preview.basis,source.frame.basis): return {}
-	var draft:=_replay_academy_d1_draft(source.frame,preview.basis)
+	var authority:=_academy_d1_history_authority(source.frame,source.history,native.owner)
+	if authority.is_empty(): return {}
+	var draft:=_replay_academy_d1_draft(source.frame,authority.basis)
 	if draft==null: return {}
 	var progress:=_verify_academy_d1_progress(source.frame,draft)
 	if progress.is_empty() or not _academy_d1_has_exact_proof(reader,expected): return {}
-	var credits: int=int(native.owner.common.aggregate.currency)
+	var credits: int=int(authority.before.currency)
 	if source.frame.has("close"):
-		var folded:=_academy_d1_fold_checked_close(source.frame,progress,native.owner.common.aggregate)
+		var folded:=_academy_d1_fold_checked_close(source.frame,progress,authority.before)
 		if folded.is_empty(): return {}
 		credits=int(folded.aggregate.currency)
 		progress.close=source.frame.close.duplicate(true)
@@ -2435,6 +2483,7 @@ static func _academy_d1_progress_view(expected: PackedByteArray,credits: int,pro
 			if not close.is_empty():
 				view.finish.banked=true
 				view.finish.receipt=close.receipt.duplicate(true)
+				view.finish.next_available=session.career.start_basis.ordinal<ClubCareer.MAX_RUNS
 		if not view.has("finish"):
 			var fixture: Dictionary=progress.get("cpu_fixture",{})
 			if fixture.is_empty():
@@ -2762,7 +2811,9 @@ static func close_installed_academy_d1(expected: PackedByteArray) -> Dictionary:
 	var original:=Owner._restore_canonical(source.older)
 	if original==null or not installed_owner_shape(original.owner): return {}
 	var id: String="%s:%d:close"%[source.frame.basis.lineage,int(source.frame.basis.ordinal)]
-	var folded:=Owner.Common.Progress.fold_installed_academy_d1_close(original.owner.common.aggregate,progress.session,id)
+	var authority:=_academy_d1_history_authority(source.frame,source.history,original.owner)
+	if authority.is_empty(): return {}
+	var folded:=Owner.Common.Progress.fold_installed_academy_d1_close(authority.before,progress.session,id)
 	if folded.is_empty(): return {}
 	var close: Dictionary={"id":id,"receipt":folded.receipt,"ledger_sha256":Owner.Common.Life.digest(folded.aggregate)}
 	var frame:=_academy_d1_closed_frame(source.frame,close)
@@ -2780,6 +2831,43 @@ static func close_installed_academy_d1(expected: PackedByteArray) -> Dictionary:
 	progress.close=close.duplicate(true)
 	_academy_d1_bound={"bytes":wire.bytes.duplicate(),"pin":source.pin,"credits":credits,"progress":progress}
 	return {"outcome":"saved","view":_academy_d1_progress_view(wire.bytes,credits,progress)}
+
+static func repeat_installed_academy_d1(expected: PackedByteArray) -> Dictionary:
+	if not _academy_d1_cpu.is_empty() or not _academy_d1_match.is_empty(): return {}
+	var source:=_bound_academy_d1_source(expected)
+	if source.is_empty() or not source.frame.has("close") or source.frame.basis.ordinal>=ClubCareer.MAX_RUNS: return {}
+	var progress:=_academy_d1_progress_for_source(source)
+	if progress.is_empty() or not progress.held.is_empty(): return {}
+	var original:=Owner._restore_canonical(source.older)
+	if original==null: return {}
+	var authority:=_academy_d1_history_authority(source.frame,source.history,original.owner)
+	if authority.is_empty(): return {}
+	var archive:=_academy_d1_archive_payload(expected)
+	if archive.is_empty(): return {}
+	var next:=Owner.Common.academy_d1_repeat_basis(progress.session,authority.before,source.frame.close,archive.archive.body_sha256)
+	if next.is_empty() or next.aggregate.currency!=_academy_d1_bound.credits: return {}
+	var frame:=_academy_d1_draft_frame(archive.archive,next.basis)
+	var draft:=_replay_academy_d1_draft(frame,next.basis)
+	var wire:=_native_materialize(frame,true)
+	if draft==null or wire.is_empty() or wire.bytes.size()>ACADEMY_D1_FRAME_LIMIT or not _matches(expected): return {}
+	saving=true
+	var kept:=_keep_installed_dugout_d1_page(archive.packed)
+	saving=false
+	if not kept or _read_installed_academy_d1_source(archive.archive)!=expected or not _matches(expected): return {}
+	var history:=_academy_d1_history(frame)
+	if history.is_empty() or history.past.size()!=source.history.past.size()+1 \
+		or not Codec.same(history.past.back(),source.frame) or not _academy_d1_predecessor_pages_present(history.older): return {}
+	saving=true
+	var outcome:=_write_exact_result(wire.bytes,expected,false)
+	saving=false
+	if outcome!="not_renamed": _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	var reopened:=_installed_academy_d1_frame_source()
+	if reopened.get("bytes")!=wire.bytes or reopened.get("pin")!=archive.archive.source.source_sha256:
+		return {"outcome":"renamed_unverified"}
+	var credits: int=int(next.aggregate.currency)
+	_academy_d1_bound={"bytes":wire.bytes.duplicate(),"pin":reopened.pin,"credits":credits}
+	return {"outcome":"saved","view":_academy_d1_view(wire.bytes,draft,credits)}
 
 static func prepare_installed_ordinary_repeat_and_write(owner: RefCounted,expected: PackedByteArray,league: String) -> RefCounted:
 	forget_projection()
