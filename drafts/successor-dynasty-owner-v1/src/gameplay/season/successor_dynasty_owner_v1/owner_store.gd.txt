@@ -587,6 +587,24 @@ static func _read_common_slot(flat: bool, recovery_expected: PackedByteArray=Pac
 	_metadata = Codec.data_fields(season,Owner.META_FIELDS); _imported_sha256 = season.imported_sha256
 	return season
 
+# Diagnostic only: the ordinary reader must already have refused a checked
+# installed envelope. No previous catalog is accepted and no save is changed.
+static func _installed_standard_catalog_mismatch(saved: Variant) -> bool:
+	if not LeagueAdmission.installed_career_owned() or not saved is Dictionary \
+			or saved.get("format")!=Owner.FORMAT or saved.get("version")!=4 or saved.get("active")!="ordinary":
+		return false
+	var ordinary: Variant=saved.get("ordinary")
+	var catalog=Owner.Previous.Catalog
+	if not ordinary is Dictionary or ordinary.get("format")!=catalog.FORMAT or ordinary.get("version")!=catalog.VERSION:
+		return false
+	var state: Variant=ordinary.get("state")
+	if not state is Dictionary or not state.get("league_rules") is Dictionary or not state.league_rules.is_empty():
+		return false
+	var active: String=catalog.game_signature()
+	var recorded: Variant=ordinary.get("game_catalog")
+	return not active.is_empty() and BaseArchive._digest(recorded) and recorded!=active \
+		and ordinary.get("player_catalog")==catalog.player_signature()
+
 # Shared semantic read. A recovery review uses this on the existing primary
 # without admitting it or bypassing the staged-file guard on normal Continue.
 static func _checked_common_candidate(flat: bool, bytes: PackedByteArray, recovery_expected: PackedByteArray=PackedByteArray()) -> RefCounted:
@@ -607,6 +625,8 @@ static func _checked_common_candidate(flat: bool, bytes: PackedByteArray, recove
 	var season: RefCounted = Flat._restore_private(parser.data) if flat else Owner.restore(parser.data)
 	if season == null:
 		last_error = "This common career has an unsupported version or inconsistent state. No files were changed."
+		if not flat and recovery_expected.is_empty() and _installed_standard_catalog_mismatch(parser.data):
+			last_error = "This Standard save uses a different gameplay version. Neither save file was changed."
 		return null
 	if not flat and not _starter_owner_allowed(season):
 		last_error="This save is outside the Starter Beta slot. No files were changed."

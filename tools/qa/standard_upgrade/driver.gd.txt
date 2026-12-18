@@ -1,0 +1,62 @@
+# Private Linux QA bootstrap tail; see README. Not part of a release.
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const QACatalog=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
+const QASlot=QAStore.INSTALLED_PATH
+func _qa_slots(expected: Array) -> bool:
+	return FileAccess.get_sha256(QASlot)==expected[0] and FileAccess.get_sha256(QASlot+".bak")==expected[1] and not FileAccess.file_exists(QASlot+".tmp") and not FileAccess.file_exists(QASlot+QAStore.INSTALLED_BACKUP_STAGE)
+func _qa_button(root: Node,label: String) -> Button:
+	for node: Node in root.find_children("*","Button",true,false):
+		if node.text==label and node.is_visible_in_tree() and not node.disabled: return node
+	return null
+func _qa_fail(label: String) -> void:
+	printerr("STANDARD_UPGRADE_QA_FAIL ",label)
+	get_tree().quit(2)
+func _launch() -> void:
+	var mode:=OS.get_environment("WIFFALTRO_QA_EXPECT")
+	var expected: Variant=JSON.parse_string(OS.get_environment("WIFFALTRO_QA_EXPECTED_SLOTS"))
+	if not OS.get_user_data_dir().begins_with("/tmp/wiffaltro-standard-compat.") \
+			or mode not in ["old","new","damaged"] or not expected is Array or expected.size()!=2 \
+			or not QAStore.BaseArchive._digest(expected[0]) or not QAStore.BaseArchive._digest(expected[1]) \
+			or not _qa_slots(expected):
+		_qa_fail("exact isolated slots required")
+		return
+	var body:=QAStore._installed_payload(FileAccess.get_file_as_bytes(QASlot))
+	var source: Variant=null if body.is_empty() else JSON.parse_string(body.get_string_from_utf8())
+	if mode!="damaged" and (not source is Dictionary or not source.get("ordinary") is Dictionary):
+		_qa_fail("expected authenticated-format wrapper and ordinary record")
+		return
+	var matches: bool=mode!="damaged" and source.ordinary.get("game_catalog")==QACatalog.game_signature()
+	var players: bool=mode!="damaged" and source.ordinary.get("player_catalog")==QACatalog.player_signature()
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var ctl:=_qa_button(app,"CONTINUE SAVED CAREER")
+	if ctl==null:
+		_qa_fail("Continue button unavailable")
+		return
+	var t:=Time.get_ticks_msec()
+	ctl.pressed.emit()
+	while (app.installed_dugout_d1_reading() or app.mixed_continue_running()) and Time.get_ticks_msec()-t<10000:
+		await get_tree().process_frame
+	var duration:=Time.get_ticks_msec()-t
+	if not _qa_slots(expected) or (mode!="damaged" and not players) or app.installed_dugout_d1_reading() or app.mixed_continue_running():
+		_qa_fail("slots, player catalog or unfinished read")
+		return
+	if mode=="old":
+		if not matches or app.season==null or app.season.cash()!=6 or app.season.results.size()!=3:
+			_qa_fail("old build must restore exact completed round and cash")
+			return
+		var scores: Array=[]
+		for row: Dictionary in app.season.results:
+			scores.append([int(row.get("away_runs",-1)),int(row.get("home_runs",-1))])
+		if scores!=[[3,6],[8,7],[4,3]]:
+			_qa_fail("old scores differ: "+str(scores))
+			return
+	else:
+		var expected_notice: String="This Standard save uses a different gameplay version. Neither save file was changed." if mode=="new" else "This file is not a verified installed career. No files were changed."
+		if matches or app.season!=null or app.notice!=expected_notice or _qa_button(app,"PLAY NEXT GAME")!=null:
+			_qa_fail("new build did not safely refuse incompatible save")
+			return
+	print("STANDARD_UPGRADE_QA_PASS ", mode," catalog_matches=",matches," player_catalog_matches=",players," ms=",duration," slots_unchanged=true")
+	get_tree().quit()
