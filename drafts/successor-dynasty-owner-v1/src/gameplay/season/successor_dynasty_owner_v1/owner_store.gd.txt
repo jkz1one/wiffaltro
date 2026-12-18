@@ -1903,23 +1903,27 @@ static func _read_installed_academy_d1_source(archive: Variant) -> PackedByteArr
 	if not Owner.Common.academy_d1_archive_reference(archive): return PackedByteArray()
 	return _decode_academy_d1_archive(archive,_read_installed_standard_d1_retry_page(archive.source))
 
-# This compact frame only represents the initial, empty Academy D1 draft.
+# Version 1 is the initial empty draft; version 2 adds ordered picks.
 # A cold reader must restore the exact predecessor and re-derive the title.
-static func _academy_d1_draft_frame(archive: Dictionary,basis: Dictionary) -> Dictionary:
+static func _academy_d1_draft_frame(archive: Dictionary,basis: Dictionary,picks: Array=[]) -> Dictionary:
 	var starts=Adapter.OrdinaryRuntime.CommonStart
 	if not Owner.Common.academy_d1_archive_reference(archive) or not starts.detached_academy_d1(basis) \
 			or not starts.valid(basis) or basis.archive_origin.sha256!=archive.body_sha256:
 		return {}
-	return {"kind":ACADEMY_D1_FRAME_KIND,"version":1,"archive":archive.duplicate(true),
-		"basis":basis.duplicate(true),"picks":[]}
+	if picks.size()>4: return {}
+	var seen: Dictionary={}
+	for id: Variant in picks:
+		if not id is String or not SeasonPlayerCatalog.ROWS.has(id) or seen.has(id): return {}
+		seen[id]=true
+	return {"kind":ACADEMY_D1_FRAME_KIND,"version":1 if picks.is_empty() else 2,"archive":archive.duplicate(true),
+		"basis":basis.duplicate(true),"picks":picks.duplicate()}
 
 static func _academy_d1_frame_shape(value: Variant) -> bool:
 	if not Codec.keys(value,["kind","version","archive","basis","picks"]) \
-			or value.kind!=ACADEMY_D1_FRAME_KIND or not Codec.whole(value.version,1,1) \
-			or not value.archive is Dictionary or not value.basis is Dictionary \
-			or not value.picks is Array or not value.picks.is_empty():
+			or value.kind!=ACADEMY_D1_FRAME_KIND or not Codec.whole(value.version,1,2) \
+			or not value.archive is Dictionary or not value.basis is Dictionary or not value.picks is Array:
 		return false
-	var exact:=_academy_d1_draft_frame(value.archive,value.basis)
+	var exact:=_academy_d1_draft_frame(value.archive,value.basis,value.picks)
 	return not exact.is_empty() and Codec.same(exact,value)
 
 # Stage the exact bytes and distinguish them from the playable/serialized
@@ -1956,6 +1960,17 @@ static func _installed_academy_d1_frame_source(worker: bool=false) -> Dictionary
 	if not _installed_academy_history_shape(value) or value.ordinary_state.status!="closed": return {}
 	return {"bytes":bytes,"pin":frame.archive.source.source_sha256,"frame":frame,"older":value}
 
+# Replay the ordered draft only, never start a fixture or adopt a save.
+static func _replay_academy_d1_draft(frame: Dictionary,basis: Dictionary) -> SeasonState:
+	if not _academy_d1_frame_shape(frame) or not Codec.same(frame.basis,basis): return null
+	var draft:=Adapter.OrdinaryRuntime.create_academy_d1_preview(basis)
+	if draft==null: return null
+	for id: String in frame.picks:
+		if not draft.replay_academy_d1_draft_pick(id): return null
+	var phase: int=SeasonState.Phase.REGULAR if frame.picks.size()==4 else SeasonState.Phase.DRAFT
+	return draft if draft.phase==phase and Codec.same(draft.picks,frame.picks) and draft.cash()==0 \
+		and draft.round_index==0 and draft.results.is_empty() else null
+
 static func worker_verify_academy_d1_frame(source: Dictionary) -> bool:
 	if not _installed_dugout_d1_read_worker() or not source.get("frame") is Dictionary \
 			or not _academy_d1_frame_shape(source.frame): return false
@@ -1964,7 +1979,7 @@ static func worker_verify_academy_d1_frame(source: Dictionary) -> bool:
 		return false
 	var preview:=Owner.Common.academy_d1_title_preview(owner,source.frame.archive.body_sha256)
 	if preview.is_empty() or not Codec.same(preview.basis,source.frame.basis): return false
-	return Adapter.OrdinaryRuntime.create_academy_d1_preview(preview.basis)!=null
+	return _replay_academy_d1_draft(source.frame,preview.basis)!=null
 
 # Locked write boundary for an already admitted Academy Base champion.
 # An interruption after keeping the archive can leave an orphan immutable

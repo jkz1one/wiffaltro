@@ -61,3 +61,12 @@ revision do not write the draft frame. Expect
 The existing synthetic slot and page remain byte-identical, with no backup
 or staging files created. This only tests rejection. A genuine Academy
 championship and successful installed write and restart remain unverified.
+
+A scoped in-memory draft replay may now add one genuinely offered player
+at a time and reproduce all four picks from a version-2 frame. The initial
+version-1 frame remains empty; unoffered, unknown and duplicate choices
+cannot pass replay. The replayed roster can reach the regular boundary
+but the candidate still cannot enter a match, use the normal picker or
+be captured by the generic owner. Expect
+`ACADEMY_D1_ORDERED_PICKS_PASS four replay invalid_refused no_live`.
+No public draft click writes picks yet.
