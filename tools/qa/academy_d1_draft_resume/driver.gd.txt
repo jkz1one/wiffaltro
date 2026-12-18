@@ -1,0 +1,51 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const LOCAL: String="user://.academy-draft-resume-qa.local"
+const LOCAL_KEY: String="user://.academy-draft-resume-qa.key"
+const DOMAIN: String="wiffaltro:academy-d1-draft-resume-isolated-qa:v1"
+
+func _require(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("ACADEMY_D1_DRAFT_RESUME_FAIL ",message)
+	get_tree().quit(3)
+	return false
+
+func _launch() -> void:
+	if not _require(OS.get_user_data_dir().contains("/wiffaltro-academy-d1-draft-resume.") and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"isolated profile"): return
+	var file: String="user://academy-d1-native-test-frame.json"
+	if not _require(FileAccess.get_sha256(file)=="489b56e5ef46c8289184bf1bfacd88cafb1b2f529f49d4b4899b66e4b46b29c3","verified synthetic draft origin"): return
+	var root: Dictionary=QAOwner._bytes_value(FileAccess.get_file_as_bytes(file))
+	var frame:=QAStore._academy_d1_draft_frame(root.archive,root.basis,root.picks)
+	var previous:=QAStore._academy_d1_draft_frame(root.archive,root.basis,root.picks.slice(0,3))
+	var body:=QAStore._native_encoded(frame)
+	var pins:=PackedStringArray([frame.archive.body_sha256,frame.archive.source.source_sha256])
+	if not FileAccess.file_exists(LOCAL):
+		var draft:=QAStore._replay_academy_d1_draft(frame,frame.basis)
+		var signed:=QAStore._academy_d1_encode_resume(frame,draft,75)
+		if not _require(not signed.is_empty() and signed.size()<=512 \
+			and QAStore._academy_d1_decode_resume(previous,signed).is_empty(),"compact proof or stale picks guard"): return
+		if not _require(QAStore._publish_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,512,body,pins,signed,
+			func(): return not FileAccess.file_exists(QAStore.INSTALLED_PATH)),"isolated shared authentication writer"): return
+		print("ACADEMY_D1_DRAFT_RESUME_CREATED proof_bytes=",signed.size())
+	else:
+		var began:=Time.get_ticks_msec()
+		var payload:=QAStore._read_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,512,body,pins)
+		var proof:=QAStore._academy_d1_decode_resume(frame,payload)
+		var ms:=Time.get_ticks_msec()-began
+		if not _require(not proof.is_empty() and proof.credits==75 and QAStore.Codec.same(proof.progress.session.picks,root.picks) \
+			and proof.progress.session.cash()==0 and proof.progress.session.results.is_empty() \
+			and proof.progress.session.phase==SeasonState.Phase.REGULAR,"fresh process reopened all four exact picks"): return
+		var wrong:=pins.duplicate()
+		wrong[1]="0".repeat(64)
+		if not _require(QAStore._read_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,512,body,wrong).is_empty() \
+			and QAStore._read_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,512,QAStore._native_encoded(previous),pins).is_empty() \
+			and QAStore.open_installed_academy_d1_checkpoint(body).is_empty(),"changed archive or revision rejected; no installed access"): return
+		var tampered:=FileAccess.get_file_as_bytes(LOCAL)
+		tampered[tampered.size()-1]=tampered[tampered.size()-1]^1
+		var output:=FileAccess.open(LOCAL,FileAccess.WRITE)
+		if not _require(output!=null,"isolated corruption control"): return
+		output.store_buffer(tampered)
+		output.close()
+		if not _require(QAStore._read_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,512,body,pins).is_empty(),"bad authentication accepted"): return
+		print("ACADEMY_D1_DRAFT_RESUME_PASS exact_four_picks cash=0 credit_marker=75 cold_ms=",ms," stale_and_corrupt_refused no_career_slot")
+	get_tree().quit()
