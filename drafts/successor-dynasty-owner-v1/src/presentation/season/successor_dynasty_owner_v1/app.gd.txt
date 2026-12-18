@@ -1054,12 +1054,18 @@ func continue_saved_career() -> void:
 func installed_dugout_d1_reading() -> bool:
 	return is_instance_valid(_installed_dugout_d1_reader)
 
-func installed_dugout_d1_available() -> bool:
-	return Store._installed_dugout_d1_lane() and career_owner!=null and career_owner.session==season \
-		and career_owner.current_ordinal()==1 and career_owner.lifecycle_status()=="closed" \
-		and career_owner.lifecycle_reason()=="complete" and season.phase==SeasonState.Phase.COMPLETE \
-		and season.champion==0 and season.league_rules.get("league")=="dugout" \
+func _installed_dugout_title_ready() -> bool:
+	return Store._installed_dugout_d1_lane() and career_owner!=null and season!=null and career_owner.session==season \
+		and career_owner.lifecycle_status()=="closed" and career_owner.lifecycle_reason()=="complete" \
+		and season.phase==SeasonState.Phase.COMPLETE and season.champion==0 and season.league_rules.get("league")=="dugout" \
 		and season.league_rules.get("tier")==0 and career_owner.common.aggregate.titles.get("dugout:0",false)
+
+func installed_dugout_d1_available() -> bool:
+	return _installed_dugout_title_ready() and (career_owner.current_ordinal()==1 or \
+		(career_owner.current_ordinal()<ClubCareer.MAX_RUNS and Store.Owner.Common.dugout_repeat_scope(career_owner)))
+
+func installed_equipment_base_available() -> bool:
+	return _installed_dugout_title_ready() and career_owner.current_ordinal()==1
 
 func installed_sponsorship_available() -> bool:
 	return season!=null and career_owner!=null and career_owner.session==season \
@@ -1781,7 +1787,7 @@ func request_installed_sponsorship() -> void:
 	_lifecycle_dialog.get_cancel_button().grab_focus()
 
 func request_installed_equipment() -> void:
-	if not _available() or not installed_dugout_d1_available() or not _owned(): return
+	if not _available() or not installed_equipment_base_available() or not _owned(): return
 	_lifecycle_action="installed_equipment"
 	_lifecycle_owner=career_owner; _lifecycle_season=season; _lifecycle_bytes=saved_bytes.duplicate()
 	_lifecycle_dialog.title="Start Equipment Base?"
@@ -2114,7 +2120,18 @@ func request_installed_dugout_d1() -> void:
 	_lifecycle_dialog.get_cancel_button().grab_focus()
 
 func _start_installed_dugout_d1(owner: RefCounted, expected: PackedByteArray) -> void:
-	if not _available() or owner!=career_owner or not installed_dugout_d1_available() or not _owned(): return
+	if not _available() or owner!=career_owner or not installed_dugout_d1_available() or not _owned() or saved_bytes!=expected: return
+	if owner.current_ordinal()>1:
+		_installed_dugout_d1_epoch+=1
+		var reader:=InstalledD1Reader.new()
+		_installed_dugout_d1_reader=reader
+		add_child(reader)
+		reader.completed.connect(_complete_installed_dugout_retry_birth.bind(reader,_installed_dugout_d1_epoch,owner,season,expected),CONNECT_ONE_SHOT)
+		notice="Checking your championship and earlier seasons in the background. Nothing has been written yet."
+		show_season()
+		if not reader.start_dugout_retry_title(expected):
+			_complete_installed_dugout_retry_birth("refused",reader,_installed_dugout_d1_epoch,owner,season,expected)
+		return
 	_busy=true
 	var written: bool=Store.write_installed_dugout_d1_birth(owner,expected)
 	var view:=Store.installed_dugout_d1_view(Store.raw()) if written else {}
@@ -2124,6 +2141,26 @@ func _start_installed_dugout_d1(owner: RefCounted, expected: PackedByteArray) ->
 		if view.is_empty(): notice="The draft was saved. Use Continue to check it before picking."
 	else: notice="The draft could not be saved. Reload before retrying."
 	show_season()
+
+func _complete_installed_dugout_retry_birth(result: String,reader: Node,epoch: int,owner: RefCounted,
+		closed: SeasonState,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	var outcome: Dictionary={}
+	if result=="verified" and owner==career_owner and closed==season and saved_bytes==expected and _owned() \
+			and menu!=null and menu.visible and menu.page=="home":
+		_busy=true
+		outcome=Store.commit_installed_dugout_retry_birth(owner,expected,reader)
+		_busy=false
+	_drop_installed_dugout_d1()
+	if outcome.get("outcome")=="saved":
+		_open_installed_dugout_d1(outcome.view)
+		if outcome.view.is_empty(): notice="The draft was saved. Use Continue to check it before picking."
+	elif outcome.get("outcome")=="renamed_unverified":
+		_open_installed_dugout_d1({})
+		notice="The draft was written but needs verification. Use Continue to check your save."
+	else: notice="The D1 draft was not saved. Your completed season is still available."
+	show_season()
+
 
 func _begin_installed_academy(expected: PackedByteArray) -> bool:
 	var checkpoint: RefCounted=Store.open_installed_academy_checkpoint(expected)
@@ -5167,7 +5204,7 @@ func _confirm_lifecycle() -> void:
 		var owner:=_lifecycle_owner
 		var bound: bool=owner==career_owner and _lifecycle_season==season and saved_bytes==before
 		_cancel_lifecycle()
-		if not bound or not _available() or not installed_dugout_d1_available() or not _owned(): return
+		if not bound or not _available() or not installed_equipment_base_available() or not _owned(): return
 		_busy=true
 		var view:=Store.start_installed_equipment(owner,before)
 		_busy=false
