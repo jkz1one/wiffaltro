@@ -706,7 +706,10 @@ static func _first_ordinary_recovery_candidate(bytes: PackedByteArray) -> RefCou
 
 # A previous revision cannot replace either slot. This read-only notice is
 # restricted to an absent/unreadable primary and the exact ordinary backup.
+static var _missing_restore_review: Dictionary={}
+
 static func review_previous_complete_backup() -> Dictionary:
+	_missing_restore_review={}
 	if saving or _ticket!=null or _owner!=null or not _recovery_profile() or OS.get_name()!="Linux": return {}
 	var pin:=_recovery_pin(true)
 	if pin.is_empty() or not raw().is_empty(): return {}
@@ -720,7 +723,26 @@ static func review_previous_complete_backup() -> Dictionary:
 	last_error=error
 	if candidate==null or _recovery_pin(true)!=pin or not raw().is_empty() \
 			or _base_archive_member(path).get("bytes")!=member.bytes: return {}
-	return {"round":candidate.session.round_index,"cash":candidate.session.cash()}
+	var result: Dictionary={"round":candidate.session.round_index,"cash":candidate.session.cash()}
+	if _base_archive_absent(INSTALLED_PATH):
+		var offer: String=(pin+"|"+Owner._hash(member.bytes)).sha256_text()
+		_missing_restore_review={"offer":offer,"pin":pin,"source":member.bytes,"payload":bytes}
+		result.restore_offer=offer
+	return result
+
+
+# A confirmed exact backup can fill an empty primary name only.
+static func restore_missing_primary(approved: String) -> int:
+	var review:=_missing_restore_review
+	_missing_restore_review={}
+	if saving or _ticket!=null or _owner!=null or approved.is_empty() or approved!=review.get("offer") \
+			or _recovery_pin(true)!=review.get("pin") or not _base_archive_absent(INSTALLED_PATH) \
+			or _base_archive_member(INSTALLED_PATH+".bak").get("bytes")!=review.source: return 3
+	var output: Array=[]
+	var result:=_recovery_native("--career-restore-missing-v1="+review.pin,output)
+	if result==3: return 3
+	if result!=0 or output!=["restored\n"]: return 6
+	return 0 if raw()==review.payload and _base_archive_member(INSTALLED_PATH+".bak").get("bytes")==review.source else 6
 
 
 static func review_interrupted_primary() -> String:

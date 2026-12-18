@@ -1008,6 +1008,30 @@ func mixed_continue_running() -> bool:
 	return is_instance_valid(_mixed_continue)
 
 var interrupted_save_offer: String=""
+var missing_save_restore_offer: String=""
+
+func request_restore_missing_save(offer: String) -> void:
+	if not _available() or season!=null or offer.is_empty() or missing_save_restore_offer!=offer: return
+	_lifecycle_action="restore_missing_save"
+	_lifecycle_dialog.title="Restore the verified backup?"
+	_lifecycle_dialog.dialog_text="The current save is missing. This copies the verified backup into the empty slot. The backup will still be there, and no existing save will be replaced."
+	_lifecycle_dialog.popup_centered(Vector2i(640,240))
+	_lifecycle_dialog.get_cancel_button().grab_focus()
+
+func _restore_missing_save(offer: String) -> void:
+	if not _available() or season!=null or offer.is_empty() or missing_save_restore_offer!=offer: return
+	missing_save_restore_offer=""
+	_busy=true
+	var result:=Store.restore_missing_primary(offer)
+	_busy=false
+	if result==0:
+		reload_save()
+		return
+	notice="The backup was not restored. Use Continue to check again."
+	if result==6:
+		notice="The backup may have been copied, but it could not be verified here. Use Continue to check. The backup was not replaced."
+	show_season()
+
 
 func reopen_last_complete_save(approved: String) -> void:
 	if not _available() or season!=null or interrupted_save_offer.is_empty() or approved!=interrupted_save_offer:
@@ -1027,6 +1051,7 @@ func reopen_last_complete_save(approved: String) -> void:
 func continue_saved_career() -> void:
 	if not _available(): return
 	interrupted_save_offer=""
+	missing_save_restore_offer=""
 	Store.forget_interrupted_review()
 	if season==null and Store.interrupted_career_present():
 		_busy=true
@@ -3923,6 +3948,7 @@ func _complete_mixed_continue(outcome: String,process_node: Node,epoch: int,expe
 
 func reload_save() -> void:
 	if not _available(): return
+	missing_save_restore_offer=""
 	_expire_d1_proof()
 	var kind:=Store.standard_d1_slot_kind()
 	if not kind.is_empty() and not Store.LeagueAdmission.starter_feature():
@@ -3944,6 +3970,7 @@ func reload_save() -> void:
 		if before.is_empty() and season==null:
 			var backup:=Store.review_previous_complete_backup()
 			if not backup.is_empty():
+				missing_save_restore_offer=backup.get("restore_offer","")
 				notice="The current save cannot open. The backup passed verification (settled rounds: %d; Season Cash: %d). Neither file was changed." % [backup.round,backup.cash]
 	_busy = false; show_season()
 func save_standard_workshop_draft() -> void:
@@ -4964,6 +4991,11 @@ func _cancel_lifecycle() -> void:
 		if chair: _lifecycle_dialog.get_ok_button().text=_installed_workshop_ok_text
 func _confirm_lifecycle() -> void:
 	var action: String=_lifecycle_action
+	if action=="restore_missing_save":
+		var offer:=missing_save_restore_offer
+		_cancel_lifecycle()
+		_restore_missing_save(offer)
+		return
 	if action=="installed_equipment_d3_scout":
 		var before:=_lifecycle_bytes.duplicate()
 		var recipe:=_lifecycle_scout

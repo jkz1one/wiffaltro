@@ -134,6 +134,38 @@ int main(int argc, char **argv) {
     assert(unlinkat(dir, back, 0) == 0);
     assert(mkfifoat(dir, back, 0600) == 0 && !wiff_recovery_inspect_backup(dir, &set));
     assert(unlinkat(dir, back, 0) == 0);
+    /* Restore a missing primary by copy, never by moving or replacing the
+     * previous slot. Use only the two placeholder fixtures in this test. */
+    assert(unlinkat(dir, head, 0) == 0);
+    write_exact(dir, back, "new missing-primary backup");
+    assert(wiff_recovery_inspect_backup(dir, &set));
+    assert(wiff_restore_missing_primary(dir, &set, "../other") == WIFF_RESTORE_REFUSED);
+    write_exact(dir, head, "competing primary");
+    assert(wiff_restore_missing_primary(dir, &set, token) == WIFF_RESTORE_REFUSED);
+    check_exact(dir, head, "competing primary");
+    assert(unlinkat(dir, head, 0) == 0);
+    assert(renameat(dir, back, dir, "hold-original-backup") == 0);
+    write_exact(dir, back, "changed previous save");
+    assert(wiff_restore_missing_primary(dir, &set, token) == WIFF_RESTORE_REFUSED);
+    assert(unlinkat(dir, back, 0) == 0);
+    assert(renameat(dir, "hold-original-backup", dir, back) == 0);
+    assert(wiff_recovery_inspect_backup(dir, &set));
+    const char collision[] = "wiffaltro-recovery-00112233445566778899aabbccddeeff-restore.stage";
+    write_exact(dir, collision, "older recovery evidence");
+    assert(wiff_restore_missing_primary(dir, &set, token) == WIFF_RESTORE_REFUSED);
+    check_exact(dir, collision, "older recovery evidence");
+    assert(unlinkat(dir, collision, 0) == 0);
+    assert(wiff_restore_missing_primary(dir, &set, token) == WIFF_RESTORED);
+    check_exact(dir, head, "new missing-primary backup");
+    check_exact(dir, back, "new missing-primary backup");
+    assert(wiff_restore_missing_primary(dir, &set, token) == WIFF_RESTORE_REFUSED);
+    assert(unlinkat(dir, head, 0) == 0);
+    assert(wiff_recovery_inspect_backup(dir, &set));
+    fail_directory_sync = true;
+    assert(wiff_restore_missing_primary(dir, &set, token) == WIFF_RESTORED_UNVERIFIED);
+    fail_directory_sync = false;
+    check_exact(dir, head, "new missing-primary backup");
+    check_exact(dir, back, "new missing-primary backup");
     assert(close(dir) == 0);
     puts("WIFFALTRO_INTERRUPTED_SAVE_FILESYSTEM_PASS");
     return 0;

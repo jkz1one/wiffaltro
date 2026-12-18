@@ -136,4 +136,87 @@ static inline enum wiff_recovery_result wiff_recovery_quarantine_one(
     close(source);
     return verified ? WIFF_ARCHIVED : WIFF_ARCHIVED_UNVERIFIED;
 }
+/* Separate missing-primary-only recovery. The caller must first fully
+ * verify the exact previous save's content and obtain explicit intent.
+ * Preserve that previous save; an existing primary is never replaced. */
+enum wiff_restore_result { WIFF_RESTORE_REFUSED, WIFF_RESTORED, WIFF_RESTORED_UNVERIFIED };
+
+static inline bool wiff_recovery_backup_pins(int fd, const struct wiff_recovery_set *previous) {
+    struct wiff_recovery_set current;
+    if (!previous || !wiff_recovery_inspect_backup(fd, &current) ||
+        current.directory.st_dev != previous->directory.st_dev ||
+        current.directory.st_ino != previous->directory.st_ino) return false;
+    for (int i = 0; i < WIFF_SLOTS; ++i)
+        if (!wiff_member_same(&current.slots[i], &previous->slots[i])) return false;
+    return true;
+}
+
+static inline bool wiff_restore_exact_copy(int input, int output, off_t length) {
+    unsigned char buffer[16384];
+    while (length > 0) {
+        size_t limit = length < (off_t)sizeof buffer ? (size_t)length : sizeof buffer;
+        ssize_t n = read(input, buffer, limit);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return false;
+        size_t sent = 0;
+        while (sent < (size_t)n) {
+            ssize_t k = write(output, buffer + sent, (size_t)n - sent);
+            if (k < 0 && errno == EINTR) continue;
+            if (k <= 0) return false;
+            sent += (size_t)k;
+        }
+        length -= n;
+    }
+    ssize_t more;
+    do { more = read(input, buffer, 1); } while (more < 0 && errno == EINTR);
+    return more == 0;
+}
+
+static inline enum wiff_restore_result wiff_restore_missing_primary(
+        int fd, const struct wiff_recovery_set *previous, const char *token) {
+    if (!previous || !token || previous->slots[WIFF_PRIMARY].present ||
+        !previous->slots[WIFF_PREVIOUS].present || !wiff_recovery_backup_pins(fd, previous)) return WIFF_RESTORE_REFUSED;
+    for (int i = 0; i < WIFF_RECOVERY_TOKEN_LEN; ++i)
+        if (!((token[i] >= 'a' && token[i] <= 'f') || (token[i] >= '0' && token[i] <= '9')))
+            return WIFF_RESTORE_REFUSED;
+    if (token[WIFF_RECOVERY_TOKEN_LEN] != '\0') return WIFF_RESTORE_REFUSED;
+    char stage[sizeof "wiffaltro-recovery-" + WIFF_RECOVERY_TOKEN_LEN + sizeof "-restore.stage"];
+    int n = snprintf(stage, sizeof stage, "wiffaltro-recovery-%s-restore.stage", token);
+    if (n < 0 || (size_t)n >= sizeof stage) return WIFF_RESTORE_REFUSED;
+    int backup = openat(fd, wiff_recovery_members[WIFF_PREVIOUS], O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (backup < 0) return WIFF_RESTORE_REFUSED;
+    struct wiff_member input = {.present = true};
+    if (fstat(backup, &input.stamp) != 0 || !wiff_recovery_regular(&input.stamp) ||
+        !wiff_member_same(&input, &previous->slots[WIFF_PREVIOUS])) {
+        close(backup);
+        return WIFF_RESTORE_REFUSED;
+    }
+    int output = openat(fd, stage, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (output < 0) {
+        close(backup);
+        return WIFF_RESTORE_REFUSED;
+    }
+    struct stat staged, named;
+    bool copied = wiff_restore_exact_copy(backup, output, input.stamp.st_size) && fsync(output) == 0 &&
+        fstat(output, &staged) == 0 && wiff_recovery_regular(&staged) &&
+        staged.st_size == input.stamp.st_size && fstatat(fd, stage, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+        wiff_file_same(&staged, &named) && wiff_recovery_backup_pins(fd, previous);
+    bool moved = copied && renameat2(fd, stage, fd, wiff_recovery_members[WIFF_PRIMARY], RENAME_NOREPLACE) == 0;
+    if (!moved) {
+        /* Remove only the temporary inode that this call created. */
+        if (fstat(output, &staged) == 0 && fstatat(fd, stage, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
+            wiff_file_same(&staged, &named)) unlinkat(fd, stage, 0);
+        close(output);
+        close(backup);
+        return WIFF_RESTORE_REFUSED;
+    }
+    struct wiff_recovery_set after;
+    bool verified = fsync(fd) == 0 && wiff_recovery_inspect_backup(fd, &after) &&
+        after.directory.st_dev == previous->directory.st_dev && after.directory.st_ino == previous->directory.st_ino &&
+        after.slots[WIFF_PRIMARY].present && wiff_file_same(&after.slots[WIFF_PRIMARY].stamp, &staged) &&
+        wiff_member_same(&after.slots[WIFF_PREVIOUS], &previous->slots[WIFF_PREVIOUS]);
+    close(output);
+    close(backup);
+    return verified ? WIFF_RESTORED : WIFF_RESTORED_UNVERIFIED;
+}
 #endif

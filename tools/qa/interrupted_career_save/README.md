@@ -88,3 +88,27 @@ pair (empty for an absent slot) and `WIFFALTRO_QA_CAMPAIGN_MODE` to:
 Every case preserves both slots, including absences. The first two show
 what the verified prior round retained; they do not restore the backup or
 enable gameplay from it. The other cases never offer a backup notice.
+
+## Restore into an empty primary slot
+
+When a first-season Standard or Dugout Base primary is missing and the
+exact backup passes the read-only review, the user can explicitly choose
+Restore Verified Backup. Cancel leaves the files alone. The native
+Linux launcher checks the same writer lock and reviewed file pins, copies
+the backup into a new private stage, syncs it, and publishes into the empty
+primary name with non-overwriting rename. It then confirms the resulting
+primary and backup. Any existing primary, including an unreadable primary,
+is never overwritten by this action. Keep the backup unchanged; a late
+sync failure is reported as uncertain, not retried as a replacement.
+
+Use `missing_primary_driver.gd.txt` only in the installed Linux QA export
+on an isolated `/tmp/wiffaltro-missing-restore.*` profile. The fixture is the
+exact synthetic first Dugout Base paid opener staged as the backup. With
+no primary, run mode `restore` to check Cancel, explicit confirmation,
+normal Continue and duplicate confirmation. Run `cold` in a new process
+on the restored test profile. On a separate missing-primary copy, mode
+`stale` inserts a competing test primary after the confirmation was opened;
+it must remain untouched. Mode `corrupt` starts with a present, unreadable
+test primary and verifies that no restore action appears. None of these
+checks advance a match, change payouts, or qualifies later archive families
+or the Mac launcher.
