@@ -17,6 +17,7 @@ const INSTALLED_BACKUP_STAGE: String = ".bak.tmp"
 const INSTALLED_DUGOUT_D1_KIND := "installed-forward-dugout-d1-draft-v1"
 const ACADEMY_D1_FRAME_KIND := "installed-forward-academy-d1-initial-draft-v1"
 const ACADEMY_D1_FRAME_LIMIT := 512*1024
+const ACADEMY_D1_REGULAR_LIMIT := 6*1024*1024
 const INSTALLED_DUGOUT_D4_DRAFT_VERSION := 24
 const INSTALLED_DUGOUT_D4_OPENING_VERSION := 25
 const INSTALLED_DUGOUT_D4_OPENING_CPU_VERSION := 26
@@ -1947,8 +1948,37 @@ static func _academy_d1_draft_frame_shape(value: Variant) -> bool:
 	var exact:=_academy_d1_draft_frame(value.archive,value.basis,value.picks)
 	return not exact.is_empty() and Codec.same(exact,value)
 
+static func _academy_d1_regular_pending(value: Variant,date: int,complete: bool) -> bool:
+	if not value is Dictionary or not Codec.primitive(value): return false
+	var evidence:=preload("res://src/gameplay/season/successor_live_play_v1/evidence_boundary.gd")
+	var catalog:=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
+	if not evidence.pending_shape(value,LeagueRules.capture_tier("academy",1),catalog.game_signature()) \
+		or value.human[0]!=3*date or value.reports.size()>2 or (complete and value.reports.size()!=2): return false
+	for i: int in value.reports.size():
+		if value.reports[i].fixture!=3*date+1+i: return false
+	return true
+
+static func _academy_d1_regular_frame(base: Dictionary,paid: Array,held: Dictionary) -> Dictionary:
+	if not _academy_d1_draft_frame_shape(base) or base.picks.size()!=4 or paid.is_empty() or paid.size()>9 \
+		or (paid.size()==9 and not held.is_empty()): return {}
+	for i: int in paid.size():
+		if not _academy_d1_regular_pending(paid[i],i,true): return {}
+	if not held.is_empty() and not _academy_d1_regular_pending(held,paid.size(),false): return {}
+	var frame:=base.duplicate(true)
+	frame.version=4
+	frame.regular={"paid":paid.duplicate(true),"held":held.duplicate(true)}
+	return frame
+
 static func _academy_d1_frame_shape(value: Variant) -> bool:
 	if _academy_d1_draft_frame_shape(value): return true
+	if value is Dictionary and value.get("version")==4:
+		if not Codec.keys(value,["kind","version","archive","basis","picks","regular"]) \
+			or value.kind!=ACADEMY_D1_FRAME_KIND or not value.archive is Dictionary or not value.basis is Dictionary \
+			or not value.picks is Array or not Codec.keys(value.regular,["paid","held"]) \
+			or not value.regular.paid is Array or not value.regular.held is Dictionary: return false
+		var start:=_academy_d1_draft_frame(value.archive,value.basis,value.picks)
+		var regular:=_academy_d1_regular_frame(start,value.regular.paid,value.regular.held)
+		return not regular.is_empty() and Codec.same(regular,value)
 	if not Codec.keys(value,["kind","version","archive","basis","picks","opening"]) \
 			or value.kind!=ACADEMY_D1_FRAME_KIND or not Codec.whole(value.version,3,3) \
 			or not value.archive is Dictionary or not value.basis is Dictionary or not value.picks is Array \
@@ -1963,6 +1993,29 @@ static func _verify_academy_d1_opening(frame: Dictionary,draft: SeasonState) -> 
 	var projected: Dictionary=draft.project_academy_d1_opening(frame.opening.pending)
 	if projected.is_empty() or (frame.opening.paid and projected.has("fixture")): return {}
 	return projected
+
+# Project only the exact saved game reports. No fixture runs here and the
+# held candidate is never promoted to the paid prefix.
+static func _academy_d1_round_journal(frame: Dictionary) -> Dictionary:
+	if frame.has("regular"): return frame.regular.duplicate(true)
+	if frame.has("opening"):
+		return {"paid":[frame.opening.pending] if frame.opening.paid else [], \
+			"held":{} if frame.opening.paid else frame.opening.pending}.duplicate(true)
+	return {"paid":[],"held":{}}
+
+static func _verify_academy_d1_progress(frame: Dictionary,draft: SeasonState) -> Dictionary:
+	if draft==null or not _academy_d1_frame_shape(frame): return {}
+	var journal:=_academy_d1_round_journal(frame)
+	var current: SeasonState=draft
+	for pending: Dictionary in journal.paid:
+		var completed: Dictionary=current.project_academy_d1_regular(pending)
+		if completed.is_empty() or completed.has("fixture"): return {}
+		current=completed.candidate
+	var active: Dictionary={}
+	if not journal.held.is_empty():
+		active=current.project_academy_d1_regular(journal.held)
+		if active.is_empty(): return {}
+	return {"session":current,"held":active,"journal":journal}
 
 # Stage the exact bytes and distinguish them from the playable/serialized
 # owner. Nothing here publishes a page, arms a writer or accepts a save.
@@ -1989,9 +2042,9 @@ static func _installed_academy_d1_frame_source(worker: bool=false) -> Dictionary
 	var slot:=_base_archive_member(INSTALLED_PATH)
 	if slot.is_empty() or not slot.present: return {}
 	var bytes:=_installed_payload(slot.bytes)
-	if bytes.is_empty() or bytes.size()>ACADEMY_D1_FRAME_LIMIT: return {}
+	if bytes.is_empty() or bytes.size()>ACADEMY_D1_REGULAR_LIMIT: return {}
 	var frame: Variant=Owner._bytes_value(bytes)
-	if not _academy_d1_frame_shape(frame): return {}
+	if not _academy_d1_frame_shape(frame) or (frame.version!=4 and bytes.size()>ACADEMY_D1_FRAME_LIMIT): return {}
 	var old:=_read_installed_academy_d1_source(frame.archive)
 	if old.is_empty(): return {}
 	var value: Variant=Owner._bytes_value(old)
@@ -2018,7 +2071,7 @@ static func worker_verify_academy_d1_frame(source: Dictionary) -> bool:
 	var preview:=Owner.Common.academy_d1_title_preview(owner,source.frame.archive.body_sha256)
 	if preview.is_empty() or not Codec.same(preview.basis,source.frame.basis): return false
 	var draft:=_replay_academy_d1_draft(source.frame,preview.basis)
-	return draft!=null and (not source.frame.has("opening") or not _verify_academy_d1_opening(source.frame,draft).is_empty())
+	return not _verify_academy_d1_progress(source.frame,draft).is_empty()
 
 # Locked write boundary for an already admitted Academy Base champion.
 # An interruption after keeping the archive can leave an orphan immutable
@@ -2077,35 +2130,34 @@ static func adopt_installed_academy_d1_draft(reader: Node,expected: PackedByteAr
 	if preview.is_empty() or not Codec.same(preview.basis,source.frame.basis): return {}
 	var draft:=_replay_academy_d1_draft(source.frame,preview.basis)
 	if draft==null: return {}
-	var opening: Dictionary={}
-	if source.frame.has("opening"):
-		opening=_verify_academy_d1_opening(source.frame,draft)
-		if opening.is_empty(): return {}
-	if not _academy_d1_has_exact_proof(reader,expected): return {}
+	var progress:=_verify_academy_d1_progress(source.frame,draft)
+	if progress.is_empty() or not _academy_d1_has_exact_proof(reader,expected): return {}
 	var credits: int=int(native.owner.common.aggregate.currency)
 	_invalidate()
 	_academy_d1_bound={"bytes":expected.duplicate(),"pin":source.pin,"credits":credits}
-	return _academy_d1_progress_view(source,expected,draft,credits,opening)
+	return _academy_d1_progress_view(expected,credits,progress)
 
-static func _academy_d1_progress_view(source: Dictionary,expected: PackedByteArray,draft: SeasonState,credits: int,opening: Dictionary) -> Dictionary:
-	var view:=_academy_d1_view(expected,draft,credits)
-	if opening.is_empty(): return view
-	var paid: bool=source.frame.opening.paid
-	var next: SeasonState=opening.candidate
-	var human: Array=source.frame.opening.pending.human
-	view.opening={"paid":paid,"score":[human[1],human[2]],"reports":source.frame.opening.pending.reports.size()}
-	if opening.has("fixture"):
-		view.opening.next_cpu=opening.fixture.id
+static func _academy_d1_progress_view(expected: PackedByteArray,credits: int,progress: Dictionary) -> Dictionary:
+	var session: SeasonState=progress.session
+	var view:=_academy_d1_view(expected,session,credits)
+	var journal: Dictionary=progress.journal
+	if journal.held.is_empty() and journal.paid.is_empty(): return view
+	var paid: bool=journal.held.is_empty()
+	var last: Dictionary=journal.paid.back() if paid else journal.held
+	var human: Array=last.human
+	view.opening={"paid":paid,"score":[human[1],human[2]],"reports":last.reports.size(),"round":int(human[0])/3}
+	if progress.held.has("fixture"):
+		view.opening.next_cpu=progress.held.fixture.id
 	elif paid:
-		view.cash=next.cash()
-		view.opening.next_game=next.pending_fixture().get("id",-1)
+		view.opening.next_game=session.pending_fixture().get("id",-1)
+		view.opening.can_play=session.round_index<9 and not session.build.pack_pending()
 	return view
 
 static func write_installed_academy_d1_pick(expected: PackedByteArray,id: String) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or _academy_d1_bound.get("bytes")!=expected:
 		return {}
 	var source:=_installed_academy_d1_frame_source()
-	if source.get("bytes")!=expected or source.pin!=_academy_d1_bound.pin or source.frame.has("opening") \
+	if source.get("bytes")!=expected or source.pin!=_academy_d1_bound.pin or source.frame.version>=3 \
 			or not _academy_d1_predecessor_pages_present(source.older): return {}
 	var draft:=_replay_academy_d1_draft(source.frame,source.frame.basis)
 	if draft==null or not draft.replay_academy_d1_draft_pick(id): return {}
@@ -2133,10 +2185,11 @@ static func _bound_academy_d1_source(expected: PackedByteArray) -> Dictionary:
 # This lookup alone authorizes no saved result.
 static func preview_installed_academy_d1_opening(expected: PackedByteArray) -> Dictionary:
 	var source:=_bound_academy_d1_source(expected)
-	if source.is_empty() or source.frame.picks.size()!=4 or source.frame.has("opening"): return {}
-	var draft:=_replay_academy_d1_draft(source.frame,source.frame.basis)
-	if draft==null: return {}
-	var match_state: MatchState=draft.preview_academy_d1_opening()
+	if source.is_empty() or source.frame.picks.size()!=4: return {}
+	var progress:=_verify_academy_d1_progress(source.frame,_replay_academy_d1_draft(source.frame,source.frame.basis))
+	if progress.is_empty() or not progress.journal.held.is_empty(): return {}
+	var draft: SeasonState=progress.session
+	var match_state: MatchState=draft.preview_academy_d1_regular()
 	if match_state==null or not _matches(expected): return {}
 	return {"match":match_state,"fixture":draft.pending_fixture().duplicate(true),"draft":draft}
 
@@ -2154,7 +2207,7 @@ static func open_installed_academy_d1_game(app: Variant,expected: PackedByteArra
 	var field: FieldDefinition=Adapter.OrdinaryRuntime.field_for_fixture(opening.fixture,draft)
 	if field==null: return false
 	app.season=draft
-	app._fixture_id=0
+	app._fixture_id=int(opening.fixture.id)
 	app._open_match(match_state,opening.fixture.home==0,true,field.id)
 	if not is_instance_valid(app.lab): return false
 	_academy_d1_match={"app":weakref(app),"lab":weakref(app.lab),"state":match_state,"season":draft, \
@@ -2167,7 +2220,7 @@ static func installed_academy_d1_match_bound(app: Variant,expected: PackedByteAr
 	var bound:=_academy_d1_match
 	if bound.is_empty() or not _academy_d1_app(app,expected) or bound.bytes!=expected \
 		or bound.app.get_ref()!=app or not is_instance_valid(app.lab) or bound.lab.get_ref()!=app.lab \
-		or app.season!=bound.season or app._fixture_id!=0 or not app._season_game: return false
+		or app.season!=bound.season or app._fixture_id!=bound.fixture.id or not app._season_game: return false
 	var lab: PitchBatLab=app.lab
 	return lab._match_state==bound.state and lab._field_definition==bound.field and lab._field_id==bound.field.id \
 		and lab._player_home==(bound.fixture.home==0) and Codec.same(app.season.pending_fixture(),bound.fixture) \
@@ -2180,7 +2233,7 @@ static func retire_installed_academy_d1_match(app: Variant) -> void:
 static func save_installed_academy_d1_game(app: Variant,expected: PackedByteArray) -> Dictionary:
 	if not installed_academy_d1_match_bound(app,expected): return {}
 	var source:=_bound_academy_d1_source(expected)
-	if source.is_empty() or source.frame.has("opening"): return {}
+	if source.is_empty() or not _academy_d1_round_journal(source.frame).held.is_empty(): return {}
 	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func(): return installed_academy_d1_match_bound(app,expected))
 	return {} if human.is_empty() or not installed_academy_d1_match_bound(app,expected) else \
 		_write_academy_d1_opening(source,expected,{"human":human,"reports":[]},false)
@@ -2191,10 +2244,10 @@ static func start_installed_academy_d1_cpu(app: Variant,expected: PackedByteArra
 	if not _academy_d1_app(app,expected) or not done.is_valid() or is_instance_valid(app.lab) \
 		or is_instance_valid(app.ai_runner) or not _academy_d1_cpu.is_empty(): return false
 	var source:=_bound_academy_d1_source(expected)
-	if source.is_empty() or not source.frame.has("opening") or source.frame.opening.paid: return false
-	var draft:=_replay_academy_d1_draft(source.frame,source.frame.basis)
-	var projected:=_verify_academy_d1_opening(source.frame,draft)
-	if not projected.has("fixture"): return false
+	if source.is_empty(): return false
+	var progress:=_verify_academy_d1_progress(source.frame,_replay_academy_d1_draft(source.frame,source.frame.basis))
+	if progress.is_empty() or not progress.held.has("fixture"): return false
+	var projected: Dictionary=progress.held
 	var fixture: Dictionary=projected.fixture
 	var candidate: SeasonState=projected.candidate
 	var api: Script=Adapter.OrdinaryFixtures
@@ -2227,10 +2280,10 @@ static func _finish_academy_d1_cpu(lease: RefCounted,report: Dictionary) -> void
 	var view: Dictionary={}
 	if _academy_d1_app(app,job.expected) and not report.is_empty():
 		var source:=_bound_academy_d1_source(job.expected)
-		if not source.is_empty() and source.frame.has("opening") and not source.frame.opening.paid:
-			var pending: Dictionary=source.frame.opening.pending.duplicate(true)
+		var pending: Dictionary={} if source.is_empty() else _academy_d1_round_journal(source.frame).held
+		if not pending.is_empty():
 			var row: Dictionary=job.row.duplicate()
-			if row.fixture==1+pending.reports.size():
+			if row.fixture==int(pending.human[0])+1+pending.reports.size():
 				row.report=report
 				pending.reports.append(row)
 				view=_write_academy_d1_opening(source,job.expected,pending,false)
@@ -2239,8 +2292,9 @@ static func _finish_academy_d1_cpu(lease: RefCounted,report: Dictionary) -> void
 static func settle_installed_academy_d1_opening(expected: PackedByteArray) -> Dictionary:
 	if not _academy_d1_cpu.is_empty(): return {}
 	var source:=_bound_academy_d1_source(expected)
-	if source.is_empty() or not source.frame.has("opening") or source.frame.opening.paid: return {}
-	return _write_academy_d1_opening(source,expected,source.frame.opening.pending,true)
+	if source.is_empty(): return {}
+	var pending: Dictionary=_academy_d1_round_journal(source.frame).held
+	return {} if pending.is_empty() else _write_academy_d1_opening(source,expected,pending,true)
 
 # Fixed callers supply only the next ordinary action. All candidate bytes are
 # canonicalized and re-projected before compare-and-swap, including their
@@ -2248,19 +2302,13 @@ static func settle_installed_academy_d1_opening(expected: PackedByteArray) -> Di
 static func _write_academy_d1_opening(source: Dictionary,expected: PackedByteArray,pending: Dictionary,paid: bool) -> Dictionary:
 	var current:=_bound_academy_d1_source(expected)
 	if current.is_empty() or not Codec.same(current.frame,source.get("frame")): return {}
-	var old: Dictionary=current.frame.get("opening",{})
-	if old.is_empty():
-		if paid or not pending.get("reports",[]).is_empty(): return {}
-	elif old.paid or not Codec.same(pending.get("human"),old.pending.human) \
-		or (not Codec.same(pending,old.pending) if paid else (pending.reports.size()!=old.pending.reports.size()+1 \
-		or not Codec.same(pending.reports.slice(0,-1),old.pending.reports))): return {}
-	var frame:=_academy_d1_opening_frame(_academy_d1_draft_frame(current.frame.archive,current.frame.basis,current.frame.picks),pending,paid)
+	var frame:=_advance_academy_d1_regular(current.frame,pending,paid)
 	if frame.is_empty(): return {}
 	var wire:=_native_materialize(frame,true)
-	if wire.is_empty() or wire.bytes.size()>ACADEMY_D1_FRAME_LIMIT: return {}
-	var draft:=_replay_academy_d1_draft(wire.value,current.frame.basis)
-	var projection:=_verify_academy_d1_opening(wire.value,draft)
-	if projection.is_empty() or not _matches(expected): return {}
+	var limit: int=ACADEMY_D1_REGULAR_LIMIT if frame.version==4 else ACADEMY_D1_FRAME_LIMIT
+	if wire.is_empty() or wire.bytes.size()>limit: return {}
+	var progress:=_verify_academy_d1_progress(wire.value,_replay_academy_d1_draft(wire.value,current.frame.basis))
+	if progress.is_empty() or not _matches(expected): return {}
 	var credits: int=_academy_d1_bound.credits
 	saving=true
 	var outcome:=_write_exact_result(wire.bytes,expected,false)
@@ -2270,7 +2318,23 @@ static func _write_academy_d1_opening(source: Dictionary,expected: PackedByteArr
 	var readback:=_installed_academy_d1_frame_source()
 	if readback.get("bytes")!=wire.bytes or readback.get("pin")!=current.pin: return {"outcome":"renamed_unverified"}
 	_academy_d1_bound={"bytes":wire.bytes.duplicate(),"pin":current.pin,"credits":credits}
-	return {"outcome":"saved","view":_academy_d1_progress_view(readback,wire.bytes,draft,credits,projection)}
+	return {"outcome":"saved","view":_academy_d1_progress_view(wire.bytes,credits,progress)}
+
+# No synthetic title is accepted here; this is only the exact next wire
+# delta. Actual Store writes still require the current authenticated slot.
+static func _advance_academy_d1_regular(frame: Dictionary,pending: Dictionary,paid: bool) -> Dictionary:
+	if not _academy_d1_frame_shape(frame): return {}
+	var journal:=_academy_d1_round_journal(frame)
+	if not _academy_d1_regular_pending(pending,journal.paid.size(),paid): return {}
+	var old: Dictionary=journal.held
+	if old.is_empty():
+		if paid or not pending.reports.is_empty(): return {}
+	elif not Codec.same(pending.human,old.human) \
+		or (not Codec.same(pending,old) if paid else (pending.reports.size()!=old.reports.size()+1 \
+		or not Codec.same(pending.reports.slice(0,-1),old.reports))): return {}
+	var base:=_academy_d1_draft_frame(frame.archive,frame.basis,frame.picks)
+	if journal.paid.is_empty(): return _academy_d1_opening_frame(base,pending,paid)
+	return _academy_d1_regular_frame(base,journal.paid+[pending] if paid else journal.paid,{} if paid else pending)
 
 static func prepare_installed_ordinary_repeat_and_write(owner: RefCounted,expected: PackedByteArray,league: String) -> RefCounted:
 	forget_projection()

@@ -1,0 +1,53 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+
+func _require(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("ACADEMY_D1_REGULAR_FRAME_FAIL ",message)
+	get_tree().quit(3)
+	return false
+
+func _launch() -> void:
+	var evidence_path: String="user://academy-d1-two-rounds-qa.json"
+	if not _require(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-academy-d1-regular-frame.") \
+		and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"private empty slot"): return
+	var started:=Time.get_ticks_msec()
+	var raw: Variant=JSON.parse_string(FileAccess.get_file_as_string(evidence_path))
+	if not _require(raw is Dictionary and raw.get("scope")=="synthetic_no_career_write" and raw.rounds.size()==2,"isolated evidence missing"): return
+	# The predecessor here is a shape-only probe, not a Career or a title.
+	# Bind the exact generated source digest using the existing archive contract.
+	var pointer_api:=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+	var one:=pointer_api.retry_page("synthetic regular frame shape".to_utf8_buffer())
+	var basis: Dictionary=raw.basis
+	var archive: Dictionary={"kind":QAOwner.Common.ACADEMY_D1_ARCHIVE,"source":one,"body_bytes":1,"body_sha256":basis.archive_origin.sha256}
+	var state:=QAStore._academy_d1_draft_frame(archive,basis,raw.picks)
+	if not _require(not state.is_empty(),"canonical draft shell"): return
+	var first_body: PackedByteArray
+	for date: int in [0,1]:
+		var full: Dictionary=raw.rounds[date]
+		for seen: int in [0,1,2]:
+			var held: Dictionary={"human":full.human,"reports":full.reports.slice(0,seen)}
+			var next:=QAStore._advance_academy_d1_regular(state,held,false)
+			if not _require(not next.is_empty() and QAStore._academy_d1_frame_shape(next),"exact active frame %d:%d"%[date,seen]): return
+			state=next
+			if seen<2 and not _require(QAStore._advance_academy_d1_regular(state,held,true).is_empty(),"early payout"): return
+		var paid:=QAStore._advance_academy_d1_regular(state,full,true)
+		if not _require(not paid.is_empty() and QAStore._advance_academy_d1_regular(paid,full,true).is_empty(),"same result may not pay twice"): return
+		var materialized:=QAStore._native_materialize(paid,true)
+		if not _require(not materialized.is_empty() and QAStore._academy_d1_frame_shape(materialized.value),"exact JSON frame %d"%date): return
+		var prepared:=QAStore._replay_academy_d1_draft(materialized.value,basis)
+		var result:=QAStore._verify_academy_d1_progress(materialized.value,prepared)
+		if not _require(not result.is_empty(),"native replay %d"%date): return
+		var next: SeasonState=result.session
+		if not _require(next.cash()==18*(date+1) and next.results.size()==3*(date+1) and next.pending_fixture().get("id")==3*(date+1),"paid scores or fixture"): return
+		var view:=QAStore._academy_d1_progress_view(materialized.bytes,0,result)
+		if not _require(view.cash==next.cash() and view.opening.paid and view.opening.can_play,"view paid/admission state"): return
+		state=materialized.value
+		if date==0: first_body=materialized.bytes
+	var changed:=state.duplicate(true)
+	changed.regular.paid[0].reports[0].request="0".repeat(64)
+	if not _require(QAStore._academy_d1_frame_shape(changed) and QAStore._verify_academy_d1_progress(changed,QAStore._replay_academy_d1_draft(changed,basis)).is_empty() \
+		and QAStore.settle_installed_academy_d1_opening(first_body).is_empty() \
+		and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),"modified history or unbound payout"): return
+	print("ACADEMY_D1_REGULAR_FRAME_PASS cash=36 next=6 v3_to_v4 no_gameplay no_write ms=",Time.get_ticks_msec()-started)
+	get_tree().quit()
