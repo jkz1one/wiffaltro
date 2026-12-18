@@ -127,3 +127,16 @@ held archive, matches the three scores to their native reports, verifies
 each club's one-time reward ledger, and checks both predecessor seasons
 and career carry for changes. These tests do not qualify the entire
 Academy season, Academy D1, Dynasty or a rendered build.
+
+## Earned Academy development pack
+
+Use a separate clone of the exact paid Academy opener, with 12 Cash.
+The test drives the native Shop and quote on opening, cancels, confirms,
+checks one debit, and checks that Play cannot start with one choice
+remaining. The next invocation reopens that exact paid half-finished
+pack and saves a second distinct upgrade with no additional charge.
+
+The auditor checks exact revisions against the paid opener, all prior
+scores and Career fields, one wallet debit, and the exact stat change
+on the selected player. The separate cold mode reads the completed
+pack without writing. This is not a rendered UI or gameplay-effect test.

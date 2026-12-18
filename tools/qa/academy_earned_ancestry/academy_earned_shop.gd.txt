@@ -1,0 +1,110 @@
+# Installed UI smoke test on a clone of the paid, earned Academy opener.
+const App = preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store = preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+
+func check(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("ACADEMY_EARNED_SHOP_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _slots() -> Array[PackedByteArray]:
+	return [FileAccess.get_file_as_bytes(Store.INSTALLED_PATH),FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")]
+
+func _saved(app: Variant,old: PackedByteArray,label: String) -> bool:
+	var now:=_slots()
+	if not check(app._owned() and app.retained==null and now[0]!=old and now[1]==old and not FileAccess.file_exists(Store.INSTALLED_PATH+".tmp"),label): return false
+	print("ACADEMY_EARNED_SHOP_STAGE ",label," ",FileAccess.get_sha256(Store.INSTALLED_PATH))
+	return true
+
+func _button(window: SeasonShopWindow,op: String) -> Button:
+	for node: Node in window.find_children("*","Button",true,false):
+		if node is Button and not node.disabled and not node.is_queued_for_deletion() and node.get_meta("shop_command",{}).get("op")==op:
+			return node
+	return null
+
+func _confirm_button(window: SeasonShopWindow,button: Button,op: String,cancel: bool=false) -> bool:
+	if not check(button!=null,"native button "+op): return false
+	var original:=_slots()
+	button.pressed.emit()
+	if not check(window._confirm.visible and window._pending.get("op")==op,"native quote "+op): return false
+	if cancel:
+		window._confirm.canceled.emit()
+		window._confirm.hide()
+		if not check(_slots()==original and window._pending.is_empty(),"cancel is byte inert"): return false
+		button.pressed.emit()
+		if not check(window._confirm.visible and window._pending.get("op")==op,"quote reopens"): return false
+	window._confirm.confirmed.emit()
+	window._confirm.hide()
+	return _saved(window.app,original[0],op)
+
+func _choose(window: SeasonShopWindow) -> String:
+	var shop: Dictionary=window.app.season.build.view().shop
+	for item: String in shop.get("available_cards",[]):
+		for node: Node in window.find_children("*","Button",true,false):
+			if node is Button and not node.disabled and not node.is_queued_for_deletion() and node.text==PitchCatalogPresentation.display_item(item).name:
+				node.pressed.emit()
+				return item if _confirm_button(window,_button(window,"pack_pick"),"pack_pick") else ""
+	return ""
+
+func _launch() -> void:
+	var args:=FileAccess.get_file_as_string("user://academy-earned-shop-request.txt").strip_edges().split(" ",false)
+	if not check(OS.get_user_data_dir().contains("/wiffaltro-academy-ancestry-qual.shop-academy-")
+			and Store.LeagueAdmission.starter_player() and args.size()==2 and args[0] in ["first","resolve","cold"]
+			and args[1].length()==64 and FileAccess.get_sha256(Store.INSTALLED_PATH)==args[1]
+			and not FileAccess.file_exists("user://season-v1.json") and not FileAccess.file_exists(Store.PATH),"isolated exact Academy clone"): return
+	var before:=_slots()
+	var app:=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var opened:=Time.get_ticks_msec()
+	app.reload_save()
+	for i: int in 150000:
+		if not app._busy and not app.installed_dugout_d1_reading() and not app.mixed_continue_running(): break
+		await get_tree().physics_frame
+	if not check(_slots()==before and app._owned() and app.career_owner.current_ordinal()==3
+			and app.season.league_rules.get("league")=="academy" and app.season.league_rules.get("tier")==0
+			and app.season.round_index==1 and app.season.results.size()==3 and app.season.physical.pending.is_empty()
+			and ClubCareer.same(app.career_owner.common.aggregate.titles,{"0":true,"sponsorship:0":true})
+			and app.career_owner.common.aggregate.currency==427,"unchanged earned native Career after Continue"): return
+	var open_ms:=Time.get_ticks_msec()-opened
+	var results: Array=app.season.results.duplicate(true)
+	var rewards: Dictionary=app.season.build._bank._state.rewards.duplicate(true)
+	if args[0]=="cold":
+		if not check(app.season.cash()==0 and not app.academy_pack_choice_pending() and app.season.build._visit.pack_picked.size()==2,"both paid choices restored"): return
+	else:
+		app.open_shop()
+		await get_tree().process_frame
+		var window: SeasonShopWindow
+		for child: Node in app.menu.get_children():
+			if child is SeasonShopWindow and child.visible and not child.is_queued_for_deletion(): window=child
+		if not check(window!=null,"native Academy Shop"): return
+		if args[0]=="first":
+			if not check(_saved(app,before[0],"shop-open") and app.season.cash()==12 and app.season.build.pack_price()==12,"actual affordable 12 Cash pack"): return
+			var button:=_button(window,"pack_open")
+			if not check(button!=null,"Academy purchase offered"): return
+			var command: Dictionary=button.get_meta("shop_command")
+			if not _confirm_button(window,button,"pack_open",true): return
+			var after_buy:=_slots()
+			if not check(app.season.cash()==0 and app.academy_pack_choice_pending() and app.season.build.view().shop.picks_remaining==2
+					and not app.commit_shop(command) and _slots()==after_buy,"one debit, two choices, duplicate refused"): return
+		else:
+			if not check(_slots()==before and app.season.cash()==0 and app.academy_pack_choice_pending()
+					and app.season.build._visit.pack_picked.size()==1,"first paid choice survives fresh Continue"): return
+		var card:=_choose(window)
+		if not check(not card.is_empty() and app.season.cash()==0 and app.academy_pack_choice_pending()==(args[0]=="first")
+				and app.season.build._visit.pack_picked.size()==(1 if args[0]=="first" else 2),"native distinct pick and no additional charge"): return
+		if args[0]=="first":
+			var pending:=_slots()
+			window._close()
+			await get_tree().process_frame
+			app.play_next()
+			if not check(not is_instance_valid(app.lab) and _slots()==pending,"unfinished pack blocks the next game"): return
+	if not check(ClubCareer.same(app.season.results,results) and ClubCareer.same(app.season.build._bank._state.rewards,rewards),
+			"played scores and payout unchanged by shopping"): return
+	print("ACADEMY_EARNED_SHOP_PASS ",JSON.stringify({"mode":args[0],"cash":app.season.cash(),"picked":app.season.build._visit.pack_picked,
+		"pending":app.academy_pack_choice_pending(),"results":app.season.results.size(),"open_ms":open_ms,
+		"primary":FileAccess.get_sha256(Store.INSTALLED_PATH),"backup":FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")}))
+	app.queue_free()
+	await get_tree().process_frame
+	get_tree().quit()
