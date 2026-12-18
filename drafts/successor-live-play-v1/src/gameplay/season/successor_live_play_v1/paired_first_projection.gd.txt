@@ -196,6 +196,22 @@ static func earned_d2_postseason_opening(source: SeasonState,paid: Array) -> Dic
 	if not terminal.has("settlement"): return {}
 	return _earned_d2_postseason_opening_bound(terminal.session)
 
+# Reconstructs the paid regular boundary before admitting either held
+# semifinal result. No projected reward is installed and no final is staged.
+static func earned_d2_semifinal_hold(source: SeasonState,paid: Array,held: Dictionary,other: Dictionary={}) -> Dictionary:
+	if paid.size()!=10 or not earned_club_semifinal_held_shape(held): return {}
+	var terminal:=earned_doubleheader_d2_regular(source,paid)
+	return _earned_d2_semifinal_hold_bound(terminal.get("session"),held,other)
+
+
+static func _earned_d2_semifinal_hold_bound(terminal: SeasonState,held: Dictionary,other: Dictionary) -> Dictionary:
+	if not _earned_d2_postseason_context(terminal) or not terminal.playoff_seeds.has(0) or not earned_club_semifinal_held_shape(held): return {}
+	if other.is_empty(): return _earned_club_other_semifinal_job_bound(terminal,held)
+	if not _bound_report(other,61-int(held.human[0])) or not D2Report.valid(other.report,Live.Catalog.game_signature()) \
+			or not _earned_club_other_semifinal_held_bound(terminal,held,other): return {}
+	return {"accepted":true,"cpu_saved":true}
+
+
 static func _earned_d2_postseason_context(season: SeasonState) -> bool:
 	return OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and season!=null \
 		and season.get_script()==PrivateEarnedD2Opening and season.career!=null and season.league_live \
@@ -470,6 +486,8 @@ static func projected_npc_fixture(season: SeasonState, fixture: Dictionary) -> D
 			else _projected_earned_club_other_semifinal(season,fixture)
 	var earned_d2: bool=season.get_script()==PrivateEarnedD2Opening
 	if _earned_d2_cpu_postseason_scope(season): return _projected_earned_cpu_postseason(season,fixture)
+	if _earned_d2_managed_semifinal_scope(season):
+		return _projected_earned_club_other_semifinal(season,fixture)
 	if earned_d2 and season.physical!=null and season.physical.projecting and _earned_d2_postseason_context(season) \
 			and not season.playoff_seeds.has(0):
 		var first: Dictionary=season.semifinals.front()
@@ -527,6 +545,19 @@ static func _earned_d2_rematch_context(season: SeasonState) -> bool:
 		and season.physical.needed.is_empty() and season.physical.error.is_empty()
 
 
+
+# The private fork is never an installed owner. This permission is scoped
+# to recording one managed semifinal and asking for its authored sibling.
+static func _earned_d2_managed_semifinal_scope(season: SeasonState) -> bool:
+	return season!=null and season.get_script()==PrivateEarnedD2Opening \
+		and season.get_meta("doubleheader_d2_semifinal_hold",false)==true \
+		and OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and season.career!=null \
+		and Live.CommonStart.detached_earned_doubleheader_d2(season.career.start_basis) \
+		and Live.CommonStart.valid(season.career.start_basis) and season.league_live and season.picks.size()==4 \
+		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2)) \
+		and season.phase==SeasonState.Phase.SEMIFINAL and season.round_index==10 and season.playoff_seeds.has(0) \
+		and season.physical!=null and season.physical.projecting and season.physical.pending.is_empty()
+
 class PrivateEarnedD2Opening extends PrivateFirstFork:
 	func _begin_playoffs() -> bool:
 		var paired: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
@@ -540,7 +571,8 @@ class PrivateEarnedD2Opening extends PrivateFirstFork:
 		var paired: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
 		return paired._earned_d2_projection_rules(self) or (has_meta("doubleheader_d2_rematch_build") \
 			and paired._earned_d2_rematch_context(self)) or (has_meta("doubleheader_d2_semifinal_build") \
-			and paired._earned_d2_postseason_context(self) and playoff_seeds.has(0))
+			and paired._earned_d2_postseason_context(self) and playoff_seeds.has(0)) \
+			or (paired._earned_d2_managed_semifinal_scope(self) and paired._unplayed_bracket(self,true))
 
 
 class PrivateReturnFork extends PrivateFirstFork:
@@ -747,10 +779,12 @@ static func _earned_club_other_semifinal_held_bound(source: SeasonState,value: V
 
 static func _earned_club_semifinal_fork_bound(source: SeasonState,value: Variant) -> Dictionary:
 	if not earned_club_semifinal_held_shape(value): return {}
-	var game:=_earned_club_semifinal_opening_bound(source)
+	var d2: bool=_earned_d2_postseason_context(source) and source.playoff_seeds.has(0)
+	var game:=_earned_d2_postseason_opening_bound(source) if d2 else _earned_club_semifinal_opening_bound(source)
 	if game.is_empty() or game.fixture.id!=value.human[0] or not Live.same(game.binding,value.binding): return {}
-	var candidate: SeasonState=_detached(source,PrivateEarnedClubSemifinal)
-	if candidate==null or Live.scope(candidate): return {}
+	var candidate: SeasonState=source._fork_materialized_live(Live) if d2 else _detached(source,PrivateEarnedClubSemifinal)
+	if candidate==null or candidate==source or Live.scope(candidate): return {}
+	if d2: candidate.set_meta("doubleheader_d2_semifinal_hold",true)
 	var shape: Dictionary={"human":value.human,"reports":[]}
 	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
 	var projected:=GeneralPending._project_candidate(candidate,shape)
@@ -1010,7 +1044,7 @@ static func _prequeued_other_semifinal(season: SeasonState) -> bool:
 	return Live.whole(human.get("id"),30,31) and _bound_report(season.physical.reports[20],61-int(human.id))
 
 static func _projected_earned_club_other_semifinal(season: SeasonState,fixture: Dictionary) -> Dictionary:
-	if season==null or season.get_script()!=PrivateEarnedClubSemifinal or season.phase!=SeasonState.Phase.SEMIFINAL \
+	if season==null or (season.get_script()!=PrivateEarnedClubSemifinal and not _earned_d2_managed_semifinal_scope(season)) or season.phase!=SeasonState.Phase.SEMIFINAL \
 			or season.round_index!=10 or season.champion!=-1 or not season.final_fixture.is_empty() \
 			or season.results.size()!=31 or season.player_results.size()!=11 or season.semifinals.size()!=2 \
 			or not season.physical.projecting or not season.physical.pending.is_empty() \

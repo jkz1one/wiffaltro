@@ -3429,6 +3429,56 @@ static func stage_doubleheader_d2_cpu_postseason(head_bytes: PackedByteArray,dra
 	return wire
 
 
+# A managed semifinal cannot be represented as a CPU-only bracket or as a
+# regular round. The two held states differ only by the sibling CPU report.
+const DOUBLEHEADER_D2_SEMIFINAL_HELD_WIRE := "doubleheader-d2-semifinal-held-v1"
+
+static func _doubleheader_d2_semifinal_shape(paid: Variant,held: Variant,other: Variant) -> bool:
+	return paid is Array and paid.size()==10 and _doubleheader_d2_continuation_shape(paid,{}) \
+		and Paired.earned_club_semifinal_held_shape(held) and Archive.C.primitive(held) \
+		and Archive._digest(held.binding.request) and other is Dictionary \
+		and (other.is_empty() or (Paired._bound_report(other,61-int(held.human[0])) \
+			and Archive._digest(other.request) and Archive.C.primitive(other)))
+
+
+static func _encode_doubleheader_d2_semifinal_held(head_bytes: PackedByteArray,picks: Array,paid: Array,held: Dictionary,other: Dictionary) -> PackedByteArray:
+	if picks.size()!=4 or encode_doubleheader_d2_draft(head_bytes,picks).is_empty() \
+			or not _doubleheader_d2_semifinal_shape(paid,held,other): return PackedByteArray()
+	var raw:=var_to_bytes([paid,held,other])
+	if raw.is_empty() or raw.size()>DOUBLEHEADER_D2_CONTINUATION_RAW_MAX: return PackedByteArray()
+	var wire:=Archive._wire({"kind":DOUBLEHEADER_D2_SEMIFINAL_HELD_WIRE,"head":Archive._head(head_bytes),
+		"picks":picks,"evidence":Marshalls.raw_to_base64(raw)})
+	return wire if wire.size()<=DOUBLEHEADER_D2_CONTINUATION_MAX else PackedByteArray()
+
+
+static func _decode_doubleheader_d2_semifinal_held(wire: PackedByteArray) -> Dictionary:
+	var value:=Archive._decode(wire,DOUBLEHEADER_D2_CONTINUATION_MAX)
+	if not Archive.C.keys(value,["kind","head","picks","evidence"]) or value.kind!=DOUBLEHEADER_D2_SEMIFINAL_HELD_WIRE \
+			or not value.head is Dictionary or not value.picks is Array or not value.evidence is String: return {}
+	var raw:=Marshalls.base64_to_raw(value.evidence)
+	if raw.size()<4 or raw.size()>DOUBLEHEADER_D2_CONTINUATION_RAW_MAX: return {}
+	var rows: Variant=bytes_to_var(raw) # Never deserialize objects.
+	if not rows is Array or rows.size()!=3 or not rows[0] is Array or not rows[1] is Dictionary or not rows[2] is Dictionary: return {}
+	var head_bytes:=Archive._wire(value.head)
+	if _encode_doubleheader_d2_semifinal_held(head_bytes,value.picks,rows[0],rows[1],rows[2])!=wire: return {}
+	return {"head_bytes":head_bytes,"picks":value.picks,"paid":rows[0],"held":rows[1],"other":rows[2]}
+
+
+static func verify_doubleheader_d2_semifinal_held(wire: PackedByteArray,pages: Array) -> Dictionary:
+	var read:=_decode_doubleheader_d2_semifinal_held(wire)
+	if read.is_empty(): return {}
+	var draft:=preview_doubleheader_d2_draft(read.head_bytes,pages)
+	if not _apply_doubleheader_d2_draft_picks(draft,read.picks): return {}
+	return _project_doubleheader_d2_semifinal_held(read,draft)
+
+
+static func _project_doubleheader_d2_semifinal_held(read: Dictionary,draft: SeasonState) -> Dictionary:
+	if not _doubleheader_d2_origin_matches(read.get("head_bytes"),draft) \
+			or not Archive.C.same(read.get("picks"),draft.picks) \
+			or not _doubleheader_d2_semifinal_shape(read.get("paid"),read.get("held"),read.get("other")): return {}
+	return Paired.earned_d2_semifinal_hold(draft,read.paid,read.held,read.other)
+
+
 # Detached same-tier retry proposal. No installed offer or write authority
 # is issued. Re-derive the already banked missed close; never mint a title,
 # reward, or another receipt to make the next draft.
