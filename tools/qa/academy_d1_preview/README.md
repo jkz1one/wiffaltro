@@ -37,3 +37,11 @@ An exact packed page decodes to the exact pinned source. A missing page,
 changed compressed bytes, wrong packed length, wrong body fingerprint and
 Base-repeat reference all fail. A byte-valid page does not prove a title and
 never writes or opens a career here.
+
+The compact-frame check joins the structurally valid source reference
+to an empty draft basis with the same source digest. Expect
+`ACADEMY_D1_DRAFT_FRAME_PASS exact wrong_source nonempty_pick extra_claim unbound`.
+An unrelated source digest, a stored pick, an extra entitlement claim
+or an unbound owner is refused. The game does not publish this frame yet.
+A future reader must re-derive the entire transition from the verified
+native predecessor, not assume that the compact shape confers a title.

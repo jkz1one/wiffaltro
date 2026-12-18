@@ -15,6 +15,8 @@ const INSTALLED_HEADER: String = "WIFFALTRO-INSTALLED-CAREER-V1\n"
 const INSTALLED_FORWARD_HEADER: String = "WIFFALTRO-INSTALLED-CAREER-FORWARD-V1\n"
 const INSTALLED_BACKUP_STAGE: String = ".bak.tmp"
 const INSTALLED_DUGOUT_D1_KIND := "installed-forward-dugout-d1-draft-v1"
+const ACADEMY_D1_FRAME_KIND := "installed-forward-academy-d1-initial-draft-v1"
+const ACADEMY_D1_FRAME_LIMIT := 512*1024
 const INSTALLED_DUGOUT_D4_DRAFT_VERSION := 24
 const INSTALLED_DUGOUT_D4_OPENING_VERSION := 25
 const INSTALLED_DUGOUT_D4_OPENING_CPU_VERSION := 26
@@ -1900,6 +1902,38 @@ static func _decode_academy_d1_archive(archive: Variant,packed: PackedByteArray)
 static func _read_installed_academy_d1_source(archive: Variant) -> PackedByteArray:
 	if not Owner.Common.academy_d1_archive_reference(archive): return PackedByteArray()
 	return _decode_academy_d1_archive(archive,_read_installed_standard_d1_retry_page(archive.source))
+
+# This compact frame only represents the initial, empty Academy D1 draft.
+# A cold reader must restore the exact predecessor and re-derive the title.
+static func _academy_d1_draft_frame(archive: Dictionary,basis: Dictionary) -> Dictionary:
+	var starts=Adapter.OrdinaryRuntime.CommonStart
+	if not Owner.Common.academy_d1_archive_reference(archive) or not starts.detached_academy_d1(basis) \
+			or not starts.valid(basis) or basis.archive_origin.sha256!=archive.body_sha256:
+		return {}
+	return {"kind":ACADEMY_D1_FRAME_KIND,"version":1,"archive":archive.duplicate(true),
+		"basis":basis.duplicate(true),"picks":[]}
+
+static func _academy_d1_frame_shape(value: Variant) -> bool:
+	if not Codec.keys(value,["kind","version","archive","basis","picks"]) \
+			or value.kind!=ACADEMY_D1_FRAME_KIND or not Codec.whole(value.version,1,1) \
+			or not value.archive is Dictionary or not value.basis is Dictionary \
+			or not value.picks is Array or not value.picks.is_empty():
+		return false
+	var exact:=_academy_d1_draft_frame(value.archive,value.basis)
+	return not exact.is_empty() and Codec.same(exact,value)
+
+# Stage the exact bytes and distinguish them from the playable/serialized
+# owner. Nothing here publishes a page, arms a writer or accepts a save.
+static func stage_installed_academy_d1_frame(owner: RefCounted,expected: PackedByteArray) -> Dictionary:
+	var preview:=prepare_installed_academy_d1_preview(owner,expected)
+	if preview.is_empty(): return {}
+	var packed:=_academy_d1_archive_payload(expected)
+	if packed.is_empty(): return {}
+	var value:=_academy_d1_draft_frame(packed.archive,preview.basis)
+	if value.is_empty(): return {}
+	var body:=_native_encoded(value)
+	if body.is_empty() or body.size()>ACADEMY_D1_FRAME_LIMIT or not match_owner(owner,expected): return {}
+	return {"body":body,"page":packed.packed,"value":value}
 
 static func prepare_installed_ordinary_repeat_and_write(owner: RefCounted,expected: PackedByteArray,league: String) -> RefCounted:
 	forget_projection()
