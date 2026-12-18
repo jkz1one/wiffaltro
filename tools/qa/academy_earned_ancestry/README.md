@@ -84,3 +84,11 @@ process-level CPU time and limited instrumented script spans; the
 remaining wall time is not attributed to any function. The run does
 not change the simulation or authorize a save. Keep telemetry outside
 Git, separate from save evidence.
+
+## Sponsorship playoffs
+
+Independently calculate all six final standings from the exact results,
+using wins, run differential, runs scored, and the authored draw. Verify
+both saved semifinal matchups. The separate held-postseason auditor
+keeps a managed result and its exact immediate predecessor before the
+CPU bracket work and settlement. Neither audit advances a save.
