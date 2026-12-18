@@ -18,7 +18,7 @@ pack and does not change its pricing or pick rules.
 Expected: `ACADEMY_D1_PREVIEW_PASS synthetic_basis_ordinals=4,6`.
 
 A synthetic basis is not an earned championship. The installed handoff
-still needs a verified Base title, an exact archived source, a save writer
+still needs a verified Base title, an exact archived source, a verified save writer
 and a strict cold reader before the player can start Academy D1.
 
 With the title-preparation layer installed, the same driver also checks
@@ -42,7 +42,7 @@ The compact-frame check joins the structurally valid source reference
 to an empty draft basis with the same source digest. Expect
 `ACADEMY_D1_DRAFT_FRAME_PASS exact wrong_source nonempty_pick extra_claim unbound`.
 An unrelated source digest, a stored pick, an extra entitlement claim
-or an unbound owner is refused. The game does not publish this frame yet.
+or an unbound owner is refused. The player-facing menu does not publish this frame yet.
 The fixed reader re-derives the entire transition from the verified
 native predecessor, not assume that the compact shape confers a title.
 
@@ -54,3 +54,10 @@ QA folder; this does not enable a production writer. Expect
 `ACADEMY_D1_COLD_DISPATCH_PASS exact ticket missing noncareer no_write`.
 No positive cold read of an earned Academy D1 draft was recorded. The parent
 does not yet adopt a successful Academy D1 proof into a playable draft.
+
+The isolated writer guard checks that a null owner, unbound owner and empty
+revision do not write the draft frame. Expect
+`ACADEMY_D1_WRITER_GUARD_PASS null unbound missing no_write`.
+The existing synthetic slot and page remain byte-identical, with no backup
+or staging files created. This only tests rejection. A genuine Academy
+championship and successful installed write and restart remain unverified.
