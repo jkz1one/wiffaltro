@@ -277,14 +277,14 @@ func _academy_d1_regular_ready() -> bool:
 func _academy_d1_regular_identity() -> bool:
 	return career!=null and CommonStart.detached_academy_d1(career.start_basis) and CommonStart.valid(career.start_basis) \
 		and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",1)) and league_live \
-		and phase==Phase.REGULAR and round_index in range(9) and picks.size()==4 \
+		and phase==Phase.REGULAR and round_index in range(10) and picks.size()==4 \
 		and build!=null and build.d1_pricing_valid() and physical!=null and opponents!=null and opponents.clubs.size()==5
 
 func project_academy_d1_opening(pending: Dictionary) -> Dictionary:
 	return project_academy_d1_regular(pending) if round_index==0 else {}
 
-# The same native transaction serves each authored regular round prior to
-# the final date and playoff boundary. Verified prefixes stay on the fork;
+# The same native transaction serves each authored regular round and stops
+# at the exact seeded playoff boundary. Verified prefixes stay on the fork;
 # the native projector starts from the already-consumed CPU report cursor.
 func project_academy_d1_regular(pending: Dictionary) -> Dictionary:
 	if not _academy_d1_regular_ready(): return {}
@@ -328,7 +328,7 @@ func academy_d1_opening_cpu(fixture: Dictionary) -> bool:
 # The paid Academy round and the native build journal still own eligibility,
 # price, reveal and effect. No attached shop or generic owner is granted.
 func apply_academy_d1_shop(command: Dictionary) -> bool:
-	if not _academy_d1_regular_identity() or round_index<1 or results.size()!=3*round_index \
+	if not _academy_d1_regular_identity() or round_index not in range(1,10) or results.size()!=3*round_index \
 		or player_results.size()!=round_index or physical.cursor!=2*round_index or physical.reports.size()!=physical.cursor \
 		or physical.projecting or not physical.needed.is_empty() or not physical.error.is_empty() \
 		or not physical.pending.is_empty() or command.get("op") not in ["open","pack_open","pack_pick","pack_skip"] \
@@ -554,16 +554,28 @@ func record_doubleheader_result(human: Array) -> bool:
 func _begin_playoffs() -> bool:
 	if physical==null or not physical.projecting or not league_career or not league_live or career==null or league_rules.is_empty():
 		return super._begin_playoffs()
+	var academy_final: bool=has_meta("academy_d1_opening_result") and CommonStart.detached_academy_d1(career.start_basis) \
+		and CommonStart.valid(career.start_basis) and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",1))
 	var d2_final: bool=get_meta("equipment_d2_regular_projection",-1)==9 \
 		and CommonStart.detached_equipment_d2_draft(career.start_basis)
 	var d4_final: bool=CommonStart.detached_earned_dugout_d4(career.start_basis) \
 		or CommonStart.detached_dugout_d4_retry_opening(career.start_basis)
 	var d3_final: bool=get_meta("equipment_d3_regular_projection",-1)==9 \
 		and CommonStart.detached_equipment_d3_draft(career.start_basis)
-	if not d2_final and not d3_final and not d4_final: return super._begin_playoffs()
+	if not academy_final and not d2_final and not d3_final and not d4_final: return super._begin_playoffs()
 	if phase!=Phase.REGULAR or not playoff_seeds.is_empty() or not semifinals.is_empty(): return false
-	var complete: bool=Physical.equipment_d3_final_regular_complete(self) if d3_final else \
-		(Physical.equipment_d2_final_regular_complete(self) if d2_final else Physical.dugout_d4_regular_complete(self))
+	var complete: bool
+	if academy_final:
+		complete=round_index==10 and results.size()==30 and player_results.size()==10 \
+			and physical.cursor==20 and physical.reports.size()==20 and physical.pending.is_empty() \
+			and physical.needed.is_empty() and physical.error.is_empty()
+		if complete:
+			for i: int in 30:
+				var row: Dictionary=results[i]
+				if row.get("id")!=i or row.get("round")!=int(i/3): return false
+	else:
+		complete=Physical.equipment_d3_final_regular_complete(self) if d3_final else \
+			(Physical.equipment_d2_final_regular_complete(self) if d2_final else Physical.dugout_d4_regular_complete(self))
 	if not complete:return false
 	var ranked:=standings()
 	if ranked.size()!=6: return false
