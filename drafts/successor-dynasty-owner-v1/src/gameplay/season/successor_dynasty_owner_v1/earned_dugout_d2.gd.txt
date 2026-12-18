@@ -17,14 +17,15 @@ static func _champion_source(image: Dictionary, head: Dictionary, proven: Season
 	var common: Dictionary=image.common
 	var start: Dictionary=proven.career.start_basis
 	var starts: Script=api.Adapter.OrdinaryRuntime.CommonStart
-	var ordinal: int=tier+1
 	var matched_tier: bool=starts.detached_earned_dugout_d1(start) if tier==1 else (starts.detached_earned_dugout_d2(start) if tier==2 else starts.detached_earned_dugout_d3(start))
 	if not matched_tier or not starts.valid(start) \
 			or not c.same(api.Adapter.Ordinary.capture(proven),image.ordinary): return {}
 	var checked: Dictionary=Archive._head(Archive._wire(head))
-	if checked.is_empty() or checked.ordinal!=ordinal or checked.pages.size()!=tier \
+	if checked.is_empty() or checked.ordinal<tier+1 or checked.ordinal!=start.ordinal \
+			or checked.pages.size()!=int(checked.ordinal)-1 \
 			or not c.same(checked.pages,start.archive_origin.ordered_sha256) \
 			or Archive._hash(Archive._wire(checked))!=start.archive_origin.offer.target_head_sha256: return {}
+	var ordinal: int=int(checked.ordinal)
 	if state.get("ordinal")!=ordinal or state.get("status")!="closed" or state.get("proposal")!={} \
 			or state.get("lineage")!=start.lineage or state.get("start_basis_sha256")!=Life.digest(start) \
 			or not state.get("last_close") is Dictionary or common.get("sequence")!=ordinal \
@@ -34,7 +35,7 @@ static func _champion_source(image: Dictionary, head: Dictionary, proven: Season
 	var fold: Dictionary=common.last_fold
 	var aggregate: Dictionary=common.aggregate
 	if not aggregate.get("titles") is Dictionary or close.get("first_title")!=true: return {}
-	for earned: int in ordinal:
+	for earned: int in tier+1:
 		if aggregate.titles.get("dugout:%d"%earned)!=true: return {}
 	var id: String="%s:%d:close"%[start.lineage,ordinal]
 	var receipt: Dictionary=ClubSeasonRecord.receipt(ClubSeasonRecord.capture(proven),true,tier)
@@ -102,8 +103,10 @@ static func dynasty_draft_from_verified(current: Dictionary, head: Dictionary, o
 	return {"source_close":id,"source_head_sha256":Archive._hash(Archive._wire(head)),"basis":basis,"ledger":ledger,"dynasty":image,"season":dynasty}
 
 static func _prepare_next_checked(image: Dictionary, head: Dictionary, proven: SeasonState, tier: int) -> Dictionary:
-	if tier not in [2,3,4] or head.ordinal!=tier or head.pages.size()!=tier-1: return {}
-	var ordinal: int=tier+1
+	if tier not in [2,3,4] or head.ordinal<tier or head.ordinal>=ClubCareer.MAX_RUNS \
+			or (tier==4 and head.ordinal!=tier) or head.pages.size()!=int(head.ordinal)-1: return {}
+	var previous: int=int(head.ordinal)
+	var ordinal: int=previous+1
 	var api:=Archive._owner()
 	var c: Script=api.Codec
 	var common: Dictionary=image.common
@@ -120,7 +123,7 @@ static func _prepare_next_checked(image: Dictionary, head: Dictionary, proven: S
 	var offer: Dictionary={"kind":"earned-dugout-d%d-offer-v1"%tier,"version":1,"source_close":image.ordinary_state.last_close.id,
 		"source_session_sha256":source,"source_head_sha256":Archive._hash(old_head),
 		"archived_page_sha256":Archive._hash(page),"target_head_sha256":Archive._hash(new_head_raw),
-		"lineage":lineage,"next_ordinal":ordinal,"seed":next_seed,"common_sequence":tier,"common_sha256":Life.digest(common.aggregate),
+		"lineage":lineage,"next_ordinal":ordinal,"seed":next_seed,"common_sequence":previous,"common_sha256":Life.digest(common.aggregate),
 		"title":"dugout:%d"%(tier-1),"rules":LeagueRules.capture_tier("dugout",tier)}
 	var carrier: RefCounted=api.new()
 	carrier.active="ordinary"
@@ -130,7 +133,7 @@ static func _prepare_next_checked(image: Dictionary, head: Dictionary, proven: S
 	if not api.Common.valid(carrier): return {}
 	var live: Script=api.Adapter.OrdinaryRuntime
 	var starts: Script=live.CommonStart
-	var basis: Dictionary=starts.make(next_seed,lineage,ordinal,tier,offer.common_sha256,api.Common.projection(carrier))
+	var basis: Dictionary=starts.make(next_seed,lineage,ordinal,previous,offer.common_sha256,api.Common.projection(carrier))
 	var draft: SeasonState
 	if tier==4:
 		basis=starts.bind_earned_dugout_d4(basis,offer,new_head.pages)
@@ -143,7 +146,7 @@ static func _prepare_next_checked(image: Dictionary, head: Dictionary, proven: S
 	if packed.is_empty() or not api.Adapter.capture("ordinary",draft).is_empty(): return {}
 	var current: Dictionary=image.duplicate(true)
 	var state: Dictionary=current.ordinary_state
-	state.last_transition={"id":"%s:%d:next"%[lineage,tier],"source":source,"from":tier,"to":ordinal,"league":"dugout","basis":basis}
+	state.last_transition={"id":"%s:%d:next"%[lineage,previous],"source":source,"from":previous,"to":ordinal,"league":"dugout","basis":basis}
 	state.ordinal=ordinal; state.start_basis_sha256=Life.digest(basis); state.status="active"; state.last_close={}
 	current.ordinary=packed
 	carrier.session=draft
@@ -241,16 +244,18 @@ static func restore_completed_from_pages(head_bytes: PackedByteArray,pages: Arra
 
 static func _birth_from_two_pages(head_bytes: PackedByteArray,pages: Array[PackedByteArray]) -> Dictionary:
 	var h: Dictionary=Archive._head(head_bytes)
-	if h.is_empty() or h.ordinal!=3 or pages.size()!=2 \
-			or Archive._hash(pages[0])!=h.pages[0] or Archive._hash(pages[1])!=h.pages[1]: return {}
-	var last: Dictionary=Archive._page(pages[1],h,2)
+	if h.is_empty() or h.ordinal<3 or pages.size()!=h.pages.size() \
+			or pages.size()!=int(h.ordinal)-1: return {}
+	var tail: int=pages.size()-1
+	if Archive._hash(pages[tail])!=h.pages[tail]: return {}
+	var last: Dictionary=Archive._page(pages[tail],h,int(h.ordinal)-1)
 	if last.is_empty() or last.close.get("reason")!="complete" or last.close.get("league")!="dugout" \
 			or last.close.get("tier")!=1 or not last.close.get("receipt") is Dictionary \
 			or last.close.receipt.get("finish")!="champion": return {}
 	var old: Dictionary=h.duplicate(true)
-	old.ordinal=2; old.pages.pop_back()
-	var first: Array[PackedByteArray]=[pages[0]]
-	var birth: Dictionary=D1._draft_birth_from_pages(Archive._wire(old),first,true)
+	old.ordinal=int(h.ordinal)-1; old.pages.pop_back()
+	var first: Array[PackedByteArray]=pages.slice(0,tail)
+	var birth: Dictionary=D1._draft_birth_from_pages(Archive._wire(old),first,true,first.size()>1)
 	if birth.is_empty(): return {}
 	var played: Dictionary=birth.current.duplicate(true)
 	played.ordinary=last.image
@@ -259,7 +264,7 @@ static func _birth_from_two_pages(head_bytes: PackedByteArray,pages: Array[Packe
 	var closed: Dictionary=D1.completed_current(played,verified)
 	if closed.is_empty() or not ClubCareer.same(closed.ordinary_state.last_close,last.close): return {}
 	var staged:=prepare_next(closed,old,verified)
-	if staged.is_empty() or staged.page!=pages[1] or Archive._wire(staged.head)!=head_bytes: return {}
+	if staged.is_empty() or staged.page!=pages[tail] or Archive._wire(staged.head)!=head_bytes: return {}
 	return staged
 
 # Parsed JSON represents integral numbers as floats, while a native phase is
@@ -312,15 +317,17 @@ static func restore_d3_draft(head_bytes: PackedByteArray,pages: Array[PackedByte
 static func _restore_d3_draft(head_bytes: PackedByteArray,pages: Array[PackedByteArray],value: Dictionary,
 		expect_closed: bool,sealed_close: Dictionary,proved: Dictionary) -> SeasonState:
 	var h: Dictionary=Archive._head(head_bytes)
-	if h.is_empty() or h.ordinal!=4 or pages.size()!=3 or Archive._hash(pages[2])!=h.pages[2] \
+	if h.is_empty() or h.ordinal<4 or pages.size()!=h.pages.size() or pages.size()!=int(h.ordinal)-1 \
 			or not value.get("ordinary") is Dictionary or not value.ordinary.get("state") is Dictionary: return null
-	var last: Dictionary=Archive._page(pages[2],h,3)
+	var tail: int=pages.size()-1
+	if Archive._hash(pages[tail])!=h.pages[tail]: return null
+	var last: Dictionary=Archive._page(pages[tail],h,int(h.ordinal)-1)
 	if last.is_empty() or last.close.get("reason")!="complete" or last.close.get("league")!="dugout" \
 			or last.close.get("tier")!=2 or not last.close.get("receipt") is Dictionary or last.close.receipt.get("finish")!="champion": return null
 	var old: Dictionary=h.duplicate(true)
-	old.ordinal=3
+	old.ordinal=int(h.ordinal)-1
 	old.pages.pop_back()
-	var earlier: Array[PackedByteArray]=[pages[0],pages[1]]
+	var earlier: Array[PackedByteArray]=pages.slice(0,tail)
 	var old_head: PackedByteArray=Archive._wire(old)
 	var source:=_birth_from_two_pages(old_head,earlier)
 	if source.is_empty(): return null
@@ -341,7 +348,7 @@ static func _restore_d3_draft(head_bytes: PackedByteArray,pages: Array[PackedByt
 	var closed:=D1.completed_current_for_tier(stored,proven,2)
 	if closed.is_empty() or not Archive._owner().Codec.same(closed.ordinary_state.last_close,last.close): return null
 	var staged:=prepare_d3(closed,old,proven)
-	if staged.is_empty() or staged.page!=pages[2] or Archive._wire(staged.head)!=head_bytes: return null
+	if staged.is_empty() or staged.page!=pages[tail] or Archive._wire(staged.head)!=head_bytes: return null
 	var draft: SeasonState=staged.season
 	var got: Variant=value.ordinary.state.get("picks")
 	if not got is Array or got.size()>4: return null
