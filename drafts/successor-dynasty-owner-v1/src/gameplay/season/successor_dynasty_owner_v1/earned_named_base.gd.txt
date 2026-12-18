@@ -3434,6 +3434,7 @@ static func stage_doubleheader_d2_cpu_postseason(head_bytes: PackedByteArray,dra
 const DOUBLEHEADER_D2_SEMIFINAL_HELD_WIRE := "doubleheader-d2-semifinal-held-v1"
 const DOUBLEHEADER_D2_SEMIFINAL_PAID_WIRE := "doubleheader-d2-semifinal-paid-v1"
 const DOUBLEHEADER_D2_CLUB_CPU_FINAL_WIRE := "doubleheader-d2-club-cpu-final-v1"
+const DOUBLEHEADER_D2_CLUB_MANAGED_FINAL_HELD_WIRE := "doubleheader-d2-club-managed-final-held-v1"
 
 static func _doubleheader_d2_semifinal_shape(paid: Variant,held: Variant,other: Variant) -> bool:
 	return paid is Array and paid.size()==10 and _doubleheader_d2_continuation_shape(paid,{}) \
@@ -3443,26 +3444,30 @@ static func _doubleheader_d2_semifinal_shape(paid: Variant,held: Variant,other: 
 			and Archive._digest(other.request) and Archive.C.primitive(other)))
 
 
-static func _encode_doubleheader_d2_semifinal_held(head_bytes: PackedByteArray,picks: Array,paid: Array,held: Dictionary,other: Dictionary,paid_semis: bool=false,final: Dictionary={}) -> PackedByteArray:
+static func _encode_doubleheader_d2_semifinal_held(head_bytes: PackedByteArray,picks: Array,paid: Array,held: Dictionary,other: Dictionary,paid_semis: bool=false,final: Dictionary={},managed: bool=false) -> PackedByteArray:
 	if picks.size()!=4 or encode_doubleheader_d2_draft(head_bytes,picks).is_empty() \
 			or (paid_semis and other.is_empty()) or not _doubleheader_d2_semifinal_shape(paid,held,other): return PackedByteArray()
-	if not final.is_empty() and (not paid_semis or not Paired._bound_report(final,32) \
-			or not Archive._digest(final.request) or not Archive.C.primitive(final)): return PackedByteArray()
+	if managed and final.is_empty(): return PackedByteArray()
+	if not final.is_empty():
+		if not paid_semis or not Archive.C.primitive(final): return PackedByteArray()
+		if managed:
+			if not Paired.earned_club_managed_final_held_shape(final) or not Archive._digest(final.binding.request): return PackedByteArray()
+		elif not Paired._bound_report(final,32) or not Archive._digest(final.request): return PackedByteArray()
 	var raw:=var_to_bytes([paid,held,other] if final.is_empty() else [paid,held,other,final])
 	if raw.is_empty() or raw.size()>DOUBLEHEADER_D2_CONTINUATION_RAW_MAX: return PackedByteArray()
-	var wire:=Archive._wire({"kind":_doubleheader_d2_club_kind(paid_semis,not final.is_empty()),"head":Archive._head(head_bytes),
+	var wire:=Archive._wire({"kind":_doubleheader_d2_club_kind(paid_semis,not final.is_empty(),managed),"head":Archive._head(head_bytes),
 		"picks":picks,"evidence":Marshalls.raw_to_base64(raw)})
 	return wire if wire.size()<=DOUBLEHEADER_D2_CONTINUATION_MAX else PackedByteArray()
 
 
-static func _doubleheader_d2_club_kind(paid_semis: bool,final: bool) -> String:
-	if final: return DOUBLEHEADER_D2_CLUB_CPU_FINAL_WIRE
+static func _doubleheader_d2_club_kind(paid_semis: bool,final: bool,managed: bool) -> String:
+	if final: return DOUBLEHEADER_D2_CLUB_MANAGED_FINAL_HELD_WIRE if managed else DOUBLEHEADER_D2_CLUB_CPU_FINAL_WIRE
 	return DOUBLEHEADER_D2_SEMIFINAL_PAID_WIRE if paid_semis else DOUBLEHEADER_D2_SEMIFINAL_HELD_WIRE
 
 
-static func _decode_doubleheader_d2_semifinal_held(wire: PackedByteArray,paid_semis: bool=false,final: bool=false) -> Dictionary:
+static func _decode_doubleheader_d2_semifinal_held(wire: PackedByteArray,paid_semis: bool=false,final: bool=false,managed: bool=false) -> Dictionary:
 	var value:=Archive._decode(wire,DOUBLEHEADER_D2_CONTINUATION_MAX)
-	if not Archive.C.keys(value,["kind","head","picks","evidence"]) or value.kind!=_doubleheader_d2_club_kind(paid_semis,final) \
+	if not Archive.C.keys(value,["kind","head","picks","evidence"]) or value.kind!=_doubleheader_d2_club_kind(paid_semis,final,managed) \
 			or not value.head is Dictionary or not value.picks is Array or not value.evidence is String: return {}
 	var raw:=Marshalls.base64_to_raw(value.evidence)
 	if raw.size()<4 or raw.size()>DOUBLEHEADER_D2_CONTINUATION_RAW_MAX: return {}
@@ -3470,15 +3475,15 @@ static func _decode_doubleheader_d2_semifinal_held(wire: PackedByteArray,paid_se
 	if not rows is Array or rows.size()!=(4 if final else 3) or not rows[0] is Array or not rows[1] is Dictionary or not rows[2] is Dictionary: return {}
 	if final and (not paid_semis or not rows[3] is Dictionary or rows[3].is_empty()): return {}
 	var head_bytes:=Archive._wire(value.head)
-	if _encode_doubleheader_d2_semifinal_held(head_bytes,value.picks,rows[0],rows[1],rows[2],paid_semis,rows[3] if final else {})!=wire: return {}
+	if _encode_doubleheader_d2_semifinal_held(head_bytes,value.picks,rows[0],rows[1],rows[2],paid_semis,rows[3] if final else {},managed)!=wire: return {}
 	var result: Dictionary={"head_bytes":head_bytes,"picks":value.picks,"paid":rows[0],"held":rows[1],"other":rows[2]}
 	if paid_semis: result.paid_semis=true
-	if final: result.cpu_final=rows[3]
+	if final: result["managed_final" if managed else "cpu_final"]=rows[3]
 	return result
 
 
-static func verify_doubleheader_d2_semifinal_held(wire: PackedByteArray,pages: Array,paid_semis: bool=false,final: bool=false) -> Dictionary:
-	var read:=_decode_doubleheader_d2_semifinal_held(wire,paid_semis,final)
+static func verify_doubleheader_d2_semifinal_held(wire: PackedByteArray,pages: Array,paid_semis: bool=false,final: bool=false,managed: bool=false) -> Dictionary:
+	var read:=_decode_doubleheader_d2_semifinal_held(wire,paid_semis,final,managed)
 	if read.is_empty(): return {}
 	var draft:=preview_doubleheader_d2_draft(read.head_bytes,pages)
 	if not _apply_doubleheader_d2_draft_picks(draft,read.picks): return {}
@@ -3497,7 +3502,13 @@ static func _project_doubleheader_d2_semifinal_held(read: Dictionary,draft: Seas
 
 static func _project_doubleheader_d2_club_paid(terminal: SeasonState,read: Dictionary) -> Dictionary:
 	var paid:=Paired._earned_d2_semifinals_paid_bound(terminal,read.held,read.other)
-	if not read.has("cpu_final") or paid.is_empty(): return paid
+	if paid.is_empty(): return {}
+	if read.has("managed_final"):
+		var receipt:=Paired._earned_club_managed_final_result(paid,read.managed_final)
+		if receipt.is_empty(): return {}
+		paid.managed_final=read.managed_final.human.slice(1,3)
+		return paid
+	if not read.has("cpu_final"): return paid
 	var final:=Paired._earned_club_cpu_final_result(paid,read.cpu_final)
 	if final.is_empty(): return {}
 	paid.cpu_final=final
