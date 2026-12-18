@@ -807,20 +807,30 @@ static func earned_club_semifinals_paid(source: SeasonState,held: Variant,other:
 	if source==null or not Live.scope(source) or not Live._paid_history_valid(source): return {}
 	return _earned_club_semifinals_paid_bound(source,held,other)
 
+static func _earned_d2_semifinals_paid_bound(terminal: SeasonState,held: Dictionary,other: Dictionary) -> Dictionary:
+	if not _earned_d2_postseason_context(terminal) or not terminal.playoff_seeds.has(0) or other.is_empty(): return {}
+	return _earned_club_semifinals_paid_bound(terminal,held,other)
+
+
 static func _earned_club_semifinals_paid_bound(source: SeasonState,held: Variant,other: Variant) -> Dictionary:
 	if not earned_club_semifinal_held_shape(held): return {}
-	var game:=_earned_club_semifinal_opening_bound(source)
+	var d2: bool=_earned_d2_postseason_context(source) and source.playoff_seeds.has(0)
+	var game:=_earned_d2_postseason_opening_bound(source) if d2 else _earned_club_semifinal_opening_bound(source)
 	if game.is_empty() or game.fixture.id!=held.human[0] or not Live.same(game.binding,held.binding) \
 			or not _bound_report(other,int(game.other.id)): return {}
-	var candidate: SeasonState=_detached(source,PrivateEarnedClubSemifinal)
-	if candidate==null or Live.scope(candidate): return {}
+	var candidate: SeasonState=source._fork_materialized_live(Live) if d2 else _detached(source,PrivateEarnedClubSemifinal)
+	if candidate==null or candidate==source or Live.scope(candidate): return {}
+	if d2:
+		if not D2Report.valid(other.report,Live.Catalog.game_signature()): return {}
+		candidate.set_meta("doubleheader_d2_semifinal_hold",true)
 	# Frozen General uses typed array membership when taking its two
 	# winners. Reuse the exact authored integral rows (already compared to
 	# the parsed save), rather than modifying any frozen/legacy rules.
 	candidate.semifinals[int(game.fixture.id)-30]=game.fixture.duplicate()
 	candidate.semifinals[int(game.other.id)-30]=game.other.duplicate()
 	var shape: Dictionary={"human":held.human,"reports":[other]}
-	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
+	var shape_check: Dictionary={"human":held.human,"reports":[]} if d2 else shape
+	if not GeneralPending._doubleheader_shape(shape_check,Live.Catalog.game_signature()): return {}
 	var projected:=GeneralPending._project_candidate(candidate,shape)
 	if projected.has("error") or projected.get("candidate")!=candidate or Live.scope(candidate) \
 			or candidate.phase!=SeasonState.Phase.FINAL or candidate.round_index!=10 or candidate.champion!=-1 \
