@@ -421,6 +421,78 @@ func academy_d1_postseason_cpu(fixture: Dictionary) -> bool:
 	var id: int=61-int(get_meta("academy_d1_postseason_result"))
 	return fixture.get("id")==id and ClubCareer.same(fixture,SeasonVenues.fixture_for_id(self,id))
 
+# Reuse the authored seeded bracket and physical resolver for either a
+# missed season or the CPU final after the club loses its semifinal.
+# This projection owns no save and cannot replace a managed game.
+func _academy_d1_cpu_bracket_start() -> int:
+	if not _academy_d1_postseason_identity() or physical.projecting or build.pack_pending() \
+		or not physical.pending.is_empty() or not physical.needed.is_empty() or not physical.error.is_empty() \
+		or physical.cursor!=physical.reports.size(): return -1
+	if phase==Phase.SEMIFINAL and not playoff_seeds.has(0) and final_fixture.is_empty() \
+		and results.size()==30 and player_results.size()==10 and physical.cursor==20: return 30
+	if phase==Phase.FINAL and playoff_seeds.has(0) and results.size()==32 and player_results.size()==11 \
+		and physical.cursor==21 and final_fixture.get("id")==32 and final_fixture.get("neutral")==true \
+		and 0 not in [final_fixture.get("home",0),final_fixture.get("away",0)]:
+		var last: Dictionary=player_results.back()
+		if last.get("id") in [30,31] and 0 in [last.get("home"),last.get("away")] \
+			and _winner(last)!=0: return 32
+	return -1
+
+func academy_d1_bracket_cpu(fixture: Dictionary) -> bool:
+	if not _academy_d1_postseason_identity() or not physical.projecting \
+		or not physical.pending.is_empty() or not physical.error.is_empty(): return false
+	var start: int=int(get_meta("academy_d1_cpu_bracket",-1))
+	var base_cursor: int=20 if start==30 else 21
+	var cursor: int=physical.cursor
+	if start not in [30,32] or (start==30)==playoff_seeds.has(0) \
+		or cursor<base_cursor or cursor>=base_cursor+33-start \
+		or physical.reports.size()<cursor or physical.reports.size()>base_cursor+33-start \
+		or results.size()!=start+cursor-base_cursor or player_results.size()!=(10 if start==30 else 11): return false
+	var id: int=start+cursor-base_cursor
+	if (id<32 and phase!=Phase.SEMIFINAL) or (id==32 and phase!=Phase.FINAL) \
+		or fixture.get("id")!=id or 0 in [fixture.get("home",0),fixture.get("away",0)]: return false
+	return ClubCareer.same(fixture,SeasonVenues.fixture_for_id(self,id))
+
+func project_academy_d1_cpu_bracket(reports: Array) -> Dictionary:
+	var start:=_academy_d1_cpu_bracket_start()
+	if start<0 or reports.size()>33-start: return {}
+	var catalog: String=build.pitch_catalog_signature()
+	var physical_report:=preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd")
+	for i: int in reports.size():
+		var row: Variant=reports[i]
+		if not row is Dictionary or not SeasonOwnership._keys(row,["fixture","request","report"]) or row.fixture!=start+i \
+			or not row.request is String or row.request.is_empty() or not row.report is Dictionary \
+			or not physical_report.valid(row.report,catalog): return {}
+	var next: SeasonState=_fork_materialized_live(load("res://src/gameplay/season/successor_live_play_v1/codec.gd"))
+	if next==null: return {}
+	next.physical.projecting=true
+	next.physical.reports.append_array(reports.duplicate(true))
+	next.set_meta("academy_d1_cpu_bracket",start)
+	for id: int in range(start,33):
+		var fixture:=SeasonVenues.fixture_for_id(next,id)
+		if not next.academy_d1_bracket_cpu(fixture): return {}
+		var result: Dictionary=next._simulate(fixture)
+		if result.is_empty():
+			return {"candidate":next,"fixture":fixture} if next.physical.error.is_empty() \
+				and next.physical.cursor==physical.cursor+reports.size() and ClubCareer.same(next.physical.needed,fixture) else {}
+		next.results.append(result)
+		if id==31:
+			var playoffs:=preload("playoffs.gd")
+			playoffs.settle_semifinals(next)
+			if not playoffs.seed_final(next): return {}
+		elif id==32:
+			next.opponents.settle([result],[])
+			next.champion=next._winner(result)
+			next.phase=Phase.COMPLETE
+	if next.player_results.size()!=player_results.size() or not ClubCareer.same(next.player_results,player_results) \
+		or not ClubCareer.same(next.build._bank.view(),build._bank.view()) or next.champion<=0 \
+		or next.results.size()!=33 or next.physical.cursor!=physical.cursor+reports.size() \
+		or not next.physical.needed.is_empty() \
+		or not preload("res://src/gameplay/season/successor_league_general_v2/pending.gd")._receipts(next): return {}
+	next.physical.projecting=false
+	next.remove_meta("academy_d1_cpu_bracket")
+	return {"candidate":next} if next.career.sync(next) else {}
+
 func league_context_consistent() -> bool:
 	if career!=null and CommonStart.detached_academy_d1(career.start_basis):
 		if has_meta("academy_d1_opening_projection"): return _academy_d1_regular_ready()
