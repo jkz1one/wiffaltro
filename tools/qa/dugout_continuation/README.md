@@ -51,3 +51,23 @@ test-driver fix, not a gameplay, save validator, or macOS performance change.
 `FRESH_CAMPAIGN_ROUND_STEP` report separate measurements. Godot's engine
 monitor samples are rolling-window maxima, not totals or average frame
 latencies. Do not use these headless Linux numbers as a Mac release claim.
+
+## Season boundary drivers
+
+Use the same isolated bootstrap setup. `postseason.gd.txt` handles the
+end of the regular season and normal Season Close confirmation
+(`WIFFALTRO_QA_CAMPAIGN_MODE=close`). The actual Dugout Base Linux campaign
+verified the missed-playoff branch: ten managed games, all corresponding CPU
+games, a complete CPU bracket, one terminal payout, and one native Season
+Close. The managed semifinal/final test branches are scaffolding, not proof
+that those paths have passed.
+
+`next_season.gd.txt` first opens the closed save and runs the normal
+`PREPARE NEXT SEASON` (`WIFFALTRO_QA_CAMPAIGN_MODE=prepare`). Its result
+retains all old scores, the close receipt and the persisted proposal seed.
+Preserve and independently verify that synthetic slot pair before opening it
+for `WIFFALTRO_QA_CAMPAIGN_MODE=start`. The second process uses the ordinary
+confirmation to open an empty same-tier draft. The tested Dugout Base
+campaign carried the exact bank, started with zero Season Cash, and did not
+grant a title or D1. This is not a claim that an in-game old score archive
+is exposed by the new draft.

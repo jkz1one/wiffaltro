@@ -1,0 +1,262 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+func _qa_check(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("FRESH_CAMPAIGN_FAIL ",message)
+	get_tree().quit(1)
+	return false
+
+func _qa_find(root: Node,title: String) -> Button:
+	for node: Node in root.find_children("*","Button",true,false):
+		if node.text==title and node.is_visible_in_tree() and not node.disabled: return node
+	return null
+
+func _qa_pins() -> Array:
+	var slot:=QAStore.INSTALLED_PATH
+	return [FileAccess.get_sha256(slot),FileAccess.get_sha256(slot+".bak")]
+
+func _wait_owned(app: Node,after: int,limit: int=40000) -> bool:
+	while (app._busy or app.career_owner==null or app.retained!=null) and Time.get_ticks_msec()-after<limit:
+		await get_tree().process_frame
+	return not app._busy and app.career_owner!=null and app.retained==null
+
+
+
+
+func _launch() -> void:
+	var mode:=OS.get_environment("WIFFALTRO_QA_CAMPAIGN_MODE")
+	if not _qa_check(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-fresh-campaign.") and mode in ["next","settle","close"],"isolated test only"): return
+	var record: Variant=JSON.parse_string(OS.get_environment("WIFFALTRO_QA_CAMPAIGN_RECORD"))
+	var prior: Variant=record if mode!="settle" else JSON.parse_string(OS.get_environment("WIFFALTRO_QA_CAMPAIGN_PRIOR"))
+	var training: Variant=JSON.parse_string(OS.get_environment("WIFFALTRO_QA_CAMPAIGN_TRAINING"))
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var ctl:=_qa_find(app,"CONTINUE SAVED CAREER")
+	if not _qa_check(record is Dictionary and prior is Dictionary and training is Dictionary and record.pins==_qa_pins() and ctl!=null,"exact owned slot pair required"): return
+	var previous_round:=int(prior.round)
+	var start:=Time.get_ticks_msec()
+	ctl.pressed.emit()
+	if not _qa_check(await _wait_owned(app,start,90000) and app.season!=null and app.season.round_index==previous_round and app.season.picks==prior.picks and app.season.cash()==int(prior.cash) and int(app.season.pending_fixture().get("id",-1))==int(prior.next_fixture) and record.pins==_qa_pins() and app.season.build.player(training.target).stats[training.stat]==int(training.after),"Continue did not recover exact training and season: "+app.notice): return
+	var scores:Array=[]
+	for row: Dictionary in app.season.results: scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	if not _qa_check(QAStore.Codec.same(scores,prior.scores),"settled scores changed"): return
+	var read_ms:=Time.get_ticks_msec()-start
+	print("NEXT_NATIVE_CONTINUE ",JSON.stringify({"mode":mode,"ms":read_ms,"fixture":prior.next_fixture,"cash":prior.cash,"training":training.stat,"rating":training.after}))
+	if mode=="next":
+		if not _qa_check(app.season.physical.pending.is_empty(),"paid season expected"): return
+		record.fixture=record.next_fixture
+		record.target=training.target
+		record.stat=training.stat
+		record.after=training.after
+		await _qa_play(app,record,read_ms,previous_round,int(record.cash),scores.size())
+	elif mode=="close":
+		await _qa_close(app,record,read_ms,scores)
+	else:
+		var paid:=await _qa_settle_late(app,record,read_ms,previous_round,int(prior.cash),scores)
+		if paid.is_empty(): return
+		print("NEXT_ROUND_PAID ",JSON.stringify(paid))
+		if not _checkpoint("paid",paid.pins): return
+	get_tree().quit()
+
+func _qa_play(app: Node,record: Dictionary,continue_ms: int, prior_round: int, prior_cash: int, prior_count: int) -> Dictionary:
+	var play:=_qa_find(app,"PLAY NEXT GAME")
+	if play==null: play=_qa_find(app,"PLAY SEMIFINAL")
+	if play==null: play=_qa_find(app,"PLAY FINAL")
+	if not _qa_check(play!=null,"native next game action missing"): return {}
+	var start:=Time.get_ticks_msec()
+	play.pressed.emit()
+	await get_tree().process_frame
+	var live: SeasonState=app.season
+	var lab: PitchBatLab=app.lab
+	if not _qa_check(is_instance_valid(lab) and live!=null and app._fixture_id==int(record.fixture) and lab._managed_match and lab._match_state!=null,"native managed match did not launch: "+app.notice): return {}
+	var geometry: Dictionary=live.pending_fixture()
+	var team: TeamMatchState=lab._match_state.home_team if int(geometry.home)==0 else lab._match_state.away_team
+	var roster: Array=[]
+	var upgraded: PlayerDefinition
+	for athlete: Variant in team.roster:
+		roster.append(String(athlete.definition.id))
+		if athlete.definition.id==record.target: upgraded=athlete.definition
+	if not _qa_check(upgraded!=null,"upgraded athlete missing"): return {}
+	if str(record.stat) in ["contact","power","fielding"]:
+		if not _qa_check(int(upgraded.get(str(record.stat)))==int(record.after),"upgraded rating did not reach the field"): return {}
+	if not _qa_check(roster==record.picks and _qa_pins()==record.pins,"entrance changed lineup or saved slots"): return {}
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if not _qa_check(not lab._match_presentation_director.blocks_gameplay(),"pitch control did not become available"): return {}
+	var playable_ms:=Time.get_ticks_msec()-start
+	var field: String=lab._field_id
+	print("FRESH_CAMPAIGN_ON_FIELD ",JSON.stringify({"fixture":app._fixture_id,"field":field,"continue_ms":continue_ms,"play_to_control_ms":playable_ms}))
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=live.seed
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	var played:=Time.get_ticks_msec()
+	var done:=false
+	for frame: int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			done=true
+			break
+		if Time.get_ticks_msec()-played>150000: break
+	for frame: int in range(120):
+		if done and app._continue.visible and not app._continue.disabled: break
+		await get_tree().process_frame
+	if not _qa_check(done and app._continue.visible and not app._continue.disabled,"end-screen Save was unavailable"): return {}
+	var score: Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	var appearances: int=lab._match_state.plate_appearance_number
+	var saving:=Time.get_ticks_msec()
+	app._continue.pressed.emit()
+	await get_tree().process_frame
+	while app._busy and Time.get_ticks_msec()-saving<70000: await get_tree().process_frame
+	var pins:=_qa_pins()
+	if not _qa_check(not app._busy and not is_instance_valid(app.lab) and pins[0]!=record.pins[0] and pins[1]==record.pins[0] and app.season!=null,"native Save did not rotate exactly: "+app.notice): return {}
+	var season: SeasonState=app.season
+	var held: Dictionary=season.physical.pending
+	if not _qa_check(held.get("human",[]).size()>=3 and QAStore.Codec.same(held.human.slice(1,3),score) and season.round_index==prior_round and season.cash()==prior_cash and season.results.size()==prior_count and held.get("reports",[]).is_empty(),"exact unpaid managed result was not retained: "+app.notice): return {}
+	print("FRESH_CAMPAIGN_GAME_HELD ",JSON.stringify({"score":score,"pins":pins,"fixture":record.fixture,"field":field,"appearances":appearances,"play_ms":saving-played,"save_ms":Time.get_ticks_msec()-saving}))
+	return {"score":score,"fixture":record.fixture}
+
+
+func _checkpoint(stage: String,pins: Array) -> bool:
+	var dest:=OS.get_environment("WIFFALTRO_QA_SNAPSHOT")+"/"+stage+"/WiffaltroCareerForwardQualification-v1"
+	if not _qa_check(dest.begins_with("/tmp/wiffaltro-fresh-campaign.") and DirAccess.make_dir_recursive_absolute(dest+"/logs")==OK,"snapshot directory"): return false
+	var i:=0
+	for suffix: String in ["",".bak"]:
+		var path:=QAStore.INSTALLED_PATH+suffix
+		if not _qa_check(DirAccess.copy_absolute(ProjectSettings.globalize_path(path), dest+"/"+path.get_file())==OK,"snapshot copy"): return false
+		if not _qa_check(FileAccess.get_sha256(dest+"/"+path.get_file())==pins[i],"snapshot digest"): return false
+		i+=1
+	print("NEXT_SNAPSHOT ",stage)
+	return true
+
+
+
+func _qa_settle_late(app: Node,record: Dictionary,read_ms: int,prior_round: int,prior_cash: int,prior_scores: Array) -> Dictionary:
+	var season: SeasonState=app.season
+	var pending: Dictionary=season.physical.pending
+	var stage: int=season.phase
+	var results_before:=prior_scores.size()
+	var managed_before:=season.player_results.size()
+	var playoff_seeds: Array=season.playoff_seeds.duplicate()
+	if not _qa_check((prior_round==9 and stage==SeasonState.Phase.REGULAR and results_before==27) or
+			(prior_round==10 and stage==SeasonState.Phase.SEMIFINAL and results_before==30) or
+			(prior_round==10 and stage==SeasonState.Phase.FINAL and results_before==32),"unsupported postseason boundary"): return {}
+	if not _qa_check(pending.get("human",[]).size()>=3 and QAStore.Codec.same(pending.human.slice(1,3),record.score)
+			and int(pending.human[0])==int(record.fixture) and pending.get("reports",null) is Array,"exact held fixture required"): return {}
+	var steps: Array=[]
+	for job: int in range(6):
+		if app.season.physical.pending.is_empty(): break
+		var ctl: Button
+		for label: String in ["RESUME SAVED ROUND","SETTLE SAVED ROUND","CONTINUE SAVED FINAL ROUND",
+				"RESUME SAVED SEMIFINAL","CONTINUE SAVED SEMIFINAL","SETTLE SAVED SEMIFINAL","SETTLE SAVED FINAL"]:
+			if ctl!=null: break
+			ctl=_qa_find(app,label)
+		if not _qa_check(ctl!=null,"no native postseason settlement action: "+app.notice): return {}
+		var action_name:=ctl.text
+		var before:=_qa_pins()
+		var reports_before: int=app.season.physical.pending.reports.size()
+		var start:=Time.get_ticks_msec()
+		ctl.pressed.emit()
+		var last_progress:=0
+		var next_poll:=0
+		var observed:=false
+		while Time.get_ticks_msec()-start<600000:
+			await get_tree().process_frame
+			var now:=Time.get_ticks_msec()-start
+			if now-last_progress>=15000:
+				last_progress=now
+				var run: Node=app.ai_runner
+				var progress: Variant=run.get("_progress") if is_instance_valid(run) else null
+				print("LATE_CPU_PROGRESS ",JSON.stringify({"wall_ms":now,"report_count":reports_before,"progress":progress,"busy":app._busy}))
+			if app._busy or app.retained!=null or is_instance_valid(app.ai_runner) or now<next_poll: continue
+			next_poll=now+250
+			if _qa_pins()!=before:
+				observed=true
+				break
+			if now>=4000:
+				break
+		var after:=_qa_pins()
+		if not _qa_check(observed and after[0]!=before[0] and after[1]==before[0] and not app._busy and app.retained==null,"native postseason stage did not advance: "+app.notice): return {}
+		season=app.season
+		var paid:=season.physical.pending.is_empty()
+		var count: int=season.physical.pending.get("reports",[]).size()
+		steps.append({"action":action_name,"ms":Time.get_ticks_msec()-start,"paid":paid,"pending":count})
+		if not paid:
+			if not _qa_check(season.round_index==prior_round and season.phase==stage and season.cash()==prior_cash
+					and count==reports_before+1 and season.results.size()==results_before,"CPU report wrote extra progress or reward"): return {}
+			print("LATE_CPU_WRITE_",count," ",JSON.stringify({"pins":after,"cash":season.cash(),"round":season.round_index,
+				"score":record.score,"fixture":record.fixture,"pending_count":count}))
+			if not _checkpoint("cpu"+str(count),after): return {}
+	if not _qa_check(season.physical.pending.is_empty() and season.player_results.size()==managed_before+1
+			and season.cash()>=prior_cash and season.round_index==10,"terminal payout did not close once: "+app.notice): return {}
+	var human: Dictionary=season.player_results.back()
+	if not _qa_check(QAStore.Codec.same([human.away_runs,human.home_runs],record.score),"latest managed score changed"): return {}
+	var scores:Array=[]
+	for row: Dictionary in season.results: scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	if not _qa_check(QAStore.Codec.same(scores.slice(0,results_before),prior_scores),"paid history changed"): return {}
+	var next: int=int(season.pending_fixture().get("id",-1))
+	var seeds: Array=season.playoff_seeds.duplicate()
+	var done:=season.phase==SeasonState.Phase.COMPLETE
+	if stage==SeasonState.Phase.REGULAR:
+		var qualified:=seeds.has(0)
+		var top4: Array=[]
+		for row: Dictionary in season.standings().slice(0,4): top4.append(int(row.team))
+		if not _qa_check(seeds==top4 and ((qualified and season.phase==SeasonState.Phase.SEMIFINAL and scores.size()==30 and next in [30,31])
+				or (not qualified and done and scores.size()==33 and next<0 and season.champion>0)),"regular season did not seed the correct bracket or complete its CPU games"): return {}
+	elif stage==SeasonState.Phase.SEMIFINAL:
+		if not _qa_check(seeds==playoff_seeds and ((season.phase==SeasonState.Phase.FINAL and next==32 and scores.size()==32)
+				or (done and next<0 and scores.size()==33 and season.champion>0)),"semifinal did not advance to a managed final or complete elimination"): return {}
+	elif not _qa_check(done and next<0 and scores.size()==33 and season.champion>=0,"final did not finish the season"): return {}
+	var after:=_qa_pins()
+	app.resume_round()
+	for frame: int in range(5): await get_tree().process_frame
+	if not _qa_check(after==_qa_pins() and app.season==season and not app._busy,"a second settlement changed the slot"): return {}
+	print("LATE_STATUS ",JSON.stringify({"phase":season.phase,"seeds":seeds,"champion":season.champion,"next":next,"title_button":_qa_find(app,"START DUGOUT D1…")!=null,"can_close":_qa_find(app,"CLOSE COMPLETED SEASON")!=null or _qa_find(app,"CLOSE COMPLETED SEASON…")!=null}))
+	return {"scores":scores,"cash":season.cash(),"pins":after,"round":season.round_index,"picks":season.picks,
+		"next_fixture":next,"read_ms":read_ms,"steps":steps,"phase":season.phase,"seeds":seeds,"champion":season.champion}
+
+func _qa_close(app: Node,record: Dictionary,read_ms: int,scores: Array) -> void:
+	if not _qa_check(app.career_owner.lifecycle_status()=="active" and app.season.phase==SeasonState.Phase.COMPLETE
+			and app.season.champion==int(record.champion) and app.season.physical.pending.is_empty() and scores.size()==33,
+			"season is not a verified paid terminal"): return
+	var ctl:=_qa_find(app,"CLOSE COMPLETED SEASON")
+	if ctl==null: ctl=_qa_find(app,"CLOSE COMPLETED SEASON…")
+	if not _qa_check(ctl!=null,"the normal installed close action was unavailable: "+app.notice): return
+	var before:=_qa_pins()
+	var prior_currency: int=app.career_owner.common.aggregate.currency
+	var before_title: bool=app.career_owner.common.aggregate.titles.get("dugout:0",false)
+	if not _qa_check(not before_title,"a fresh unbanked title was expected"): return
+	ctl.pressed.emit()
+	await get_tree().process_frame
+	var dialog: ConfirmationDialog=app._lifecycle_dialog
+	if not _qa_check(dialog.visible and _qa_pins()==before,"the confirmation itself changed the bank"): return
+	var start:=Time.get_ticks_msec()
+	dialog.get_ok_button().pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _wait_owned(app,start,180000) and app.career_owner.lifecycle_status()=="closed"
+			and app.career_owner.lifecycle_reason()=="complete","the normal Season Close did not bank: "+app.notice): return
+	var close: Dictionary=app.career_owner.ordinary_state.last_close
+	var receipt: Dictionary=close.get("receipt",{})
+	var currency: int=app.career_owner.common.aggregate.currency
+	var champion: bool=int(record.champion)==0
+	var authored_title: bool=app.career_owner.common.aggregate.titles.get("dugout:0",false)
+	var after:=_qa_pins()
+	if not _qa_check(after[0]!=before[0] and after[1]==before[0] and int(receipt.get("total",-1))>=0
+			and currency==prior_currency+int(receipt.total) and authored_title==champion and app.season.champion==int(record.champion),
+			"bank or title did not match exact close receipt"): return
+	var after_scores: Array=[]
+	for row: Dictionary in app.season.results: after_scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	if not _qa_check(QAStore.Codec.same(scores,after_scores),"banking changed terminal results"): return
+	dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pins()==after and app.career_owner.common.aggregate.currency==currency,
+			"duplicate close paid again"): return
+	print("DUGOUT_CLOSE_PASS ",JSON.stringify({"scores":scores,"cash":app.season.cash(),"pins":after,"round":record.round,
+		"picks":record.picks,"next_fixture":-1,"continue_ms":read_ms,"close_ms":Time.get_ticks_msec()-start,
+		"currency":currency,"close_credit":receipt.total,"finish":receipt.get("finish",""),"champion":record.champion,
+		"title":authored_title,"d1_available":_qa_find(app,"START DUGOUT D1…")!=null}))
