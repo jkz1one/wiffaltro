@@ -486,6 +486,7 @@ static func projected_npc_fixture(season: SeasonState, fixture: Dictionary) -> D
 			else _projected_earned_club_other_semifinal(season,fixture)
 	var earned_d2: bool=season.get_script()==PrivateEarnedD2Opening
 	if _earned_d2_cpu_postseason_scope(season): return _projected_earned_cpu_postseason(season,fixture)
+	if _earned_d2_managed_cpu_final_scope(season): return _projected_earned_club_cpu_final(season,fixture)
 	if _earned_d2_managed_semifinal_scope(season):
 		return _projected_earned_club_other_semifinal(season,fixture)
 	if earned_d2 and season.physical!=null and season.physical.projecting and _earned_d2_postseason_context(season) \
@@ -557,6 +558,16 @@ static func _earned_d2_managed_semifinal_scope(season: SeasonState) -> bool:
 		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2)) \
 		and season.phase==SeasonState.Phase.SEMIFINAL and season.round_index==10 and season.playoff_seeds.has(0) \
 		and season.physical!=null and season.physical.projecting and season.physical.pending.is_empty()
+
+# The permission is minted only by paid-semifinal replay, never by the wire.
+static func _earned_d2_managed_cpu_final_scope(season: SeasonState) -> bool:
+	return season!=null and season.get_script()==PrivateEarnedD2Opening and season.phase==SeasonState.Phase.FINAL \
+		and season.get_meta("doubleheader_d2_managed_cpu_final",false)==true and season.career!=null \
+		and OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and season.league_live and season.picks.size()==4 \
+		and Live.CommonStart.detached_earned_doubleheader_d2(season.career.start_basis) \
+		and Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2)) \
+		and season.playoff_seeds.has(0) and season.physical!=null
+
 
 class PrivateEarnedD2Opening extends PrivateFirstFork:
 	func _begin_playoffs() -> bool:
@@ -857,6 +868,7 @@ static func _earned_club_semifinals_paid_bound(source: SeasonState,held: Variant
 	if club_won:
 		if projected.has("fixture") or not candidate.physical.needed.is_empty() or candidate.physical.projecting: return {}
 	elif not Live.same(projected.get("fixture"),final) or not Live.same(candidate.physical.needed,final) or not candidate.physical.projecting: return {}
+	if d2 and not club_won: candidate.set_meta("doubleheader_d2_managed_cpu_final",true)
 	return {"fixture":final,"cash":candidate.cash(),"club_won":club_won,"candidate":candidate}
 
 # This context is private to the authentic two-semifinal projection.
@@ -960,7 +972,8 @@ static func _earned_club_managed_final_close_scope(season: SeasonState) -> bool:
 # projection has proved elimination and emitted the exact final request.
 static func _earned_club_cpu_final_job(paid: Dictionary) -> Dictionary:
 	var candidate: SeasonState=paid.get("candidate")
-	if candidate==null or candidate.get_script()!=PrivateEarnedClubSemifinal or paid.get("club_won",true) \
+	if candidate==null or (candidate.get_script()!=PrivateEarnedClubSemifinal and not _earned_d2_managed_cpu_final_scope(candidate)) \
+			or paid.get("club_won",true) \
 			or not paid.get("fixture") is Dictionary or candidate.phase!=SeasonState.Phase.FINAL \
 			or not Live.same(candidate.physical.needed,paid.fixture): return {}
 	var fixture: Dictionary=paid.fixture
@@ -974,6 +987,7 @@ static func _earned_club_cpu_final_result(paid: Dictionary,row: Variant) -> Dict
 	var job:=_earned_club_cpu_final_job(paid)
 	if job.is_empty() or job.job.binding.request!=row.request: return {}
 	var candidate: SeasonState=paid.candidate
+	if _earned_d2_managed_cpu_final_scope(candidate) and not D2Report.valid(row.report,Live.Catalog.game_signature()): return {}
 	var fixture: Dictionary=job.fixture
 	var before_results: Array=candidate.results.duplicate(true)
 	var before_player: Array=candidate.player_results.duplicate(true)
