@@ -961,10 +961,22 @@ static func _prepare_archived_next(owner,current: Dictionary,seed_value: int) ->
 	owner.ordinary_state.proposal=descriptor
 	return valid(owner)
 
+# An archived Dugout retry proposes only the fixed next draft derived from the
+# exact banked Close. It does not authorize the separate immutable-page write.
+static func _dugout_retry_proposal(owner) -> Dictionary:
+	var basis:=ordinary_repeat_basis(owner,"dugout")
+	if basis.is_empty(): return {}
+	var state: Dictionary=owner.ordinary_state
+	return {"id":"%s:%d:next"%[state.lineage,state.ordinal],
+		"source":state.last_close.session_sha256,"league":"dugout","tier":0,"basis":basis}
+
 static func _ordinary_proposal_valid(owner) -> bool:
 	var state: Dictionary=owner.ordinary_state
 	var row: Dictionary=state.proposal
 	if row.is_empty(): return true
+	if dugout_repeat_scope(owner):
+		var retry:=_dugout_retry_proposal(owner)
+		return not retry.is_empty() and C.same(row,retry)
 	if cross_proposal_kind(row.get("kind")): return _cross_proposal_valid(owner,row)
 	if row.get("kind")==ARCHIVED_NEXT_KIND:
 		if not row.get("basis") is Dictionary or not C.whole(row.basis.get("seed"),0,2147483647): return false
@@ -1072,6 +1084,18 @@ static func dynasty_carry_binding_matches(owner, binding: Variant,dual_legend_cu
 	return not canonical.is_empty() and C.same(canonical,binding)
 
 static func propose(owner, seed_value: int) -> bool:
+	if dugout_repeat_scope(owner):
+		if not C.whole(seed_value,0,2147483647) or not valid(owner): return false
+		var retry:=_dugout_retry_proposal(owner)
+		if retry.is_empty() or retry.basis.seed!=seed_value: return false
+		var state: Dictionary=owner.ordinary_state
+		if not state.proposal.is_empty(): return C.same(state.proposal,retry)
+		var current: Dictionary=Adapter.capture("ordinary",owner.session)
+		if not ordinary_current_valid(owner,owner.session,current): return false
+		state.proposal=retry
+		if valid(owner): return true
+		state.proposal={}
+		return false
 	if owner.ordinary_state.has("archive") and (not StandardChain.eligible(owner) or seed_value!=StandardChain.seed_for(owner)): return false
 	if owner.paired_draft_only(): return false
 	if owner.active=="dynasty": return dynasty_next_supported(owner) and Life.propose(owner,seed_value)
