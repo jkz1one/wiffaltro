@@ -20,3 +20,20 @@ raw slot hashes. Keep the generated evidence outside Git. At the first
 published boundary the native opener and second round settled, and a
 fresh Linux Continue restored the first without writing. There was no
 championship in the checkpoint and Academy remained unearned.
+
+## Earned Standard title and first Sponsorship draft
+
+The same native Standard Base career finished 7–3, won its semifinal
+16–6 and neutral final 13–3, and banked 215 Club Credits once. The
+postseason audit preserves all 33 scores, the two prior slot revisions,
+the reward journals, and the actual title ledger. In a new process, the
+installed Sponsorship control confirmed the Standard title and wrote the
+four authored picks in Sponsorship Base. Cancel and cold Continue left
+the appropriate exact slot pair unchanged. The draft keeps 215 Club
+Credits and starts with zero Season Cash.
+
+The Sponsorship birth audit checks the embedded close and its dedicated
+Sponsorship proposal against the independently audited exact Standard
+season. These scripts do not include any saved Career, proposal bytes,
+archive, credentials or executable. This checkpoint proves birth and
+cold draft, not a full Sponsorship season or Academy admission.
