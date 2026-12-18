@@ -87,3 +87,13 @@ launcher and generic codec still refuse this detached draft. No result or
 career save is written. Expected:
 `ACADEMY_D1_OPENING_MODEL_PASS roster rules wrong_round unbound no_write`.
 This constructs the matchup; it does not play Opening Day.
+
+Opening checkpoints add a separate version 3. The native probe checks exact
+unpaid encoding, prior version 1 and 2 decoding, and refusal of a different
+fixture, an unfinished draft, and a payout claim without both reports.
+A fabricated shape-valid score is rejected by native gameplay replay.
+The test leaves the isolated slot and Cash unchanged. Expect
+`ACADEMY_D1_OPENING_FRAME_PASS v1 v2 v3 fake_result premature_payout wrong_fixture no_write`.
+The compact frame becomes eligible for Continue only after verifying the
+original title and replaying the authored draft and exact game evidence.
+No production writer or player button is exercised by this probe.

@@ -1920,13 +1920,46 @@ static func _academy_d1_draft_frame(archive: Dictionary,basis: Dictionary,picks:
 	return {"kind":ACADEMY_D1_FRAME_KIND,"version":1 if picks.is_empty() else 2,"archive":archive.duplicate(true),
 		"basis":basis.duplicate(true),"picks":picks.duplicate()}
 
-static func _academy_d1_frame_shape(value: Variant) -> bool:
+# Opening progress stays under the verified Base archive and draft basis.
+# Versions 1 and 2 remain byte-for-byte unchanged.
+static func _academy_d1_opening_frame(draft_frame: Dictionary,pending: Dictionary,paid: bool) -> Dictionary:
+	if not _academy_d1_draft_frame_shape(draft_frame) or draft_frame.picks.size()!=4: return {}
+	var evidence:=preload("res://src/gameplay/season/successor_live_play_v1/evidence_boundary.gd")
+	var catalog:=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
+	if not evidence.pending_shape(pending,LeagueRules.capture_tier("academy",1),catalog.game_signature()) \
+			or not Codec.primitive(pending) or pending.human[0]!=0 or pending.reports.size()>2 \
+			or (paid and pending.reports.size()!=2): return {}
+	for i: int in pending.reports.size():
+		if pending.reports[i].fixture!=i+1: return {}
+	var frame:=draft_frame.duplicate(true)
+	frame.version=3
+	frame.opening={"pending":pending.duplicate(true),"paid":paid}
+	return frame
+
+static func _academy_d1_draft_frame_shape(value: Variant) -> bool:
 	if not Codec.keys(value,["kind","version","archive","basis","picks"]) \
 			or value.kind!=ACADEMY_D1_FRAME_KIND or not Codec.whole(value.version,1,2) \
 			or not value.archive is Dictionary or not value.basis is Dictionary or not value.picks is Array:
 		return false
 	var exact:=_academy_d1_draft_frame(value.archive,value.basis,value.picks)
 	return not exact.is_empty() and Codec.same(exact,value)
+
+static func _academy_d1_frame_shape(value: Variant) -> bool:
+	if _academy_d1_draft_frame_shape(value): return true
+	if not Codec.keys(value,["kind","version","archive","basis","picks","opening"]) \
+			or value.kind!=ACADEMY_D1_FRAME_KIND or not Codec.whole(value.version,3,3) \
+			or not value.archive is Dictionary or not value.basis is Dictionary or not value.picks is Array \
+			or not Codec.keys(value.opening,["pending","paid"]) or not value.opening.pending is Dictionary \
+			or not value.opening.paid is bool: return false
+	var base:=_academy_d1_draft_frame(value.archive,value.basis,value.picks)
+	var frame:=_academy_d1_opening_frame(base,value.opening.pending,value.opening.paid)
+	return not frame.is_empty() and Codec.same(frame,value)
+
+static func _verify_academy_d1_opening(frame: Dictionary,draft: SeasonState) -> Dictionary:
+	if draft==null or not _academy_d1_frame_shape(frame) or not frame.has("opening"): return {}
+	var projected: Dictionary=draft.project_academy_d1_opening(frame.opening.pending)
+	if projected.is_empty() or (frame.opening.paid and projected.has("fixture")): return {}
+	return projected
 
 # Stage the exact bytes and distinguish them from the playable/serialized
 # owner. Nothing here publishes a page, arms a writer or accepts a save.
@@ -1981,7 +2014,8 @@ static func worker_verify_academy_d1_frame(source: Dictionary) -> bool:
 		return false
 	var preview:=Owner.Common.academy_d1_title_preview(owner,source.frame.archive.body_sha256)
 	if preview.is_empty() or not Codec.same(preview.basis,source.frame.basis): return false
-	return _replay_academy_d1_draft(source.frame,preview.basis)!=null
+	var draft:=_replay_academy_d1_draft(source.frame,preview.basis)
+	return draft!=null and (not source.frame.has("opening") or not _verify_academy_d1_opening(source.frame,draft).is_empty())
 
 # Locked write boundary for an already admitted Academy Base champion.
 # An interruption after keeping the archive can leave an orphan immutable
@@ -2039,17 +2073,36 @@ static func adopt_installed_academy_d1_draft(reader: Node,expected: PackedByteAr
 	var preview:=Owner.Common.academy_d1_title_preview(native.owner,source.frame.archive.body_sha256)
 	if preview.is_empty() or not Codec.same(preview.basis,source.frame.basis): return {}
 	var draft:=_replay_academy_d1_draft(source.frame,preview.basis)
-	if draft==null or not _academy_d1_has_exact_proof(reader,expected): return {}
+	if draft==null: return {}
+	var opening: Dictionary={}
+	if source.frame.has("opening"):
+		opening=_verify_academy_d1_opening(source.frame,draft)
+		if opening.is_empty(): return {}
+	if not _academy_d1_has_exact_proof(reader,expected): return {}
 	var credits: int=int(native.owner.common.aggregate.currency)
 	_invalidate()
 	_academy_d1_bound={"bytes":expected.duplicate(),"pin":source.pin,"credits":credits}
-	return _academy_d1_view(expected,draft,credits)
+	return _academy_d1_progress_view(source,expected,draft,credits,opening)
+
+static func _academy_d1_progress_view(source: Dictionary,expected: PackedByteArray,draft: SeasonState,credits: int,opening: Dictionary) -> Dictionary:
+	var view:=_academy_d1_view(expected,draft,credits)
+	if opening.is_empty(): return view
+	var paid: bool=source.frame.opening.paid
+	var next: SeasonState=opening.candidate
+	var human: Array=source.frame.opening.pending.human
+	view.opening={"paid":paid,"score":[human[1],human[2]],"reports":source.frame.opening.pending.reports.size()}
+	if opening.has("fixture"):
+		view.opening.next_cpu=opening.fixture.id
+	elif paid:
+		view.cash=next.cash()
+		view.opening.next_game=next.pending_fixture().get("id",-1)
+	return view
 
 static func write_installed_academy_d1_pick(expected: PackedByteArray,id: String) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or _academy_d1_bound.get("bytes")!=expected:
 		return {}
 	var source:=_installed_academy_d1_frame_source()
-	if source.get("bytes")!=expected or source.pin!=_academy_d1_bound.pin \
+	if source.get("bytes")!=expected or source.pin!=_academy_d1_bound.pin or source.frame.has("opening") \
 			or not _academy_d1_predecessor_pages_present(source.older): return {}
 	var draft:=_replay_academy_d1_draft(source.frame,source.frame.basis)
 	if draft==null or not draft.replay_academy_d1_draft_pick(id): return {}
@@ -2072,7 +2125,7 @@ static func write_installed_academy_d1_pick(expected: PackedByteArray,id: String
 static func preview_installed_academy_d1_opening(expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or expected.is_empty() or _academy_d1_bound.get("bytes")!=expected: return {}
 	var source:=_installed_academy_d1_frame_source()
-	if source.get("bytes")!=expected or source.pin!=_academy_d1_bound.pin or source.frame.picks.size()!=4 \
+	if source.get("bytes")!=expected or source.pin!=_academy_d1_bound.pin or source.frame.picks.size()!=4 or source.frame.has("opening") \
 			or not _academy_d1_predecessor_pages_present(source.older): return {}
 	var draft:=_replay_academy_d1_draft(source.frame,source.frame.basis)
 	if draft==null: return {}
