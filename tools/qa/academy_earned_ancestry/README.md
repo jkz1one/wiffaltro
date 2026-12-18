@@ -37,3 +37,18 @@ Sponsorship proposal against the independently audited exact Standard
 season. These scripts do not include any saved Career, proposal bytes,
 archive, credentials or executable. This checkpoint proves birth and
 cold draft, not a full Sponsorship season or Academy admission.
+
+## Sponsorship opener recovery and timing
+
+The first installed Sponsorship round resumed from the exact unpaid
+save after the managed game and first CPU result had both been written.
+Only the second CPU game and settlement ran on resume. The settled
+round audit checks the previous archived prefix, all scores, per-club
+one-time reward journals, earned title ancestry, and both slot hashes.
+Generated saves and raw test output stay outside Git.
+
+The isolated Sponsorship driver reports separate stage timings for
+engine boot, Continue, native match launch, managed-game save, and
+round resume. A whole-round wall time is not a load-time measurement.
+The instrumentation adds observations only, without altering the save
+schema, simulation, payout, or league availability.
