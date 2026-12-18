@@ -77,3 +77,10 @@ CPU stage logs sample fixed-step frame progress and elapsed wall time.
 Their completed interval includes the native report admission/write.
 Continue and settlement are reported separately. These observations do
 not alter the runner, its timestep, the outcome, or file validation.
+
+The isolated Round 9 CPU profile samples the first CPU fixture for
+600 ticks through the pre-existing passive collector. It records
+process-level CPU time and limited instrumented script spans; the
+remaining wall time is not attributed to any function. The run does
+not change the simulation or authorize a save. Keep telemetry outside
+Git, separate from save evidence.
