@@ -706,10 +706,10 @@ static func _first_ordinary_recovery_candidate(bytes: PackedByteArray) -> RefCou
 
 # A previous revision cannot replace either slot. This read-only notice is
 # restricted to an absent/unreadable primary and the exact ordinary backup.
-static var _missing_restore_review: Dictionary={}
+static var _backup_restore_review: Dictionary={}
 
 static func review_previous_complete_backup() -> Dictionary:
-	_missing_restore_review={}
+	_backup_restore_review={}
 	if saving or _ticket!=null or _owner!=null or not _recovery_profile() or OS.get_name()!="Linux": return {}
 	var pin:=_recovery_pin(true)
 	if pin.is_empty() or not raw().is_empty(): return {}
@@ -724,25 +724,50 @@ static func review_previous_complete_backup() -> Dictionary:
 	if candidate==null or _recovery_pin(true)!=pin or not raw().is_empty() \
 			or _base_archive_member(path).get("bytes")!=member.bytes: return {}
 	var result: Dictionary={"round":candidate.session.round_index,"cash":candidate.session.cash()}
-	if _base_archive_absent(INSTALLED_PATH):
-		var offer: String=(pin+"|"+Owner._hash(member.bytes)).sha256_text()
-		_missing_restore_review={"offer":offer,"pin":pin,"source":member.bytes,"payload":bytes}
-		result.restore_offer=offer
+	var primary:=_base_archive_member(INSTALLED_PATH)
+	if primary.is_empty(): return result
+	var previous: PackedByteArray=primary.get("bytes",PackedByteArray())
+	var kind: String="missing" if not primary.present else "unreadable"
+	if kind=="unreadable":
+		# Preserve a recognized, damaged envelope only. Untyped files and
+		# intact envelopes with incompatible game/catalog data are not moved.
+		var header: String=_installed_header()
+		var start:=header.length()+65
+		if previous.size()<=start or previous.slice(0,header.length()).get_string_from_ascii()!=header \
+				or previous[start-1]!=10 or not BaseArchive._digest(previous.slice(header.length(),start-1).get_string_from_ascii()) \
+				or not _installed_payload(previous).is_empty(): return result
+	if _recovery_pin(true)!=pin or _base_archive_member(INSTALLED_PATH)!=primary: return result
+	var offer: String=(kind+"|"+pin+"|"+Owner._hash(member.bytes)).sha256_text()
+	_backup_restore_review={"offer":offer,"pin":pin,"source":member.bytes,"payload":bytes,"kind":kind,"primary":primary}
+	result.restore_offer=offer
+	result.restore_kind=kind
 	return result
 
 
-# A confirmed exact backup can fill an empty primary name only.
-static func restore_missing_primary(approved: String) -> int:
-	var review:=_missing_restore_review
-	_missing_restore_review={}
+# For an unreadable primary, the native exchange retains its exact original
+# bytes under a fixed private archive pattern. A missing primary is no-clobber.
+static func restore_reviewed_backup(approved: String) -> int:
+	var review:=_backup_restore_review
+	_backup_restore_review={}
 	if saving or _ticket!=null or _owner!=null or approved.is_empty() or approved!=review.get("offer") \
-			or _recovery_pin(true)!=review.get("pin") or not _base_archive_absent(INSTALLED_PATH) \
+			or _recovery_pin(true)!=review.get("pin") or _base_archive_member(INSTALLED_PATH)!=review.primary \
 			or _base_archive_member(INSTALLED_PATH+".bak").get("bytes")!=review.source: return 3
 	var output: Array=[]
-	var result:=_recovery_native("--career-restore-missing-v1="+review.pin,output)
+	var preserve: bool=review.kind=="unreadable"
+	var command: String="--career-restore-unreadable-v1=" if preserve else "--career-restore-missing-v1="
+	var result:=_recovery_native(command+review.pin,output)
 	if result==3: return 3
-	if result!=0 or output!=["restored\n"]: return 6
-	return 0 if raw()==review.payload and _base_archive_member(INSTALLED_PATH+".bak").get("bytes")==review.source else 6
+	if result!=0 or output.size()!=1 or raw()!=review.payload \
+			or _base_archive_member(INSTALLED_PATH+".bak").get("bytes")!=review.source: return 6
+	if not preserve: return 0 if output==["restored\n"] else 6
+	var marker: String="restored wiffaltro-recovery-"
+	var tail: String="-unreadable.stage\n"
+	var reply: String=output[0]
+	if not reply.begins_with(marker) or not reply.ends_with(tail): return 6
+	var token: String=reply.trim_prefix(marker).trim_suffix(tail)
+	if token.length()!=32 or token!=token.to_lower() or not token.is_valid_hex_number(false): return 6
+	var archive: String=reply.trim_prefix("restored ").trim_suffix("\n")
+	return 0 if _base_archive_member("user://"+archive).get("bytes")==review.primary.bytes else 6
 
 
 static func review_interrupted_primary() -> String:

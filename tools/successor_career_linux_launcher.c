@@ -88,6 +88,7 @@ static int installed_worker(char *game, char *arg, const char *path) {
 #define RECOVERY_PROBE "--career-recovery-probe-v1"
 #define BACKUP_PROBE "--career-backup-probe-v1"
 #define RESTORE_MISSING "--career-restore-missing-v1="
+#define RESTORE_UNREADABLE "--career-restore-unreadable-v1="
 #define RECOVERY_ARCHIVE "--career-recovery-archive-v1="
 #define RECOVERY_PIN_LIMIT 1024
 
@@ -113,7 +114,7 @@ static bool recovery_pin(const struct wiff_recovery_set *set, char out[RECOVERY_
     return true;
 }
 
-static int installed_recovery(const char *game, const char *path, const char *expected, bool backup_review) {
+static int installed_recovery(const char *game, const char *path, const char *expected, bool backup_review, bool keep_primary) {
     const pid_t parent = getppid();
     char executable[64];
     int length = snprintf(executable, sizeof executable, "/proc/%ld/exe", (long)parent);
@@ -126,7 +127,7 @@ static int installed_recovery(const char *game, const char *path, const char *ex
     char pin[RECOVERY_PIN_LIMIT];
     if (backup_review) {
         if (!wiff_recovery_inspect_backup(LOCK_FD, &set) || !recovery_pin(&set, pin)) return 3;
-        if (expected && set.slots[WIFF_PRIMARY].present) return 3;
+        if (expected && set.slots[WIFF_PRIMARY].present != keep_primary) return 3;
     } else if (!wiff_recovery_inspect(LOCK_FD, &set) ||
         (!set.slots[WIFF_SAVE_STAGE].present && !set.slots[WIFF_BACKUP_STAGE].present) ||
         !recovery_pin(&set, pin)) return 3;
@@ -145,9 +146,11 @@ static int installed_recovery(const char *game, const char *path, const char *ex
     }
     if (backup_review) {
         if (getppid() != parent) return 3;
-        enum wiff_restore_result result = wiff_restore_missing_primary(LOCK_FD, &set, token);
+        char archived[WIFF_RESTORE_NAME_LIMIT];
+        enum wiff_restore_result result = wiff_restore_primary_copy(LOCK_FD, &set, token, keep_primary, archived);
         if (result != WIFF_RESTORED) return result == WIFF_RESTORE_REFUSED ? 3 : 6;
-        puts("restored");
+        if (keep_primary) printf("restored %s\n", archived);
+        else puts("restored");
         return 0;
     }
     bool moved = false;
@@ -194,6 +197,9 @@ int main(int argc, char **argv) {
     const int restore_missing = argc == 2 &&
         strlen(argv[1]) < sizeof RESTORE_MISSING + RECOVERY_PIN_LIMIT &&
         !strncmp(argv[1], RESTORE_MISSING, sizeof RESTORE_MISSING - 1);
+    const int restore_unreadable = argc == 2 &&
+        strlen(argv[1]) < sizeof RESTORE_UNREADABLE + RECOVERY_PIN_LIMIT &&
+        !strncmp(argv[1], RESTORE_UNREADABLE, sizeof RESTORE_UNREADABLE - 1);
     const int recovery_archive = argc == 2 &&
         strlen(argv[1]) < sizeof RECOVERY_ARCHIVE + RECOVERY_PIN_LIMIT &&
         !strncmp(argv[1], RECOVERY_ARCHIVE, sizeof RECOVERY_ARCHIVE - 1);
@@ -202,7 +208,7 @@ int main(int argc, char **argv) {
 #endif
     if (argc != 1 && !worker
 #ifdef WIFFALTRO_FORWARD_CATALOG
-        && !recovery_probe && !recovery_archive && !backup_probe && !restore_missing
+        && !recovery_probe && !recovery_archive && !backup_probe && !restore_missing && !restore_unreadable
 #ifdef WIFFALTRO_COMPAT_READER
         && !compat_read && !compat_stage
 #endif
@@ -231,9 +237,11 @@ int main(int argc, char **argv) {
     if (compat_stage) return installed_compat_stage(game, path, argv[1]);
 #endif
     if (restore_missing)
-        return installed_recovery(game, path, argv[1] + sizeof RESTORE_MISSING - 1, true);
+        return installed_recovery(game, path, argv[1] + sizeof RESTORE_MISSING - 1, true, false);
+    if (restore_unreadable)
+        return installed_recovery(game, path, argv[1] + sizeof RESTORE_UNREADABLE - 1, true, true);
     if (recovery_probe || recovery_archive || backup_probe)
-        return installed_recovery(game, path, recovery_archive ? argv[1] + sizeof RECOVERY_ARCHIVE - 1 : NULL, backup_probe);
+        return installed_recovery(game, path, recovery_archive ? argv[1] + sizeof RECOVERY_ARCHIVE - 1 : NULL, backup_probe, false);
 #endif
     if (worker) return installed_worker(game, argv[1], path);
     int fd = open_data_leaf(path);

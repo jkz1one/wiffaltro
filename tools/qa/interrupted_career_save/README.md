@@ -110,5 +110,32 @@ on the restored test profile. On a separate missing-primary copy, mode
 `stale` inserts a competing test primary after the confirmation was opened;
 it must remain untouched. Mode `corrupt` starts with a present, unreadable
 test primary and verifies that no restore action appears. None of these
-checks advance a match, change payouts, or qualifies later archive families
+checks advance a match, change payouts, or qualify later archive families
 or the Mac launcher.
+
+## Restore a verifiably unreadable primary, keeping the original
+
+A recognized installed envelope with an invalid checksum can also offer
+Restore Verified Backup. An intact envelope that the current gameplay
+version cannot reopen is not a corrupt-save candidate, and an unrecognized
+file is not replaced. The exact current primary and verified backup are
+rechecked at confirmation. Linux atomically exchanges the private backup
+copy with the unreadable primary, leaving the original under a separate
+`wiffaltro-recovery-…-unreadable.stage` name. It validates the archival
+inode and bytes, keeps the backup, and uses normal Continue. A late sync
+failure is not presented as confirmed recovery. Do not retry a different
+rename or delete an original. This still covers only the supported
+first-season ordinary Standard and Dugout Base shape.
+
+Use `unreadable_primary_driver.gd.txt` only with the isolated native Linux
+QA export. Hold the exact paid synthetic Dugout Base opener as backup and
+flip one body byte of an independent copy placed in the primary slot,
+keeping the old envelope header/checksum. The `restore` and `cold` modes
+check explicit confirmation, exact original preservation and normal
+Continue in a separate process. `stale` simulates a changed primary after
+opening confirmation, `unknown` uses a primary with no recognized
+envelope, and `older` uses an intact but incompatible Standard primary.
+`missing` verifies that the original no-overwrite copy path still works.
+Pass the starting exact slot SHA-256 pair as `WIFFALTRO_QA_PINS` and the
+damaged copy's SHA-256 as `WIFFALTRO_QA_ORIGINAL_DIGEST`. No tests advance
+play or qualify remembered archives, original profiles, or macOS.
