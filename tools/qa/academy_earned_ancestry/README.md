@@ -112,3 +112,18 @@ titles, currency, draft picks, and both generated save revisions.
 Qualified: the first Sponsorship Base championship opens Academy Base
 and survives cold Continue. The optional Sponsor D1 and denial modes are
 not qualified by this result. This does not test the Academy opener.
+
+## Earned Academy opening round
+
+The installed Academy QA driver plays the real scheduled opening fixture
+with the automated controller and stops at the native pending save.
+A separate invocation resumes that exact pending save, runs each CPU
+fixture once, and uses the original settlement action. Continue, Play,
+managed write, CPU simulation and settlement have separate timings.
+
+The held audit requires the exact Academy draft archive and checks that
+only the managed result was added. The paid audit requires the exact
+held archive, matches the three scores to their native reports, verifies
+each club's one-time reward ledger, and checks both predecessor seasons
+and career carry for changes. These tests do not qualify the entire
+Academy season, Academy D1, Dynasty or a rendered build.
