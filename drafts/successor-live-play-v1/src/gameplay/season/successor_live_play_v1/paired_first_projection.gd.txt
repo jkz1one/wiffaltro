@@ -284,7 +284,8 @@ static func _project_d2_cpu_postseason(candidate: SeasonState,reports: Array) ->
 		return {} if needed.is_empty() else _job(candidate,needed)
 	if not complete or not candidate.physical.needed.is_empty() or _complete_geometry(candidate,true).is_empty() \
 			or not GeneralPending._receipts(candidate): return {}
-	return {"complete":true,"champion":candidate.champion,
+	candidate.physical.projecting=false
+	return {"complete":true,"champion":candidate.champion,"candidate":candidate,
 		"scores":candidate.results.slice(30).duplicate(true),"cash":candidate.cash()}
 
 static func _earned_d2_cpu_postseason_scope(season: SeasonState) -> bool:
@@ -1018,6 +1019,40 @@ static func _earned_club_cpu_final_result(paid: Dictionary,row: Variant) -> Dict
 			or (candidate.champion!=fixture.away and candidate.champion!=fixture.home): return {}
 	candidate.physical.projecting=false
 	return {"result":result,"champion":candidate.champion,"candidate":candidate}
+
+# This adds no generic persistence permission. The owner supplies only
+# the output of the strict paid bracket replay, never a caller's season.
+static func earned_d2_close_finish(season: SeasonState) -> String:
+	if season==null or season.get_script()!=PrivateEarnedD2Opening or season.career==null \
+			or not OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") or not season.league_live \
+			or not Live.CommonStart.detached_earned_doubleheader_d2(season.career.start_basis) \
+			or not Live.same(season.league_rules,LeagueRules.capture_tier("doubleheader",2)) \
+			or season.phase!=SeasonState.Phase.COMPLETE or season.round_index!=10 or season.picks.size()!=4 \
+			or season.champion<0 or season.champion>5 or season.results.size()!=33 \
+			or season.physical==null or season.physical.projecting or not season.physical.pending.is_empty() \
+			or not season.physical.needed.is_empty() or not season.physical.error.is_empty() \
+			or season.physical.cursor not in [21,22,23] or season.physical.cursor!=season.physical.reports.size() \
+			or not GeneralPending._receipts(season): return ""
+	var final: Dictionary=season.results.back()
+	if not Live.whole(final.get("id"),32,32) or season.champion!=SeasonState._winner(final): return ""
+	var rewards: Dictionary=season.build._bank.view().rewards
+	if _earned_d2_cpu_postseason_scope(season) and not season.playoff_seeds.has(0) \
+			and season.player_results.size()==10 and season.physical.cursor==23 and not rewards.has("32") \
+			and not _complete_geometry(season,true).is_empty(): return "missed"
+	if not season.playoff_seeds.has(0) or season.player_results.size()<11: return ""
+	var semi: Dictionary=season.player_results[10]
+	if not Live.whole(semi.get("id"),30,31) or not Live.same(semi,season.results[30]) \
+			or not _bound_report(season.physical.reports[20],61-int(semi.id)): return ""
+	if season.get_meta("doubleheader_d2_managed_cpu_final",false)==true \
+			and season.player_results.size()==11 and season.physical.cursor==22 and season.champion!=0 \
+			and not rewards.has("32") and rewards.get(str(int(semi.id)))==false \
+			and _bound_report(season.physical.reports[21],32): return "semifinal"
+	if season.get_meta("doubleheader_d2_managed_final",false)==true \
+			and season.player_results.size()==12 and season.physical.cursor==21 \
+			and Live.same(season.player_results[11],final) and rewards.get(str(int(semi.id)))==true \
+			and rewards.get("32")== (season.champion==0): return "champion" if season.champion==0 else "runner_up"
+	return ""
+
 
 static func _earned_club_cpu_final_close_scope(season: SeasonState) -> bool:
 	if season==null or season.get_script()!=PrivateEarnedClubSemifinal or season.career==null \

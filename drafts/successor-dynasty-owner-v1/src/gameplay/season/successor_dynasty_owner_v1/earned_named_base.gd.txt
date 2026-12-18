@@ -3524,6 +3524,81 @@ static func _project_doubleheader_d2_club_paid(terminal: SeasonState,read: Dicti
 	return paid
 
 
+# One compact terminal wrapper around the exact existing canonical paid
+# record. It carries a derived receipt and aggregate digest, not a bank.
+const DOUBLEHEADER_D2_CLOSE_WIRE := "doubleheader-d2-season-close-v1"
+
+
+static func encode_doubleheader_d2_close(body: PackedByteArray,record: Dictionary) -> PackedByteArray:
+	var open:=_decode_doubleheader_d2_cpu_postseason(body)
+	if open.is_empty(): open=_decode_doubleheader_d2_semifinal_held(body,true,true)
+	if open.is_empty(): open=_decode_doubleheader_d2_semifinal_held(body,true,true,true,true)
+	if open.is_empty() or (open.has("reports") and open.reports.size()!=3) \
+			or not Archive.C.keys(record,["id","ordinal","reason","league","tier","session_sha256","aggregate_sha256","receipt"]) \
+			or not Progress._close_id(record.id) or not Archive.C.whole(record.ordinal,5,5) \
+			or record.reason!="complete" or record.league!="doubleheader" or not Archive.C.whole(record.tier,2,2) \
+			or record.session_sha256!=Archive._hash(body) or not Archive._digest(record.aggregate_sha256) \
+			or not record.receipt is Dictionary or record.receipt.get("finish") not in ["missed","semifinal","runner_up","champion"] \
+			or not Archive.C.primitive(record.receipt): return PackedByteArray()
+	var finish: String=record.receipt.finish
+	if (open.has("reports") and finish!="missed") or (open.has("cpu_final") and finish!="semifinal") \
+			or (open.get("final_paid",false) and finish not in ["runner_up","champion"]): return PackedByteArray()
+	var value:=Archive._decode(body,DOUBLEHEADER_D2_CONTINUATION_MAX)
+	var wire:=Archive._wire({"kind":DOUBLEHEADER_D2_CLOSE_WIRE,"season":value,"close":record})
+	return wire if wire.size()<=DOUBLEHEADER_D2_CONTINUATION_MAX else PackedByteArray()
+
+
+static func decode_doubleheader_d2_close(wire: PackedByteArray) -> Dictionary:
+	var value:=Archive._decode(wire,DOUBLEHEADER_D2_CONTINUATION_MAX)
+	if not Archive.C.keys(value,["kind","season","close"]) or value.kind!=DOUBLEHEADER_D2_CLOSE_WIRE \
+			or not value.season is Dictionary or not value.close is Dictionary: return {}
+	var body:=Archive._wire(value.season)
+	if encode_doubleheader_d2_close(body,value.close)!=wire: return {}
+	var read:=_decode_doubleheader_d2_cpu_postseason(body)
+	if read.is_empty(): read=_decode_doubleheader_d2_semifinal_held(body,true,true)
+	if read.is_empty(): read=_decode_doubleheader_d2_semifinal_held(body,true,true,true,true)
+	if read.is_empty(): return {}
+	read.close=value.close
+	read.closed_parent=body
+	return read
+
+
+static func doubleheader_d2_close_projection(body: PackedByteArray,read: Dictionary,before: Dictionary,bracket: Dictionary) -> Dictionary:
+	var candidate: SeasonState=bracket.get("candidate")
+	if read.has("cpu_final"): candidate=bracket.get("cpu_final",{}).get("candidate")
+	if candidate==null or candidate.career==null: return {}
+	var finish: String=Paired.earned_d2_close_finish(candidate)
+	if finish.is_empty() or (read.has("reports") and finish!="missed") \
+			or (read.has("cpu_final") and finish!="semifinal") \
+			or (read.get("final_paid",false) and finish not in ["runner_up","champion"]) \
+			or (not read.has("reports") and not read.has("cpu_final") and not read.get("final_paid",false)): return {}
+	var id: String="%s:5:close"%candidate.career.start_basis.get("lineage","")
+	if Life.digest(before)!=candidate.career.start_basis.get("common_sha256"): return {}
+	var fold:=Progress.fold_installed_doubleheader_d2(before,candidate,id)
+	if fold.is_empty(): return {}
+	var titles: Dictionary=before.titles.duplicate(true)
+	if finish=="champion": titles["doubleheader:2"]=true
+	if fold.receipt.get("finish")!=finish or not Archive.C.same(titles,fold.aggregate.titles) \
+			or fold.aggregate.closed!=5 or int(fold.aggregate.currency)!=int(before.currency)+int(fold.receipt.total): return {}
+	return {"record":{"id":id,"ordinal":5,"reason":"complete","league":"doubleheader","tier":2,
+		"session_sha256":Archive._hash(body),"aggregate_sha256":Life.digest(fold.aggregate),"receipt":fold.receipt},
+		"credits":fold.aggregate.currency,"cash":candidate.cash(),"champion":candidate.champion}
+
+
+static func verify_doubleheader_d2_close(wire: PackedByteArray,pages: Array) -> bool:
+	var read:=decode_doubleheader_d2_close(wire)
+	if read.is_empty(): return false
+	var proved:=prove_doubleheader_d1_champion_page(read.head_bytes,pages)
+	if proved.is_empty(): return false
+	var draft:=_build_doubleheader_d2_draft(read.head_bytes,proved.source,proved.regular.career.start_basis)
+	if not _apply_doubleheader_d2_draft_picks(draft,read.picks): return false
+	var projected:=_project_doubleheader_d2_cpu_postseason(read,draft) if read.has("reports") \
+		else _project_doubleheader_d2_semifinal_held(read,draft)
+	if projected.is_empty(): return false
+	var close:=doubleheader_d2_close_projection(read.closed_parent,read,proved.source.club_close.aggregate,projected)
+	return Archive.C.same(close.get("record"),read.close)
+
+
 # Detached same-tier retry proposal. No installed offer or write authority
 # is issued. Re-derive the already banked missed close; never mint a title,
 # reward, or another receipt to make the next draft.
