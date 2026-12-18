@@ -53,7 +53,7 @@ negative-test slot and page are written only by the driver in the empty
 QA folder; this does not enable a production writer. Expect
 `ACADEMY_D1_COLD_DISPATCH_PASS exact ticket missing noncareer no_write`.
 No positive cold read of an earned Academy D1 draft was recorded. The parent
-does not yet adopt a successful Academy D1 proof into a playable draft.
+does not adopt an Academy D1 proof into a playable match.
 
 The isolated writer guard checks that a null owner, unbound owner and empty
 revision do not write the draft frame. Expect
@@ -69,4 +69,13 @@ cannot pass replay. The replayed roster can reach the regular boundary
 but the candidate still cannot enter a match, use the normal picker or
 be captured by the generic owner. Expect
 `ACADEMY_D1_ORDERED_PICKS_PASS four replay invalid_refused no_live`.
-No public draft click writes picks yet.
+No public menu exposes this draft yet.
+
+The owner can present a limited draft view only from its own installed
+reader's successful proof for the exact same revision and available
+immutable predecessor pages. A scoped one-pick write uses that bound view,
+authored replay and the existing exact expected-revision writer. Linux QA
+refused null and false readers, a real reader with no proof, and unbound pick
+writes without touching the synthetic slot or its archive. Expect
+`ACADEMY_D1_ADOPTION_GUARD_PASS null wrong_reader unverified unbound no_write`.
+No positive earned read, pick write or match launch was demonstrated.

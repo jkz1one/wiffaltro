@@ -139,6 +139,7 @@ const STANDARD_D1_SHOP_PATH: String="res://src/gameplay/season/successor_live_pl
 const INSTALLED_STANDARD_D1_READER: String="res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd"
 const INSTALLED_PHYSICAL_CHILD: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
 static var _installed_dugout_d1_bound: Dictionary={}
+static var _academy_d1_bound: Dictionary={}
 static var _dugout_d4_verified_carried_basis: Dictionary={}
 static var _installed_dugout_d1_play: Dictionary={}
 static var _installed_dugout_d1_cpu: Dictionary={}
@@ -944,6 +945,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 	return same
 
 static func _invalidate() -> void:
+	_academy_d1_bound={}
 	_d1_verified_shop={}
 	_standard_scramble_pregame_pages=PackedStringArray()
 	_standard_d3_pregame_pages=PackedStringArray()
@@ -2001,6 +2003,69 @@ static func write_installed_academy_d1_frame(owner: RefCounted,expected: PackedB
 		if readback.get("bytes")!=staged.body or readback.get("pin")!=staged.value.archive.source.source_sha256:
 			outcome="renamed_unverified"
 	return {"outcome":outcome,"bytes":staged.body if outcome=="saved" else PackedByteArray()}
+
+# Re-pin externally stored Base repeats before using an already verified
+# proof. This does not replay any of their completed matches.
+static func _academy_d1_predecessor_pages_present(value: Dictionary) -> bool:
+	for i: int in range(ClubCareer.MAX_RUNS):
+		if not _installed_academy_history_shape(value): return false
+		var state: Dictionary=value.ordinary_state
+		if not Owner.Common.academy_repeat_archive_shape(state):
+			return state.archive.kind==Owner.Common.ACADEMY_CHAIN
+		var raw:=_read_installed_ordinary_repeat_source(state.archive,"academy")
+		var older: Variant=Owner._bytes_value(raw)
+		if not older is Dictionary or not older.get("ordinary_state") is Dictionary \
+				or older.ordinary_state.get("ordinal")!=int(state.ordinal)-1: return false
+		value=older
+	return false
+
+static func _academy_d1_view(expected: PackedByteArray,draft: SeasonState,credits: int) -> Dictionary:
+	return {"bytes":expected.duplicate(),"tier":1,"league":"academy","picks":draft.picks.duplicate(),
+		"offers":draft.offers().duplicate(),"credits":credits,"cash":draft.cash(),"draft_full":draft.picks.size()==4}
+
+static func _academy_d1_has_exact_proof(reader: Node,expected: PackedByteArray) -> bool:
+	return is_instance_valid(reader) \
+		and reader.get_script()==load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd") \
+		and reader.verified_academy_d1_revision(expected)
+
+# Only the menu's actual, successful, still-current read worker can issue a
+# scoped view. No generic owner or permission to launch a match is installed.
+static func adopt_installed_academy_d1_draft(reader: Node,expected: PackedByteArray) -> Dictionary:
+	if not _academy_d1_has_exact_proof(reader,expected): return {}
+	var source:=_installed_academy_d1_frame_source()
+	if source.get("bytes")!=expected or not _academy_d1_predecessor_pages_present(source.older): return {}
+	var native:=Owner._restore_canonical(source.older)
+	if native==null or not installed_owner_shape(native.owner): return {}
+	var preview:=Owner.Common.academy_d1_title_preview(native.owner,source.frame.archive.body_sha256)
+	if preview.is_empty() or not Codec.same(preview.basis,source.frame.basis): return {}
+	var draft:=_replay_academy_d1_draft(source.frame,preview.basis)
+	if draft==null or not _academy_d1_has_exact_proof(reader,expected): return {}
+	var credits: int=int(native.owner.common.aggregate.currency)
+	_invalidate()
+	_academy_d1_bound={"bytes":expected.duplicate(),"pin":source.pin,"credits":credits}
+	return _academy_d1_view(expected,draft,credits)
+
+static func write_installed_academy_d1_pick(expected: PackedByteArray,id: String) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or _academy_d1_bound.get("bytes")!=expected:
+		return {}
+	var source:=_installed_academy_d1_frame_source()
+	if source.get("bytes")!=expected or source.pin!=_academy_d1_bound.pin \
+			or not _academy_d1_predecessor_pages_present(source.older): return {}
+	var draft:=_replay_academy_d1_draft(source.frame,source.frame.basis)
+	if draft==null or not draft.replay_academy_d1_draft_pick(id): return {}
+	var value:=_academy_d1_draft_frame(source.frame.archive,source.frame.basis,draft.picks)
+	var body:=_native_encoded(value)
+	if value.is_empty() or body.is_empty() or body.size()>ACADEMY_D1_FRAME_LIMIT or not _matches(expected): return {}
+	var credits: int=_academy_d1_bound.credits
+	saving=true
+	var outcome:=_write_exact_result(body,expected,false)
+	saving=false
+	if outcome!="not_renamed": _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	var readback:=_installed_academy_d1_frame_source()
+	if readback.get("bytes")!=body or readback.get("pin")!=source.pin: return {"outcome":"renamed_unverified"}
+	_academy_d1_bound={"bytes":body.duplicate(),"pin":source.pin,"credits":credits}
+	return {"outcome":"saved","view":_academy_d1_view(body,draft,credits)}
 
 static func prepare_installed_ordinary_repeat_and_write(owner: RefCounted,expected: PackedByteArray,league: String) -> RefCounted:
 	forget_projection()
