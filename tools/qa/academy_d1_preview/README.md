@@ -104,3 +104,11 @@ be prepared. An unbound direct attempt leaves both the isolated slot and
 its predecessor byte-for-byte unchanged. Expect
 `ACADEMY_D1_OPENING_WRITER_GUARD_PASS wrong_app unbound cpu payout unchanged`.
 This does not test successful installed writes or a real earned title.
+
+The App probe opens Continue against a synthetic non-career predecessor.
+Continue uses the exact Academy reader and refuses the frame without
+opening a game or enabling any progression action. A different revision
+is rejected before dispatch. The slot and archive are unchanged.
+Expect `ACADEMY_D1_CONTINUE_APP_PASS exact dispatch stale noncareer actions unchanged`.
+The earned title and partial Academy D1 candidate are not exposed as a
+player-facing League entry.
