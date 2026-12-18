@@ -1879,6 +1879,28 @@ static func prepare_installed_academy_d1_preview(owner: RefCounted,expected: Pac
 	if draft==null or not match_owner(owner,expected): return {}
 	return {"basis":preview.basis,"entitlement":preview.entitlement,"draft":draft}
 
+# No IO. Future owner admission must re-derive the title separately; a
+# valid pointer or compressed payload cannot authorize a draft.
+static func _academy_d1_archive_payload(body: PackedByteArray) -> Dictionary:
+	if body.is_empty() or body.size()>MAX_BYTES: return {}
+	var packed:=body.compress(FileAccess.COMPRESSION_DEFLATE)
+	var contract: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(packed)
+	if ref.is_empty(): return {}
+	var archive: Dictionary={"kind":Owner.Common.ACADEMY_D1_ARCHIVE,"source":ref,
+		"body_bytes":body.size(),"body_sha256":BaseArchive._hash(body)}
+	return {"archive":archive,"packed":packed} if _decode_academy_d1_archive(archive,packed)==body else {}
+
+static func _decode_academy_d1_archive(archive: Variant,packed: PackedByteArray) -> PackedByteArray:
+	if not Owner.Common.academy_d1_archive_reference(archive) or packed.size()!=int(archive.source.source_bytes) \
+			or BaseArchive._hash(packed)!=archive.source.source_sha256: return PackedByteArray()
+	var body:=packed.decompress(int(archive.body_bytes),FileAccess.COMPRESSION_DEFLATE)
+	return body if body.size()==int(archive.body_bytes) and BaseArchive._hash(body)==archive.body_sha256 else PackedByteArray()
+
+static func _read_installed_academy_d1_source(archive: Variant) -> PackedByteArray:
+	if not Owner.Common.academy_d1_archive_reference(archive): return PackedByteArray()
+	return _decode_academy_d1_archive(archive,_read_installed_standard_d1_retry_page(archive.source))
+
 static func prepare_installed_ordinary_repeat_and_write(owner: RefCounted,expected: PackedByteArray,league: String) -> RefCounted:
 	forget_projection()
 	last_error=""
