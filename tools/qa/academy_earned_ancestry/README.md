@@ -92,3 +92,11 @@ using wins, run differential, runs scored, and the authored draw. Verify
 both saved semifinal matchups. The separate held-postseason auditor
 keeps a managed result and its exact immediate predecessor before the
 CPU bracket work and settlement. Neither audit advances a save.
+
+The postseason auditor takes an exact, previously audited archive and
+the actual installed result. It checks the managed semifinal and
+neutral final as distinct operations, verifies every club's exactly-once
+reward journal, and verifies title, Club Credits, and the unchanged
+prior results at season close. The optional missed-playoff audit is not
+qualified by a managed championship. Never include native save bodies
+or logs in Git.
