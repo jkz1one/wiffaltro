@@ -2177,6 +2177,98 @@ static func _academy_d1_predecessor_pages_present(value: Dictionary) -> bool:
 		value=older
 	return false
 
+const ACADEMY_D1_RESUME_DOMAIN: String="wiffaltro:academy-d1-verified-career-image:v1"
+
+# The exact slot authenticates the embedded journal, and every external
+# predecessor must still exist at its authored location and content hash.
+# This path only accelerates an *already* checked career.
+static func _academy_d1_resume_pins(source: Dictionary) -> PackedStringArray:
+	if not source.get("frame") is Dictionary or not _academy_d1_frame_shape(source.frame) \
+		or not source.get("older") is Dictionary: return PackedStringArray()
+	var journal:=_academy_d1_round_journal(source.frame)
+	if journal.paid.is_empty() or not _academy_d1_active_held(journal).is_empty(): return PackedStringArray()
+	var catalog: Script=CareerCheckpointCodec.Catalog
+	var pins:=PackedStringArray([source.pin,source.frame.archive.body_sha256,catalog.game_signature(),catalog.player_signature()])
+	var older: Dictionary=source.older
+	for i: int in range(ClubCareer.MAX_RUNS):
+		if not _installed_academy_history_shape(older): return PackedStringArray()
+		var state: Dictionary=older.ordinary_state
+		if not Owner.Common.academy_repeat_archive_shape(state):
+			return pins if state.archive.kind==Owner.Common.ACADEMY_CHAIN else PackedStringArray()
+		var raw:=_read_installed_ordinary_repeat_source(state.archive,"academy")
+		var previous: Variant=Owner._bytes_value(raw)
+		if not previous is Dictionary or not previous.get("ordinary_state") is Dictionary \
+			or previous.ordinary_state.get("ordinal")!=int(state.ordinal)-1: return PackedStringArray()
+		pins.append(Owner._hash(raw))
+		older=previous
+	return PackedStringArray()
+
+static func _academy_d1_resume_shape(session: SeasonState,frame: Dictionary) -> bool:
+	if session==null or session.career==null or session.physical==null or session.build==null or session.opponents==null \
+		or not Codec.same(session.career.start_basis,frame.basis) or not Codec.same(session.picks,frame.picks) \
+		or not Codec.same(session.league_rules,LeagueRules.capture_tier("academy",1)) or not session.league_live \
+		or not session.build.d1_pricing_valid() or session.opponents.clubs.size()!=5 \
+		or session.physical.projecting or not session.physical.pending.is_empty() \
+		or not session.physical.needed.is_empty() or not session.physical.error.is_empty(): return false
+	var journal:=_academy_d1_round_journal(frame)
+	if journal.paid.is_empty() or not _academy_d1_active_held(journal).is_empty(): return false
+	var rounds: int=journal.paid.size()
+	var playoffs: Array=journal.get("post",{}).get("paid",[])
+	var reports: Array=[]
+	var games: Array=journal.paid+playoffs
+	for row: Dictionary in games: reports.append_array(row.reports)
+	if session.round_index!=rounds or session.player_results.size()!=games.size() \
+		or session.results.size()!=3*rounds+(2 if playoffs.size()>=1 else 0)+(1 if playoffs.size()==2 else 0) \
+		or session.physical.cursor!=reports.size() or not Codec.same(session.physical.reports,reports): return false
+	for i: int in games.size():
+		var actual: Dictionary=session.player_results[i]
+		var human: Array=games[i].human
+		if actual.id!=human[0] or actual.away_runs!=human[1] or actual.home_runs!=human[2]: return false
+	var phase: int=SeasonState.Phase.REGULAR if rounds<10 else [SeasonState.Phase.SEMIFINAL,SeasonState.Phase.FINAL,SeasonState.Phase.COMPLETE][playoffs.size()]
+	return session.phase==phase and ((session.champion in range(6)) if phase==SeasonState.Phase.COMPLETE else session.champion==-1)
+
+# Use the shared authenticated image codec. Neither this shape nor an image
+# alone grants authority: the caller must read it through the local MAC.
+static func _academy_d1_encode_resume(frame: Dictionary,session: SeasonState,credits: int) -> PackedByteArray:
+	if not _academy_d1_frame_shape(frame) or not Codec.whole(credits,0,2147483647): return PackedByteArray()
+	var image:=CareerCheckpointCodec.capture_checkpoint_image(session,_academy_d1_resume_shape.bind(frame))
+	return PackedByteArray() if image.is_empty() else var_to_bytes({"image":image,"credits":credits})
+
+static func _academy_d1_decode_resume(frame: Dictionary,wire: PackedByteArray) -> Dictionary:
+	if not _academy_d1_frame_shape(frame) or wire.is_empty() or wire.size()>CAREER_CHECKPOINT_LIMIT: return {}
+	var payload: Variant=bytes_to_var(wire)
+	if not Codec.keys(payload,["image","credits"]) or not payload.image is PackedByteArray \
+		or not Codec.whole(payload.credits,0,2147483647): return {}
+	var session:=CareerCheckpointCodec.hydrate_checkpoint_image(payload.image,_academy_d1_resume_shape.bind(frame))
+	if session==null: return {}
+	return {"credits":int(payload.credits),"progress":{"session":session,"held":{},"journal":_academy_d1_round_journal(frame)}}
+
+static func _academy_d1_resume_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+	var source:=_installed_academy_d1_frame_source()
+	return source.get("bytes")==expected and _academy_d1_resume_pins(source)==pins and _matches(expected)
+
+static func _remember_academy_d1_resume(source: Dictionary,progress: Dictionary) -> void:
+	if _academy_d1_bound.get("bytes")!=source.get("bytes") or _academy_d1_bound.get("pin")!=source.get("pin"): return
+	var pins:=_academy_d1_resume_pins(source)
+	if pins.is_empty(): return
+	var image:=_academy_d1_encode_resume(source.frame,progress.session,_academy_d1_bound.credits)
+	if not image.is_empty():
+		_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,ACADEMY_D1_RESUME_DOMAIN,CAREER_CHECKPOINT_LIMIT, \
+			source.bytes,pins,image,_academy_d1_resume_current.bind(source.bytes,pins))
+
+static func open_installed_academy_d1_checkpoint(expected: PackedByteArray) -> Dictionary:
+	if expected.is_empty() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
+	var source:=_installed_academy_d1_frame_source()
+	if source.get("bytes")!=expected: return {}
+	var pins:=_academy_d1_resume_pins(source)
+	if pins.is_empty(): return {}
+	var image:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,ACADEMY_D1_RESUME_DOMAIN,CAREER_CHECKPOINT_LIMIT,expected,pins)
+	var decoded:=_academy_d1_decode_resume(source.frame,image)
+	if decoded.is_empty() or not _academy_d1_resume_current(expected,pins): return {}
+	_invalidate()
+	_academy_d1_bound={"bytes":expected.duplicate(),"pin":source.pin,"credits":decoded.credits,"progress":decoded.progress}
+	return _academy_d1_progress_view(expected,decoded.credits,decoded.progress)
+
 static func _academy_d1_view(expected: PackedByteArray,draft: SeasonState,credits: int) -> Dictionary:
 	return {"state":"academy_d1","bytes":expected.duplicate(),"tier":1,"league":"academy","picks":draft.picks.duplicate(),
 		"offers":draft.offers().duplicate(),"credits":credits,"cash":draft.cash(),"draft_full":draft.picks.size()==4}
@@ -2203,6 +2295,7 @@ static func adopt_installed_academy_d1_draft(reader: Node,expected: PackedByteAr
 	var credits: int=int(native.owner.common.aggregate.currency)
 	_invalidate()
 	_academy_d1_bound={"bytes":expected.duplicate(),"pin":source.pin,"credits":credits,"progress":progress}
+	_remember_academy_d1_resume(source,progress)
 	return _academy_d1_progress_view(expected,credits,progress)
 
 static func _academy_d1_progress_view(expected: PackedByteArray,credits: int,progress: Dictionary) -> Dictionary:
@@ -2430,6 +2523,7 @@ static func _write_academy_d1_verified_frame(current: Dictionary,expected: Packe
 	var readback:=_installed_academy_d1_frame_source()
 	if readback.get("bytes")!=wire.bytes or readback.get("pin")!=current.pin: return {"outcome":"renamed_unverified"}
 	_academy_d1_bound={"bytes":wire.bytes.duplicate(),"pin":current.pin,"credits":credits,"progress":progress}
+	_remember_academy_d1_resume(readback,progress)
 	return {"outcome":"saved","view":_academy_d1_progress_view(wire.bytes,credits,progress)}
 
 # No synthetic title is accepted here; this is only the exact next wire

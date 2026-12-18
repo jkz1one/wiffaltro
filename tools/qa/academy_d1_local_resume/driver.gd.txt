@@ -1,0 +1,59 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const QA_FRAME: String="user://academy-d1-native-test-frame.json"
+const LOCAL: String="user://.academy-resume-test.local"
+const LOCAL_KEY: String="user://.academy-resume-test.key"
+const DOMAIN: String="wiffaltro:academy-d1-resume-isolated-qa:v1"
+
+func _require(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("ACADEMY_D1_LOCAL_RESUME_FAIL ",message)
+	get_tree().quit(3)
+	return false
+
+func _launch() -> void:
+	if not _require(OS.get_user_data_dir().contains("/wiffaltro-academy-d1-local-resume.") and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"isolated profile"): return
+	var body:=FileAccess.get_file_as_bytes(QA_FRAME)
+	if not _require(QAStore.Owner._hash(body)=="489b56e5ef46c8289184bf1bfacd88cafb1b2f529f49d4b4899b66e4b46b29c3","exact existing QA frame missing"): return
+	var frame: Variant=QAOwner._bytes_value(body)
+	var pins:=PackedStringArray([frame.archive.body_sha256,frame.archive.source.source_sha256])
+	if FileAccess.file_exists(LOCAL):
+		_read_frame(frame,body,pins)
+	else:
+		_publish_frame(frame,body,pins)
+
+func _publish_frame(frame: Dictionary,body: PackedByteArray,pins: PackedStringArray) -> void:
+	var started:=Time.get_ticks_msec()
+	var verified:=QAStore._verify_academy_d1_progress(frame,QAStore._replay_academy_d1_draft(frame,frame.basis))
+	if not _require(not verified.is_empty(),"strict existing test report evidence"): return
+	var image:=QAStore._academy_d1_encode_resume(frame,verified.session,0)
+	if not _require(not image.is_empty(),"typed settled image missing"): return
+	# Uses a separate QA domain/key, never a Career producer or its installed paths.
+	if not _require(QAStore._publish_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,QAStore.CAREER_CHECKPOINT_LIMIT,body,pins,image,func(): return not FileAccess.file_exists(QAStore.INSTALLED_PATH)),"shared proof writer"): return
+	print("ACADEMY_D1_LOCAL_RESUME_CREATED strict_ms=",Time.get_ticks_msec()-started)
+	get_tree().quit()
+
+func _read_frame(frame: Dictionary,body: PackedByteArray,pins: PackedStringArray) -> void:
+	var started:=Time.get_ticks_msec()
+	var image:=QAStore._read_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,QAStore.CAREER_CHECKPOINT_LIMIT,body,pins)
+	var proof:=QAStore._academy_d1_decode_resume(frame,image)
+	var open_ms:=Time.get_ticks_msec()-started
+	if not _require(not proof.is_empty(),"fresh authenticated decode"): return
+	var live: SeasonState=proof.progress.session
+	if not _require(live.results.size()==33 and live.cash()==180 and live.champion==1 and live.phase==SeasonState.Phase.COMPLETE \
+		and live.results[32].get("id")==32 and live.results[32].away_runs==2 and live.results[32].home_runs==12 \
+		and open_ms<9000 and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"fresh exact reopened state or 9s budget"): return
+	var alternate:=pins.duplicate()
+	alternate[0]="0".repeat(64)
+	if not _require(QAStore._read_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,QAStore.CAREER_CHECKPOINT_LIMIT,body,alternate).is_empty() \
+		and QAStore._read_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,QAStore.CAREER_CHECKPOINT_LIMIT,"wrong".to_utf8_buffer(),pins).is_empty() \
+		and QAStore.open_installed_academy_d1_checkpoint(body).is_empty(),"stale binding or test source admitted to installed slot"): return
+	var bad:=FileAccess.get_file_as_bytes(LOCAL)
+	bad[bad.size()-1]=bad[bad.size()-1]^1
+	var out:=FileAccess.open(LOCAL,FileAccess.WRITE)
+	if not _require(out!=null,"QA corruption probe writer"): return
+	out.store_buffer(bad)
+	out.close()
+	if not _require(QAStore._read_local_checkpoint(LOCAL,LOCAL_KEY,DOMAIN,QAStore.CAREER_CHECKPOINT_LIMIT,body,pins).is_empty(),"changed bytes accepted"): return
+	print("ACADEMY_D1_LOCAL_RESUME_PASS 33_scores cash=180 runner_up cold_image_ms=",open_ms," stale_and_corrupt_refused no_career_slot")
+	get_tree().quit()
