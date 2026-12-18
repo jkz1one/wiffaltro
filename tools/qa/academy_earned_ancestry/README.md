@@ -63,3 +63,12 @@ offered, affordable sponsor only, not a tactical-item substitution.
 The cold-shop request must restore the active sponsor without changing
 either revision. This driver does not measure the in-match sponsor
 effect, rendered UI, or Mac runtime.
+
+## Interrupted-round evidence
+
+The held-round audit accepts an exact previous settled archive and the
+two expected on-disk save hashes. It refuses a changed slot or a report
+at the wrong fixture. It preserves the managed score and any finished
+CPU games without simulating them or granting a payout. Keep generated
+archives outside Git and verify the private copy before resuming after
+an interruption.
