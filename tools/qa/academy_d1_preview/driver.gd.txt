@@ -1,4 +1,5 @@
 const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAReader=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
 const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
 const QAAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
 const QARuntime=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
@@ -92,5 +93,31 @@ func _launch() -> void:
 	wrong_frame.archive.body_sha256=fake_pin
 	if not _preview_ok(not QAStore._academy_d1_frame_shape(wrong_frame) and QAStore.stage_installed_academy_d1_frame(owner,body).is_empty() and not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"), "wrong source, unbound owner or live write"): return
 	print("ACADEMY_D1_DRAFT_FRAME_PASS exact wrong_source nonempty_pick extra_claim unbound")
+	var reader:=QAReader.new()
+	add_child(reader)
+	var frame_body:=QAStore._native_encoded(canonical)
+	if not _preview_ok(not frame_body.is_empty() and QAStore._academy_d1_frame_shape(QAOwner._bytes_value(frame_body)), "exact canonical wire round trip"): return
+	var job: Dictionary={"part":QAReader.ACADEMY_D1_COLD,"revision":QAStore.BaseArchive._hash(frame_body),
+		"page":payload.archive.source.source_sha256,"nonce":"academy native test nonce".sha256_text()}
+	var wire: String=QAReader._wire(job)
+	var args:=PackedStringArray([QAReader.ARG+Marshalls.utf8_to_base64(wire)])
+	if not _preview_ok(ClubCareer.same(QAReader.parse(args),job) and not reader.start_academy_d1_cold(frame_body) and not reader.verified_academy_d1_revision(frame_body), "bounded job or missing slot"): return
+	var malformed:=job.duplicate(true)
+	malformed.path="not an allowed argument"
+	if not _preview_ok(QAReader.parse(PackedStringArray([QAReader.ARG+Marshalls.utf8_to_base64(QAReader._wire(malformed))])).is_empty(), "extra job field accepted"): return
+	# Exact but deliberately non-career synthetic archive from the earlier test.
+	# This never writes through the production Store or grants a title.
+	var slot:=FileAccess.open(QAStore.INSTALLED_PATH,FileAccess.WRITE)
+	if not _preview_ok(slot!=null, "fresh synthetic frame slot"): return
+	slot.store_string(QAStore.INSTALLED_FORWARD_HEADER+QAStore.BaseArchive._hash(frame_body)+"\n")
+	slot.store_buffer(frame_body)
+	slot.close()
+	var slot_pin:=FileAccess.get_sha256(QAStore.INSTALLED_PATH)
+	if not _preview_ok(QAStore.raw()==frame_body and QAStore._installed_academy_d1_frame_source().is_empty() \
+			and not QAStore.worker_verify_academy_d1_frame({"frame":canonical,"older":{}}) \
+			and not reader.start_academy_d1_cold(frame_body) and not reader.verified_academy_d1_revision(frame_body) \
+			and FileAccess.get_sha256(QAStore.INSTALLED_PATH)==slot_pin and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),
+		"byte-valid but non-career predecessor gained trust or wrote a slot"): return
+	print("ACADEMY_D1_COLD_DISPATCH_PASS exact ticket missing noncareer no_write")
 	print("ACADEMY_D1_PREVIEW_PASS synthetic_basis_ordinals=4,6")
 	get_tree().quit()

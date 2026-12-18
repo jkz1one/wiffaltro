@@ -43,5 +43,14 @@ to an empty draft basis with the same source digest. Expect
 `ACADEMY_D1_DRAFT_FRAME_PASS exact wrong_source nonempty_pick extra_claim unbound`.
 An unrelated source digest, a stored pick, an extra entitlement claim
 or an unbound owner is refused. The game does not publish this frame yet.
-A future reader must re-derive the entire transition from the verified
+The fixed reader re-derives the entire transition from the verified
 native predecessor, not assume that the compact shape confers a title.
+
+The native cold-dispatch test checks the exact bounded worker ticket,
+rejects a path-injecting extra field, and denies a missing frame and a
+byte-valid handcrafted frame whose predecessor has no career. The synthetic
+negative-test slot and page are written only by the driver in the empty
+QA folder; this does not enable a production writer. Expect
+`ACADEMY_D1_COLD_DISPATCH_PASS exact ticket missing noncareer no_write`.
+No positive cold read of an earned Academy D1 draft was recorded. The parent
+does not yet adopt a successful Academy D1 proof into a playable draft.
