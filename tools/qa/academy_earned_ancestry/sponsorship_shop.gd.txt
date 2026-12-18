@@ -1,0 +1,133 @@
+const App = preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store = preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Adapter = preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const FRAME_LIMIT:=150000
+const ORIGINAL: String="user://season-v1.json"
+
+func check(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("SPONSOR_ANCESTRY_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _scope(app: Variant) -> bool:
+	return app.career_owner!=null and app._owned() and app.season!=null and app.career_owner.active=="ordinary" \
+		and app.career_owner.current_ordinal()==2 and app.season.league_rules.get("league")=="sponsorship" \
+		and app.career_owner.common.aggregate.titles.get("0",false) \
+		and not FileAccess.file_exists(ORIGINAL) and not FileAccess.file_exists(Store.PATH)
+
+func _stage(app: Variant,old_wire: PackedByteArray,label: String) -> bool:
+	var primary:=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)
+	var backup:=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")
+	if not check(_scope(app) and primary!=old_wire and backup==old_wire and app.retained==null \
+		and not FileAccess.file_exists(Store.INSTALLED_PATH+".tmp"),"native exact write and previous backup "+label): return false
+	print("SPONSOR_ANCESTRY_STAGE ",label," sha=",FileAccess.get_sha256(Store.INSTALLED_PATH))
+	return true
+
+func _choose(app: Variant,index: int) -> String:
+	var offers: Array[String]=app.season.offers()
+	var candidate: String=offers[0]
+	var best: int=-1
+	for id: String in offers:
+		var player: PlayerDefinition=app.season.player_definition(id)
+		if player==null: continue
+		var score: int=player.contact*3+player.power*2
+		if index==0: score+=player.control*6
+		# Pick the next best authored bat for slots not opening the game.
+		if score>best:
+			best=score; candidate=id
+	return candidate
+
+func _launch() -> void:
+	printerr("SPONSOR_TIMING app_boot_ms=",Time.get_ticks_msec())
+	var request: String=FileAccess.get_file_as_string("user://sponsor-ancestry-request.txt").strip_edges()
+	var words:=request.split(" ",false)
+	if not check(OS.get_user_data_dir().contains("/wiffaltro-academy-ancestry-qual.") \
+		and OS.get_user_data_dir().contains("/wiffaltro-academy-ancestry-qual.shop-") \
+		and Store.LeagueAdmission.starter_player() and words.size()==2 and words[0] in ["shop","cold-shop"] \
+		and not FileAccess.file_exists(ORIGINAL) and not FileAccess.file_exists(Store.PATH) \
+		and FileAccess.get_sha256(Store.INSTALLED_PATH)==words[1] and words[1].length()==64,
+		"exact pinned isolated installed frontier"): return
+	var prior:=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)
+	var backup:=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")
+	var app:=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var reload_ms:=Time.get_ticks_msec()
+	printerr("SPONSOR_TIMING before_continue_ms=",reload_ms)
+	app.reload_save()
+	printerr("SPONSOR_TIMING returned_continue_ms=",Time.get_ticks_msec()-reload_ms)
+	for wait_frames: int in range(FRAME_LIMIT):
+		if not app.installed_dugout_d1_reading() and not app.mixed_continue_running() and not app._busy: break
+		await get_tree().physics_frame
+	if not check(app.career_owner!=null and app._owned() and not backup.is_empty() \
+		and FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)==prior \
+		and FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")==backup,"strict native Continue kept both slot revisions"): return
+
+	if not check(_scope(app) and app.season.round_index>=1 and app.season.phase==SeasonState.Phase.REGULAR
+			and app.season.physical.pending.is_empty(), "earned settled Sponsorship checkpoint"): return
+	var initial: Dictionary = app.season.build._bank.view()
+	if words[0]=="cold-shop":
+		if not check(initial.sponsors.size()==1 and initial.capacity=={"held":2,"sponsors":6}
+				and app.career_owner.common.aggregate.titles=={"0":true}, "cold exact paid sponsor"): return
+		print("SPONSOR_SHOP_COLD_PASS ", JSON.stringify({"primary":words[1],"cash":initial.cash,
+			"active":initial.sponsors[0].item,"round":app.season.round_index,"results":app.season.results.size()}))
+		await _shutdown(app)
+		return
+	if not check(initial.sponsors.is_empty() and not app.season.build._visit.open, "untouched shop visit"): return
+	var settled: Array = app.season.results.duplicate(true)
+	var club_rewards: Dictionary = app.season.build._bank._state.rewards.duplicate(true)
+	app.open_shop()
+	await get_tree().process_frame
+	if not _stage(app,prior,"shop-open"): return
+	var window: SeasonShopWindow
+	for child: Node in app.menu.get_children():
+		if child is SeasonShopWindow and not child.is_queued_for_deletion(): window=child
+	if not check(window!=null and window.visible and app.season.build._visit.open
+			and initial.cash==app.season.build.cash() and initial.capacity=={"held":2,"sponsors":6},
+			"native shop and six sponsor slots open with Cash unchanged"): return
+	var choices: Array[String] = []
+	var purchase: Button
+	for node: Node in window.find_children("*","Button",true,false):
+		if not node is Button or node.is_queued_for_deletion() or not node.has_meta("shop_command"): continue
+		var command: Dictionary = node.get_meta("shop_command")
+		if command.op!="sponsor_buy" or command.replace!="": continue
+		var offer: String = app.season.build._visit.offers[command.offer]
+		if offer not in choices: choices.append(offer)
+		if purchase==null and not node.disabled and node.get_meta("shop_quote",{}).get("ok",false): purchase=node
+	if purchase==null:
+		print("SPONSOR_SHOP_NO_AFFORDABLE_OFFER ",JSON.stringify({"offers":choices,"cash":initial.cash}))
+		await _shutdown(app)
+		return
+	prior=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)
+	backup=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")
+	var cmd: Dictionary = purchase.get_meta("shop_command")
+	var item: String = app.season.build._visit.offers[cmd.offer]
+	var quoted: Dictionary = purchase.get_meta("shop_quote").after.wallet
+	purchase.pressed.emit()
+	if not check(window._confirm.visible and not window._pending.is_empty(),"native confirmation"): return
+	window._confirm.canceled.emit(); window._confirm.hide()
+	if not check(FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)==prior
+			and FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")==backup
+			and window._pending.is_empty(),"cancel leaves both writes unchanged"): return
+	purchase.pressed.emit()
+	if not check(window._confirm.visible and not window._pending.is_empty(),"native confirmation after cancel"): return
+	window._confirm.confirmed.emit(); window._confirm.hide()
+	if not _stage(app,prior,"shop-paid"): return
+	var actual: Dictionary = app.season.build._bank.view()
+	var paid: PackedByteArray = FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)
+	if not check(actual.sponsors.size()==1 and actual.sponsors[0].item==item
+			and ClubCareer.same(quoted,actual) and initial.cash>actual.cash
+			and ClubCareer.same(settled,app.season.results) and ClubCareer.same(club_rewards,app.season.build._bank._state.rewards)
+			and app.career_owner.common.aggregate.titles=={"0":true}
+			and not app.commit_shop(cmd) and FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)==paid,
+			"exact sponsor receipt, earlier results intact, duplicate debit refused"): return
+	print("SPONSOR_SHOP_CHECKOUT_PASS ",JSON.stringify({"active":item,"before":initial.cash,"after":actual.cash,
+		"primary":FileAccess.get_sha256(Store.INSTALLED_PATH),"backup":FileAccess.get_sha256(Store.INSTALLED_PATH+".bak"),
+		"round":app.season.round_index,"results":app.season.results.size()}))
+	await _shutdown(app)
+
+func _shutdown(app: Variant) -> void:
+	app.queue_free()
+	await get_tree().process_frame
+	get_tree().quit()

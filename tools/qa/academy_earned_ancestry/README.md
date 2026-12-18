@@ -52,3 +52,14 @@ engine boot, Continue, native match launch, managed-game save, and
 round resume. A whole-round wall time is not a load-time measurement.
 The instrumentation adds observations only, without altering the save
 schema, simulation, payout, or league availability.
+
+## Sponsor checkout and process restart
+
+The Shop driver requires a separate generated profile cloned from an
+independently verified paid Sponsorship round. Use the primary save
+digest and the shop request to exercise the real offer and checkout
+buttons. Cancel and repeat must be write-inert. It accepts a naturally
+offered, affordable sponsor only, not a tactical-item substitution.
+The cold-shop request must restore the active sponsor without changing
+either revision. This driver does not measure the in-match sponsor
+effect, rendered UI, or Mac runtime.
