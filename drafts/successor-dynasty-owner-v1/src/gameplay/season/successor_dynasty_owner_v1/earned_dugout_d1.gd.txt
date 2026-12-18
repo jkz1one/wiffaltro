@@ -672,7 +672,7 @@ static func _restore_after_picks(staged: Dictionary, value: Dictionary, installe
 
 
 static func restore_draft_from_pages(head: PackedByteArray, pages: Array[PackedByteArray], value: Dictionary, installed_forward_first: bool=false) -> SeasonState:
-	var staged:=_draft_birth_from_pages(head,pages,installed_forward_first)
+	var staged:=_draft_birth_from_pages(head,pages,installed_forward_first,installed_forward_first and pages.size()>1)
 	return null if staged.is_empty() else _restore_after_picks(staged,value,installed_forward_first)
 
 
@@ -695,7 +695,6 @@ static func completed_current(active: Dictionary, session: SeasonState) -> Dicti
 # Reuse the exact completion reducer only for these installed ordered careers.
 static func completed_current_for_tier(active: Dictionary, session: SeasonState, tier: int) -> Dictionary:
 	if tier not in [1,2,3]: return {}
-	var ordinal: int=tier+1
 	var finish:=close_destination(session)
 	if finish.is_empty() or session.career==null: return {}
 	var api:=Archive._owner()
@@ -704,14 +703,21 @@ static func completed_current_for_tier(active: Dictionary, session: SeasonState,
 			or not active.get("common") is Dictionary or not active.get("ordinary") is Dictionary: return {}
 	var state: Dictionary=active.ordinary_state
 	var common: Dictionary=active.common
+	# A retry adds a career season, not a difficulty. The already-proven
+	# ordered D1 birth fixes this ordinal; higher tiers keep the old contract.
+	var ordinal: int=tier+1
+	if tier==1:
+		if not c.whole(state.get("ordinal"),2,ClubCareer.MAX_RUNS): return {}
+		ordinal=int(state.ordinal)
+	var previous: int=ordinal-1
 	if state.get("status")!="active" or not c.whole(state.get("ordinal"),ordinal,ordinal) or state.get("proposal")!={} \
 			or state.get("last_close")!={} or not state.get("lineage") is String \
-			or not c.whole(common.get("sequence"),tier,tier) or not common.get("aggregate") is Dictionary \
-			or not c.same(common.get("cursors"),{"ordinary":tier,"dynasty":0}): return {}
+			or not c.whole(common.get("sequence"),previous,previous) or not common.get("aggregate") is Dictionary \
+			or not c.same(common.get("cursors"),{"ordinary":previous,"dynasty":0}): return {}
 	if not c.same(api.Adapter.Ordinary.capture(session),active.ordinary) \
 			or not api.Common._starter_dugout_paid_terminal(session): return {}
 	var basis: Dictionary=session.career.start_basis
-	if basis.get("lineage")!=state.lineage or basis.get("ordinal")!=ordinal or basis.get("common_sequence")!=tier \
+	if basis.get("lineage")!=state.lineage or basis.get("ordinal")!=ordinal or basis.get("common_sequence")!=previous \
 			or state.get("start_basis_sha256")!=Life.digest(basis) \
 			or basis.get("common_sha256")!=Life.digest(common.aggregate): return {}
 	var id: String="%s:%d:close"%[state.lineage,ordinal]
@@ -731,7 +737,7 @@ static func completed_current_for_tier(active: Dictionary, session: SeasonState,
 	return image
 
 static func restore_completed_from_pages(head: PackedByteArray, pages: Array[PackedByteArray], value: Dictionary) -> SeasonState:
-	var staged:=_draft_birth_from_pages(head,pages,true)
+	var staged:=_draft_birth_from_pages(head,pages,true,pages.size()>1)
 	if staged.is_empty() or not value.get("ordinary") is Dictionary: return null
 	var active: Dictionary=staged.current.duplicate(true)
 	active.ordinary=value.ordinary
