@@ -1,0 +1,72 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const QA_FRAME: String="user://academy-d1-native-test-frame.json"
+
+func _require(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("ACADEMY_D1_POST_FRAME_FAIL ",message)
+	get_tree().quit(3)
+	return false
+
+func _evidence(file: String) -> Variant:
+	return JSON.parse_string(FileAccess.get_file_as_string("user://"+file))
+
+func _launch() -> void:
+	if not _require(OS.get_user_data_dir().contains("/wiffaltro-academy-d1-post-frame.") and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"isolated profile"): return
+	if FileAccess.file_exists(QA_FRAME):
+		_verify_frame()
+	else:
+		_stage_frame()
+
+func _stage_frame() -> void:
+	var raw: Variant=_evidence("academy-d1-two-rounds-qa.json")
+	if not _require(raw is Dictionary and raw.get("scope")=="synthetic_no_career_write","exact regular source"): return
+	var basis: Dictionary=raw.basis
+	var cursor:=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+	var archive: Dictionary={"kind":QAOwner.Common.ACADEMY_D1_ARCHIVE,"source":cursor.retry_page("QA frame shape only".to_utf8_buffer()),"body_bytes":1,"body_sha256":basis.archive_origin.sha256}
+	var regular: Array=raw.rounds.duplicate(true)
+	for i: int in range(2,10):
+		var date: Variant=_evidence("academy-d1-date%d-stage2-qa.json"%i)
+		if not _require(date is Dictionary and date.get("scope")==raw.scope and ClubCareer.same(date.basis,basis) and ClubCareer.same(date.picks,raw.picks),"regular report provenance"): return
+		regular.append(date.pending)
+	var base:=QAStore._academy_d1_draft_frame(archive,basis,raw.picks)
+	var frame:=QAStore._academy_d1_regular_frame(base,regular,{})
+	if not _require(not frame.is_empty(),"all ten dates required"): return
+	for fixture: int in [31,32]:
+		var evidence: Variant=_evidence("academy-d1-date%d-stage%d-qa.json"%[fixture,int(fixture==31)])
+		if not _require(evidence is Dictionary and evidence.get("scope")==raw.scope and ClubCareer.same(evidence.basis,basis) and ClubCareer.same(evidence.picks,raw.picks),"postseason report provenance"): return
+		var report: Dictionary=evidence.pending
+		var active:=QAStore._advance_academy_d1_post(frame,{"human":report.human,"reports":[]},false)
+		if not _require(not active.is_empty(),"managed game held"): return
+		if fixture==31:
+			if not _require(QAStore._advance_academy_d1_post(active,active.post.held,true).is_empty(),"payout before sibling"): return
+			active=QAStore._advance_academy_d1_post(active,report,false)
+		if not _require(not active.is_empty(),"native CPU appended"): return
+		frame=QAStore._advance_academy_d1_post(active,report,true)
+		if not _require(not frame.is_empty() and QAStore._advance_academy_d1_post(frame,report,true).is_empty(),"payment staged only once"): return
+	var wire:=QAStore._native_materialize(frame,true)
+	if not _require(not wire.is_empty() and QAStore._academy_d1_frame_shape(wire.value),"canonical playoff bytes"): return
+	var file:=FileAccess.open(QA_FRAME,FileAccess.WRITE)
+	if not _require(file!=null,"test frame output"): return
+	file.store_buffer(wire.bytes)
+	file.close()
+	print("ACADEMY_D1_POST_FRAME_CREATED ",FileAccess.get_sha256(QA_FRAME))
+	get_tree().quit()
+
+func _verify_frame() -> void:
+	var raw:=FileAccess.get_file_as_bytes(QA_FRAME)
+	var started:=Time.get_ticks_msec()
+	var frame: Variant=QAOwner._bytes_value(raw)
+	if not _require(QAStore._academy_d1_frame_shape(frame) and frame.version==6,"cold exact test frame shape"): return
+	var draft:=QAStore._replay_academy_d1_draft(frame,frame.basis)
+	var checked:=QAStore._verify_academy_d1_progress(frame,draft)
+	if not _require(not checked.is_empty(),"native regular and playoff reconstruction"): return
+	var season: SeasonState=checked.session
+	var view:=QAStore._academy_d1_progress_view(raw,0,checked)
+	var postseason: Array=season.results.slice(30).map(func(row: Dictionary) -> Array: return [row.id,row.away_runs,row.home_runs])
+	if not _require(season.phase==SeasonState.Phase.COMPLETE and season.results.size()==33 and season.player_results.size()==12 \
+		and season.champion==1 and season.cash()==180 and not view.finish.club_won and not view.opening.can_play \
+		and ClubCareer.same(postseason,[[31,4,5],[30,5,15],[32,2,12]]) and not FileAccess.file_exists(QAStore.INSTALLED_PATH) \
+		and FileAccess.get_file_as_bytes(QA_FRAME)==raw,"exact runner-up and closed loop"): return
+	print("ACADEMY_D1_POST_FRAME_PASS 33_scores cash=180 runner_up no_career_write strict_ms=",Time.get_ticks_msec()-started)
+	get_tree().quit()
