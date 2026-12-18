@@ -18935,6 +18935,7 @@ static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dicti
 	if saving or _ticket!=null or expected.is_empty() or not _installed_dugout_d1_lane() or not FileAccess.file_exists(CAREER_CHECKPOINT_IMAGE): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.get("bytes")!=expected: return {}
+	if source.has("doubleheader_d2"): return _open_doubleheader_d2_managed_checkpoint(expected,source)
 	if source.has("named_base") and EarnedNamedBase.target(source.named_base)=="doubleheader":
 		if EarnedNamedBase.doubleheader_base_retry(source.named_base) or EarnedNamedBase.doubleheader_d1(source.named_base):
 			return _open_earned_external_checkpoint(expected,source)
@@ -20097,6 +20098,94 @@ static func _doubleheader_d2_warm_prefix(warm: Dictionary,source: Dictionary,pai
 		and EarnedNamedBase.Paired._earned_d2_rematch_context(prefix) else null
 
 
+# First managed hold of a later regular round only. Imported, paid, CPU
+# and playoff states continue through their existing readers on a miss.
+const DOUBLEHEADER_D2_HELD_CHECKPOINT_DOMAIN: String="wiffaltro:doubleheader-d2-managed-hold:v1"
+
+static func _doubleheader_d2_held_checkpoint_pins(read: Dictionary) -> PackedStringArray:
+	var paid: Variant=read.get("paid")
+	var held: Variant=read.get("held")
+	if not paid is Array or paid.is_empty() or paid.size()>=10 or not held is Dictionary \
+			or not EarnedNamedBase.Paired.bound_shape(held) or not held.reports.is_empty(): return PackedStringArray()
+	var head:=BaseArchive._head(read.head_bytes)
+	return PackedStringArray(head.pages) if head.get("ordinal")==5 and head.pages.size()==4 else PackedStringArray()
+
+
+static func _doubleheader_d2_held_checkpoint_shape(prefix: SeasonState,read: Dictionary) -> bool:
+	if prefix==null or prefix.career==null or prefix.physical==null or not prefix.league_live \
+			or _doubleheader_d2_held_checkpoint_pins(read).is_empty() or prefix.phase!=SeasonState.Phase.REGULAR \
+			or prefix.round_index!=read.paid.size() or prefix.results.size()!=3*prefix.round_index \
+			or prefix.player_results.size()!=prefix.round_index or prefix.pending_fixture().get("id")!=3*prefix.round_index \
+			or prefix.physical.cursor!=2*prefix.round_index or prefix.physical.projecting \
+			or not prefix.physical.pending.is_empty() or not prefix.physical.needed.is_empty() or not prefix.physical.error.is_empty() \
+			or not EarnedNamedBase._doubleheader_d2_origin_matches(read.head_bytes,prefix) \
+			or not Codec.same(prefix.picks,read.picks) or not prefix.career.start_basis.has("archive_origin") \
+			or not CareerCheckpointCodec.CommonStart.detached_earned_doubleheader_d2(prefix.career.start_basis) \
+			or not CareerCheckpointCodec.CommonStart.valid(prefix.career.start_basis): return false
+	var reports: Array=[]
+	for row: Dictionary in read.paid: reports.append_array(row.reports)
+	return Codec.same(prefix.physical.reports,reports)
+
+
+static func _doubleheader_d2_held_checkpoint_frame(image: PackedByteArray,credits: int) -> PackedByteArray:
+	if image.is_empty() or image.size()>CAREER_CHECKPOINT_LIMIT or credits<0: return PackedByteArray()
+	var compressed:=image.compress(FileAccess.COMPRESSION_ZSTD)
+	return PackedByteArray() if compressed.is_empty() else var_to_bytes([image.size(),credits,compressed])
+
+
+static func _doubleheader_d2_held_checkpoint_unpack(frame: PackedByteArray,read: Dictionary) -> Dictionary:
+	if frame.is_empty() or frame.size()>CAREER_CHECKPOINT_LIMIT: return {}
+	var values: Variant=bytes_to_var(frame)
+	if not values is Array or values.size()!=3 or not values[0] is int or not values[1] is int \
+			or not values[2] is PackedByteArray or values[0]<=0 or values[0]>CAREER_CHECKPOINT_LIMIT or values[1]<0: return {}
+	var image: PackedByteArray=values[2].decompress(values[0],FileAccess.COMPRESSION_ZSTD)
+	if image.size()!=values[0]: return {}
+	var plain:=CareerCheckpointCodec.hydrate_checkpoint_image(image,_doubleheader_d2_held_checkpoint_shape.bind(read))
+	if plain==null: return {}
+	var prefix: SeasonState=EarnedNamedBase.Paired.PrivateEarnedD2Opening.new()
+	if not CareerCheckpointCodec.install_fields(prefix,CareerCheckpointCodec.FIELDS,CareerCheckpointCodec.data_fields(plain,CareerCheckpointCodec.FIELDS)): return {}
+	for key: String in CareerCheckpointCodec.OBJECTS: prefix.set(key,plain.get(key))
+	if not EarnedNamedBase.Paired._earned_d2_rematch_context(prefix): return {}
+	return {"session":prefix,"credits":values[1]}
+
+
+static func _doubleheader_d2_held_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+	if expected!=_installed_doubleheader_d2_bound.get("bytes") or not _installed_dugout_d1_lane() or not _matches(expected): return false
+	var source:=_installed_dugout_d1_source()
+	return source.get("bytes")==expected and _doubleheader_d2_held_checkpoint_pins(source.get("doubleheader_d2",{}))==pins
+
+
+static func _remember_doubleheader_d2_managed_checkpoint(expected: PackedByteArray,prefix: SeasonState,credits: int) -> void:
+	var source:=_installed_dugout_d1_source()
+	if source.get("bytes")!=expected: return
+	var read: Dictionary=source.get("doubleheader_d2",{})
+	var pins:=_doubleheader_d2_held_checkpoint_pins(read)
+	if pins.is_empty(): return
+	var image:=CareerCheckpointCodec.capture_checkpoint_image(prefix,_doubleheader_d2_held_checkpoint_shape.bind(read))
+	var frame:=_doubleheader_d2_held_checkpoint_frame(image,credits)
+	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,DOUBLEHEADER_D2_HELD_CHECKPOINT_DOMAIN,
+		CAREER_CHECKPOINT_LIMIT,expected,pins,frame,_doubleheader_d2_held_checkpoint_current.bind(expected,pins))
+
+
+static func _open_doubleheader_d2_managed_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
+	var read: Dictionary=source.doubleheader_d2
+	var pins:=_doubleheader_d2_held_checkpoint_pins(read)
+	if pins.is_empty(): return {}
+	var frame:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,DOUBLEHEADER_D2_HELD_CHECKPOINT_DOMAIN,
+		CAREER_CHECKPOINT_LIMIT,expected,pins)
+	var proof:=_doubleheader_d2_held_checkpoint_unpack(frame,read)
+	if proof.is_empty(): return {}
+	var prefix: SeasonState=proof.session
+	var draft: SeasonState=Adapter.OrdinaryRuntime.create_earned_doubleheader_d2_draft(prefix.career.start_basis)
+	if not EarnedNamedBase._apply_doubleheader_d2_draft_picks(draft,read.picks) or not _matches(expected): return {}
+	var checked:=_installed_dugout_d1_source()
+	if checked.get("bytes")!=expected or checked.get("pages")!=source.pages: return {}
+	_invalidate()
+	var view:=_bind_installed_doubleheader_d2(expected,read.head_bytes,draft,proof.credits,read.held,{},read.paid.size())
+	_installed_doubleheader_d2_bound.d2_warm={"session":prefix,"bytes":expected.duplicate(),"head":read.head_bytes,"pin":source.pin}
+	return view
+
+
 static func _open_installed_doubleheader_d2_game(app: Variant,expected: PackedByteArray) -> bool:
 	if not _installed_dugout_d1_entry_app(app) or _ticket!=null: return false
 	var bound:=_installed_doubleheader_d2_bound
@@ -20157,6 +20246,7 @@ static func _save_installed_doubleheader_d2_game(app: Variant,expected: PackedBy
 	if pristine!=null:
 		_installed_doubleheader_d2_bound.d2_warm={"session":pristine,"bytes":stage.bytes.duplicate(),
 			"head":read.head_bytes,"pin":source.pin}
+		_remember_doubleheader_d2_managed_checkpoint(stage.bytes,pristine,bound.credits)
 	return view
 
 
