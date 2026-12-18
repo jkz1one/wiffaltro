@@ -339,10 +339,80 @@ func apply_academy_d1_shop(command: Dictionary) -> bool:
 	super.adopt_build(next)
 	return build==next and career.sync(self)
 
+# A seeded bracket supplies its exact managed semifinal (30 or 31)
+# or final (32). The ordinary owner entry still cannot use this draft.
+func academy_d1_managed_postseason_fixture() -> Dictionary:
+	if not _academy_d1_postseason_identity() or build.pack_pending() or physical.projecting \
+		or not physical.pending.is_empty() or not physical.needed.is_empty() or not physical.error.is_empty() \
+		or physical.cursor!=physical.reports.size(): return {}
+	var fixture:=pending_fixture()
+	if fixture.is_empty() or (fixture.home==0)==(fixture.away==0) or not academy_fixture_ready(fixture): return {}
+	if phase==Phase.SEMIFINAL:
+		if results.size()!=30 or player_results.size()!=10 or physical.cursor!=20: return {}
+	elif phase==Phase.FINAL:
+		if results.size()!=32 or player_results.size()!=11 or physical.cursor!=21 or fixture.get("id")!=32: return {}
+	else: return {}
+	return fixture
+
+func _academy_d1_postseason_identity() -> bool:
+	if not (career!=null and CommonStart.detached_academy_d1(career.start_basis) and CommonStart.valid(career.start_basis) \
+		and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",1)) and league_live and round_index==10 \
+		and picks.size()==4 and build!=null and build.d1_pricing_valid() and physical!=null and opponents!=null \
+		and opponents.clubs.size()==5 and champion==-1 and playoff_seeds.size()==4 and semifinals.size()==2): return false
+	var ranked: Array=standings().slice(0,4).map(func(row: Dictionary) -> int: return int(row.team))
+	if not ClubCareer.same(ranked,playoff_seeds): return false
+	for i: int in 2:
+		if not ClubCareer.same(semifinals[i],{"id":30+i,"round":10,"home":ranked[i],"away":ranked[3-i]}): return false
+	return true
+
+func preview_academy_d1_postseason() -> MatchState:
+	if academy_d1_managed_postseason_fixture().is_empty(): return null
+	set_meta("academy_d1_postseason_preview",true)
+	var match_state:=super.make_match()
+	remove_meta("academy_d1_postseason_preview")
+	return match_state
+
+func project_academy_d1_postseason(pending: Dictionary) -> Dictionary:
+	var fixture:=academy_d1_managed_postseason_fixture()
+	if fixture.is_empty() or not preload("evidence_boundary.gd").pending_shape(pending,league_rules,build.pitch_catalog_signature()) \
+		or pending.human[0]!=fixture.id or pending.reports.size()>(1 if phase==Phase.SEMIFINAL else 0): return {}
+	if not pending.reports.is_empty() and pending.reports[0].fixture!=61-int(fixture.id): return {}
+	var candidate: SeasonState=_fork_materialized_live(load("res://src/gameplay/season/successor_live_play_v1/codec.gd"))
+	if candidate==null: return {}
+	candidate.set_meta("academy_d1_postseason_result",int(fixture.id))
+	var native:=preload("res://src/gameplay/season/successor_league_general_v2/pending.gd")
+	var projection:=native._project_candidate(candidate,pending.duplicate(true))
+	if projection.has("error"): return {}
+	if projection.has("fixture"):
+		return projection if candidate.academy_d1_postseason_cpu(projection.fixture) else {}
+	candidate.remove_meta("academy_d1_postseason_result")
+	if phase==Phase.SEMIFINAL:
+		return projection if candidate.phase==Phase.FINAL and candidate.results.size()==32 \
+			and candidate.player_results.size()==11 and candidate.physical.cursor==21 else {}
+	return projection if candidate.phase==Phase.COMPLETE and candidate.results.size()==33 \
+		and candidate.player_results.size()==12 and candidate.physical.cursor==21 else {}
+
+func _academy_d1_postseason_result_scope() -> bool:
+	if not _academy_d1_postseason_identity() or not physical.projecting or not physical.pending.is_empty(): return false
+	var id: int=int(get_meta("academy_d1_postseason_result",-1))
+	if phase==Phase.SEMIFINAL:
+		return id in [30,31] and physical.cursor==20 and physical.reports.size() in [20,21] \
+			and ((results.size()==30 and player_results.size()==10) or (results.size()==31 and player_results.size()==11))
+	return phase==Phase.FINAL and id==32 and results.size()==32 and player_results.size()==11 \
+		and physical.cursor==21 and physical.reports.size()==21
+
+func academy_d1_postseason_cpu(fixture: Dictionary) -> bool:
+	if phase!=Phase.SEMIFINAL or not _academy_d1_postseason_result_scope() or results.size()!=31 \
+		or not physical.error.is_empty() or fixture.get("home",0)==0 or fixture.get("away",0)==0: return false
+	var id: int=61-int(get_meta("academy_d1_postseason_result"))
+	return fixture.get("id")==id and ClubCareer.same(fixture,SeasonVenues.fixture_for_id(self,id))
+
 func league_context_consistent() -> bool:
 	if career!=null and CommonStart.detached_academy_d1(career.start_basis):
 		if has_meta("academy_d1_opening_projection"): return _academy_d1_regular_ready()
 		if has_meta("academy_d1_opening_result"): return _academy_d1_opening_result_scope()
+		if has_meta("academy_d1_postseason_preview"): return not academy_d1_managed_postseason_fixture().is_empty()
+		if has_meta("academy_d1_postseason_result"): return _academy_d1_postseason_result_scope()
 		return has_meta("academy_d1_preview_pick") and phase==SeasonState.Phase.DRAFT \
 			and CommonStart.valid(career.start_basis) and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",1))
 	if career!=null and CommonStart.detached_earned_doubleheader_d2(career.start_basis):
@@ -588,6 +658,10 @@ func _begin_playoffs() -> bool:
 # Materialized saves admit exact whole numeric IDs, including JSON floats.
 func _prepare_final() -> bool:
 	var playoffs: Script=preload("res://src/gameplay/season/successor_live_play_v1/playoffs.gd")
+	if int(get_meta("academy_d1_postseason_result",-1)) in [30,31] and _academy_d1_postseason_identity():
+		return phase==Phase.SEMIFINAL and results.size()==32 and player_results.size()==11 \
+			and physical.projecting and physical.cursor==21 and physical.reports.size()==21 \
+			and final_fixture.is_empty() and playoffs.seed_final(self)
 	if physical!=null and physical.projecting and league_live and career!=null \
 			and (CommonStart.detached_earned_dugout_d4(career.start_basis) \
 				or CommonStart.detached_dugout_d4_retry_opening(career.start_basis)):
