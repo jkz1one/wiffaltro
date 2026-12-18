@@ -83,6 +83,14 @@ the preflight does not trust claims inside it, discover required pins or admit
 a save to the game. Passing it is not a release approval, game verification,
 or permission to transfer the archive.
 
+For an ordinary Dugout D1 primary, add `--dugout-d1-runtime-catalog` with the
+gameplay fingerprint measured independently in the exact target build. This
+optional preflight checks the primary stamp after its byte pin. A mismatch
+means this archived primary cannot be used to test current ordinary Continue
+as-is. A match is not proof that its archive pages, history or backup can
+reopen; still run the normal game validator. Never use an archive's own
+fingerprint as evidence of the target runtime or change a stamp to pass.
+
 
 After the exact pins are confirmed, the optional `--make-isolated-profile`
 stages just the two slots and pinned pages in a new private Linux QA data

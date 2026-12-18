@@ -26,12 +26,43 @@ def parse_digest(value):
     return value
 
 
-def _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, profile):
+def _unique_json_object(pairs):
+    value = {}
+    for name, element in pairs:
+        if name in value:
+            raise ValueError("duplicate JSON key in Dugout D1 primary")
+        value[name] = element
+    return value
+
+
+def _check_dugout_d1_catalog(raw, expected):
+    header, checksum, body = raw.split(b"\n", 2)
+    if (header != b"WIFFALTRO-INSTALLED-CAREER-FORWARD-V1"
+            or checksum != hashlib.sha256(body).hexdigest().encode("ascii")):
+        raise ValueError("unrecognized Dugout D1 envelope")
+    value = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_json_object)
+    if (not isinstance(value, dict) or type(value.get("version")) is not int
+            or value["version"] not in (1, 2)
+            or value.get("kind") != "installed-forward-dugout-d1-draft-v1"):
+        raise ValueError("expected an ordinary Dugout D1 primary")
+    current = value.get("current")
+    ordinary = current.get("ordinary") if isinstance(current, dict) else None
+    stamped = ordinary.get("game_catalog") if isinstance(ordinary, dict) else None
+    if not isinstance(stamped, str) or not HASH.fullmatch(stamped):
+        raise ValueError("missing or malformed Dugout D1 catalog stamp")
+    if stamped != expected:
+        raise ValueError("Dugout D1 primary catalog differs from the target runtime")
+
+
+def _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, profile,
+                  dugout_d1_catalog=None):
     for digest in (archive_sha256, primary_sha256, backup_sha256, *pages):
         if not HASH.fullmatch(digest):
             raise ValueError("invalid SHA-256 pin")
     if len(set(pages)) != len(pages) or len(pages) > 128:
         raise ValueError("duplicate required page or too many required pages")
+    if dugout_d1_catalog is not None and not HASH.fullmatch(dugout_d1_catalog):
+        raise ValueError("invalid Dugout D1 runtime catalog")
     expected = {SLOT: primary_sha256, SLOT + ".bak": backup_sha256}
     expected.update({f"{PAGES}/{digest}.json": digest for digest in pages})
     # No symlinks or special files as the bundle itself, including a file
@@ -74,10 +105,13 @@ def _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, pr
                     fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                                  0o600)
                     output = os.fdopen(fd, "wb")
+                primary = bytearray() if dugout_d1_catalog is not None and item.filename == SLOT else None
                 with output if output is not None else nullcontext(), archive.open(item) as member:
                     sha256 = hashlib.sha256()
                     for block in iter(lambda: member.read(128 * 1024), b""):
                         sha256.update(block)
+                        if primary is not None:
+                            primary.extend(block)
                         if output is not None:
                             output.write(block)
                     digest = sha256.hexdigest()
@@ -85,25 +119,34 @@ def _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, pr
                 # identify committed slots and immutable archive pages.
                 if item.filename in expected and digest != expected[item.filename]:
                     raise ValueError("slot or page SHA-256 does not match")
+                if primary is not None:
+                    _check_dugout_d1_catalog(primary, dugout_d1_catalog)
         stream.seek(0)
         if hashlib.file_digest(stream, "sha256").hexdigest() != archive_sha256:
             raise ValueError("bundle changed during check")
-    return {"slots": 2, "pages": len(pages), "archive_sha256": archive_sha256,
-            "scope": "byte custody only; game verification still required"}
+    result = {"slots": 2, "pages": len(pages), "archive_sha256": archive_sha256,
+              "scope": "byte custody only; game verification still required"}
+    if dugout_d1_catalog is not None:
+        result["ordinary_dugout_d1_catalog_matches"] = True
+    return result
 
 
-def check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages):
+def check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, *,
+                 dugout_d1_catalog=None):
     """Verify byte custody only. Do not create a profile or grant game admission."""
-    return _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, None)
+    return _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, None,
+                         dugout_d1_catalog)
 
 
-def make_isolated_profile(path, archive_sha256, primary_sha256, backup_sha256, pages):
+def make_isolated_profile(path, archive_sha256, primary_sha256, backup_sha256, pages, *,
+                          dugout_d1_catalog=None):
     """Copy only pinned members into a new private Linux QA data root."""
     root = Path(tempfile.mkdtemp(prefix="wiffaltro-qa-data-", dir="/tmp"))
     try:
         profile = root / FORWARD_PROFILE
         profile.mkdir(mode=0o700)
-        report = _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, profile)
+        report = _check_bundle(path, archive_sha256, primary_sha256, backup_sha256, pages, profile,
+                               dugout_d1_catalog)
     except BaseException:
         shutil.rmtree(root)
         raise
@@ -119,13 +162,16 @@ def main():
     parser.add_argument("--backup-sha256", required=True, type=parse_digest)
     parser.add_argument("--page", action="append", default=[], type=parse_digest,
                         help="repeat for each required archived page digest, from the independent custody record")
+    parser.add_argument("--dugout-d1-runtime-catalog", type=parse_digest,
+                        help="compare only an ordinary Dugout D1 primary with a fingerprint measured independently in the target build")
     parser.add_argument("--make-isolated-profile", action="store_true",
                         help="copy only verified members to a new private Linux QA data root")
     args = parser.parse_args()
     try:
         prepare = make_isolated_profile if args.make_isolated_profile else check_bundle
         result = prepare(
-            args.bundle, args.zip_sha256, args.head_sha256, args.backup_sha256, args.page)
+            args.bundle, args.zip_sha256, args.head_sha256, args.backup_sha256, args.page,
+            dugout_d1_catalog=args.dugout_d1_runtime_catalog)
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError) as err:
         parser.exit(2, f"Bundle preflight failed: {err}\n")
     print(json.dumps(result, sort_keys=True))
