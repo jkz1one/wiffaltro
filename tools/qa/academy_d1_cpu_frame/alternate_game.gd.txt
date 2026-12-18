@@ -1,0 +1,170 @@
+const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QARuntime=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const QAStart=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+
+func _live_ok(ok: bool,why: String) -> bool:
+	if ok: return true
+	printerr("ACADEMY_D1_POSTSEASON_FAIL ",why)
+	get_tree().quit(3)
+	return false
+
+func _no_slots() -> bool:
+	return not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak") and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".tmp")
+
+# Test controller takes pitches for the managed club only. It never assigns
+# runs, winners, advancement, reports, or a Career entitlement.
+class TakePitches extends BatterApproachModel:
+	func track_pitch(_pitch: PitchDefinition,_state: PitchState,_batter: PlayerDefinition,
+		_balls: int,_strikes: int,_seed: int,_hand: int,_contact: SwingProfileDefinition,
+		_power: SwingProfileDefinition,_disclosed: Dictionary={}) -> Dictionary:
+		return {}
+
+func _launch() -> void:
+	var fixture_path: String="user://academy-d1-native-test-frame.json"
+	if not _live_ok(OS.get_user_data_dir().contains("/wiffaltro-academy-d1-cpu-final-qa.") and _no_slots() \
+		and FileAccess.get_sha256(fixture_path)=="489b56e5ef46c8289184bf1bfacd88cafb1b2f529f49d4b4899b66e4b46b29c3","isolated original fixture"): return
+	var full: Dictionary=QAOwner._bytes_value(FileAccess.get_file_as_bytes(fixture_path))
+	var regular: Dictionary=full.duplicate(true)
+	regular.erase("post")
+	regular.version=5 if regular.regular.has("shops") else 4
+	var replay:=QAStore._verify_academy_d1_progress(regular,QAStore._replay_academy_d1_draft(regular,regular.basis))
+	if not _live_ok(not replay.is_empty(),"restore the existing regular season, no replayed match"): return
+	var source: SeasonState=replay.session
+	if not _live_ok(source.round_index==10 and source.results.size()==30 and source.cash()==150 and source.playoff_seeds.has(0),"exact pre-semifinal checkpoint"): return
+	var attempt: Dictionary=await _play_native_postseason(source)
+	if attempt.is_empty(): return
+	var paid: SeasonState=attempt.candidate
+	if not _live_ok(source.results.size()==30 and paid.results.size()==32 and _no_slots(),"original results or slot changed"): return
+	var last: Dictionary=paid.player_results.back()
+	if SeasonState._winner(last)==0:
+		print("ACADEMY_D1_CPU_FINAL_QA_NOT_REACHED managed_club_won_alternate_test no_career_write")
+		get_tree().quit()
+		return
+	var projection: Dictionary=paid.project_academy_d1_cpu_bracket([])
+	var job: Dictionary=projection.get("fixture",{})
+	if not _live_ok(job.get("id")==32 and job.get("neutral")==true and 0 not in [job.get("home"),job.get("away")],"exact scheduled CPU-only final"): return
+	var candidate: SeasonState=projection.candidate
+	var api: Script=QAStore.Adapter.OrdinaryFixtures
+	var key: String=api.request_key(candidate,job)
+	var state: MatchState=api.match_for(candidate,job)
+	var field: FieldDefinition=QARuntime.field_for_fixture(job,candidate)
+	if not _live_ok(not key.is_empty() and state!=null and field!=null,"native CPU final readiness"): return
+	var runner: Node=QAStore.Adapter.runner("ordinary").new()
+	add_child(runner)
+	runner.failed.connect(func(reason: String) -> void: _live_ok(false,reason))
+	if not _live_ok(runner.start(state,api.seed_for(candidate,job),field.id),"native CPU final runner"): return
+	var report: Dictionary=await runner.finished
+	runner.queue_free()
+	var exact: Dictionary={"fixture":32,"request":key,"report":report}
+	var wrong: Dictionary=exact.duplicate(true)
+	wrong.request="not-the-authored-request"
+	if not _live_ok(paid.project_academy_d1_cpu_bracket([wrong]).is_empty() and paid.results.size()==32,"invalid CPU final affected settled history"): return
+	var finished: Dictionary=paid.project_academy_d1_cpu_bracket([exact])
+	if not _live_ok(not finished.is_empty() and not finished.has("fixture"),"genuine CPU final replay did not finish"): return
+	var terminal: SeasonState=finished.candidate
+	if not _live_ok(terminal.phase==SeasonState.Phase.COMPLETE and terminal.champion>0 and terminal.results.size()==33 \
+		and terminal.player_results.size()==11 and terminal.physical.cursor==22 and terminal.cash()==paid.cash() \
+		and paid.results.size()==32 and _no_slots(),"unexpected results, payout, or Career write"): return
+	var scratch:=FileAccess.open("user://academy-d1-alternate-cpu-final-evidence.json",FileAccess.WRITE)
+	if not _live_ok(scratch!=null,"generated evidence file could not be retained"): return
+	scratch.store_string(JSON.stringify({"scope":"alternate_isolated_synthetic_input_no_career_write",
+		"semifinal":attempt.pending,"cpu_final":exact},"",true,true))
+	var wrote: bool=scratch.get_error()==OK
+	scratch.close()
+	if not _live_ok(wrote,"generated evidence write failed"): return
+	print("ACADEMY_D1_CPU_FINAL_QA_PASS ",JSON.stringify({"champion":terminal.champion,"cash":terminal.cash(),
+		"final":terminal.results.back().get("id"),"club_games":terminal.player_results.size(),"career_write":false}))
+	get_tree().quit()
+
+func _play_native_postseason(draft: SeasonState) -> Dictionary:
+	var old_cash: int=draft.cash()
+	var old_results: int=draft.results.size()
+	var fixture: Dictionary=draft.academy_d1_managed_postseason_fixture()
+	var date: int=int(fixture.id)
+	var state: MatchState=draft.preview_academy_d1_postseason()
+	var field: FieldDefinition=QARuntime.field_for_fixture(fixture,draft)
+	if not _live_ok(state!=null and field!=null and state.sure_shot.enable_current_evidence(),"Opening Day model or field"): return {}
+	var player_home: bool=fixture.home==0
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	app._open_match(state,player_home,false,field.id)
+	await get_tree().process_frame
+	app.season=draft
+	app._fixture_id=date
+	var lab: PitchBatLab=app.lab
+	if not _live_ok(is_instance_valid(lab) and lab._match_state==state and lab._match_mode and lab._managed_match and lab._field_id==field.id,"native managed field did not open"): return {}
+	var actual: Array=[]
+	var side: TeamMatchState=state.home_team if player_home else state.away_team
+	for item: Variant in side.roster: actual.append(String(item.definition.id))
+	if not _live_ok(ClubCareer.same(actual,draft.picks) and LeagueRules.academy(state.league_rules) and state.league_rules.get("tier")==1,"native roster or tier mismatch"): return {}
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if not _live_ok(not lab._match_presentation_director.blocks_gameplay(),"intro did not finish"): return {}
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=draft.seed
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	var managed_batting_side: int=1 if player_home else 0
+	lab._automation.approaches[managed_batting_side]=TakePitches.new()
+	lab._automation.select_offense(lab)
+	print("ACADEMY_D1_POSTSEASON_STARTED ",field.id)
+	var started:=Time.get_ticks_msec()
+	var done:=false
+	for frame: int in range(100000):
+		await get_tree().physics_frame
+		if state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			done=true
+			break
+		if frame>0 and frame%18000==0: print("ACADEMY_D1_LIVE_FRAME ",frame," ",state.plate_appearance_number)
+	if not _live_ok(done and state.plate_appearance_number>0 and state.away_team.runs!=state.home_team.runs and _no_slots() and draft.results.size()==old_results and draft.cash()==old_cash,"final physical result or isolation"): return {}
+	print("ACADEMY_D1_POSTSEASON_MANAGED ",state.away_team.runs," ",state.home_team.runs)
+	var human: Array=QAStore.Adapter.OrdinaryCapture._capture_bound(app,func(): return app.lab==lab and lab._match_state==state and lab._field_id==field.id)
+	if not _live_ok(human.size()==13,"genuine managed evidence unavailable"): return {}
+	var pending: Dictionary={"human":human,"reports":[]}
+	if not _keep_generated_round(draft,date,pending): return {}
+	for i: int in ([61-date] if date<32 else []):
+		var plan: Dictionary=draft.project_academy_d1_postseason(pending)
+		if not _live_ok(plan.get("fixture",{}).get("id")==i and draft.cash()==old_cash and draft.results.size()==old_results,"canonical CPU order or early payout"): return {}
+		var target: SeasonState=plan.candidate
+		var job: Dictionary=plan.fixture
+		var api: Script=QAStore.Adapter.OrdinaryFixtures
+		var key: String=api.request_key(target,job)
+		var cpu_state: MatchState=api.match_for(target,job)
+		var cpu_field: FieldDefinition=QARuntime.field_for_fixture(job,target)
+		if not _live_ok(not key.is_empty() and cpu_state!=null and cpu_field!=null,"authored CPU matchup unavailable"): return {}
+		var runner: Node=QAStore.Adapter.runner("ordinary").new()
+		add_child(runner)
+		runner.failed.connect(func(reason: String) -> void: _live_ok(false,reason))
+		if not _live_ok(runner.start(cpu_state,api.seed_for(target,job),cpu_field.id),"native CPU runner unavailable"): return {}
+		var report: Dictionary=await runner.finished
+		runner.queue_free()
+		pending.reports.append({"fixture":i,"request":key,"report":report})
+		if not _keep_generated_round(draft,date,pending): return {}
+		print("ACADEMY_D1_POSTSEASON_CPU ",i)
+	var result: Dictionary=draft.project_academy_d1_postseason(pending)
+	if not _live_ok(not result.is_empty() and not result.has("fixture"),"round did not settle"): return {}
+	var paid: SeasonState=result.candidate
+	var own: int=state.home_team.runs if player_home else state.away_team.runs
+	var opp: int=state.away_team.runs if player_home else state.home_team.runs
+	var earned: int=LeagueRules.game_income(draft.league_rules,own>opp,own,opp)
+	if not _live_ok(paid.cash()==old_cash+earned and paid.build._bank.view().rewards.size()==draft.player_results.size()+1 and (paid.phase==SeasonState.Phase.FINAL if date<32 else paid.phase==SeasonState.Phase.COMPLETE) and not paid.has_meta("academy_d1_postseason_result") and draft.cash()==old_cash and _no_slots(),"Cash, original, scope or next Game mismatch"): return {}
+	if not _live_ok(app._close_match(false),"completed Lab cleanup"): return {}
+	app.queue_free()
+	await get_tree().process_frame
+	print("ACADEMY_D1_POSTSEASON_SETTLED ",date," cash=",paid.cash())
+	return {"candidate":paid,"pending":pending}
+
+
+func _keep_generated_round(draft: SeasonState,date: int,pending: Dictionary) -> bool:
+	var file:=FileAccess.open("user://academy-d1-date%d-stage%d-qa.json"%[date,pending.reports.size()],FileAccess.WRITE)
+	if not _live_ok(file!=null,"could not retain generated round response"): return false
+	file.store_string(JSON.stringify({"scope":"synthetic_no_career_write","basis":draft.career.start_basis,"picks":draft.picks,"pending":pending},"",true,true))
+	file.close()
+	return true

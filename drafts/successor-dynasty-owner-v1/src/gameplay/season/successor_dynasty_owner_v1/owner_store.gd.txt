@@ -2019,8 +2019,48 @@ static func _academy_d1_closed_frame(post: Dictionary,close: Dictionary) -> Dict
 	frame.close=close.duplicate(true)
 	return frame
 
+# The CPU branch appends its own evidence after a complete regular
+# season, optionally with one paid managed semifinal. No synthetic human
+# row, reward or title is used as a substitute for a physical report.
+static func _academy_d1_cpu_frame(prefix: Dictionary,reports: Array) -> Dictionary:
+	if not Codec.whole(prefix.get("version"),4,6) or not _academy_d1_frame_shape(prefix) \
+		or prefix.regular.paid.size()!=10 or not prefix.regular.held.is_empty(): return {}
+	var start: int=30
+	if prefix.has("post"):
+		if prefix.post.paid.size()!=1 or not prefix.post.held.is_empty(): return {}
+		start=32
+	if reports.is_empty() or reports.size()>33-start: return {}
+	var api:=preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd")
+	var catalog:=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
+	for i: int in reports.size():
+		var row: Variant=reports[i]
+		if not Codec.keys(row,["fixture","request","report"]) or not Codec.primitive(row) \
+			or not Codec.whole(row.fixture,start+i,start+i) or not BaseArchive._digest(row.request) \
+			or not api.valid(row.report,catalog.game_signature()): return {}
+	var frame:=prefix.duplicate(true)
+	frame.version=8
+	frame.cpu_post=reports.duplicate(true)
+	return frame
+
+static func _academy_d1_cpu_prefix(frame: Dictionary) -> Dictionary:
+	if not frame.has("cpu_post"): return frame
+	var prefix:=frame.duplicate()
+	prefix.erase("cpu_post")
+	prefix.version=6 if prefix.has("post") else (5 if prefix.get("regular",{}).has("shops") else 4)
+	return prefix
+
+static func _append_academy_d1_cpu_frame(frame: Dictionary,row: Dictionary) -> Dictionary:
+	if not _academy_d1_frame_shape(frame): return {}
+	var reports: Array=frame.get("cpu_post",[]).duplicate()
+	reports.append(row)
+	return _academy_d1_cpu_frame(_academy_d1_cpu_prefix(frame),reports)
+
 static func _academy_d1_frame_shape(value: Variant) -> bool:
 	if _academy_d1_draft_frame_shape(value): return true
+	if value is Dictionary and Codec.whole(value.get("version"),8,8):
+		if not value.get("cpu_post") is Array: return false
+		var candidate:=_academy_d1_cpu_frame(_academy_d1_cpu_prefix(value),value.cpu_post)
+		return not candidate.is_empty() and Codec.same(candidate,value)
 	if value is Dictionary and Codec.whole(value.get("version"),7,7):
 		if not value.get("close") is Dictionary: return false
 		var post: Dictionary=value.duplicate()
@@ -2097,6 +2137,12 @@ static func _verify_academy_d1_progress(frame: Dictionary,draft: SeasonState) ->
 			var completed: Dictionary=current.project_academy_d1_postseason(pending)
 			if completed.is_empty() or completed.has("fixture"): return {}
 			current=completed.candidate
+	if frame.has("cpu_post"):
+		var projected: Dictionary=current.project_academy_d1_cpu_bracket(frame.cpu_post)
+		if projected.is_empty(): return {}
+		if projected.has("fixture"):
+			return {"session":current,"held":{},"journal":journal,"cpu_fixture":projected.fixture.duplicate(true)}
+		current=projected.candidate
 	var active: Dictionary={}
 	var held:=_academy_d1_active_held(journal)
 	if not held.is_empty():
