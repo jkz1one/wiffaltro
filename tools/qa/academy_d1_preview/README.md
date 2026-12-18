@@ -97,3 +97,10 @@ The test leaves the isolated slot and Cash unchanged. Expect
 The compact frame becomes eligible for Continue only after verifying the
 original title and replaying the authored draft and exact game evidence.
 No production writer or player button is exercised by this probe.
+
+The writer guard checks that the actual App and current verified revision
+are required before a live opener, managed result, CPU game, or payout can
+be prepared. An unbound direct attempt leaves both the isolated slot and
+its predecessor byte-for-byte unchanged. Expect
+`ACADEMY_D1_OPENING_WRITER_GUARD_PASS wrong_app unbound cpu payout unchanged`.
+This does not test successful installed writes or a real earned title.
