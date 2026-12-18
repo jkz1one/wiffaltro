@@ -1,0 +1,168 @@
+const App = preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store = preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Adapter = preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const FRAME_LIMIT:=150000
+const ORIGINAL: String="user://season-v1.json"
+
+func check(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("SPONSOR_D1_EARNED_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _scope(app: Variant) -> bool:
+	return app.career_owner!=null and app._owned() and app.season!=null and app.career_owner.active=="ordinary" \
+		and app.career_owner.current_ordinal()==3 and app.season.league_rules.get("league")=="sponsorship" \
+		and app.season.league_rules.get("tier")==1 \
+		and ClubCareer.same(app.career_owner.common.aggregate.titles,{"0":true,"sponsorship:0":true}) \
+		and app.career_owner.common.aggregate.currency==427 \
+		and not FileAccess.file_exists(ORIGINAL) and not FileAccess.file_exists(Store.PATH)
+
+func _stage(app: Variant,old_wire: PackedByteArray,label: String) -> bool:
+	var primary:=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)
+	var backup:=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")
+	if not check(_scope(app) and primary!=old_wire and backup==old_wire and app.retained==null \
+		and not FileAccess.file_exists(Store.INSTALLED_PATH+".tmp"),"native exact write and previous backup "+label): return false
+	print("SPONSOR_D1_EARNED_STAGE ",label," sha=",FileAccess.get_sha256(Store.INSTALLED_PATH))
+	return true
+
+func _launch() -> void:
+	printerr("SPONSOR_D1_TIMING app_boot_ms=",Time.get_ticks_msec())
+	var request: String=FileAccess.get_file_as_string("user://sponsor-d1-earned-opener-request.txt").strip_edges()
+	var words:=request.split(" ",false)
+	if not check(OS.get_user_data_dir().contains("/wiffaltro-academy-ancestry-qual.sponsor-d1.") \
+		and Store.LeagueAdmission.starter_player() and words.size()==2 and words[0] in ["human","cold","round"] \
+		and not FileAccess.file_exists(ORIGINAL) and not FileAccess.file_exists(Store.PATH) \
+		and FileAccess.get_sha256(Store.INSTALLED_PATH)==words[1] and words[1].length()==64,
+		"exact pinned isolated installed frontier"): return
+	var prior:=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)
+	var backup:=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")
+	var app:=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var reload_ms:=Time.get_ticks_msec()
+	printerr("SPONSOR_D1_TIMING before_continue_ms=",reload_ms)
+	app.reload_save()
+	printerr("SPONSOR_D1_TIMING returned_continue_ms=",Time.get_ticks_msec()-reload_ms)
+	for wait_frames: int in range(FRAME_LIMIT):
+		if not app.installed_dugout_d1_reading() and not app.mixed_continue_running() and not app._busy: break
+		await get_tree().physics_frame
+	if not check(app.career_owner!=null and app._owned() and not backup.is_empty() \
+		and FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)==prior \
+		and FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+".bak")==backup,"strict native Continue kept both slot revisions"): return
+	if not check(_scope(app),"admitted earned Sponsorship D1 career"): return
+	printerr("SPONSOR_D1_TIMING admitted_continue_ms=",Time.get_ticks_msec()-reload_ms)
+	if words[0]=="cold":
+		if not check(app.season.physical.pending.is_empty(),"settled checkpoint only"): return
+	elif words[0]=="human":
+		if not check(app.season.picks==["player.indy_shaw","player.val_morgan","player.harper_fox","player.nico_vega"]
+				and app.season.results.is_empty() and app.season.physical.pending.is_empty()
+				and app.season.pending_fixture().get("id")==0,"exact earned Sponsorship D1 opener"): return
+		var action: String=await _play(app)
+		if not check(action=="human-0","native opener recorded") or not _stage(app,prior,action): return
+	else:
+		if not check(app.season.picks.size()==4 and app.career_owner.lifecycle_status()=="active" \
+			and app.season.phase!=SeasonState.Phase.COMPLETE,"active authored game frontier"): return
+		var date: int=app.season.round_index
+		var phase: int=app.season.phase
+		var closed_round: bool=false
+		for step: int in range(8):
+			prior=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)
+			var label: String=await _play(app) if app.season.physical.pending.is_empty() else await _resume(app)
+			if not check(not label.is_empty(),"native action advanced") or not _stage(app,prior,label): return
+			if app.season.physical.pending.is_empty() and (app.season.round_index!=date or app.season.phase!=phase):
+				closed_round=true
+				break
+		if not check(closed_round,"one bounded round reached settlement"): return
+	_report(app,words[0])
+	await _shutdown(app)
+
+func _report(app: Variant,mode: String) -> void:
+	print("SPONSOR_D1_EARNED_FRONTIER_PASS ",JSON.stringify({"mode":mode,"phase":app.season.phase,"cash":app.season.cash(),
+		"results":app.season.results.size(),"ordinal":app.career_owner.current_ordinal(),"credits":app.career_owner.common.aggregate.currency,
+		"picks":app.season.picks,"pending":not app.season.physical.pending.is_empty(),
+		"primary":FileAccess.get_sha256(Store.INSTALLED_PATH),"backup":FileAccess.get_sha256(Store.INSTALLED_PATH+".bak"),
+		"titles":app.career_owner.common.aggregate.titles}))
+
+func _shutdown(app: Variant) -> void:
+	app.queue_free()
+	await get_tree().process_frame
+	get_tree().quit()
+
+func _resume(app) -> String:
+	var count: int=app.season.physical.pending.reports.size()
+	var parent: SeasonState=app.season
+	var previous: int=app.season.results.size()
+	var resumed_ms:=Time.get_ticks_msec()
+	printerr("SPONSOR_D1_TIMING before_resume_reports=",count)
+	app.resume_round()
+	printerr("SPONSOR_D1_TIMING returned_resume_ms=",Time.get_ticks_msec()-resumed_ms)
+	if not is_instance_valid(app.ai_runner):
+		return "settle-%d"%app.season.results.size() if check(app.season.results.size()>previous and app.season.physical.pending.is_empty(),"original App settles actual report set") else ""
+	var fixture: int=int(app.projection.get("fixture",{}).get("id",-1))
+	if not check(fixture>=0 and app._busy and app.season==parent,"one original awaited NPC runner"): return ""
+	var wait_ms:=Time.get_ticks_msec()
+	var runner: Node=app.ai_runner
+	var frames:=0
+	for frame: int in range(FRAME_LIMIT):
+		await get_tree().physics_frame
+		frames=frame+1
+		if not app._busy: break
+		if frame%3600==0 and is_instance_valid(runner) and runner==app.ai_runner:
+			var cpu_lab: Variant=runner.get("_lab")
+			if is_instance_valid(cpu_lab) and cpu_lab._match_state!=null:
+				printerr("SPONSOR_D1_TIMING cpu_progress fixture=",fixture," frames=",frames,
+					" wall_ms=",Time.get_ticks_msec()-wait_ms," plate=",cpu_lab._match_state.plate_appearance_number,
+					" throws=",cpu_lab._throw_number)
+	printerr("SPONSOR_D1_TIMING cpu_completed_or_stopped fixture=",fixture," frames=",frames,
+		" wall_ms=",Time.get_ticks_msec()-wait_ms)
+	if not check(not app._busy and app.retained==null and app.season.physical.pending.reports.size()==count+1,"original NPC result admitted exactly once: "+app.notice): return ""
+	return "npc-%d"%fixture
+
+# Test-only extension points. The baseline driver leaves native controllers untouched.
+func _before_automated_play(_lab: PitchBatLab, _fixture: Dictionary) -> void:
+	pass
+
+func _after_automated_play(_lab: PitchBatLab, _fixture: Dictionary) -> void:
+	pass
+
+func _play(app) -> String:
+	var fixture: Dictionary=app.season.pending_fixture()
+	if not check(not fixture.is_empty() and (fixture.away==0 or fixture.home==0),"scheduled human fixture from current owner"): return ""
+	var launch_ms:=Time.get_ticks_msec()
+	printerr("SPONSOR_D1_TIMING before_play fixture=",fixture.id)
+	app.play_next()
+	printerr("SPONSOR_D1_TIMING returned_play_ms=",Time.get_ticks_msec()-launch_ms)
+	var lab: PitchBatLab=app.lab
+	if not check(lab!=null and lab._match_state!=null,"actual App starts scheduled match"): return ""
+	for frame: int in range(600):
+		await get_tree().physics_frame
+		if not lab._match_presentation_director.blocks_gameplay(): break
+	if not check(not lab._match_presentation_director.blocks_gameplay(),"authored intro completes"): return ""
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=Adapter.fixtures("ordinary").seed_for(app.season,fixture)
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	_before_automated_play(lab,fixture)
+	var finished:=false
+	var live_ms:=Time.get_ticks_msec()
+	for frame: int in range(FRAME_LIMIT):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			finished=true
+			break
+		if frame%6000==0: printerr("SPONSOR_D1_TIMING live fixture=",fixture.id," frames=",frame,
+			" wall_ms=",Time.get_ticks_msec()-live_ms," plate=",lab._match_state.plate_appearance_number)
+	if not check(finished and not Adapter.human_capture("ordinary").capture(app).is_empty(),"actual human-side physics reaches native capturable outro"): return ""
+	_after_automated_play(lab,fixture)
+	var score:=Vector2i(lab._match_state.away_team.runs,lab._match_state.home_team.runs)
+	var save_ms:=Time.get_ticks_msec()
+	printerr("SPONSOR_D1_TIMING before_finish")
+	app.finish_game()
+	printerr("SPONSOR_D1_TIMING returned_finish_ms=",Time.get_ticks_msec()-save_ms)
+	if not check(not app.season.physical.pending.is_empty() and app.retained==null and not is_instance_valid(app.lab),"actual human result enters pending checkpoint"): return ""
+	print("SPONSOR_D1_ACTUAL_SCORE fixture=",fixture.id," away=",score.x," home=",score.y)
+	return "human-%d"%int(fixture.id)

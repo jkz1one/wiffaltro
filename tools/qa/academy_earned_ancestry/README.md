@@ -140,3 +140,15 @@ The auditor checks exact revisions against the paid opener, all prior
 scores and Career fields, one wallet debit, and the exact stat change
 on the selected player. The separate cold mode reads the completed
 pack without writing. This is not a rendered UI or gameplay-effect test.
+
+## Earned Sponsorship D1 opening round
+
+The installed driver requires the real D1 draft earned from a closed
+Sponsorship Base championship. It saves the actual managed opener,
+then a separate invocation continues the exact pending save, plays the
+two CPU fixtures and settles with the original App actions. The held and
+paid audits preserve both predecessor seasons and all title rights,
+and match the three actual scores and every club's once-per-game reward.
+
+This qualifies the opening round, not season close, D2, or a rendered
+build. Generated save bodies and raw logs stay outside Git.
