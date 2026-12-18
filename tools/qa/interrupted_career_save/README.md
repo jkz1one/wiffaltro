@@ -3,8 +3,8 @@
 The filesystem tests below run without Godot. The installed forward Linux
 career also offers **Reopen Last Complete Save** after Continue verifies
 an eligible primary. This does not recover a missing or corrupt primary.
-Only the generic first Standard career is eligible; other installed and
-archived careers still refuse interrupted writes without changing them.
+Generic first-season Standard and Dugout Base are eligible; other installed
+and archived careers still refuse interrupted writes without changing them.
 The command is restricted to the installed game process holding the same
 profile lock. It has no independent user-facing command or path option.
 
@@ -49,3 +49,20 @@ The test covers invalid name, stale pins, collision, preservation of both
 committed slots, two independent stages, empty stages, nonregular and linked
 objects, oversize and nonprivate paths, and a simulated sync error after the
 rename. It does not exercise Godot admission, player UI or payout.
+
+## Installed Dugout Base regression
+
+Use the audited test-only bootstrap driver `dugout_primary_driver.gd.txt`
+with native Linux owner/worker routing and an isolated privately verified
+synthetic first Dugout Base paid opener. Copy only the two exact committed
+slots to a new `/tmp/wiffaltro-dugout-interrupted-proof.*` profile. Use
+`fixture-only unfinished primary` as the complete primary stage bytes
+and `fixture-only unfinished backup` as the complete backup stage bytes.
+
+In mode `review`, Continue must offer Reopen Last Complete Save without
+changing any committed or staged file. The explicit button archives both
+test stages and opens the same three scores and 12 Season Cash. In a new
+process with that exact profile, mode `cold` verifies both committed slots
+and both quarantined stage bodies unchanged. No match is replayed or paid
+again. This does not admit a missing/corrupt primary, an older catalog,
+a later-season archive, or a Mac runtime.

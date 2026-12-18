@@ -1,0 +1,61 @@
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const PIN=["73e27eaa305a146fa903391a16b18f5c3a2eeb304f386f6902601d326c115047","cb6ab5df4e6fb4c34f5a01e0aa7eebaf75fd82432027e86c68fa8c35ccc24cc6"]
+const STAGE="fixture-only unfinished primary"
+const BACKUP_STAGE="fixture-only unfinished backup"
+
+func _ok(test: bool, message: String) -> bool:
+	if test: return true
+	printerr("DUGOUT_INTERRUPT_FAIL ",message)
+	get_tree().quit(1)
+	return false
+
+func _find(root: Node, label: String) -> Button:
+	for c: Node in root.find_children("*","Button",true,false):
+		if c.text==label and c.is_visible_in_tree() and not c.disabled: return c
+	return null
+
+func _pins() -> Array:
+	var path:=QAStore.INSTALLED_PATH
+	return [FileAccess.get_sha256(path),FileAccess.get_sha256(path+".bak")]
+
+func _preserved() -> bool:
+	var p:=QAStore.INSTALLED_PATH
+	if _pins()!=PIN or FileAccess.file_exists(p+".tmp") or FileAccess.file_exists(p+".bak.tmp"): return false
+	var found: Dictionary={}
+	for name: String in DirAccess.get_files_at("user://"):
+		if not name.begins_with("wiffaltro-recovery-"): continue
+		var kind: String="primary" if name.ends_with("-primary.stage") else ("backup" if name.ends_with("-backup.stage") else "")
+		if kind.is_empty() or found.has(kind): return false
+		found[kind]=FileAccess.get_file_as_string("user://"+name)
+	return found=={"primary":STAGE,"backup":BACKUP_STAGE}
+
+func _launch() -> void:
+	var mode:=OS.get_environment("WIFFALTRO_QA_CAMPAIGN_MODE")
+	if not _ok(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-dugout-interrupted-proof.") and mode in ["review","cold"] and _pins()==PIN,"requires exact isolated native fixture"): return
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var btn:=_find(app,"CONTINUE SAVED CAREER")
+	if not _ok(btn!=null,"Continue button missing"): return
+	var path:=QAStore.INSTALLED_PATH
+	if mode=="review":
+		if not _ok(FileAccess.get_file_as_string(path+".tmp")==STAGE and FileAccess.get_file_as_string(path+".bak.tmp")==BACKUP_STAGE,"exact interrupted test files required"): return
+		btn.pressed.emit()
+		await get_tree().process_frame
+		var recovery:=_find(app,"REOPEN LAST COMPLETE SAVE")
+		if not _ok(recovery!=null and app.season==null and not app.interrupted_save_offer.is_empty() and _pins()==PIN 			and FileAccess.get_file_as_string(path+".tmp")==STAGE and FileAccess.get_file_as_string(path+".bak.tmp")==BACKUP_STAGE,
+			"Dugout review must offer reopening without writes: "+app.notice): return
+		recovery.pressed.emit()
+	else:
+		if not _ok(_preserved(),"cold launch requires preserved exact committed and interrupted files"): return
+		btn.pressed.emit()
+	var start:=Time.get_ticks_msec()
+	while (app._busy or app.career_owner==null or app.retained!=null) and Time.get_ticks_msec()-start<40000:
+		await get_tree().process_frame
+	if not _ok(app.season!=null and app.career_owner!=null and app.career_owner.current_ordinal()==1 and app.season.league_rules.get("league")=="dugout" 		and app.season.round_index==1 and app.season.cash()==12 and app.season.picks.size()==4 and _preserved(),"completed save or quarantine changed: "+app.notice): return
+	var rows: Array=[]
+	for row: Dictionary in app.season.results: rows.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	if not _ok(rows==[[0,7,12],[1,13,1],[2,3,0]] and _find(app,"REOPEN LAST COMPLETE SAVE")==null,"score or menu state changed"): return
+	print("DUGOUT_INTERRUPT_PASS ",mode," scores=3 cash=12 stages_preserved=2 slots_unchanged=true")
+	get_tree().quit()
