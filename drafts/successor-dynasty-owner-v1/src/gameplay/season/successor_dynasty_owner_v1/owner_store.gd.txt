@@ -22594,7 +22594,7 @@ static func _installed_dugout_d1_project_pending(session: SeasonState) -> Dictio
 static func _installed_dugout_d1_round_app(app: Variant) -> bool:
 	return is_instance_valid(app) and app.get_script()==load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 		and app.career_owner==null and app.season==null and not is_instance_valid(app.lab) \
-		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_next_regular_held","dugout_d4_retry_next_game_two_held","dugout_d4_retry_next_opening_held","dugout_d4_retry_semifinals_paid","dugout_d4_retry_semifinal_held","dugout_d4_retry_semifinals_held","dugout_d4_retry_regular_held","dugout_d4_retry_game_two_held","dugout_d4_retry_opening_held","dugout_d4_opening_held","dugout_d4_round_two_held","dugout_d4_regular_held","dugout_d4_semifinal_held","dugout_d4_semifinals_held","dugout_d4_semifinals_paid","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","equipment_d1_held","equipment_d4_opening_held","equipment_d4_second_held","equipment_d4_regular_held","equipment_d4_semifinal_held","equipment_d4_final_held","equipment_d3_opening_held","equipment_d3_game_two_held","equipment_d3_later_held","equipment_d3_semifinal_held","equipment_d3_final_held","equipment_d2_opening_held","equipment_d2_game_two_held","equipment_d2_later_held","equipment_d2_later_done","equipment_d2_semifinal_held","equipment_d2_final_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_d2_held","doubleheader_d2_paid","doubleheader_d2_cpu_playoffs","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
+		and app.installed_dugout_d1_draft.get("state") in ["dugout_d4_retry_next_regular_held","dugout_d4_retry_next_game_two_held","dugout_d4_retry_next_opening_held","dugout_d4_retry_semifinals_paid","dugout_d4_retry_semifinal_held","dugout_d4_retry_semifinals_held","dugout_d4_retry_regular_held","dugout_d4_retry_game_two_held","dugout_d4_retry_opening_held","dugout_d4_opening_held","dugout_d4_round_two_held","dugout_d4_regular_held","dugout_d4_semifinal_held","dugout_d4_semifinals_held","dugout_d4_semifinals_paid","unpaid","semifinal_unpaid","final_unpaid","dynasty_pending","equipment_held","earnings_held","equipment_d1_held","equipment_d4_opening_held","equipment_d4_second_held","equipment_d4_regular_held","equipment_d4_semifinal_held","equipment_d4_final_held","equipment_d3_opening_held","equipment_d3_game_two_held","equipment_d3_later_held","equipment_d3_semifinal_held","equipment_d3_final_held","equipment_d2_opening_held","equipment_d2_game_two_held","equipment_d2_later_held","equipment_d2_later_done","equipment_d2_semifinal_held","equipment_d2_final_held","scramble_held","scramble_next_opening_held","scramble_next_round_two_held","scramble_next_regular_held","doubleheader_held","doubleheader_d2_held","doubleheader_d2_semifinal_held","doubleheader_d2_paid","doubleheader_d2_cpu_playoffs","doubleheader_cpu_playoffs","doubleheader_club_semifinal_held","doubleheader_club_semifinals_held","doubleheader_club_semifinals_paid"]
 
 # Only the actual OrdinaryRunner's completion for the projected fixture can
 # append one receipt. No score/fixture selector or fallback save is exposed.
@@ -22639,6 +22639,8 @@ static func start_installed_dugout_d1_cpu(app: Variant) -> bool:
 	var expected: PackedByteArray=app.saved_bytes
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_d2_held":
 		return _start_installed_doubleheader_d2_cpu(app,expected)
+	if app.installed_dugout_d1_draft.get("state")=="doubleheader_d2_semifinal_held":
+		return _start_installed_d2_sibling_semifinal(app,expected)
 	if app.installed_dugout_d1_draft.get("state") in ["doubleheader_d2_paid","doubleheader_d2_cpu_playoffs"]:
 		return _start_installed_d2_cpu_postseason(app,expected)
 	var cpu_postseason: bool=app.installed_dugout_d1_draft.get("state")=="doubleheader_cpu_playoffs"
@@ -22818,6 +22820,58 @@ static func _launch_installed_d2_runner(app: Variant,job: Dictionary,lease: Dict
 	return false
 
 
+static func _bound_installed_d2_sibling_semifinal(expected: PackedByteArray) -> Dictionary:
+	var bound:=_installed_doubleheader_d2_bound
+	if saving or _ticket!=null or expected.is_empty() or bound.get("bytes")!=expected \
+			or bound.view.get("state")!="doubleheader_d2_semifinal_held" or bound.view.get("sibling_saved",true): return {}
+	var source:=_installed_dugout_d1_source()
+	var read: Dictionary=source.get("doubleheader_d2",{})
+	if source.get("bytes")!=expected or read.get("head_bytes")!=bound.head or not read.has("other") \
+			or not read.other.is_empty() or not Codec.same(read.picks,bound.draft.picks) or not _matches(expected): return {}
+	return source
+
+
+static func _start_installed_d2_sibling_semifinal(app: Variant,expected: PackedByteArray) -> bool:
+	var source:=_bound_installed_d2_sibling_semifinal(expected)
+	if source.is_empty(): return false
+	var read: Dictionary=source.doubleheader_d2
+	var proof:=EarnedNamedBase.Paired._earned_d2_semifinal_hold_bound(_installed_doubleheader_d2_bound.terminal,read.held,{})
+	var job: Dictionary=proof.get("job",{})
+	var previous:=_base_archive_member(INSTALLED_PATH+".bak")
+	if job.is_empty() or job.binding.fixture!=61-int(read.held.human[0]) \
+			or not previous.get("present",false) or not _matches(expected): return false
+	return _launch_installed_d2_runner(app,job,{"bytes":expected.duplicate(),"d2_sibling_semifinal":true,
+		"binding":job.binding.duplicate(true),"head":read.head_bytes.duplicate(),"previous":Owner._hash(previous.bytes)})
+
+
+static func _stage_installed_d2_sibling_semifinal(lease: Dictionary,report: Dictionary) -> Dictionary:
+	var source:=_bound_installed_d2_sibling_semifinal(lease.bytes)
+	var previous:=_base_archive_member(INSTALLED_PATH+".bak")
+	if source.is_empty() or source.doubleheader_d2.head_bytes!=lease.head \
+			or not previous.get("present",false) or Owner._hash(previous.bytes)!=lease.previous: return {}
+	var read: Dictionary=source.doubleheader_d2
+	var row: Dictionary=lease.binding.duplicate(true)
+	row.report=report
+	var bound:=_installed_doubleheader_d2_bound
+	var proof:=EarnedNamedBase.Paired._earned_d2_semifinal_hold_bound(bound.terminal,read.held,row)
+	if not proof.get("cpu_saved",false): return {}
+	var wire:=EarnedNamedBase._encode_doubleheader_d2_semifinal_held(read.head_bytes,read.picks,read.paid,read.held,row)
+	if wire.is_empty(): return {}
+	var current:=_bound_installed_d2_sibling_semifinal(lease.bytes)
+	previous=_base_archive_member(INSTALLED_PATH+".bak")
+	if current.is_empty() or current.pages!=source.pages or not previous.get("present",false) \
+			or Owner._hash(previous.bytes)!=lease.previous: return {}
+	saving=true
+	var outcome:=_write_exact_result(wire,lease.bytes,false)
+	saving=false
+	if outcome=="renamed_unverified":
+		_invalidate()
+		return {"state":"doubleheader_d2_recheck","bytes":wire}
+	if outcome!="saved": return {}
+	return _bind_installed_d2_managed_semifinal({"bytes":wire,"doubleheader_d2":{"head_bytes":read.head_bytes,
+		"held":read.held,"other":row}},bound.draft,bound.credits,bound.terminal)
+
+
 static func _bound_installed_d2_cpu_postseason(expected: PackedByteArray) -> Dictionary:
 	var bound:=_installed_doubleheader_d2_bound
 	if saving or _ticket!=null or expected.is_empty() or bound.get("bytes")!=expected \
@@ -22935,6 +22989,7 @@ static func _settle_installed_doubleheader_d2(expected: PackedByteArray) -> Dict
 static func _stage_installed_dugout_d1_cpu(lease: Dictionary,report: Dictionary) -> Dictionary:
 	if lease.get("doubleheader_d2",false): return _stage_installed_doubleheader_d2_cpu(lease,report)
 	if lease.get("d2_cpu_postseason",false): return _stage_installed_d2_cpu_postseason(lease,report)
+	if lease.get("d2_sibling_semifinal",false): return _stage_installed_d2_sibling_semifinal(lease,report)
 	if lease.get("club_final",false): return _stage_installed_club_cpu_final(lease,report)
 	if lease.get("club_other",false): return _stage_installed_club_other_semifinal(lease,report)
 	if lease.get("cpu_playoff",false):
