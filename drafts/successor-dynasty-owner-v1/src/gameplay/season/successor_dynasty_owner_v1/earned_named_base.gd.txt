@@ -3371,6 +3371,64 @@ static func stage_doubleheader_d2_continuation(head_bytes: PackedByteArray,draft
 	return wire
 
 
+# CPU-only postseason keeps the exact ten paid rounds and the four existing
+# ancestry pins. It is a distinct wire; regular saves are not rewritten.
+const DOUBLEHEADER_D2_CPU_POSTSEASON_WIRE := "doubleheader-d2-cpu-postseason-v1"
+
+static func _doubleheader_d2_cpu_postseason_shape(paid: Variant,reports: Variant) -> bool:
+	if not paid is Array or paid.size()!=10 or not _doubleheader_d2_continuation_shape(paid,{}) \
+			or not reports is Array or reports.size()>3: return false
+	for index: int in reports.size():
+		if not Paired._bound_report(reports[index],30+index) or not Archive._digest(reports[index].request) \
+				or not Archive.C.primitive(reports[index]): return false
+	return true
+
+static func _encode_doubleheader_d2_cpu_postseason(head_bytes: PackedByteArray,picks: Array,paid: Array,reports: Array) -> PackedByteArray:
+	if picks.size()!=4 or encode_doubleheader_d2_draft(head_bytes,picks).is_empty() \
+			or not _doubleheader_d2_cpu_postseason_shape(paid,reports): return PackedByteArray()
+	var raw:=var_to_bytes([paid,reports])
+	if raw.is_empty() or raw.size()>DOUBLEHEADER_D2_CONTINUATION_RAW_MAX: return PackedByteArray()
+	var wire:=Archive._wire({"kind":DOUBLEHEADER_D2_CPU_POSTSEASON_WIRE,"head":Archive._head(head_bytes),
+		"picks":picks,"evidence":Marshalls.raw_to_base64(raw)})
+	return wire if wire.size()<=DOUBLEHEADER_D2_CONTINUATION_MAX else PackedByteArray()
+
+static func _decode_doubleheader_d2_cpu_postseason(wire: PackedByteArray) -> Dictionary:
+	var value:=Archive._decode(wire,DOUBLEHEADER_D2_CONTINUATION_MAX)
+	if not Archive.C.keys(value,["kind","head","picks","evidence"]) or value.kind!=DOUBLEHEADER_D2_CPU_POSTSEASON_WIRE \
+			or not value.head is Dictionary or not value.picks is Array or not value.evidence is String: return {}
+	var raw:=Marshalls.base64_to_raw(value.evidence)
+	if raw.size()<4 or raw.size()>DOUBLEHEADER_D2_CONTINUATION_RAW_MAX: return {}
+	var rows: Variant=bytes_to_var(raw) # Never deserialize objects.
+	if not rows is Array or rows.size()!=2 or not rows[0] is Array or not rows[1] is Array: return {}
+	var head_bytes:=Archive._wire(value.head)
+	if _encode_doubleheader_d2_cpu_postseason(head_bytes,value.picks,rows[0],rows[1])!=wire: return {}
+	return {"head_bytes":head_bytes,"picks":value.picks,"paid":rows[0],"reports":rows[1]}
+
+# Rebuild the authentic four-page ancestry before introducing the candidate.
+# This is verification, never Continue adoption or wallet/write authority.
+static func verify_doubleheader_d2_cpu_postseason(wire: PackedByteArray,pages: Array) -> Dictionary:
+	var read:=_decode_doubleheader_d2_cpu_postseason(wire)
+	if read.is_empty(): return {}
+	var draft:=preview_doubleheader_d2_draft(read.head_bytes,pages)
+	if not _apply_doubleheader_d2_draft_picks(draft,read.picks): return {}
+	return _project_doubleheader_d2_cpu_postseason(read,draft)
+
+static func _project_doubleheader_d2_cpu_postseason(read: Dictionary,draft: SeasonState) -> Dictionary:
+	if not _doubleheader_d2_origin_matches(read.get("head_bytes"),draft) \
+			or not Archive.C.same(read.get("picks"),draft.picks) \
+			or not _doubleheader_d2_cpu_postseason_shape(read.get("paid"),read.get("reports")): return {}
+	return Paired.earned_d2_cpu_postseason(draft,read.paid,read.reports)
+
+# Pure staging. The installed owner must independently bind the actual slot,
+# pins, worker request and next report before publishing staged bytes.
+static func stage_doubleheader_d2_cpu_postseason(head_bytes: PackedByteArray,draft: SeasonState,paid: Array,reports: Array) -> PackedByteArray:
+	if not _doubleheader_d2_origin_matches(head_bytes,draft): return PackedByteArray()
+	var wire:=_encode_doubleheader_d2_cpu_postseason(head_bytes,draft.picks,paid,reports)
+	if wire.is_empty() or _project_doubleheader_d2_cpu_postseason(_decode_doubleheader_d2_cpu_postseason(wire),draft).is_empty():
+		return PackedByteArray()
+	return wire
+
+
 # Detached same-tier retry proposal. No installed offer or write authority
 # is issued. Re-derive the already banked missed close; never mint a title,
 # reward, or another receipt to make the next draft.

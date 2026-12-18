@@ -1,0 +1,85 @@
+extends Node
+
+const Earned=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_named_base.gd")
+const Archive=Earned.Archive
+
+func _report(fixture: int) -> Dictionary:
+	# Transport-only data is deliberately not a valid game report.
+	return {"fixture":fixture,"request":"c".repeat(64),"report":{"exact":0.12345678901234567}}
+
+func _paid() -> Array:
+	var paid: Array=[]
+	for date: int in 10:
+		var human: Array=[3*date]
+		human.resize(14)
+		paid.append({"human":human,"reports":[_report(3*date+1),_report(3*date+2)],
+			"binding":{"version":1,"request":"a".repeat(64)}})
+	return paid
+
+func _check(ok: bool,label: String) -> bool:
+	if ok: return true
+	push_error("D2_CPU_POSTSEASON_TRANSPORT_FAIL "+label)
+	get_tree().quit(1)
+	return false
+
+func _ready() -> void:
+	if not _check(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-d2-postseason-"),"isolated data directory required"): return
+	var head:=Archive._head(Archive.make_head(24,"dugout"))
+	head.ordinal=5
+	head.pages=["1".repeat(64),"2".repeat(64),"3".repeat(64),"4".repeat(64)]
+	var head_bytes:=Archive._wire(head)
+	var picks: Array=["qa.a","qa.b","qa.c","qa.d"]
+	var paid:=_paid()
+	var old:=Earned._encode_doubleheader_d2_continuation(head_bytes,picks,paid,{})
+	if not _check(not old.is_empty() and not Earned._decode_doubleheader_d2_continuation(old).is_empty() \
+			and Earned._decode_doubleheader_d2_cpu_postseason(old).is_empty(),"old transport separate"): return
+	var reports: Array=[]
+	var complete:=PackedByteArray()
+	for count: int in range(4):
+		var wire:=Earned._encode_doubleheader_d2_cpu_postseason(head_bytes,picks,paid,reports)
+		var read:=Earned._decode_doubleheader_d2_cpu_postseason(wire)
+		if not _check(not read.is_empty() and read.head_bytes==head_bytes and read.picks==picks \
+				and read.paid==paid and read.reports==reports \
+				and Earned._decode_doubleheader_d2_continuation(wire).is_empty() \
+				and Earned._encode_doubleheader_d2_cpu_postseason(read.head_bytes,read.picks,read.paid,read.reports)==wire, \
+				"exact round trip %d"%count): return
+		if not _check(Earned.verify_doubleheader_d2_cpu_postseason(wire,[]).is_empty() \
+				and Earned.verify_doubleheader_d2_cpu_postseason(wire,[PackedByteArray(),PackedByteArray(),PackedByteArray(),PackedByteArray()]).is_empty(), \
+				"never confers ancestry %d"%count): return
+		complete=wire
+		if count<3: reports.append(_report(30+count))
+	var extra:=reports.duplicate(true)
+	extra.append(_report(33))
+	var wrong:=reports.duplicate(true)
+	wrong[0].fixture=32
+	var duplicate:=reports.duplicate(true)
+	duplicate[2]=duplicate[1]
+	var invalid_id:=reports.duplicate(true)
+	invalid_id[1].request="A".repeat(64)
+	var short_paid:=paid.slice(0,9)
+	var partial:=paid.duplicate(true)
+	partial[9].reports.pop_back()
+	var wrong_head:=head.duplicate(true)
+	wrong_head.pages.reverse()
+	wrong_head.pages[2]=wrong_head.pages[1]
+	var failures: Array=[
+		Earned._encode_doubleheader_d2_cpu_postseason(head_bytes,picks,paid,extra),
+		Earned._encode_doubleheader_d2_cpu_postseason(head_bytes,picks,paid,wrong),
+		Earned._encode_doubleheader_d2_cpu_postseason(head_bytes,picks,paid,duplicate),
+		Earned._encode_doubleheader_d2_cpu_postseason(head_bytes,picks,paid,invalid_id),
+		Earned._encode_doubleheader_d2_cpu_postseason(head_bytes,picks,short_paid,reports),
+		Earned._encode_doubleheader_d2_cpu_postseason(head_bytes,picks,partial,reports),
+		Earned._encode_doubleheader_d2_cpu_postseason(Archive._wire(wrong_head),picks,paid,reports),
+		Earned._encode_doubleheader_d2_cpu_postseason(head_bytes,picks.slice(0,3),paid,reports),
+		Earned.stage_doubleheader_d2_cpu_postseason(head_bytes,null,paid,reports),
+	]
+	for index: int in failures.size():
+		if not _check(failures[index].is_empty(),"invalid shape accepted %d"%index): return
+	var envelope:=Archive._decode(complete,Earned.DOUBLEHEADER_D2_CONTINUATION_MAX)
+	envelope.evidence=Marshalls.raw_to_base64(var_to_bytes({"wrong_shape":true}))
+	if not _check(Earned._decode_doubleheader_d2_cpu_postseason(Archive._wire(envelope)).is_empty(),"malformed evidence accepted"): return
+	var trailer:=complete.duplicate()
+	trailer.append(32)
+	if not _check(Earned._decode_doubleheader_d2_cpu_postseason(trailer).is_empty(),"noncanonical wire accepted"): return
+	print("D2_CPU_POSTSEASON_TRANSPORT_PASS 4 ordered states; exact previous reader; malformed and unverified inputs refused")
+	get_tree().quit()
