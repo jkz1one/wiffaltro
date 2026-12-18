@@ -273,9 +273,45 @@ func _academy_d1_opening_scope() -> bool:
 	var fixture:=pending_fixture()
 	return fixture.get("id")==0 and (fixture.get("away")==0 or fixture.get("home")==0) and academy_fixture_ready(fixture)
 
+# Project one Academy D1 opening round on a disposable native fork.
+# This does not admit the detached draft to the generic codec or writer.
+func project_academy_d1_opening(pending: Dictionary) -> Dictionary:
+	if not _academy_d1_opening_scope() or physical.cursor!=0 or not physical.error.is_empty(): return {}
+	var evidence:=preload("evidence_boundary.gd")
+	if not evidence.pending_shape(pending,league_rules,build.pitch_catalog_signature()) or pending.reports.size()>2 \
+			or pending.human[0]!=0: return {}
+	for index: int in pending.reports.size():
+		if pending.reports[index].fixture!=index+1: return {}
+	var candidate: SeasonState=_fork_materialized_live(load("res://src/gameplay/season/successor_live_play_v1/codec.gd"))
+	if candidate==null: return {}
+	candidate.set_meta("academy_d1_opening_result",true)
+	var native:=preload("res://src/gameplay/season/successor_league_general_v2/pending.gd")
+	var projection:=native._project_candidate(candidate,pending.duplicate(true))
+	if projection.has("error"): return {}
+	if projection.has("fixture"):
+		return projection if candidate.academy_d1_opening_cpu(projection.fixture) else {}
+	candidate.remove_meta("academy_d1_opening_result")
+	return projection if candidate.round_index==1 and candidate.results.size()==3 \
+		and candidate.player_results.size()==1 and candidate.physical.reports.size()==2 else {}
+
+func _academy_d1_opening_result_scope() -> bool:
+	return has_meta("academy_d1_opening_result") and phase==Phase.REGULAR and round_index==0 \
+		and career!=null and CommonStart.detached_academy_d1(career.start_basis) and CommonStart.valid(career.start_basis) \
+		and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",1)) and league_live \
+		and picks.size()==4 and build!=null and physical!=null and physical.projecting \
+		and physical.pending.is_empty() and physical.reports.size()<=2 and physical.cursor<=physical.reports.size()
+
+func academy_d1_opening_cpu(fixture: Dictionary) -> bool:
+	if not _academy_d1_opening_result_scope() or not physical.error.is_empty(): return false
+	var id: int=1+physical.cursor
+	if id not in [1,2] or fixture.get("id")!=id or fixture.get("round")!=0 \
+		or fixture.get("home",0)==0 or fixture.get("away",0)==0: return false
+	return ClubCareer.same(fixture,SeasonVenues.fixture_for_id(self,id))
+
 func league_context_consistent() -> bool:
 	if career!=null and CommonStart.detached_academy_d1(career.start_basis):
 		if has_meta("academy_d1_opening_projection"): return _academy_d1_opening_scope()
+		if has_meta("academy_d1_opening_result"): return _academy_d1_opening_result_scope()
 		return has_meta("academy_d1_preview_pick") and phase==SeasonState.Phase.DRAFT \
 			and CommonStart.valid(career.start_basis) and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",1))
 	if career!=null and CommonStart.detached_earned_doubleheader_d2(career.start_basis):
