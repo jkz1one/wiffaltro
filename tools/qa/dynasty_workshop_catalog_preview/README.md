@@ -11,7 +11,7 @@ In a disposable project assembled with `tools/assemble_successor.py
 as a `.gd`) to a plain Node scene. Run that scene with Godot 4.6.3 headlessly
 after import. Set `WIFFALTRO_ISOLATED_TEST=1` and use new HOME and XDG
 directories under a folder named `workshop-stored-receipt`. The probe
-must print `WORKSHOP_FLAG_NATIVE_SHAPE_PASS detached season and fixture only` and exit zero.
+must print `WORKSHOP_FLAG_COMPACT_SOURCE_PASS detached guard and shape only` and exit zero.
 
 The standalone test creates score vectors in memory, not a played dynasty.
 It checks the authored flag's earned gate and current copy price, invalid
@@ -45,7 +45,7 @@ chair, cone placements, lawn and sign survive; only the flag leaves
 storage. An incompatible copy or unlisted site is refused. The test
 does not write a career, alter the stock ledger, or install a field in
 a played match. The success marker is now
-`WORKSHOP_FLAG_NATIVE_SHAPE_PASS detached season and fixture only`.
+`WORKSHOP_FLAG_COMPACT_SOURCE_PASS detached guard and shape only`.
 
 ## Compact placement record preflight
 
@@ -64,3 +64,14 @@ and geometry shape accepted by the carried-season reader. A wrong copy
 fails. Home non-neutral fixtures receive a property; away and neutral
 fixtures do not. No slot write, full Career rollover or actual field
 rendering is part of this check.
+
+## Compact archive reader preflight
+
+The compact later-season reader recognizes one optional placement only
+at a closed season. Replay still requires a receipt and the validated
+original application. A duplicate, wrong ordinal, malformed site, or
+unadmitted closure cannot supply an overlay. The existing application
+record remains byte-for-byte as before; only the transient carried
+field may have an overlay. The isolated probe verifies source
+compilation, format and refusal, not an installed positive replay or
+a saved placement from the menu.
