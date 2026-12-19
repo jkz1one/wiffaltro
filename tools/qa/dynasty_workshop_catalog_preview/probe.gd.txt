@@ -51,7 +51,7 @@ func must(ok: bool, label: String) -> bool:
 	return ok
 
 func run() -> void:
-	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-catalog-preview/" in OS.get_user_data_dir(),"isolated proof only"): return
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-stored-receipt/" in OS.get_user_data_dir(),"isolated proof only"): return
 	var proof:=_proof()
 	var one:=_owner(proof,1)
 	var owner:=_owner(proof,2)
@@ -77,5 +77,32 @@ func run() -> void:
 	if not must(Purchase.stored_catalog_preview(owner,extra,sign,"ST-043").is_empty(),"prior sign can leave insufficient funds, no stale funds"): return
 	if not must(Purchase.issue_catalog_copy(owner,extra,"ST-043").is_empty(),"read-only preview does not grant purchase authority"): return
 	if not must(owner.workshop_close_history==old,"no earned receipts altered by preview"): return
-	print("CATALOG_PREVIEW_PASS synthetic history only")
+	var expanded:=_owner(proof,3)
+	expanded.workshop_chair_purchase=owner.workshop_chair_purchase.duplicate(true)
+	var previous_history:=expanded.workshop_close_history.duplicate(true)
+	var frozen_sign:=sign.duplicate(true)
+	var quote:=Purchase.stored_catalog_preview(expanded,extra,sign,"ST-043")
+	if not must(quote.get("price")==245 and quote.get("balance")==410 and quote.get("copy")=="purchase:stadium-buy:3:0","flag priced from current earned remainder, legacy copies retained"): return
+	var stale:=quote.duplicate(true)
+	stale.balance+=1
+	if not must(Purchase.issue_stored_copy(expanded,extra,sign,{},stale).is_empty(),"stale confirmation refuses write candidate"): return
+	var bought:=Purchase.issue_stored_copy(expanded,extra,sign,{},quote)
+	if not must(bought.get("source")==expanded.last_close.session_sha256 and bought.get("item")=="ST-043","detached purchase issued exactly once for verified source"): return
+	var ledger:=Purchase.stored_copy_ledger(expanded,extra,sign,bought)
+	if not must(ledger!=null and ledger.balance()==165 and ledger.revision()==4
+			and ledger.construction().copies.get(bought.copy,{}).get("item")=="ST-043",
+			"replay stores one flag and debits exactly 245"): return
+	if not must(Purchase.issue_stored_copy(expanded,extra,sign,bought,quote).is_empty(),"duplicate passed record cannot issue new copy"): return
+	for key: String in ["price","ordinal","copy","source"]:
+		var changed:=bought.duplicate(true)
+		changed[key]="tampered"
+		if not must(Purchase.stored_copy_ledger(expanded,extra,sign,changed)==null,"reject changed "+key): return
+	var later:=_owner(proof,4)
+	later.workshop_chair_purchase=expanded.workshop_chair_purchase.duplicate(true)
+	later.status="active"
+	var carried:=Purchase.stored_copy_ledger(later,extra,sign,bought)
+	if not must(carried!=null and carried.balance()==165 and carried.revision()==4,"later save reads original price and spend without reissuing"): return
+	if not must(expanded.workshop_close_history==previous_history and sign==frozen_sign,
+			"no existing receipts or sign changed"): return
+	print("WORKSHOP_STORED_RECEIPT_PASS synthetic history only")
 	get_tree().quit(0)

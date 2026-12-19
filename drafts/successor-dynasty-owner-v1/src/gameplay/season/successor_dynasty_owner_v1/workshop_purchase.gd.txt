@@ -196,10 +196,9 @@ static func catalog_copy_ledger(owner,extra: Dictionary,record: Dictionary) -> C
 	return ClubAssetLedger.from_data(record.ledger,owner.birth_seed,basis.credits,basis.progress,{})
 
 
-# Read-only offer for a future stored copy, not authority to buy or place it.
-# The published one-sign transaction above retains its exact version-1 shape.
-static func stored_catalog_preview(owner, extra: Dictionary, sign: Dictionary, item: String) -> Dictionary:
-	if owner.active!="dynasty" or owner.status!="closed" or int(owner.ordinal)!=int(owner.ledger.get("closed",0)):
+# Storage-only context. Never reprice a receipt using later earnings.
+static func _stored_catalog_context(owner, extra: Dictionary, sign: Dictionary, item: String, ordinal: int) -> Dictionary:
+	if not C.whole(ordinal,1,int(owner.ledger.get("closed",0))):
 		return {}
 	var assets: Script=preload("res://src/gameplay/season/dynasty_stadium_assets.gd")
 	if not assets.copy_enabled(item):
@@ -207,10 +206,14 @@ static func stored_catalog_preview(owner, extra: Dictionary, sign: Dictionary, i
 	var history: Script=preload("workshop_close_history.gd")
 	if not history.valid_history(owner.workshop_close_history,owner.ledger,Life.lineage(owner),{}):
 		return {}
-	var basis:=_basis(owner.workshop_close_history,int(owner.ordinal))
-	if basis.is_empty() or basis.through<=0 or basis.source!=owner.last_close.get("session_sha256"):
+	var basis:=_basis(owner.workshop_close_history,ordinal)
+	if basis.is_empty() or basis.through<=0:
 		return {}
 	var prior: ClubAssetLedger
+	# A receipt cannot use inventory bought in a later season.
+	for purchase: Dictionary in [owner.workshop_chair_purchase,extra,sign]:
+		if not purchase.is_empty() and not C.whole(purchase.get("ordinal"),1,ordinal):
+			return {}
 	if not sign.is_empty():
 		prior=catalog_copy_ledger(owner,extra,sign)
 	elif not extra.is_empty():
@@ -233,5 +236,65 @@ static func stored_catalog_preview(owner, extra: Dictionary, sign: Dictionary, i
 	var preview:=ledger.preview(command)
 	if not preview.get("ok",false) or preview.get("replayed",true):
 		return {}
-	return {"item":item,"price":int(preview.price),"balance":ledger.balance(),
+	return {"basis":basis,"ledger":ledger,"command":command,"price":int(preview.price),
 		"copy":"purchase:stadium-buy:%d:0"%revision}
+
+
+# Read-only offer for a future stored copy, not authority to buy or place it.
+# The published one-sign transaction above retains its exact version-1 shape.
+static func stored_catalog_preview(owner, extra: Dictionary, sign: Dictionary, item: String) -> Dictionary:
+	if owner.active!="dynasty" or owner.status!="closed" or int(owner.ordinal)!=int(owner.ledger.get("closed",0)):
+		return {}
+	var context:=_stored_catalog_context(owner,extra,sign,item,int(owner.ordinal))
+	if context.is_empty() or context.basis.source!=owner.last_close.get("session_sha256"):
+		return {}
+	return {"item":item,"price":context.price,"balance":context.ledger.balance(),"copy":context.copy}
+
+
+# Initial stored-copy receipt uses the authored flag, not a blanket layout grant.
+# The caller must bind the confirmed quote to an exact career save.
+const STORED_COPY_ITEM: String="ST-043"
+
+static func _stored_copy_record(owner, extra: Dictionary, sign: Dictionary, ordinal: int) -> Dictionary:
+	var context:=_stored_catalog_context(owner,extra,sign,STORED_COPY_ITEM,ordinal)
+	if context.is_empty():
+		return {}
+	var ledger: ClubAssetLedger=context.ledger
+	var holdings: Dictionary=ledger.construction().copies.duplicate(true)
+	var balance:=ledger.balance()
+	var result:=ledger.commit(context.command)
+	if not result.get("ok",false) or result.get("replayed",true) or ledger.balance()!=balance-context.price:
+		return {}
+	var after: Dictionary=ledger.construction().copies
+	if after.size()!=holdings.size()+1 or after.get(context.copy,{}).get("item")!=STORED_COPY_ITEM:
+		return {}
+	for copy: String in holdings:
+		if not after.has(copy) or not C.same(after[copy],holdings[copy]):
+			return {}
+	var data:=ledger.to_data()
+	var basis: Dictionary=context.basis
+	var replay:=ClubAssetLedger.from_data(data,owner.birth_seed,basis.credits,basis.progress,{})
+	if replay==null or not C.same(replay.to_data(),data):
+		return {}
+	return {"version":1,"lineage":Life.lineage(owner),"ordinal":ordinal,
+		"item":STORED_COPY_ITEM,"copy":context.copy,"price":context.price,
+		"source":basis.source,"prefix_sha256":basis.sha256,"ledger":data}
+
+
+static func issue_stored_copy(owner, extra: Dictionary, sign: Dictionary, previous: Dictionary, confirmed: Dictionary) -> Dictionary:
+	if not previous.is_empty() or confirmed.is_empty():
+		return {}
+	if not C.same(stored_catalog_preview(owner,extra,sign,STORED_COPY_ITEM),confirmed):
+		return {}
+	return _stored_copy_record(owner,extra,sign,int(owner.ordinal))
+
+
+static func stored_copy_ledger(owner, extra: Dictionary, sign: Dictionary, saved: Dictionary) -> ClubAssetLedger:
+	if not C.keys(saved,["version","lineage","ordinal","item","copy","price","source","prefix_sha256","ledger"]) 			or not C.whole(saved.ordinal,1,int(owner.ledger.get("closed",0))):
+		return null
+	var ordinal:=int(saved.ordinal)
+	var expected:=_stored_copy_record(owner,extra,sign,ordinal)
+	if expected.is_empty() or not C.same(expected,saved):
+		return null
+	var basis:=_basis(owner.workshop_close_history,ordinal)
+	return ClubAssetLedger.from_data(saved.ledger,owner.birth_seed,basis.credits,basis.progress,{})
