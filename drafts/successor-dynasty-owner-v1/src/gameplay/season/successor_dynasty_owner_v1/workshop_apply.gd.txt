@@ -223,3 +223,52 @@ static func pending_property_valid(season: SeasonState, pending: Dictionary) -> 
 	var key:=property_key(season,season.pending_fixture())
 	if key.is_empty(): return not pending.has("property")
 	return pending.get("property") is String and pending.property==key
+
+
+# Compact draft only. The Store, not this projection, binds an installed
+# revision and owns persistence. Never replace the already applied base.
+static func stored_flag_placement(owner, extra: Dictionary, sign: Dictionary,
+		purchase: Dictionary, applied: Dictionary, site: String) -> Dictionary:
+	if owner==null or owner.active!="dynasty" or owner.status!="closed" \
+			or not SeasonOwnership._whole(applied.get("closed_ordinal"),1,int(owner.ordinal)) \
+			or not SeasonOwnership._whole(purchase.get("ordinal"),int(applied.closed_ordinal),int(owner.ordinal)):
+		return {}
+	var record:={ "version":1,"lineage":Life.lineage(owner),"closed_ordinal":int(owner.ordinal),
+		"base":Life.digest(applied),"purchase":Life.digest(purchase),"site":site }
+	return record if not restore_stored_flag_placement(owner,extra,sign,purchase,applied,record).is_empty() else {}
+
+
+static func restore_stored_flag_placement(owner, extra: Dictionary, sign: Dictionary,
+		purchase: Dictionary, applied: Dictionary, record: Dictionary) -> Dictionary:
+	if owner==null or owner.active!="dynasty" or not ClubCareer.same(owner.workshop_applied,applied) \
+			or not SeasonOwnership._keys(record,["version","lineage","closed_ordinal","base","purchase","site"]) \
+			or not SeasonOwnership._whole(record.version,1,1) or record.lineage!=Life.lineage(owner) \
+			or not SeasonOwnership._whole(record.closed_ordinal,1,int(owner.ledger.get("closed",0))) \
+			or not record.site is String or not StadiumFlagItems.SITES.has(record.site) \
+			or not Life.digest_matches(record.base,applied) or not Life.digest_matches(record.purchase,purchase) \
+			or not SeasonOwnership._keys(applied,["version","lineage","closed_ordinal","source","snapshot"]) \
+			or not SeasonOwnership._whole(applied.version,2,2) or applied.lineage!=record.lineage \
+			or not SeasonOwnership._whole(applied.closed_ordinal,1,int(record.closed_ordinal)) \
+			or not SeasonOwnership._whole(purchase.get("ordinal"),int(applied.closed_ordinal),int(record.closed_ordinal)):
+		return {}
+	var index: int=int(applied.closed_ordinal)-int(owner.workshop_close_history.get("opening",{}).get("closed",0))-1
+	var rows: Array=owner.workshop_close_history.get("rows",[])
+	if index<0 or index>=rows.size() or rows[index].get("source")!=applied.source: return {}
+	var snapshot: Variant=applied.snapshot
+	if not snapshot is Dictionary or not snapshot.get("layout") is Dictionary: return {}
+	var layout: Dictionary=snapshot.layout
+	var display:=sign_site(layout)
+	var cone:=cone_layout(layout)
+	var lawn:=lawn_layout(layout)
+	var site:=extra_site(layout)
+	if display.is_empty(): return {}
+	var prior:=_display_layout(_layout(Purchase.COPY,cone,not site.is_empty(),
+		EXTRA_CONE_SITE if site.is_empty() else site,lawn),display)
+	if not ClubCareer.same(layout,prior) or not ClubCareer.same(snapshot,_display_shape(owner.birth_seed,prior)):
+		return {}
+	var ledger:=Purchase.stored_copy_ledger(owner,extra,sign,purchase)
+	if ledger==null: return {}
+	var result:=StadiumFlagItems.upgrade(prior,StadiumSurfaceProgression.INITIAL_LEGACY)
+	if result.is_empty(): return {}
+	result.flags=[{"copy":purchase.copy,"site":record.site}]
+	return _freeze_layout(ledger,result)

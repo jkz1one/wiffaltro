@@ -11,7 +11,7 @@ In a disposable project assembled with `tools/assemble_successor.py
 as a `.gd`) to a plain Node scene. Run that scene with Godot 4.6.3 headlessly
 after import. Set `WIFFALTRO_ISOLATED_TEST=1` and use new HOME and XDG
 directories under a folder named `workshop-stored-receipt`. The probe
-must print `WORKSHOP_FLAG_DETACHED_LAYOUT_PASS synthetic ledger and field layout only` and exit zero.
+must print `WORKSHOP_FLAG_PLACEMENT_RECORD_PASS detached projection only` and exit zero.
 
 The standalone test creates score vectors in memory, not a played dynasty.
 It checks the authored flag's earned gate and current copy price, invalid
@@ -45,4 +45,13 @@ chair, cone placements, lawn and sign survive; only the flag leaves
 storage. An incompatible copy or unlisted site is refused. The test
 does not write a career, alter the stock ledger, or install a field in
 a played match. The success marker is now
-`WORKSHOP_FLAG_DETACHED_LAYOUT_PASS synthetic ledger and field layout only`.
+`WORKSHOP_FLAG_PLACEMENT_RECORD_PASS detached projection only`.
+
+## Compact placement record preflight
+
+The probe also derives a compact flag placement from the already-applied
+field and the exact native purchase receipt. A later detached owner
+reconstructs the same frozen model without a second purchase. Replacing
+the base, even with a recomputed binding, is refused unless it matches the
+existing applied record on the reconstructed owner. This layer does not
+persist the overlay, replace the existing field, or claim Career rollover.
