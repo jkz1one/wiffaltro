@@ -1,0 +1,141 @@
+extends Node
+
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const EarnedD1=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const DYNASTY_NPC: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
+const INTEGRATED: String="res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn"
+
+func _ready() -> void:
+	if scene_file_path==Admission.CAREER_MAIN:
+		if Admission.installed_career_owned():
+			call_deferred("_launch")
+			return
+		if Admission.installed_career_worker():
+			if OS.has_feature(Admission.CAREER_FORWARD_FEATURE):
+				var args: PackedStringArray=OS.get_cmdline_user_args()
+				# Legacy and ordinary career workers do not load the pilot script.
+				if args.size()==1 and args[0].begins_with("--earned-dynasty-npc-v1="):
+					var api: Script=load(DYNASTY_NPC)
+					var dynasty_job: Dictionary=api.parse(args) if api!=null else {}
+					if dynasty_job.is_empty():
+						_refuse()
+						return
+					var fast: Node=api.new()
+					add_child(fast)
+					fast.call_deferred("worker",dynasty_job)
+					return
+				var read_job:=EarnedD1.parse(OS.get_cmdline_user_args())
+				if not read_job.is_empty():
+					var reader: Node=EarnedD1.new()
+					add_child(reader)
+					reader.call_deferred("worker",read_job)
+					return
+			var job:=Npc.parse(OS.get_cmdline_user_args())
+			if not job.is_empty():
+				var worker: Node=Npc.new()
+				add_child(worker)
+				worker.call_deferred("worker",job)
+				return
+	_refuse()
+
+func _refuse() -> void:
+	push_error("Wiffaltro Career Qualification launch refused. Start the Wiffaltro launcher.")
+	get_tree().quit(3)
+
+const CampaignApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const CampaignStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const CampaignAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const PAGE_0="341c209247d28d18a077808101fc599c770a54989f9f564f641b92a5c8535e87"
+const PAGE_1="1a9aa55513c03ea7c49f596d96f4c0a217ac591d7835ed3fea41cbd006fcb924"
+
+
+func guard(ok: bool, message: String) -> bool:
+	if not ok:
+		printerr("SPONSOR6_CAMPAIGN_FAIL ",message)
+		get_tree().quit(3)
+	return ok
+
+func exact_pages() -> bool:
+	var newest: String=OS.get_environment("WIFFALTRO_S6_CLOSE_PAGE")
+	if newest.length()!=64 or not newest.is_valid_hex_number(false) or FileAccess.get_sha256(CampaignStore.INSTALLED_DUGOUT_D1_PAGES+"/"+newest+".json")!=newest: return false
+	return FileAccess.get_sha256(CampaignStore.INSTALLED_DUGOUT_D1_PAGES+"/"+PAGE_0+".json")==PAGE_0 \
+		and FileAccess.get_sha256(CampaignStore.INSTALLED_DUGOUT_D1_PAGES+"/"+PAGE_1+".json")==PAGE_1
+
+func good_owner(app: Variant) -> bool:
+	return app.career_owner!=null and app._owned() and app.season!=null and app.career_owner.active=="ordinary" \
+		and app.career_owner.current_ordinal()==6 and app.season.league_rules.get("league")=="sponsorship" \
+		and app.season.league_rules.get("tier")==1 and ClubCareer.same(app.season.picks,JSON.parse_string(OS.get_environment("WIFFALTRO_S6_PICKS"))) \
+		and app.career_owner.common.aggregate.currency==int(OS.get_environment("WIFFALTRO_S6_CREDITS")) \
+		and ClubCareer.same(app.career_owner.common.aggregate.titles,{"0":true,"sponsorship:0":true}) \
+		and exact_pages()
+
+func sha() -> String:
+	return FileAccess.get_sha256(CampaignStore.INSTALLED_PATH)
+
+func backed(app: Variant, kind: String, round: int) -> bool:
+	var revision:=sha()
+	printerr("SPONSOR6_BACKUP_WAIT ",JSON.stringify({"kind":kind,"round":round,"sha":revision,
+		"backup":FileAccess.get_sha256(CampaignStore.INSTALLED_PATH+".bak"),"results":app.season.results.size(),
+		"pending_reports":app.season.physical.pending.get("reports",[]).size(),"cash":app.season.cash()}))
+	var deadline:=Time.get_ticks_msec()+1200000
+	while Time.get_ticks_msec()<deadline and FileAccess.get_file_as_string("user://sponsor6-campaign-backed.txt").strip_edges()!=revision:
+		await get_tree().create_timer(0.25,true,false,true).timeout
+	return guard(sha()==revision and FileAccess.get_file_as_string("user://sponsor6-campaign-backed.txt").strip_edges()==revision
+		and good_owner(app),"independently backed exact revision required")
+
+func changed(app: Variant, old: String, label: String) -> bool:
+	return guard(sha()!=old and FileAccess.get_sha256(CampaignStore.INSTALLED_PATH+".bak")==old and good_owner(app)
+		and not FileAccess.file_exists(CampaignStore.INSTALLED_PATH+".tmp"),"exact native save at "+label)
+
+func _launch() -> void:
+	var primary: String=OS.get_environment("WIFFALTRO_S6_START")
+	var backup: String=OS.get_environment("WIFFALTRO_S6_PREVIOUS")
+	var start_round: int=int(OS.get_environment("WIFFALTRO_S6_ROUND"))
+	var pending: String=OS.get_environment("WIFFALTRO_S6_PENDING")
+	if not guard(pending in ["paid","hold-0","hold-1","hold-2","hold-3","hold-4","hold-5"],"expected exact resume mode"): return
+	if not guard(OS.get_user_data_dir().contains("/sponsor-d1-ordinal6.") and primary.length()==64 and backup.length()==64
+		and sha()==primary and FileAccess.get_sha256(CampaignStore.INSTALLED_PATH+".bak")==backup and exact_pages()
+		and not FileAccess.file_exists(CampaignStore.PATH),"only the exact restored isolated archive"): return
+	var app:=CampaignApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var button: Button
+	for n: Node in app.menu.find_children("*","Button",true,false):
+		if n is Button and n.text=="CONTINUE SAVED CAREER" and n.is_visible_in_tree() and not n.disabled and not n.is_queued_for_deletion():
+			button=n
+			break
+	if not guard(button!=null,"native Continue button"): return
+	var t:=Time.get_ticks_msec()
+	button.pressed.emit()
+	await get_tree().process_frame
+	while Time.get_ticks_msec()<t+630000:
+		if not app.installed_dugout_d1_reading() and not app.mixed_continue_running() and not app._busy: break
+		await get_tree().process_frame
+	if not guard(good_owner(app) and sha()==primary and FileAccess.get_sha256(CampaignStore.INSTALLED_PATH+".bak")==backup
+		and app.season.round_index==start_round and app.season.results.size()==start_round*3
+		and app.season.cash()==int(OS.get_environment("WIFFALTRO_S6_CASH")) 		and (app.season.physical.pending.is_empty() if pending=="paid" else
+			(not app.season.physical.pending.is_empty() and app.season.physical.pending.reports.size()==int(pending.trim_prefix("hold-")))),
+		"exact banked frontier did not reopen: "+app.notice): return
+	printerr("SPONSOR6_RESET_REOPEN ",JSON.stringify({"rounds":start_round,"results":app.season.results.size(),"cash":app.season.cash(),"ms":Time.get_ticks_msec()-t,"sha":sha()}))
+	var before: int=app.season.cash()
+	var rows: int=app.season.results.size()
+	if pending=="paid":
+		app.resume_round()
+		await get_tree().process_frame
+		if not guard(app.season.cash()==before and app.season.results.size()==rows and sha()==primary \
+				and FileAccess.get_sha256(CampaignStore.INSTALLED_PATH+".bak")==backup,"reopening the paid round must not pay again"): return
+		printerr("SPONSOR6_PAID_REOPEN_NO_DUPLICATE cash=",before," results=",rows)
+	else:
+		if not guard(pending=="hold-2","only fully held test input"): return
+		app.resume_round()
+		if not guard(app.season.physical.pending.is_empty() and app.season.round_index==start_round+1 \
+				and app.season.results.size()==rows+3 and app.season.cash()>before \
+				and changed(app,primary,"held settlement"),"native held settlement must pay once"): return
+		var paid: String=sha()
+		var cash: int=app.season.cash()
+		app.resume_round()
+		await get_tree().process_frame
+		if not guard(sha()==paid and app.season.cash()==cash,"held settlement cannot pay twice"): return
+		printerr("SPONSOR6_HELD_PAID_ONCE cash=",cash," results=",app.season.results.size())
+	get_tree().quit()

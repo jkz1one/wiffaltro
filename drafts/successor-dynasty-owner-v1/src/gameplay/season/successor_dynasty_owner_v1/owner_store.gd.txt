@@ -1652,6 +1652,47 @@ static func _prepare_paired_human_checkpoint(owner: RefCounted, expected: Packed
 	_write_admitted()
 	return _ticket
 
+# A cold installed Sponsorship D1 retry may hydrate the paid opponent builds
+# differently from their original live derivation. Rebuild that exact prefix
+# from the bound draft and saved reports, not from substitute request keys or
+# new simulations. The ordinary transaction still owns capture and writing.
+static func _sponsorship_d1_retry_held_settlement(owner: RefCounted,expected: PackedByteArray) -> Dictionary:
+	if not LeagueAdmission.installed_career_owned() or not _installed_dugout_d1_lane() \
+			or owner==null or owner.active!="ordinary" or not match_owner(owner,expected) \
+			or not Owner.Common._ordinary_repeat_identity(owner,Owner.Common.SPONSOR_D1_RETRY_ROUTE): return {}
+	var live: SeasonState=owner.session
+	if live==null or live.career==null or live.phase!=SeasonState.Phase.REGULAR or live.round_index not in range(1,9) \
+			or live.picks.size()!=4 or not Codec.same(live.league_rules,LeagueRules.capture_tier("sponsorship",1)): return {}
+	var date: int=live.round_index
+	var pending: Dictionary=live.physical.pending
+	var reports: Variant=pending.get("reports")
+	if not reports is Array or reports.size()!=2 or live.results.size()!=3*date \
+			or live.player_results.size()!=date or live.physical.cursor!=2*date: return {}
+	var value: Variant=Owner._bytes_value(expected)
+	if not value is Dictionary or not value.get("ordinary") is Dictionary: return {}
+	var observed: Dictionary=Adapter.OrdinaryPending._project_for_mixed_restore(live)
+	var mismatch: Variant=observed.get("_mixed_request_mismatch")
+	if not mismatch is Dictionary or mismatch.get("cursor")!=live.physical.cursor \
+			or mismatch.get("fixture")!=3*date+1: return {}
+	var root: SeasonState=Adapter.OrdinaryRuntime.create_common(live.career.start_basis,"sponsorship")
+	if root==null: return {}
+	for id: String in live.picks:
+		if not root.choose_player(id): return {}
+	var opening: Dictionary=Adapter.capture("ordinary",root)
+	# Use the same JSON materialization as the normal four-picked Continue.
+	if opening.is_empty(): return {}
+	root=Adapter.restore("ordinary",JSON.parse_string(JSON.stringify(opening,"",true,true)))
+	if root==null: return {}
+	var rebuild: Script=preload("starter_mixed_projection.gd")
+	var replay: Variant=rebuild._replay_current_image(root,value.ordinary)
+	if replay==null or not Codec.same(replay.image,value.ordinary) or not match_owner(owner,expected): return {}
+	var staged: Dictionary=Adapter.OrdinaryPending.project(replay.session)
+	var settled: Variant=staged.get("candidate")
+	if staged.has("error") or staged.has("fixture") or not settled is SeasonState \
+			or not settled.physical.pending.is_empty() or settled.round_index!=date+1 \
+			or settled.results.size()!=3*(date+1) or settled.physical.cursor!=2*(date+1): return {}
+	return staged
+
 ## Same active owner only. On cold/cache miss, use the normal complete projection.
 ## Partial projections are returned solely to construct the next real runner.
 ## Terminal candidates still cross the existing full semantic prepare boundary.
@@ -1672,6 +1713,9 @@ static func prepare_settlement_and_write(owner: RefCounted, expected: PackedByte
 	forget_projection()
 	if envelope == null:
 		var projected: Dictionary = Adapter.pending(owner.active).project(owner.session)
+		if projected.get("error")=="The pending round contains an unexpected physical fixture.":
+			var recovered:=_sponsorship_d1_retry_held_settlement(owner,expected)
+			if not recovered.is_empty(): projected=recovered
 		if projected.has("error") or projected.has("fixture"): return projected
 		var current: SeasonState = projected.get("candidate")
 		if current == null: return {"error":"The current round did not produce a candidate."}
