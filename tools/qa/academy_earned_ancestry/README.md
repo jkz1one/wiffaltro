@@ -180,3 +180,10 @@ transition. That fresh Continue took about 38 seconds including history
 verification, not a tested ordinary beta-load target. This proves the
 retry draft and preservation, not four draft picks, Academy D1, gameplay
 in the new season, a rendered build or Mac compatibility.
+
+Separately, launch `WIFFALTRO_QA_ACADEMY_BASE_RETRY=picks` from the exact
+audited empty retry draft and unchanged original page. This mode presses
+all four authored draft buttons, checks each immediate predecessor and
+exposes the normal Opening Day action. The verified run reached the
+opener with 0 Season Cash and the same banked career. It did not start
+or simulate a game.
