@@ -1,0 +1,172 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=str(i).repeat(64)
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("CATALOG_PREVIEW_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+func run() -> void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-career-stored-copy/" in OS.get_user_data_dir(),"isolated proof only"): return
+	for path: String in ["res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd",
+			"res://src/presentation/season/successor_dynasty_owner_v1/app.gd",
+			"res://src/presentation/season/successor_dynasty_owner_v1/menu.gd"]:
+		var script:=load(path) as Script
+		if not must(script!=null and script.can_instantiate(),"compiled "+path): return
+	var proof:=_proof()
+	var one:=_owner(proof,1)
+	var owner:=_owner(proof,2)
+	var old:=owner.workshop_close_history.duplicate(true)
+	if not must(Purchase.stored_catalog_preview(one,{},{},"ST-043").is_empty(),"flag requires more than one closed season"): return
+	if not must(Purchase.stored_catalog_preview(owner,{},{},"ST-NOT-A-STADIUM-ITEM").is_empty(),"unknown catalog entry rejected"): return
+	var cost:=Purchase.stored_catalog_preview(owner,{},{},"ST-043")
+	if not must(cost.get("price")==245 and cost.get("balance")==415 and cost.get("copy")=="purchase:stadium-buy:0:0","existing flag price and history, no duplicate pricing"): return
+	owner.active="ordinary"
+	if not must(Purchase.stored_catalog_preview(owner,{},{},"ST-043").is_empty(),"parked Dynasty cannot quote"): return
+	owner.active="dynasty"
+	owner.workshop_close_history.rows[1].receipt.total+=1
+	if not must(Purchase.stored_catalog_preview(owner,{},{},"ST-043").is_empty(),"invalid receipt refused"): return
+	owner.workshop_close_history=old
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	if not must(not owner.workshop_chair_purchase.is_empty(),"native chair test receipt"): return
+	var extra:=Purchase.issue_extra(owner)
+	var sign:=Purchase.issue_catalog_copy(owner,extra,Purchase.DISPLAY_ITEM)
+	if not must(not extra.is_empty() and not sign.is_empty(),"existing sign and cone unchanged"): return
+	var signer:=Purchase.catalog_quote(owner,extra,Purchase.DISPLAY_ITEM)
+	var new_quote:=Purchase.stored_catalog_preview(owner,extra,{},Purchase.DISPLAY_ITEM)
+	if not must(not signer.is_empty() and new_quote.get("price")==signer.price and new_quote.get("copy")==signer.copy,"exact legacy sign parity"): return
+	if not must(Purchase.stored_catalog_preview(owner,extra,sign,"ST-043").is_empty(),"prior sign can leave insufficient funds, no stale funds"): return
+	if not must(Purchase.issue_catalog_copy(owner,extra,"ST-043").is_empty(),"read-only preview does not grant purchase authority"): return
+	if not must(owner.workshop_close_history==old,"no earned receipts altered by preview"): return
+	var expanded:=_owner(proof,3)
+	expanded.workshop_chair_purchase=owner.workshop_chair_purchase.duplicate(true)
+	var previous_history:=expanded.workshop_close_history.duplicate(true)
+	var frozen_sign:=sign.duplicate(true)
+	var quote:=Purchase.stored_catalog_preview(expanded,extra,sign,"ST-043")
+	if not must(quote.get("price")==245 and quote.get("balance")==410 and quote.get("copy")=="purchase:stadium-buy:3:0","flag priced from current earned remainder, legacy copies retained"): return
+	var stale:=quote.duplicate(true)
+	stale.balance+=1
+	if not must(Purchase.issue_stored_copy(expanded,extra,sign,{},stale).is_empty(),"stale confirmation refuses write candidate"): return
+	var bought:=Purchase.issue_stored_copy(expanded,extra,sign,{},quote)
+	if not must(bought.get("source")==expanded.last_close.session_sha256 and bought.get("item")=="ST-043","detached purchase issued exactly once for verified source"): return
+	var ledger:=Purchase.stored_copy_ledger(expanded,extra,sign,bought)
+	if not must(ledger!=null and ledger.balance()==165 and ledger.revision()==4
+			and ledger.construction().copies.get(bought.copy,{}).get("item")=="ST-043",
+			"replay stores one flag and debits exactly 245"): return
+	if not must(Purchase.issue_stored_copy(expanded,extra,sign,bought,quote).is_empty(),"duplicate passed record cannot issue new copy"): return
+	for key: String in ["price","ordinal","copy","source"]:
+		var changed:=bought.duplicate(true)
+		changed[key]="tampered"
+		if not must(Purchase.stored_copy_ledger(expanded,extra,sign,changed)==null,"reject changed "+key): return
+	var later:=_owner(proof,4)
+	later.workshop_chair_purchase=expanded.workshop_chair_purchase.duplicate(true)
+	later.status="active"
+	var carried:=Purchase.stored_copy_ledger(later,extra,sign,bought)
+	if not must(carried!=null and carried.balance()==165 and carried.revision()==4,"later save reads original price and spend without reissuing"): return
+	if not must(expanded.workshop_close_history==previous_history and sign==frozen_sign,
+			"no existing receipts or sign changed"): return
+	if not await _menu(quote): return
+	print("WORKSHOP_STORED_RECEIPT_PASS synthetic history only")
+	get_tree().quit(0)
+
+func _button(app: Node,label: String) -> Button:
+	for node: Node in app.find_children("*","Button",true,false):
+		if node.text==label and node.is_visible_in_tree() and not node.disabled and not node.is_queued_for_deletion(): return node
+	return null
+
+
+func _menu(quote: Dictionary) -> bool:
+	# Our fabricated view is only presentation data. The Store must reject
+	# it because it owns no bound installed career on disk.
+	OS.set_environment("WIFFALTRO_DYNASTY_ENGINEERING","1")
+	var app: Node=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd").new()
+	add_child(app)
+	await get_tree().process_frame
+	var revision: PackedByteArray="synthetic-menu-view-only".to_utf8_buffer()
+	var view: Dictionary={"bytes":revision,"state":"dynasty_regular_done","ordinal":3,"picks":[],
+		"round":10,"postseason":"champion","dynasty_closed":true,"credits":410,"cash":0,
+		"completion":{"total":195},"workshop":{"balance":410,"owned":true,"extra_owned":true,
+		"sign_owned":true,"sign_site":"SIGN-GROUND-L","applied":true,"can_apply":false,
+		"can_draft":false,"drafted":true,"flag_owned":false,"flag_quote":quote}}
+	app._open_installed_dugout_d1(view)
+	app.show_season()
+	await get_tree().process_frame
+	var label: String="BUY CLUB FLAG · 245 CLUB CREDITS"
+	var button:=_button(app,label)
+	if not must(button!=null,"closed workshop offers the exact quoted flag"): return false
+	app.request_installed_workshop_flag("other-revision".to_utf8_buffer())
+	if not must(app._lifecycle_action.is_empty(),"stale request did not open confirmation"): return false
+	var ok_text: String=app._lifecycle_dialog.get_ok_button().text
+	button.pressed.emit()
+	await get_tree().process_frame
+	if not must(app._lifecycle_dialog.visible and app._lifecycle_action=="installed_workshop_flag"
+			and "245" in app._lifecycle_dialog.dialog_text and "field is unchanged" in app._lifecycle_dialog.dialog_text,
+			"confirmation declares exact credits and stored-only behavior"): return false
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not must(app._lifecycle_action.is_empty() and not app._lifecycle_dialog.visible
+			and app._lifecycle_dialog.get_ok_button().text==ok_text and app.saved_bytes==revision,
+			"Cancel preserves the exact view and resets the action"): return false
+	button=_button(app,label)
+	if not must(button!=null,"declined offer can be reviewed again"): return false
+	button.pressed.emit()
+	await get_tree().process_frame
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not must("not purchased" in app.notice and app.saved_bytes==revision
+			and not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json")
+			and not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json.bak"),
+			"confirmation cannot create a career from a fabricated view"): return false
+	view.workshop.flag_quote={}
+	view.workshop.flag_owned=true
+	app._open_installed_dugout_d1(view)
+	app.show_season()
+	await get_tree().process_frame
+	if not must(_button(app,label)==null,"already-owned flag exposes no second purchase"): return false
+	app.queue_free()
+	await get_tree().process_frame
+	return true

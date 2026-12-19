@@ -20,3 +20,19 @@ continued rejection by the older sign-only route. It also validates one
 new detached flag copy, debit, stale and duplicate rejections, and exact
 replay at the original close after a later season. No player
 profile, active season, or save file is needed or modified.
+
+## Installed Career integration checkpoint
+
+The existing closed Dynasty qualification menu can prepare the club flag
+offer after the existing Workshop purchases and field application. The
+flag is stored inventory only. Confirmation rechecks exact installed save
+ownership; older Workshop receipts and field placement remain unchanged.
+
+Use `career_menu_probe.gd.txt` as the Node probe with isolated directories
+under `workshop-career-stored-copy`. It exercises a deliberately fabricated
+view to check Cancel, stale revision refusal, no repeat button, and the
+Store's refusal to create or change a slot from unbound presentation state.
+The native stored ledger still passes its synthetic receipt tests.
+This proves source compilation and no-write menu behavior only. A genuine
+earned installed purchase, fresh Continue and later-season carry still need
+one qualification using a verified, compatible synthetic Career archive.
