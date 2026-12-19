@@ -307,6 +307,31 @@ static func _starter_dugout_chain_valid(owner, current: Dictionary) -> bool:
 		saved.erase(name);previous.erase(name)
 	return Codec.same(saved,previous) and _archive_fold_matches(owner,predecessor,current)
 
+# Reopen only the exact closed D2 predecessor from a separately verified
+# archive member. This proof does not install an owner or grant write access.
+static func sponsorship_d3_predecessor_proof(archive: Dictionary,transition: Dictionary,raw: PackedByteArray) -> Dictionary:
+	if not Common.sponsorship_d3_archive_envelope(archive,transition) \
+			or raw.size()!=int(archive.body_bytes) or _hash(raw)!=archive.body_sha256: return {}
+	var value: Variant=_bytes_value(raw)
+	if not value is Dictionary or value.get("format")!=FORMAT or value.get("version")!=4 \
+			or value.get("active")!="ordinary" or not value.get("ordinary_state") is Dictionary: return {}
+	var state: Dictionary=value.ordinary_state
+	var source_close: Variant=state.get("last_close")
+	if state.get("ordinal")!=transition.from or state.get("lineage")!=transition.basis.lineage \
+			or state.get("status")!="closed" or not source_close is Dictionary \
+			or source_close.get("id")!=transition.basis.archive_origin.close_id \
+			or source_close.get("session_sha256")!=transition.source \
+			or source_close.get("league")!="sponsorship" or source_close.get("tier")!=2 \
+			or source_close.get("reason")!="complete" or source_close.get("first_title")!=true \
+			or not (Common.ordinary_repeat_archive_shape(state,Common.SPONSOR_D2_EARNED_ROUTE) \
+				or Common.ordinary_repeat_archive_shape(state,Common.SPONSOR_D2_RETRY_ROUTE)): return {}
+	var predecessor: RefCounted=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd").restore(value)
+	if predecessor==null: return {}
+	var earned:=Common.sponsorship_d3_title_preview(predecessor,archive.body_sha256)
+	if earned.is_empty() or not Codec.same(earned.basis,transition.basis) \
+			or earned.entitlement.get("source")!=transition.source: return {}
+	return earned
+
 static func _ordinary_repeat_archive_valid(owner,current: Dictionary,league: String) -> bool:
 	if not Common._ordinary_repeat_identity(owner,league): return false
 	var state: Dictionary=owner.ordinary_state
