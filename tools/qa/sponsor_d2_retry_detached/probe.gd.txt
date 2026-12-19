@@ -1,0 +1,75 @@
+# Append to an isolated Linux Forward Career QA bootstrap, replacing only
+# its _launch() entry point. This does not construct a title, owner or save.
+const D2_START=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+const D2_RUNTIME=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const D2_ADMISSION=preload("res://src/gameplay/season/successor_live_play_v1/ordinary_admission.gd")
+const D2_CODEC=preload("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+const D2_COMMON=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_lifecycle.gd")
+const D2_PROGRESS=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_progress.gd")
+const D2_STORE=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+
+func _fixture_basis(ordinal: int) -> Dictionary:
+	var fresh:=D2_RUNTIME.create_fresh(931,"standard")
+	if fresh==null: return {}
+	var aggregate:=D2_PROGRESS.birth({},fresh)
+	if aggregate.is_empty(): return {}
+	var projection:=D2_COMMON.projection_from(aggregate,fresh.career.start_basis)
+	return D2_START.make(987,"ordinary:"+("1".repeat(64)),ordinal,ordinal-1,"2".repeat(64),projection)
+
+func _ok(condition: bool,label: String) -> bool:
+	if not condition:
+		printerr("SPONSOR_D2_RETRY_STRUCTURE_FAIL ",label)
+		get_tree().quit(3)
+	return condition
+
+func _roundtrip(draft: SeasonState,basis: Dictionary,label: String) -> bool:
+	if not _ok(draft!=null and draft.phase==SeasonState.Phase.DRAFT and draft.picks.is_empty() and draft.cash()==0
+			and ClubCareer.same(draft.league_rules,LeagueRules.capture_tier("sponsorship",2))
+			and ClubCareer.same(draft.career.start_basis,basis) and draft.build.d1_pricing_valid()
+			and not draft.build.d3_sponsors_valid() and not draft.build.d4_sponsors_valid()
+			and draft.opponents.draft_rule==SeasonOpponentDraft.D2_RULE,label+" exact fresh draft"): return false
+	for step: int in range(5):
+		if step>0:
+			var offered: Array[String]=draft.offers()
+			if not _ok(not offered.is_empty() and draft.choose_player(offered[0]),label+" normal detached draft choice"): return false
+		var image:=D2_CODEC.capture(draft)
+		var reopened:=D2_CODEC.restore_common(image)
+		if not _ok(not image.is_empty() and reopened!=null and D2_CODEC.restore(image)==null
+				and ClubCareer.same(reopened.picks,draft.picks) and ClubCareer.same(D2_CODEC.capture(reopened),image),
+				label+" exact codec roundtrip at pick %d"%step): return false
+		if step==0:
+			var wrong: Dictionary=image.duplicate(true)
+			wrong.state.league_rules=LeagueRules.capture_tier("sponsorship",1)
+			if not _ok(D2_CODEC.restore_common(wrong)==null,label+" rejects different tier"): return false
+	return true
+
+func _launch() -> void:
+	if not _ok(OS.has_feature("wiffaltro_catalog_forward_v1") and not FileAccess.file_exists(D2_STORE.INSTALLED_PATH)
+			and not FileAccess.file_exists(D2_STORE.INSTALLED_PATH+".bak"),"empty isolated forward profile"): return
+	var lineage: String="ordinary:"+("1".repeat(64))
+	var base:=_fixture_basis(5)
+	if not _ok(not base.is_empty(),"valid native fresh projection without inserting a title"): return
+	var h: String="3".repeat(64)
+	var close_id: String=lineage+":4:close"
+	var old:=D2_START.bind_sponsorship_d2(base,h,close_id)
+	var retry:=D2_START.bind_sponsorship_d2_retry(base,h,close_id)
+	if not _ok(not old.is_empty() and not retry.is_empty() and old.archive_origin.kind!=retry.archive_origin.kind
+			and D2_START.detached_sponsorship_d2(old) and not D2_START.detached_sponsorship_d2(retry)
+			and not D2_START.detached_sponsorship_d2_retry(old) and D2_START.detached_sponsorship_d2_retry(retry),
+			"earned origin and retry origin are not interchangeable"): return
+	if not _ok(D2_START.bind_sponsorship_d2_retry(base,"",close_id).is_empty()
+			and D2_START.bind_sponsorship_d2_retry(base,h,lineage+":3:close").is_empty()
+			and D2_START.bind_sponsorship_d2_retry(_fixture_basis(4),h,lineage+":3:close").is_empty()
+			and D2_START.bind_sponsorship_d2_retry(base,h,"ordinary:"+("4".repeat(64))+":4:close").is_empty()
+			and D2_ADMISSION.expected({"league":"academy"},987,retry).is_empty()
+			and D2_ADMISSION.expected({"league":"sponsorship"},988,retry).is_empty()
+			and D2_RUNTIME.create_common(retry,"sponsorship")==null
+			and D2_RUNTIME.create_sponsorship_d2_preview(retry)==null
+			and D2_RUNTIME.create_sponsorship_d2_retry_preview(old)==null,
+			"bad provenance or alternate entry refused, no initial-D2 promotion"): return
+	if not _roundtrip(D2_RUNTIME.create_sponsorship_d2_preview(old),old,"existing earned-origin draft"): return
+	if not _roundtrip(D2_RUNTIME.create_sponsorship_d2_retry_preview(retry),retry,"new detached retry draft"): return
+	if not _ok(not FileAccess.file_exists(D2_STORE.INSTALLED_PATH)
+			and not FileAccess.file_exists(D2_STORE.INSTALLED_PATH+".bak"),"no owner or disk authority granted"): return
+	print("SPONSOR_D2_RETRY_STRUCTURE_PASS old/new exact 0–4 pick images, no save or title")
+	get_tree().quit()
