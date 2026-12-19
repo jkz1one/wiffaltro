@@ -1,0 +1,75 @@
+# Isolated QA only. The sole write is the next genuine managed result to a generated copy.
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const QACatalog=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
+const QAPins=["334f5ee0152628c0d36715080faf7c760f8980841b9f2636d677ee668e3f4537","5910ca2d823b70a1a351596af8eb320ea4afe504f0874a4c70c187933e3bb09b"]
+const QANextAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const QAOldCatalog="b8586bb7cc2b932360adb6a6dbc76284d57c697c5a6e80fea0ac8471bc55b4b6"
+
+func _qa_ok(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("LEGACY_QA_FAIL ",message)
+	get_tree().quit(1)
+	return false
+
+func _qa_find(root: Node,title: String) -> Button:
+	for node: Node in root.find_children("*","Button",true,false):
+		if node.text==title and node.is_visible_in_tree() and not node.disabled: return node
+	return null
+
+func _qa_exact() -> bool:
+	var slot:=QAStore.INSTALLED_PATH
+	return FileAccess.get_sha256(slot)==QAPins[0] and FileAccess.get_sha256(slot+".bak")==QAPins[1] 		and not FileAccess.file_exists(slot+".tmp") and not FileAccess.file_exists(slot+QAStore.INSTALLED_BACKUP_STAGE)
+
+func _launch() -> void:
+	if not _qa_ok(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-standard-next-play.")
+			and OS.get_environment("WIFFALTRO_QA_STANDARD_NEXT_PLAY")=="held-generated-copy"
+			and _qa_exact() and QACatalog.game_signature()==QAOldCatalog,"exact verified legacy hold only"): return
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var ctl:=_qa_find(app,"CONTINUE SAVED CAREER")
+	if not _qa_ok(ctl!=null,"missing Continue"): return
+	var started:=Time.get_ticks_msec()
+	ctl.pressed.emit()
+	while (app._busy or app.career_owner==null or app.retained!=null) and Time.get_ticks_msec()-started<60000:
+		await get_tree().process_frame
+	var got: SeasonState=app.season
+	var owns: bool=got!=null and app._owned()
+	var pending: Dictionary=got.physical.pending if got!=null and got.physical!=null else {}
+	var human: Array=pending.get("human",[])
+	var same_score: bool=human.size()>=3 and human[0]==3 and human[1]==3 and human[2]==7
+	var no_cpu: bool=pending.has("reports") and pending.reports.is_empty()
+	var correct_money: bool=got!=null and got.cash()==6 and got.results.size()==3
+	var exact: bool=_qa_exact()
+	printerr("STANDARD_LEGACY_HELD_FLAGS ordinary=",got!=null and got.league_rules.is_empty(),
+		" owned=",owns," expected_score=",same_score," no_cpu=",no_cpu," money=",correct_money," exact=",exact)
+	if not _qa_ok(owns and got.league_rules.is_empty() and correct_money and same_score and no_cpu and exact,
+			"cold exact held game reopened without writes: "+app.notice): return
+	printerr("STANDARD_LEGACY_HELD_COLD ms=",Time.get_ticks_msec()-started)
+	for idx: int in range(3):
+		var before:=FileAccess.get_file_as_bytes(QAStore.INSTALLED_PATH)
+		var start:=Time.get_ticks_msec()
+		app.resume_round()
+		while app._busy and Time.get_ticks_msec()-start<235000:
+			await get_tree().physics_frame
+		if not _qa_ok(not app._busy and app.retained==null
+				and FileAccess.get_file_as_bytes(QAStore.INSTALLED_PATH+".bak")==before
+				and FileAccess.get_file_as_bytes(QAStore.INSTALLED_PATH)!=before, "one exact Resume write: "+app.notice): return
+		printerr("STANDARD_LEGACY_RESUME_STEP ",idx," elapsed_ms=",Time.get_ticks_msec()-start)
+		if idx<2:
+			if not _qa_ok(app.season.results.size()==3 and app.season.cash()==6
+					and app.season.physical.pending.get("reports",[]).size()==idx+1,
+					"one next CPU result without payout"): return
+	var scores: Array=[]
+	for row: Dictionary in app.season.results:
+		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	if not _qa_ok(app.season.round_index==2 and app.season.physical.pending.is_empty()
+			and scores.size()==6 and scores.slice(0,4)==[[0,3,6],[1,8,7],[2,4,3],[3,3,7]]
+			and app.season.cash()>6 and QACatalog.game_signature()==QAOldCatalog,
+			"one verified settlement and preserved historical scores"): return
+	print("STANDARD_LEGACY_NEXT_PAID ",JSON.stringify({"catalog":QAOldCatalog,"scores":scores,"cash":app.season.cash(),
+		"primary":FileAccess.get_sha256(QAStore.INSTALLED_PATH),"backup":FileAccess.get_sha256(QAStore.INSTALLED_PATH+".bak")}))
+	app.queue_free()
+	await get_tree().process_frame
+	get_tree().quit()

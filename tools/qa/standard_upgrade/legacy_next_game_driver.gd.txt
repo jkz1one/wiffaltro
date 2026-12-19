@@ -1,0 +1,85 @@
+# Isolated QA only. The sole write is the next genuine managed result to a generated copy.
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const QACatalog=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
+const QAPins=["5910ca2d823b70a1a351596af8eb320ea4afe504f0874a4c70c187933e3bb09b","3f151e2e6105dd5da08d1a22f34167807ddda1930e0ab68e8cac81a114e1286f"]
+const QANextAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const QAOldCatalog="b8586bb7cc2b932360adb6a6dbc76284d57c697c5a6e80fea0ac8471bc55b4b6"
+
+func _qa_ok(ok: bool,message: String) -> bool:
+	if ok: return true
+	printerr("LEGACY_QA_FAIL ",message)
+	get_tree().quit(1)
+	return false
+
+func _qa_find(root: Node,title: String) -> Button:
+	for node: Node in root.find_children("*","Button",true,false):
+		if node.text==title and node.is_visible_in_tree() and not node.disabled: return node
+	return null
+
+func _qa_exact() -> bool:
+	var slot:=QAStore.INSTALLED_PATH
+	return FileAccess.get_sha256(slot)==QAPins[0] and FileAccess.get_sha256(slot+".bak")==QAPins[1] 		and not FileAccess.file_exists(slot+".tmp") and not FileAccess.file_exists(slot+QAStore.INSTALLED_BACKUP_STAGE)
+
+func _launch() -> void:
+	if not _qa_ok(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-standard-next-play.") and OS.get_environment("WIFFALTRO_QA_STANDARD_NEXT_PLAY")=="generated-copy-only" 		and _qa_exact() and QACatalog.game_signature()==QAOldCatalog,"isolated exact legacy context only"): return
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var ctl:=_qa_find(app,"CONTINUE SAVED CAREER")
+	if not _qa_ok(ctl!=null,"missing Continue"): return
+	var start:=Time.get_ticks_msec()
+	ctl.pressed.emit()
+	while (app._busy or app.career_owner==null or app.retained!=null) and Time.get_ticks_msec()-start<40000:
+		await get_tree().process_frame
+	var continue_ms:=Time.get_ticks_msec()-start
+	var season: SeasonState=app.season
+	if not _qa_ok(season!=null and season.league_rules.is_empty() and season.round_index==1 and season.cash()==6 		and season.physical.pending.is_empty() and season.physical.reports.size()==2 and _qa_exact(),"exact paid fixture not restored: "+app.notice): return
+	var scores: Array=[]
+	for row: Dictionary in season.results: scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	if not _qa_ok(scores==[[0,3,6],[1,8,7],[2,4,3]],"settled score history changed"): return
+	var next:=_qa_find(app,"PLAY NEXT GAME")
+	var fixture: Dictionary=season.pending_fixture()
+	if not _qa_ok(next!=null and int(fixture.get("id",-1))==3 and (fixture.away==0 or fixture.home==0),"invalid next fixture"): return
+	start=Time.get_ticks_msec()
+	next.pressed.emit()
+	await get_tree().process_frame
+	var lab: PitchBatLab=app.lab
+	if not _qa_ok(is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and _qa_exact(),"normal next match did not launch: "+app.notice): return
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if not _qa_ok(not lab._match_presentation_director.blocks_gameplay() and app._fixture_id==3 and _qa_exact(),"first pitch/control or exact-slot check failed"): return
+	print("LEGACY_QA_CONTINUE_TO_CONTROL ",JSON.stringify({"continue_ms":continue_ms,"play_ms":Time.get_ticks_msec()-start,"fixture":3,"cash":season.cash(),"settled_scores":scores,"reports":2,"slots_unchanged":true,"migrated":false}))
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=QANextAdapter.fixtures("ordinary").seed_for(season,fixture)
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	var finished:=false
+	var live_ms:=Time.get_ticks_msec()
+	for frame: int in range(150000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			finished=true
+			break
+		if frame%6000==0: printerr("STANDARD_LEGACY_NEXT_LIVE fixture=",fixture.id," frames=",frame,
+			" wall_ms=",Time.get_ticks_msec()-live_ms," plate=",lab._match_state.plate_appearance_number)
+	if not _qa_ok(finished and not QANextAdapter.human_capture("ordinary").capture(app).is_empty(),"actual human-side physics reaches native capturable outro"): return
+	var score:=Vector2i(lab._match_state.away_team.runs,lab._match_state.home_team.runs)
+	var prior:=FileAccess.get_file_as_bytes(QAStore.INSTALLED_PATH)
+	if not _qa_ok(_qa_exact() and score.x!=score.y,"exact prior available before finish"): return
+	var save_start:=Time.get_ticks_msec()
+	app.finish_game()
+	if not _qa_ok(app.season!=null and app.retained==null and app.season.cash()==6
+			and app.season.results.size()==3 and not app.season.physical.pending.is_empty()
+			and app.season.physical.pending.reports.is_empty()
+			and FileAccess.get_file_as_bytes(QAStore.INSTALLED_PATH+".bak")==prior
+			and FileAccess.get_file_as_bytes(QAStore.INSTALLED_PATH)!=prior,
+			"one managed hold, no CPU payout, exact predecessor"): return
+	print("STANDARD_LEGACY_NEXT_HELD ",JSON.stringify({"fixture":3,"score":[score.x,score.y],
+		"save_ms":Time.get_ticks_msec()-save_start,"settled_scores":scores,"catalog":QACatalog.game_signature(),
+		"primary":FileAccess.get_sha256(QAStore.INSTALLED_PATH),"backup":FileAccess.get_sha256(QAStore.INSTALLED_PATH+".bak")}))
+	get_tree().quit()
