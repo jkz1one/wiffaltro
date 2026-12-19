@@ -593,6 +593,11 @@ static func _read_common_slot(flat: bool, recovery_expected: PackedByteArray=Pac
 	_paused = season.paused.duplicate(true); _active = season.active
 	_metadata = Codec.data_fields(season,Owner.META_FIELDS); _imported_sha256 = season.imported_sha256
 	_remember_dugout_repeat_prior_proof(season,bytes)
+	if not flat and recovery_expected.is_empty():
+		# This path has just strictly restored and bound the exact slot,
+		# including its archive. The Linux child can be stopped on a large
+		# closed save; its serial fallback can establish the same proof.
+		_remember_strict_sponsorship_d1_close(season,bytes)
 	return season
 
 # Diagnostic only: the ordinary reader must already have refused a checked
@@ -8294,11 +8299,22 @@ const EARNED_CHAIN_CHECKPOINT_MARKER: String="verified-earned-embedded-archive-v
 static func _earned_chain_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	var value: Variant=source.get("value")
 	if OS.get_name()!="Linux" or not _installed_academy_history_shape(value): return PackedStringArray()
-	var archive: Dictionary=value.ordinary_state.archive
-	if value.ordinary_state.get("status")!="active" or not value.get("ordinary") is Dictionary: return PackedStringArray()
+	var owner_state: Dictionary=value.ordinary_state
+	var archive: Dictionary=owner_state.archive
+	if not value.get("ordinary") is Dictionary: return PackedStringArray()
 	var current: Variant=value.ordinary.get("state")
 	if not current is Dictionary: return PackedStringArray()
 	var phase: Variant=current.get("phase")
+	if owner_state.get("status")=="closed" and archive.kind==Owner.Common.SPONSOR_D1_RETRY_ARCHIVE:
+		# A banked missed-playoff revision can reuse its own strict marker.
+		# The unbanked marker never matches the different closed slot bytes.
+		var close: Variant=owner_state.get("last_close")
+		if phase!=SeasonState.Phase.COMPLETE or not close is Dictionary \
+				or close.get("reason")!="complete" or close.get("league")!="sponsorship" or close.get("tier")!=1 \
+				or not close.get("receipt") is Dictionary or close.receipt.get("finish")!="missed":
+			return PackedStringArray()
+		return _sponsorship_d1_paid_postseason_checkpoint_pins(source)
+	if owner_state.get("status")!="active": return PackedStringArray()
 	var round: Variant=current.get("round_index")
 	var regular:=Codec.whole(phase,SeasonState.Phase.REGULAR,SeasonState.Phase.REGULAR)
 	if archive.kind==Owner.Common.ACADEMY_CHAIN:
@@ -8407,6 +8423,19 @@ static func _earned_paid_marker_shape(ordinary: Dictionary,round: int) -> bool:
 		for j: int in 2:
 			if not reports[2*n+j] is Dictionary or reports[2*n+j].get("fixture")!=first+j+1: return false
 	return true
+
+static func _remember_strict_sponsorship_d1_close(owner: RefCounted,expected: PackedByteArray) -> void:
+	if not LeagueAdmission.installed_career_owned() or owner==null or owner.active!="ordinary" \
+			or owner.lifecycle_status()!="closed" \
+			or not Owner.Common._ordinary_repeat_identity(owner,Owner.Common.SPONSOR_D1_RETRY_ROUTE) \
+			or owner.ordinary_state.get("last_close",{}).get("receipt",{}).get("finish")!="missed" \
+			or not match_owner(owner,expected): return
+	var source:=_installed_academy_history_source()
+	if source.get("bytes")!=expected: return
+	var pins:=_earned_chain_checkpoint_pins(source)
+	if not pins.is_empty():
+		_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,CAREER_CHECKPOINT_DOMAIN,128,
+			expected,pins,EARNED_CHAIN_CHECKPOINT_MARKER.to_utf8_buffer(),_earned_chain_checkpoint_current.bind(expected,pins))
 
 static func _earned_chain_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
 	if _owner_bytes!=expected: return false
