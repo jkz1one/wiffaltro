@@ -1,0 +1,101 @@
+# Detached native physics test. This never creates a title, Career owner,
+# or player slot and cannot qualify an earned route.
+const Start=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+const Runtime=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const Fixtures=preload("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd")
+const Codec=preload("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+const Common=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_lifecycle.gd")
+const Progress=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_progress.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Runner=preload("res://src/gameplay/season/successor_league_general_v2/physical_runner.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Capture=preload("res://src/presentation/season/successor_live_play_v1/capture_human.gd")
+const Pending=preload("res://src/gameplay/season/successor_live_play_v1/pending.gd")
+const Report=preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd")
+
+func _expect(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("D3_PAID_OPENER_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _launch() -> void:
+	if not _expect(OS.get_user_data_dir().contains("/sponsor-d3-paid-opener.") and not FileAccess.file_exists(Store.INSTALLED_PATH),"isolated empty qualification profile"): return
+	var fresh:=Runtime.create_fresh(931,"standard")
+	if not _expect(fresh!=null,"native Standard setup"): return
+	var aggregate:=Progress.birth({},fresh)
+	var lineage: String="ordinary:"+"1".repeat(64)
+	var basis:=Start.make(987,lineage,5,4,"2".repeat(64),Common.projection_from(aggregate,fresh.career.start_basis))
+	basis=Start.bind_sponsorship_d3(basis,"3".repeat(64),lineage+":4:close")
+	var draft:=Runtime.create_sponsorship_d3_preview(basis)
+	if not _expect(draft!=null,"detached D3 draft"): return
+	for i: int in range(4):
+		var offers:=draft.offers()
+		if not _expect(not offers.is_empty() and draft.choose_player(offers[-1]),"four actual legal picks"): return
+	var fixture:=draft.pending_fixture()
+	var state:=draft.make_match()
+	var field:=SeasonState.field_for_fixture(fixture,draft)
+	if not _expect(state!=null and field!=null and fixture.get("id")==0 and draft.cash()==0
+			and ClubCareer.same(state.league_rules,LeagueRules.capture_tier("sponsorship",3))
+			and draft.build.d3_sponsors_valid() and not Codec.capture(draft).is_empty(),"native D3 opening match and timed rules"): return
+
+	var app:=App.new()
+	add_child(app)
+	app.season=draft
+	app._fixture_id=0
+	if not _expect(state.sure_shot.enable_current_evidence(),"native called-out evidence enabled"): return
+	app._open_match(state,int(fixture.home)==0,true,field.id)
+	var lab: PitchBatLab=app.lab
+	if not _expect(is_instance_valid(lab) and lab._match_state==state,"physical presentation launched"): return
+	var until:=Time.get_ticks_msec()+480000
+	while lab._match_presentation_director.blocks_gameplay() and Time.get_ticks_msec()<until:
+		await get_tree().physics_frame
+	if not _expect(not lab._match_presentation_director.blocks_gameplay(),"native intro finished"): return
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=Fixtures.seed_for(draft,fixture)
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	printerr("D3_PAID_OPENER_MANAGED_STARTED")
+	while Time.get_ticks_msec()<until:
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			break
+	var human:=Capture._capture_bound(app,func() -> bool:
+		return app.season==draft and app.lab==lab and lab._field_id==field.id and lab._match_state==state)
+	if not _expect(not human.is_empty(),"real managed match captured at outro"): return
+	draft.physical.pending={"human":human,"reports":[]}
+	if not _expect(not Codec.capture(draft).is_empty(),"exact managed checkpoint is serializable before CPU payout"): return
+	printerr("D3_PAID_OPENER_MANAGED_SCORE ",human[1],":",human[2])
+	for companion: int in [1,2]:
+		var job:=Pending.project(draft)
+		if not _expect(not job.has("error") and job.get("fixture",{}).get("id")==companion,"exact queued CPU fixture"): return
+		var next_fixture: Dictionary=job.fixture
+		var candidate: SeasonState=job.candidate
+		var cpu:=Fixtures.match_for(candidate,next_fixture)
+		var venue:=SeasonState.field_for_fixture(next_fixture,candidate)
+		if not _expect(cpu!=null and venue!=null,"CPU match builds under authored D3 rules"): return
+		var run:=Runner.new()
+		add_child(run)
+		var box: Dictionary={}
+		run.finished.connect(func(report: Dictionary) -> void: box.report=report)
+		run.failed.connect(func(reason: String) -> void: box.reason=reason)
+		if not _expect(run.start(cpu,Fixtures.seed_for(candidate,next_fixture),venue.id),"native CPU started"): return
+		until=Time.get_ticks_msec()+480000
+		while box.is_empty() and Time.get_ticks_msec()<until:
+			await get_tree().physics_frame
+		if not _expect(box.has("report"),"real CPU report captured: "+str(box.get("reason","no report"))): return
+		var staged:=Pending.stage_report(draft,box.report)
+		if not _expect(not staged.has("error") and staged.has("candidate"),"native result accepted: "+str(staged.get("error",""))): return
+		draft=staged.settled if companion==2 else staged.candidate
+		printerr("D3_PAID_OPENER_CPU_ACCEPTED fixture=",companion)
+	var paid:=Codec.capture(draft)
+	var reopened:=Codec.restore_common(paid)
+	if not _expect(draft.round_index==1 and draft.results.size()==3 and draft.cash()>0
+			and draft.physical.pending.is_empty() and reopened!=null and ClubCareer.same(Codec.capture(reopened),paid)
+			and Pending.project(reopened).has("error") and not FileAccess.file_exists(Store.INSTALLED_PATH)
+			and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"round paid once, exact detached restore, no owner slot"): return
+	print("D3_PAID_OPENER_PASS ",JSON.stringify({"cash":draft.cash(),"managed":[human[1],human[2]],"scores":draft.results.size()}))
+	get_tree().quit()
