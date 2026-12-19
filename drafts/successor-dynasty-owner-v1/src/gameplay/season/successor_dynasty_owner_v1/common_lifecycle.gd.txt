@@ -323,7 +323,8 @@ static func academy_source_scope(owner) -> bool:
 static func sponsor_successor_chain_scope(owner) -> bool:
 	return academy_chain_scope(owner) or academy_chain_scope(owner,true) or academy_repeat_scope(owner) \
 		or _ordinary_repeat_identity(owner,"sponsorship") \
-		or (owner!=null and owner.ordinary_state.get("status")=="closed" and academy_complete_scope(owner,owner.session))
+		or (owner!=null and owner.ordinary_state.get("status")=="closed" \
+			and (academy_complete_scope(owner,owner.session) or sponsorship_d1_complete_scope(owner,owner.session)))
 
 static func academy_chain_scope(owner,sponsor_d1: bool=false) -> bool:
 	return owner!=null and owner.ordinary_state.get("status")=="active" and _academy_chain_identity(owner,sponsor_d1)
@@ -648,12 +649,22 @@ static func starter_dugout_complete_scope(owner, season: SeasonState) -> bool:
 # Shared native completion checks stay separate from the archived league identity.
 static func archived_complete_scope(owner, season: SeasonState) -> bool:
 	return starter_dugout_complete_scope(owner,season) or dugout_repeat_complete_scope(owner,season) \
-		or sponsorship_complete_scope(owner,season) or academy_complete_scope(owner,season)
+		or sponsorship_complete_scope(owner,season) or academy_complete_scope(owner,season) \
+		or sponsorship_d1_complete_scope(owner,season)
 
 static func academy_complete_scope(owner,season: SeasonState) -> bool:
 	if season==null or not (_academy_chain_identity(owner,false) or _academy_repeat_identity(owner)) or season!=owner.session: return false
 	var state: Dictionary=owner.ordinary_state
 	if state.status!="active" and (state.status!="closed" or state.last_close.get("reason")!="complete"): return false
+	return _archived_ordinary_paid_terminal(season)
+
+# The earned D1 fork keeps its original two predecessor pages. A
+# finished Base repeat is not a D1 owner and cannot bank through this lane.
+static func sponsorship_d1_complete_scope(owner,season: SeasonState) -> bool:
+	if not _academy_chain_identity(owner,true) or season!=owner.session: return false
+	var state: Dictionary=owner.ordinary_state
+	if state.status!="active" and (state.status!="closed" or state.last_close.get("reason")!="complete"
+			or state.last_close.get("league")!="sponsorship" or state.last_close.get("tier")!=1): return false
 	return _archived_ordinary_paid_terminal(season)
 
 static func sponsorship_complete_scope(owner, season: SeasonState) -> bool:
@@ -818,6 +829,8 @@ static func _fold_close_state(owner, reason: String, source: Dictionary) -> bool
 	elif mixed:
 		var projection:=load("res://src/gameplay/season/successor_dynasty_owner_v1/starter_mixed_projection.gd")
 		folded=projection.fold_complete(owner,id,sequence)
+	elif owner.active=="ordinary" and reason=="complete" and sponsorship_d1_complete_scope(owner,season):
+		folded=Progress.fold_installed_sponsorship_d1_close(owner.common.aggregate,season,id)
 	else:
 		folded=Progress.fold_private_flat_abandon(owner) if flat \
 			else Progress.fold(owner.common.aggregate,owner.active,season,id,sequence,reason)
