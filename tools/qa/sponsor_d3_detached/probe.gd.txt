@@ -43,6 +43,32 @@ func _roundtrip(draft: SeasonState,basis: Dictionary,label: String,tier: int) ->
 			if not _ok(D2_CODEC.restore_common(wrong)==null,label+" rejects different tier"): return false
 	return true
 
+func _verify_archive_shape(basis: Dictionary,old: Dictionary) -> bool:
+	var marshal:=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+	# Bytes are a transport fixture only; they are not a saved owner.
+	var page:=marshal.retry_page("not a saved career".to_utf8_buffer().compress(FileAccess.COMPRESSION_DEFLATE))
+	var archive: Dictionary={"kind":D2_COMMON.SPONSOR_D3_EARNED_ARCHIVE,"source":page,
+		"body_bytes":18,"body_sha256":basis.archive_origin.sha256}
+	var transition: Dictionary={"kind":D2_COMMON.SPONSOR_D3_EARNED_TRANSITION,
+		"id":"%s:4:next"%basis.lineage,"source":"4".repeat(64),"from":4,"to":5,"league":"sponsorship","basis":basis}
+	if not _ok(D2_COMMON.sponsorship_d3_archive_envelope(archive,transition)
+			and not D2_COMMON.ordinary_repeat_reference(archive,"sponsorship_d3_earned")
+			and D2_COMMON.sponsorship_d3_title_preview(null,archive.body_sha256).is_empty(),
+			"D3 transport remains detached from owner or generic writer"): return false
+	for mutation: Dictionary in [
+		{"body_sha256":"5".repeat(64)},{"body_bytes":0},{"source":{}},
+		{"kind":D2_COMMON.SPONSOR_D2_EARNED_ARCHIVE}]:
+		var bad:=archive.duplicate(true)
+		bad.merge(mutation,true)
+		if not _ok(not D2_COMMON.sponsorship_d3_archive_envelope(bad,transition),"wrong D3 archive fields refused"): return false
+	for mutation: Dictionary in [
+		{"from":3},{"to":6},{"id":"ordinary:"+"6".repeat(64)+":4:next"},{"basis":old},
+		{"league":"academy"},{"source":""},{"kind":D2_COMMON.SPONSOR_D2_EARNED_TRANSITION}]:
+		var bad:=transition.duplicate(true)
+		bad.merge(mutation,true)
+		if not _ok(not D2_COMMON.sponsorship_d3_archive_envelope(archive,bad),"wrong D3 transition refused"): return false
+	return true
+
 func _launch() -> void:
 	if not _ok(OS.has_feature("wiffaltro_catalog_forward_v1") and not FileAccess.file_exists(D2_STORE.INSTALLED_PATH)
 			and not FileAccess.file_exists(D2_STORE.INSTALLED_PATH+".bak"),"empty isolated forward profile"): return
@@ -67,6 +93,7 @@ func _launch() -> void:
 			and D2_RUNTIME.create_sponsorship_d2_preview(next)==null
 			and D2_RUNTIME.create_sponsorship_d3_preview(old)==null,
 			"wrong scope refused; D3 structure grants no promotion"): return
+	if not _verify_archive_shape(next,old): return
 	if not _roundtrip(D2_RUNTIME.create_sponsorship_d2_preview(old),old,"existing detached D2",2): return
 	if not _roundtrip(D2_RUNTIME.create_sponsorship_d3_preview(next),next,"new detached D3",3): return
 	if not _ok(not FileAccess.file_exists(D2_STORE.INSTALLED_PATH)
