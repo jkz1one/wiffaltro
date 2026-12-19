@@ -22,8 +22,8 @@ VERSION = '4.6.3.stable.official.7d41c59c4'
 EDITOR_SHA = 'f64d4ed19fc9df9440321653fcc80df8c6e365ba7b6de0a29e2cfa9fa71bfeb3'
 TEMPLATE_ARCHIVE_SHA = 'da606b61c10157844f8300172df374472665f95015495cb1a7cd132c40ede404faa96cc1016a4b9662db9909ddea69632c4948b2cd11163438dad4808881fb68'
 PROFILE_SHA = 'c519442994b2ec1f2defc18dac5534b5c74b1823493efc104fb6eda39e3199fe'
-# Forward career includes the retained-geometry change reviewed in 8498e6f2.
-# Only this exact 1,246-file profile is qualified; no broad stadium grant.
+# Forward Career and Starter use the retained geometry reviewed in 8498e6f2.
+# This pins only the existing 1,246 reviewed files, not broad stadium authority.
 FORWARD_PROFILE_SHA = '9e9f79194642376e50077c7f4f93b1d415fc5dd670150f2c777b73f485fd32ed'
 PINNED_CONFIG_SHA = '9650ccc2ce6957eda9f088663597bd754098dc05d42d0a00c9fa25c7085e35fd'
 TEMPLATE = 'templates/linux_release.x86_64'
@@ -210,7 +210,7 @@ def qualify(repo, root, editor, templates, paid=None, backup=None, starter=False
     profile = json.loads(pins.read_bytes())
     reviewed = profile['reviewed']
     review_bytes = ''.join(f'{p}:{reviewed[p]}\n' for p in sorted(reviewed)).encode()
-    profile_sha = FORWARD_PROFILE_SHA if career_forward else PROFILE_SHA
+    profile_sha = FORWARD_PROFILE_SHA if career_forward or starter else PROFILE_SHA
     assert len(reviewed) == 1246 and hashlib.sha256(review_bytes).hexdigest() == profile_sha
     support = prune_tests(project, reviewed)
     # No class/import cache from the unpruned source may leak into the artifact.
