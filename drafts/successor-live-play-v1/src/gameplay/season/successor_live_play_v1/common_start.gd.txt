@@ -23,6 +23,7 @@ const EQUIPMENT_D4_RETRY: String="equipment-d4-close-to-equipment-d4-draft-v1"
 const EQUIPMENT_D3_DRAFT_VERSION: int=18
 const EQUIPMENT_D3_DRAFT: String="equipment-d2-title-to-equipment-d3-draft-v1"
 const EQUIPMENT_D3_RETRY: String="equipment-d3-close-to-equipment-d3-draft-v1"
+const SPONSOR_D2_EARNED_ARCHIVED: String="sponsorship-d2-earned-source-v1"
 const SPONSOR_D1_RETRY_ARCHIVED: String="sponsorship-d1-retry-source-v1"
 const SPONSOR_D1_CHAIN_ARCHIVED: String="standard-sponsorship-to-sponsorship-d1-chain-v1"
 const STANDARD_CHAIN: String="standard-base-third-archive-v1"
@@ -179,6 +180,11 @@ static func valid(value: Variant) -> bool:
 		elif value.version==2:
 			if not SeasonOwnership._keys(origin,["kind","sha256"]) or origin.kind not in [ARCHIVED,SPONSOR_ARCHIVED,STANDARD_REPEAT] \
 					or not sha(origin.sha256) or value.ordinal!=2: return false
+		elif value.version==3 and origin.get("kind")==SPONSOR_D2_EARNED_ARCHIVED:
+			if not SeasonOwnership._keys(origin,["kind","sha256","close_id"]) or not sha(origin.sha256) \
+					or not value.lineage is String or not SeasonOwnership._whole(value.ordinal,4,ClubCareer.MAX_RUNS) \
+					or value.common_sequence!=value.ordinal-1 \
+					or origin.close_id!="%s:%d:close"%[value.lineage,int(value.ordinal)-1]: return false
 		elif value.version==3 and origin.get("kind")==SPONSOR_D1_RETRY_ARCHIVED:
 			if not SeasonOwnership._keys(origin,["kind","sha256"]) or not sha(origin.sha256) \
 					or not SeasonOwnership._whole(value.ordinal,4,ClubCareer.MAX_RUNS) or value.common_sequence!=value.ordinal-1: return false
@@ -553,6 +559,9 @@ static func _archive_target(basis: Dictionary,build: SeasonBuild) -> bool:
 	if detached_earned_dugout_d1(basis):
 		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("dugout",1)) \
 			and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()
+	if detached_sponsorship_d2(basis):
+		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("sponsorship",2)) \
+			and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()
 	if basis.archive_origin.kind in [SPONSOR_D1_CHAIN_ARCHIVED,SPONSOR_D1_RETRY_ARCHIVED,EQUIPMENT_D1_CHAIN_ARCHIVED]:
 		var next_league: String="equipment" if basis.archive_origin.kind==EQUIPMENT_D1_CHAIN_ARCHIVED else "sponsorship"
 		return basis.version==3 and ClubCareer.same(build._league_rules,LeagueRules.capture_tier(next_league,1)) \
@@ -648,6 +657,19 @@ static func bind_academy_chain(basis: Dictionary,first: String,second: String) -
 
 # This stamp binds canonical bytes, not authority. The owner strict reader
 # must recover the previous closed D1 owner before accepting a retry.
+# Construction only: the installed owner/Archive must rederive the D1
+# championship from the exact closed season before authorizing any write.
+static func detached_sponsorship_d2(basis: Dictionary) -> bool:
+	var origin: Variant=basis.get("archive_origin")
+	return basis.get("version")==3 and origin is Dictionary and origin.get("kind")==SPONSOR_D2_EARNED_ARCHIVED
+
+static func bind_sponsorship_d2(basis: Dictionary,source_sha: String,close: String) -> Dictionary:
+	if not valid(basis) or basis.version!=1 or not sha(source_sha): return {}
+	var result: Dictionary=basis.duplicate(true)
+	result.version=3
+	result.archive_origin={"kind":SPONSOR_D2_EARNED_ARCHIVED,"sha256":source_sha,"close_id":close}
+	return result if valid(result) else {}
+
 static func bind_sponsorship_d1_retry(basis: Dictionary,source_sha: String) -> Dictionary:
 	if not valid(basis) or basis.version!=1 or not sha(source_sha): return {}
 	var result: Dictionary=basis.duplicate(true)
