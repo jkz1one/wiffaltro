@@ -1,0 +1,76 @@
+# Read-only installed Linux acceptance. Optional local marker is not a save.
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const PRIMARY="aa0d1be9436285a9a020cd4dca51e93e1c9695c97f9c4575b180e3ab491ec032"
+const BACKUP="d0c42133e3c3354cb3714124bd2504744b731fc2f57c0ca26432527dea9cb948"
+const PAGE="5da349174dd89df84de3ca328c3c54295ac2a10034ce601204e300ad0e4a6e43"
+
+func _require(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("ACADEMY_RETRY_RESUME_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _launch() -> void:
+	var req:=FileAccess.get_file_as_string("user://academy-base-retry-fast-continue-request.txt").strip_edges()
+	if not _require(OS.get_user_data_dir().contains("/wiffaltro-academy-base-retry.fast.")
+			and Store.LeagueAdmission.starter_player() and req in ["strict","repeat","missing_page"]
+			and FileAccess.get_sha256(Store.INSTALLED_PATH)==PRIMARY and FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")==BACKUP
+			and not FileAccess.file_exists("user://season-v1.json") and not FileAccess.file_exists(Store.PATH)
+			and FileAccess.file_exists(Store.CAREER_CHECKPOINT_IMAGE)==(req!="strict"),
+			"exact generated paid profile and expected local marker availability"): return
+	var page: String=Store.INSTALLED_DUGOUT_D1_PAGES.path_join(PAGE+".json")
+	if not _require(not FileAccess.file_exists(page) if req=="missing_page" else FileAccess.get_sha256(page)==PAGE,
+			"expected prior-page availability"): return
+	var app:=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var open: Button
+	for node: Node in app.menu.find_children("*","Button",true,false):
+		if node is Button and node.text=="CONTINUE SAVED CAREER" and node.visible and not node.disabled and not node.is_queued_for_deletion():
+			open=node
+			break
+	if not _require(open!=null,"installed Continue available"): return
+	var began:=Time.get_ticks_msec()
+	open.pressed.emit()
+	var worker: bool=app.installed_dugout_d1_reading()
+	if req!="missing_page" and not _require(worker==(req=="strict"),
+			"fresh first open must verify full history, exact repeat should not start child"): return
+	var deadline:=Time.get_ticks_msec()+240000
+	while Time.get_ticks_msec()<deadline:
+		if not app.installed_dugout_d1_reading() and not app.mixed_continue_running() and not app._busy: break
+		await get_tree().physics_frame
+	var elapsed:=Time.get_ticks_msec()-began
+	if req=="missing_page":
+		if not _require(app.season==null and app.career_owner==null and not app._owned()
+				and FileAccess.get_sha256(Store.INSTALLED_PATH)==PRIMARY
+				and FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")==BACKUP
+				and FileAccess.file_exists(Store.CAREER_CHECKPOINT_IMAGE) and not FileAccess.file_exists(page),
+				"missing mandatory page must refuse despite marker and never write a slot: "+app.notice): return
+		print("ACADEMY_RETRY_RESUME_NEGATIVE_PASS missing mandatory page refused and both slots unchanged")
+		app.queue_free()
+		await get_tree().process_frame
+		get_tree().quit(0)
+		return
+	if not _require(app._owned() and app.career_owner.current_ordinal()==4 and app.season!=null
+			and app.season.results.size()==3 and app.season.cash()==18 and app.season.round_index==1
+			and app.career_owner.common.aggregate.currency==496
+			and FileAccess.get_sha256(Store.INSTALLED_PATH)==PRIMARY and FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")==BACKUP
+			and FileAccess.get_sha256(page)==PAGE and FileAccess.file_exists(Store.CAREER_CHECKPOINT_IMAGE),
+			"actual paid Career restored exactly: "+app.notice): return
+	var scores: Array=[]
+	for row: Dictionary in app.season.results:
+		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	if not _require(scores==[[0,13,12],[1,3,4],[2,1,2]] and ClubCareer.same(app.career_owner.common.aggregate.titles,
+			{"0":true,"sponsorship:0":true}),"all three scores and prior earned titles match"): return
+	var next:=false
+	for node: Node in app.menu.find_children("*","Button",true,false):
+		if node is Button and node.text=="PLAY NEXT GAME" and node.visible and not node.disabled and not node.is_queued_for_deletion():
+			next=true
+			break
+	if not _require(next,"actual next-game control ready"): return
+	print("ACADEMY_RETRY_RESUME_PASS ",JSON.stringify({"scope":req,"click_to_next_control_ms":elapsed,
+		"strict_worker":worker,"results":3,"season_cash":18,"banked_credits":496,"exact_members":3}))
+	app.queue_free()
+	await get_tree().process_frame
+	get_tree().quit(0)

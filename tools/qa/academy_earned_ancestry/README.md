@@ -187,3 +187,28 @@ all four authored draft buttons, checks each immediate predecessor and
 exposes the normal Opening Day action. The verified run reached the
 opener with 0 Season Cash and the same banked career. It did not start
 or simulate a game.
+
+### After the Academy Base retry opener settles
+
+Use the generated paid retry fixture containing the actual 13–12, 3–4
+and 1–2 scores. It starts Game 2 with 18 Season Cash and the same 496
+banked Club Credits. Include its two exact slot revisions and one exact
+immutable predecessor page; do not carry over a previous machine's
+checkpoint cache or local key.
+
+The optional QA bootstrap `academy_base_retry_paid_resume.gd.txt` takes
+`user://academy-base-retry-fast-continue-request.txt` with one of
+`strict`, `repeat`, or `missing_page`. Use disposable
+`/tmp/wiffaltro-academy-base-retry.fast.*` profiles only. First open the
+exact paid save with no local marker, then use a separate game process
+on that same profile with the marker. The first Continue still verifies
+the full history (42.175s in Linux QA); the second verified the same
+three scores and reached the Game 2 control in 1.676s, without the slow
+worker. Both slot files and the page remained unchanged. Finally, remove
+only the disposable test copy of the mandatory page and confirm that
+Continue refuses even with the local marker present. Restore the test
+page after that check.
+
+This applies only to the exact settled ordinal-four Academy Base opener,
+not pending rounds, higher tiers, or first opens on different installs.
+No rendered UI or Mac performance is qualified.
