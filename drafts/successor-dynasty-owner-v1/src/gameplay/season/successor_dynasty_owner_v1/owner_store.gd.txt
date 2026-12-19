@@ -8155,6 +8155,9 @@ static func _earned_chain_checkpoint_pins(source: Dictionary) -> PackedStringArr
 	elif archive.kind==Owner.Common.SPONSOR_D1_CHAIN:
 		var draft:=Codec.whole(phase,SeasonState.Phase.DRAFT,SeasonState.Phase.DRAFT) and Codec.whole(round,0,0)
 		if not draft and not (regular and Codec.whole(round,0,1)): return PackedStringArray()
+	elif archive.kind==Owner.Common.SPONSOR_D1_RETRY_ARCHIVE \
+			and phase==SeasonState.Phase.COMPLETE:
+		return _sponsorship_d1_paid_postseason_checkpoint_pins(source)
 	elif archive.kind in [Owner.Common.SPONSOR_D1_RETRY_ARCHIVE,Owner.Common.ACADEMY_REPEAT_ARCHIVE]:
 		# Ordinal four has one external page and its predecessor has embedded
 		# ancestry. Only reuse the exact already-verified paid opener.
@@ -8168,6 +8171,47 @@ static func _earned_chain_checkpoint_pins(source: Dictionary) -> PackedStringArr
 			CareerCheckpointCodec.Catalog.game_signature(),CareerCheckpointCodec.Catalog.player_signature()])
 	else: return PackedStringArray()
 	return PackedStringArray([archive.entries[0].sha256,archive.entries[1].sha256])
+
+# Reuse the strict worker's marker for a completely settled Sponsorship D1
+# postseason. Follow the actual ordered immutable references to the fixed
+# embedded D1 predecessor; do not read the rotating backup or trust just
+# the newest page. The current canonical owner is re-materialized on a hit.
+static func _sponsorship_d1_paid_postseason_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+	var value: Dictionary=source.value
+	var state: Dictionary=value.ordinary_state
+	var archive: Dictionary=state.archive
+	var current: Dictionary=value.ordinary.state
+	var physical: Variant=value.ordinary.get("physical")
+	var rules:=LeagueRules.capture_tier("sponsorship",1)
+	var rows: Variant=current.get("results")
+	if not Codec.same(current.get("league_rules"),rules) or not Codec.whole(current.get("round_index"),10,10) \
+			or not rows is Array or rows.size()!=33 or not physical is Dictionary \
+			or physical.get("pending")!={} or physical.get("needed")!={} or physical.get("error")!="" \
+			or physical.get("projecting")!=false or source.get("pin")!=archive.source.source_sha256:
+		return PackedStringArray()
+	var pins:=PackedStringArray([CareerCheckpointCodec.Catalog.game_signature(),CareerCheckpointCodec.Catalog.player_signature()])
+	var lineage: Variant=state.get("lineage")
+	var ordinal: int=int(state.ordinal)
+	var seen: Dictionary={}
+	while ordinal>3:
+		if not Owner.Common.ordinary_repeat_archive_shape(state,Owner.Common.SPONSOR_D1_RETRY_ROUTE):
+			return PackedStringArray()
+		archive=state.archive
+		var page: String=archive.source.source_sha256
+		if seen.has(page): return PackedStringArray()
+		seen[page]=true
+		var body:=_read_installed_ordinary_repeat_source(archive,Owner.Common.SPONSOR_D1_RETRY_ROUTE)
+		var prior: Variant=Owner._bytes_value(body) if not body.is_empty() else null
+		if not _installed_academy_history_shape(prior) or not prior.get("ordinary_state") is Dictionary:
+			return PackedStringArray()
+		state=prior.ordinary_state
+		ordinal-=1
+		if state.get("status")!="closed" or state.get("lineage")!=lineage or state.get("ordinal")!=ordinal:
+			return PackedStringArray()
+		pins.append(page)
+		pins.append(archive.body_sha256)
+	if state.archive.kind!=Owner.Common.SPONSOR_D1_CHAIN: return PackedStringArray()
+	return pins
 
 # Late-round reuse applies only to exact fully paid regular revisions.
 # This is eligibility, not proof: first opening still requires a verified
