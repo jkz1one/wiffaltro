@@ -194,3 +194,44 @@ static func catalog_copy_ledger(owner,extra: Dictionary,record: Dictionary) -> C
 	if not catalog_copy_shape(record,ordinal) or not C.same(_catalog_record(owner,ordinal,extra,record.item),record): return null
 	var basis:=_basis(owner.workshop_close_history,ordinal)
 	return ClubAssetLedger.from_data(record.ledger,owner.birth_seed,basis.credits,basis.progress,{})
+
+
+# Read-only offer for a future stored copy, not authority to buy or place it.
+# The published one-sign transaction above retains its exact version-1 shape.
+static func stored_catalog_preview(owner, extra: Dictionary, sign: Dictionary, item: String) -> Dictionary:
+	if owner.active!="dynasty" or owner.status!="closed" or int(owner.ordinal)!=int(owner.ledger.get("closed",0)):
+		return {}
+	var assets: Script=preload("res://src/gameplay/season/dynasty_stadium_assets.gd")
+	if not assets.copy_enabled(item):
+		return {}
+	var history: Script=preload("workshop_close_history.gd")
+	if not history.valid_history(owner.workshop_close_history,owner.ledger,Life.lineage(owner),{}):
+		return {}
+	var basis:=_basis(owner.workshop_close_history,int(owner.ordinal))
+	if basis.is_empty() or basis.through<=0 or basis.source!=owner.last_close.get("session_sha256"):
+		return {}
+	var prior: ClubAssetLedger
+	if not sign.is_empty():
+		prior=catalog_copy_ledger(owner,extra,sign)
+	elif not extra.is_empty():
+		prior=extra_ledger(owner,extra)
+	elif not owner.workshop_chair_purchase.is_empty():
+		prior=placement_ledger(owner)
+	else:
+		prior=ClubAssetLedger.new(owner.birth_seed,basis.credits,basis.progress,{})
+	if prior==null:
+		return {}
+	var ledger:=ClubAssetLedger.from_data(prior.to_data(),owner.birth_seed,basis.credits,basis.progress,{})
+	if ledger==null:
+		return {}
+	var catalog:=ClubConstruction.copy_catalog(item)
+	var revision:=ledger.revision()
+	var command: Dictionary={"id":"stadium-buy:%d"%revision,"rev":revision,"op":"stadium_buy",
+		"item":item,"quantity":1,"through":basis.through,"price_version":catalog.price_version}
+	if catalog.progress:
+		command.progress_through=basis.progress.size()
+	var preview:=ledger.preview(command)
+	if not preview.get("ok",false) or preview.get("replayed",true):
+		return {}
+	return {"item":item,"price":int(preview.price),"balance":ledger.balance(),
+		"copy":"purchase:stadium-buy:%d:0"%revision}

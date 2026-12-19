@@ -1,0 +1,81 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=str(i).repeat(64)
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("CATALOG_PREVIEW_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+func run() -> void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-catalog-preview/" in OS.get_user_data_dir(),"isolated proof only"): return
+	var proof:=_proof()
+	var one:=_owner(proof,1)
+	var owner:=_owner(proof,2)
+	var old:=owner.workshop_close_history.duplicate(true)
+	if not must(Purchase.stored_catalog_preview(one,{},{},"ST-043").is_empty(),"flag requires more than one closed season"): return
+	if not must(Purchase.stored_catalog_preview(owner,{},{},"ST-NOT-A-STADIUM-ITEM").is_empty(),"unknown catalog entry rejected"): return
+	var cost:=Purchase.stored_catalog_preview(owner,{},{},"ST-043")
+	if not must(cost.get("price")==245 and cost.get("balance")==415 and cost.get("copy")=="purchase:stadium-buy:0:0","existing flag price and history, no duplicate pricing"): return
+	owner.active="ordinary"
+	if not must(Purchase.stored_catalog_preview(owner,{},{},"ST-043").is_empty(),"parked Dynasty cannot quote"): return
+	owner.active="dynasty"
+	owner.workshop_close_history.rows[1].receipt.total+=1
+	if not must(Purchase.stored_catalog_preview(owner,{},{},"ST-043").is_empty(),"invalid receipt refused"): return
+	owner.workshop_close_history=old
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	if not must(not owner.workshop_chair_purchase.is_empty(),"native chair test receipt"): return
+	var extra:=Purchase.issue_extra(owner)
+	var sign:=Purchase.issue_catalog_copy(owner,extra,Purchase.DISPLAY_ITEM)
+	if not must(not extra.is_empty() and not sign.is_empty(),"existing sign and cone unchanged"): return
+	var signer:=Purchase.catalog_quote(owner,extra,Purchase.DISPLAY_ITEM)
+	var new_quote:=Purchase.stored_catalog_preview(owner,extra,{},Purchase.DISPLAY_ITEM)
+	if not must(not signer.is_empty() and new_quote.get("price")==signer.price and new_quote.get("copy")==signer.copy,"exact legacy sign parity"): return
+	if not must(Purchase.stored_catalog_preview(owner,extra,sign,"ST-043").is_empty(),"prior sign can leave insufficient funds, no stale funds"): return
+	if not must(Purchase.issue_catalog_copy(owner,extra,"ST-043").is_empty(),"read-only preview does not grant purchase authority"): return
+	if not must(owner.workshop_close_history==old,"no earned receipts altered by preview"): return
+	print("CATALOG_PREVIEW_PASS synthetic history only")
+	get_tree().quit(0)
