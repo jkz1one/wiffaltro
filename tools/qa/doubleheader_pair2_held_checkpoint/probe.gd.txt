@@ -1,0 +1,82 @@
+extends Node
+
+const STORE_PATH: String="res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd"
+const SLOT: String="wiffaltro-installed-career-v1.json"
+const LEAF_PREFIX: String="wiffaltro-installed-dugout-d1-pages-v1/"
+const ARCHIVE_PREFIX: String="wiffaltro-cp467-doubleheader-pair2-game1-"
+const ARCHIVE_PINS: Dictionary={
+	"held":"01301efca673c99ae3f7419a7feb07b3328d5956900b35f65c34711c4b2f8606",
+	"cpu2":"01eebf54a2b415630cba320fa4d5792d8d6631c7b8f746b66255c4ff001c7f8f",
+	"paid":"14072d9889d2aa8f8b724925183b5bba7e9108a25ac8daf2a88f3dda6ca54676"}
+
+func _ready() -> void:
+	var store: Script=load(STORE_PATH)
+	if store==null or not examine(store):
+		push_error("DOUBLEHEADER_PAIR2_PINS_FAIL")
+		get_tree().quit(1)
+		return
+	print("DOUBLEHEADER_PAIR2_PINS_PASS: exact managed and both CPU revisions, no-proof fallback, malformed reports refused and paid gate unchanged; no save or proof write")
+	get_tree().quit(0)
+
+func examine(store: Script) -> bool:
+	var root: String=OS.get_environment("WIFFALTRO_PAIR2_PINS_QA")
+	if not root.begins_with("/tmp/wiffaltro-fresh-campaign."): return refused(23)
+	var hold:=open_pinned(root,"held")
+	var cpu:=open_pinned(root,"cpu2")
+	var paid_zip:=open_pinned(root,"paid")
+	if hold==null or cpu==null or paid_zip==null: return refused(27)
+	for index: int in 3:
+		var body: PackedByteArray=hold.read_file(SLOT) if index==0 else cpu.read_file(SLOT+(".bak" if index==1 else ""))
+		body=fixture_body(store,body)
+		var value: Variant=store.Owner._bytes_value(body)
+		if not value is Dictionary or value.current.physical.pending.reports.size()!=index or value.current.state.round_index!=2: return refused(31)
+		var pins: Array=value.head.pages
+		var pages: Array=read_pages(store,paid_zip,pins)
+		if pages.size()!=2: return refused(34)
+		var source: Dictionary={"bytes":body,"pages":pages,"named_base":value}
+		if store._doubleheader_career_checkpoint_pins(source)!=PackedStringArray(pins): return refused(36)
+		if store._read_doubleheader_career_checkpoint(body,source)!=null: return refused(37)
+		var bad: Dictionary=source.duplicate(true)
+		bad.pages.pop_back()
+		if not store._doubleheader_career_checkpoint_pins(bad).is_empty(): return refused(40)
+		bad=source.duplicate(true)
+		bad.named_base.current.physical.pending.human[0]=8
+		if not store._doubleheader_career_checkpoint_pins(bad).is_empty(): return refused(43)
+		if index>0:
+			bad=source.duplicate(true)
+			bad.named_base.current.physical.pending.reports[0].fixture=8
+			if not store._doubleheader_career_checkpoint_pins(bad).is_empty(): return refused(47)
+	var paid: PackedByteArray=fixture_body(store,paid_zip.read_file(SLOT))
+	var paid_value: Variant=store.Owner._bytes_value(paid)
+	if not paid_value is Dictionary or paid_value.current.state.round_index!=3: return refused(50)
+	var paid_pages: Array=read_pages(store,paid_zip,paid_value.head.pages)
+	return store._doubleheader_career_checkpoint_pins({"bytes":paid,"pages":paid_pages,"named_base":paid_value})==PackedStringArray(paid_value.head.pages)
+
+func open_pinned(root: String, kind: String) -> ZIPReader:
+	var filename: String=root.path_join(ARCHIVE_PREFIX+kind+"-synthetic.zip")
+	if FileAccess.get_sha256(filename)!=ARCHIVE_PINS[kind]: return null
+	var z:=ZIPReader.new()
+	return z if z.open(filename)==OK else null
+
+func read_pages(store: Script, z: ZIPReader, pins: Array) -> Array:
+	if pins.size()!=2: return []
+	var result: Array=[]
+	for pin: String in pins:
+		if not store.BaseArchive._digest(pin): return []
+		var bits: PackedByteArray=z.read_file(LEAF_PREFIX+pin+".json")
+		if store.BaseArchive._hash(bits)!=pin: return []
+		result.append(bits)
+	return result
+
+func refused(line: int) -> bool:
+	printerr("PROBE_REFUSED_LINE ",line)
+	return false
+
+# Read-only museum-fixture parsing. This never admits a slot or writes it.
+func fixture_body(store: Script, wire: PackedByteArray) -> PackedByteArray:
+	var header: String=store.INSTALLED_FORWARD_HEADER
+	var start: int=header.length()+65
+	if wire.size()<=start or wire.size()>store.MAX_BYTES or wire[start-1]!=10 or wire.slice(0,header.length()).get_string_from_ascii()!=header:
+		return PackedByteArray()
+	var payload: PackedByteArray=wire.slice(start)
+	return payload if store.Owner._hash(payload)==wire.slice(header.length(),start-1).get_string_from_ascii() else PackedByteArray()
