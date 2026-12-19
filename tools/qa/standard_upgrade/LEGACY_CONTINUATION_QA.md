@@ -36,3 +36,20 @@ reports unchanged.
 These are isolated native QA observations, not stock migration, a cold
 reopening of the final paid revision, or Mac validation. Do not apply the
 old rule resource to stock builds or rewrite a save's gameplay identity.
+
+## Private staged-copy boundary
+
+The optional Linux launcher staging helper can preserve the primary and
+backup as a separate Standard compatibility copy. It requires both the
+existing compatibility-reader build flag and the explicit Standard staging
+flag. The stock and existing Doubleheader-only launchers keep their old
+behavior. The owning process must still validate the legacy season before
+using that copy; staging is not owner admission, an upgrade, or a menu route.
+
+The launcher tests cover an exact two-file copy, wrong digests, an
+unfinished transaction, requests without the existing owner lock, default
+build refusal, and an already-existing checkpoint without replacement.
+In an additional isolated Linux check, the exact generated CP1080 pair
+staged into a new private directory. The pinned older game reopened
+that staged copy with three scores and 6 Season Cash; both the input
+and staged pair remained byte-identical. No historical game was replayed.

@@ -229,9 +229,70 @@ def test_stage(root):
     assert not list((profile / "save-compat").glob(".pending-*"))
 
 
+
+def test_standard_stage(root):
+    profile = root / "data" / PROFILE
+    profile.mkdir(parents=True, mode=0o700)
+    install = root / "install"
+    install.mkdir()
+    launcher = install / "Wiffaltro"
+    owner = install / "Wiffaltro.x86_64"
+    cur = TOOLS / "successor_career_linux_launcher.c"
+    subprocess.run([*FLAGS, FEATURE, COMPAT, "-DWIFFALTRO_STANDARD_COMPAT_STAGE",
+                    cur, "-o", launcher, "-lcrypto"], check=True)
+    subprocess.run([*FLAGS, Path(__file__).with_name("test_owner.c"), "-o", owner], check=True)
+    stock = install / "stock"
+    subprocess.run([*FLAGS, FEATURE, cur, "-o", stock], check=True)
+    paired_only = install / "paired-only"
+    subprocess.run([*FLAGS, FEATURE, COMPAT, cur, "-o", paired_only, "-lcrypto"], check=True)
+    originals = {profile / NAME: b"standard committed primary",
+                 profile / (NAME + ".bak"): b"standard committed backup"}
+    for path, data in originals.items():
+        path.write_bytes(data)
+        path.chmod(0o600)
+    pins = [hashlib.sha256(data).hexdigest() for data in originals.values()]
+    guard = "--standard-base-compat-stage-v1="
+    exact = guard + ":".join(pins)
+    env = {**os.environ, "XDG_DATA_HOME": str(profile.parent)}
+    archive = profile / "save-compat" / "standard-base-v1" / PROFILE
+
+    def run(arg, success=False, held=True):
+        command = [owner, launcher, arg] if held else [launcher, arg]
+        result = subprocess.run(command, env=env, capture_output=True, check=False, timeout=5)
+        assert result.returncode == (0 if success else 3), result
+        assert result.stdout == (b"compat archive staged\n" if success else b"")
+        assert all(path.read_bytes() == data for path, data in originals.items())
+
+    for default_launcher in (stock, paired_only):
+        disabled = subprocess.run([default_launcher, exact], env=env, capture_output=True, check=False, timeout=5)
+        assert disabled.returncode == 3 and b"does not accept launch arguments" in disabled.stderr
+    run(exact, held=False)
+    run(guard + ":".join(reversed(pins)))
+    run(guard + pins[0])
+    run(guard + ":".join([*pins, pins[0]]))
+    assert not (profile / "save-compat").exists()
+    stage = profile / (NAME + ".bak.tmp")
+    stage.write_bytes(b"unfinished transaction")
+    stage.chmod(0o600)
+    run(exact)
+    assert not archive.exists() and stage.read_bytes() == b"unfinished transaction"
+    stage.unlink()
+    run(exact, success=True)
+    assert {f.name for f in archive.iterdir()} == {f.name for f in originals}
+    for path, data in originals.items():
+        staged = archive / path.name
+        assert staged.read_bytes() == data and staged.stat().st_mode & 0o777 == 0o600
+        assert staged.stat().st_ino != path.stat().st_ino
+    fingerprints = {f.name: (f.stat().st_ino, f.stat().st_mtime_ns) for f in archive.iterdir()}
+    run(exact)
+    assert fingerprints == {f.name: (f.stat().st_ino, f.stat().st_mtime_ns) for f in archive.iterdir()}
+    assert not list((profile / "save-compat").glob(".pending-*"))
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as where:
         test(Path(where))
     with tempfile.TemporaryDirectory() as where:
         test_stage(Path(where))
+    with tempfile.TemporaryDirectory() as where:
+        test_standard_stage(Path(where))
     print("Native compatibility dispatch: exact owner and fixed legacy package and atomic archive staging passed; refusal controls passed")
