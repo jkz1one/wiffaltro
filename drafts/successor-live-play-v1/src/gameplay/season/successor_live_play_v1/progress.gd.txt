@@ -64,13 +64,13 @@ static func _capture_games(season: SeasonState) -> Dictionary:
 		and season.round_index==0 and season.results.is_empty() and season.player_results.is_empty() \
 		and season.physical!=null and not season.physical.projecting and season.physical.pending.is_empty() \
 		and season.physical.reports.is_empty() and season.build._bank!=null and season.build._bank.revision()==0
-	# D3 Sponsorship uses its own timed journal. Only the opening
-	# draft/hold or exactly one fully paid round can project here.
-	var sponsor_d3_opening: bool=season.league_career and season.league_live \
+	# D3 Sponsorship uses its own nonrefundable sponsor rules. This
+	# accepts regular-season prefixes only, not the playoff transition.
+	var sponsor_d3_regular: bool=season.league_career and season.league_live \
 		and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("sponsorship",3)) \
 		and starts.detached_sponsorship_d3(basis) and starts.valid(basis) \
 		and season.build.d3_sponsors_valid() and not season.build.d4_sponsors_valid() \
-		and _sponsorship_d3_opening_counts_scope(season)
+		and _sponsorship_d3_regular_counts_scope(season)
 	# Only a fresh, never-played D4 draft may emit this ledger row.
 	var equipment_d4_draft: bool=season.league_career and season.league_live \
 		and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",4)) \
@@ -149,7 +149,7 @@ static func _capture_games(season: SeasonState) -> Dictionary:
 	elif standard_d4 or dugout_d4_opening or dugout_d4_round_two or retry_preview or equipment_d4_draft:
 		sponsors=_empty_d4_early_sponsor_counts(season)
 	else:
-		sponsors=_sponsor_counts(season.build,standard_d3 or sponsor_d3_opening or equipment_d3_draft or equipment_d3_opening or equipment_d3_regular or equipment_d3_postseason)
+		sponsors=_sponsor_counts(season.build,standard_d3 or sponsor_d3_regular or equipment_d3_draft or equipment_d3_opening or equipment_d3_regular or equipment_d3_postseason)
 	if sponsors.has("invalid"): return {}
 	var development: Dictionary = _current_development(season.build,basis)
 	if development.is_empty():
@@ -521,7 +521,7 @@ static func _empty_d4_early_sponsor_counts(season: SeasonState) -> Dictionary:
 		if not closed.has(int(game.id)): return {"invalid":true}
 	return result
 
-static func _sponsorship_d3_opening_counts_scope(season: SeasonState) -> bool:
+static func _sponsorship_d3_regular_counts_scope(season: SeasonState) -> bool:
 	var physical=season.physical
 	var bank: SeasonOwnership=season.build._bank
 	if physical==null or bank==null or not physical.needed.is_empty() or not physical.error.is_empty(): return false
@@ -532,14 +532,22 @@ static func _sponsorship_d3_opening_counts_scope(season: SeasonState) -> bool:
 			return season.picks.size()<4 and physical.pending.is_empty()
 		return season.phase==SeasonState.Phase.REGULAR and season.picks.size()==4 \
 			and season.pending_fixture().get("id")==0
-	if season.round_index!=1 or season.phase!=SeasonState.Phase.REGULAR or season.picks.size()!=4 \
-			or season.results.size()!=3 or season.player_results.size()!=1 \
-			or season.player_results[0].get("id")!=0 or physical.cursor!=2 or physical.reports.size()!=2 \
-			or not physical.pending.is_empty(): return false
-	for i: int in range(3):
+	var paid: int=season.round_index
+	if paid<1 or paid>9 or season.phase!=SeasonState.Phase.REGULAR or season.picks.size()!=4 \
+			or season.results.size()!=3*paid or season.player_results.size()!=paid \
+			or physical.cursor!=2*paid or physical.reports.size()!=2*paid \
+			or season.pending_fixture().get("id")!=3*paid: return false
+	var earned: Dictionary={}
+	for i: int in range(3*paid):
 		if season.results[i].get("id")!=i: return false
-	return physical.reports[0].get("fixture")==1 and physical.reports[1].get("fixture")==2 \
-		and ClubCareer.same(bank.view().rewards,{"0":SeasonState._winner(season.results[0])==0})
+	for date: int in range(paid):
+		var club: int=3*date
+		if season.player_results[date].get("id")!=club \
+				or physical.reports[2*date].get("fixture")!=club+1 \
+				or physical.reports[2*date+1].get("fixture")!=club+2: return false
+		earned[str(club)]=SeasonState._winner(season.results[club])==0
+	return ClubCareer.same(bank.view().rewards,earned)
+
 
 static func _sponsor_counts(build: SeasonBuild,private_d3: bool=false) -> Dictionary:
 	# Read-only bounded receipt projection. No wallet reconstruction, prices,

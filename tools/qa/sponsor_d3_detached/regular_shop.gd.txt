@@ -1,0 +1,141 @@
+# Detached native physics test. This never creates a title, Career owner,
+# or player slot and cannot qualify an earned route.
+const Start=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+const Runtime=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const Fixtures=preload("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd")
+const Codec=preload("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+const Common=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_lifecycle.gd")
+const Progress=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_progress.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Runner=preload("res://src/gameplay/season/successor_league_general_v2/physical_runner.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Capture=preload("res://src/presentation/season/successor_live_play_v1/capture_human.gd")
+const Pending=preload("res://src/gameplay/season/successor_live_play_v1/pending.gd")
+const Report=preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd")
+
+func _expect(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("D3_REGULAR_SHOP_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _launch() -> void:
+	if not _expect(OS.get_user_data_dir().contains("/sponsor-d3-regular-shop.") and not FileAccess.file_exists(Store.INSTALLED_PATH),"isolated empty qualification profile"): return
+	var fresh:=Runtime.create_fresh(931,"standard")
+	if not _expect(fresh!=null,"native Standard setup"): return
+	var aggregate:=Progress.birth({},fresh)
+	var lineage: String="ordinary:"+"1".repeat(64)
+	var basis:=Start.make(987,lineage,5,4,"2".repeat(64),Common.projection_from(aggregate,fresh.career.start_basis))
+	basis=Start.bind_sponsorship_d3(basis,"3".repeat(64),lineage+":4:close")
+	var draft:=Runtime.create_sponsorship_d3_preview(basis)
+	if not _expect(draft!=null,"detached D3 draft"): return
+	for i: int in range(4):
+		var offers:=draft.offers()
+		if not _expect(not offers.is_empty() and draft.choose_player(offers[-1]),"four actual legal picks"): return
+	for date: int in range(2):
+		draft=await _play_round(draft,date)
+		if draft==null: return
+		var wire:=Codec.capture(draft)
+		var restored:=Codec.restore_common(wire)
+		if not _expect(restored!=null and ClubCareer.same(Codec.capture(restored),wire),"paid regular prefix restored exactly"): return
+		var evidence:=FileAccess.open("user://wiffaltro-d3-paid-%d-qa.json"%(date+1),FileAccess.WRITE)
+		if not _expect(evidence!=null,"isolated test evidence path"): return
+		evidence.store_string(JSON.stringify(wire,"",true,true))
+		evidence.close()
+		printerr("D3_REGULAR_SHOP_PAID date=",date+1," cash=",draft.cash()," scores=",draft.results.size())
+		draft=restored
+	var opened:=draft.build.candidate({"op":"open","id":"d3-shop-visit-two","rev":draft.build.revision()})
+	if not _expect(draft.shop_available() and opened!=null,"normal second postgame shop opens"): return
+	draft.adopt_build(opened)
+	if not _expect(draft.build==opened and not Codec.capture(draft).is_empty(),"open shop canonical paid prefix"): return
+	var stock: Dictionary=draft.build.view().shop.offers
+	for key: String in stock:
+		var item: String=stock[key]
+		var authored: Dictionary=SeasonSponsorCatalog.ownership_catalog().get(item,{})
+		var quote: int=int(authored.get("price",9999))
+		var terms:=SeasonSponsorCatalog.offer_terms(SeasonSponsorCatalog.D3_RULE,draft.season_seed,key,item)
+		if terms.get("rule")!=SeasonSponsorCatalog.D3_RULE or quote>draft.cash(): continue
+		var money: int=draft.cash()
+		var buy: Dictionary={"op":"sponsor_buy","id":"d3-shop-purchase","rev":draft.build.revision(),"offer":key,"replace":""}
+		var bought:=draft.build.candidate(buy)
+		if not _expect(bought!=null and bought.cash()==money-quote and quote>0,"exact authored sponsor price charged once"): return
+		draft.adopt_build(bought)
+		var active: Array=draft.build.view().wallet.sponsors
+		if not _expect(active.size()==1 and active[0].get("item")==item and active[0].get("terms",{}).get("rule")==SeasonSponsorCatalog.D3_RULE,
+				"actual purchase has nonrefundable D3 terms"): return
+		var replay:=draft.build.candidate(buy)
+		if not _expect(replay!=null and replay.cash()==money-quote and replay.revision()==draft.build.revision(),"repeat command does not debit twice"): return
+		var snapshot:=Codec.capture(draft)
+		var restored:=Codec.restore_common(snapshot)
+		if not _expect(restored!=null and ClubCareer.same(Codec.capture(restored),snapshot),"purchased sponsor and exact cash restore"): return
+		var removed:=restored.build.candidate({"op":"sponsor_sell","id":"d3-shop-remove","rev":restored.build.revision(),"receipt":active[0].id})
+		if not _expect(removed!=null and removed.cash()==money-quote and removed.view().wallet.sponsors.is_empty(),"voluntary cancellation returns zero Cash"): return
+		restored.adopt_build(removed)
+		if not _expect(Codec.restore_common(Codec.capture(restored))!=null and not FileAccess.file_exists(Store.INSTALLED_PATH),"cancelled receipt and balance restore without player slot"): return
+		print("D3_REGULAR_SHOP_PASS ",JSON.stringify({"scores":restored.results.size(),"price":quote,"cash":restored.cash(),"item":item,"refund":0}))
+		get_tree().quit();return
+	print("D3_REGULAR_SHOP_PREFIX_ONLY ",JSON.stringify({"scores":draft.results.size(),"cash":draft.cash(),"eligible_nonrefundable_offer":false}))
+	get_tree().quit(4)
+
+func _play_round(draft: SeasonState,date: int) -> SeasonState:
+	var fixture:=draft.pending_fixture()
+	var state:=draft.make_match()
+	var field:=SeasonState.field_for_fixture(fixture,draft)
+	if not _expect(state!=null and field!=null and fixture.get("id")==3*date
+			and ClubCareer.same(state.league_rules,LeagueRules.capture_tier("sponsorship",3))
+			and draft.build.d3_sponsors_valid() and not Codec.capture(draft).is_empty(),"native D3 opening match and timed rules"): return null
+
+	var app:=App.new()
+	add_child(app)
+	app.season=draft
+	app._fixture_id=int(fixture.id)
+	if not _expect(state.sure_shot.enable_current_evidence(),"native called-out evidence enabled"): return null
+	app._open_match(state,int(fixture.home)==0,true,field.id)
+	var lab: PitchBatLab=app.lab
+	if not _expect(is_instance_valid(lab) and lab._match_state==state,"physical presentation launched"): return null
+	var until:=Time.get_ticks_msec()+480000
+	while lab._match_presentation_director.blocks_gameplay() and Time.get_ticks_msec()<until:
+		await get_tree().physics_frame
+	if not _expect(not lab._match_presentation_director.blocks_gameplay(),"native intro finished"): return null
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=Fixtures.seed_for(draft,fixture)
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	printerr("D3_REGULAR_SHOP_MANAGED_STARTED")
+	while Time.get_ticks_msec()<until:
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			break
+	var human:=Capture._capture_bound(app,func() -> bool:
+		return app.season==draft and app.lab==lab and lab._field_id==field.id and lab._match_state==state)
+	if not _expect(not human.is_empty(),"real managed match captured at outro"): return null
+	draft.physical.pending={"human":human,"reports":[]}
+	if not _expect(not Codec.capture(draft).is_empty(),"exact managed checkpoint is serializable before CPU payout"): return null
+	printerr("D3_REGULAR_SHOP_MANAGED_SCORE ",human[1],":",human[2])
+	for companion: int in [3*date+1,3*date+2]:
+		var job:=Pending.project(draft)
+		if not _expect(not job.has("error") and job.get("fixture",{}).get("id")==companion,"exact queued CPU fixture"): return null
+		var next_fixture: Dictionary=job.fixture
+		var candidate: SeasonState=job.candidate
+		var cpu:=Fixtures.match_for(candidate,next_fixture)
+		var venue:=SeasonState.field_for_fixture(next_fixture,candidate)
+		if not _expect(cpu!=null and venue!=null,"CPU match builds under authored D3 rules"): return null
+		var run:=Runner.new()
+		add_child(run)
+		var box: Dictionary={}
+		run.finished.connect(func(report: Dictionary) -> void: box.report=report)
+		run.failed.connect(func(reason: String) -> void: box.reason=reason)
+		if not _expect(run.start(cpu,Fixtures.seed_for(candidate,next_fixture),venue.id),"native CPU started"): return null
+		until=Time.get_ticks_msec()+480000
+		while box.is_empty() and Time.get_ticks_msec()<until:
+			await get_tree().physics_frame
+		if not _expect(box.has("report"),"real CPU report captured: "+str(box.get("reason","no report"))): return null
+		var staged:=Pending.stage_report(draft,box.report)
+		if not _expect(not staged.has("error") and staged.has("candidate"),"native result accepted: "+str(staged.get("error",""))): return null
+		draft=staged.settled if companion==3*date+2 else staged.candidate
+		printerr("D3_REGULAR_SHOP_CPU_ACCEPTED fixture=",companion)
+	app.queue_free()
+	return draft
