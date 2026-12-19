@@ -196,6 +196,12 @@ int main(int argc, char **argv) {
 #else
     const int standard_stage = 0;
 #endif
+#ifdef WIFFALTRO_STANDARD_COMPAT_OPEN
+    const int standard_open = argc == 2 && !strcmp(argv[1], STANDARD_OPEN_ARG);
+    const int standard_open_check = argc == 2 && !strcmp(argv[1], STANDARD_OPEN_CHECK_ARG);
+#else
+    const int standard_open = 0, standard_open_check = 0;
+#endif
 #endif
     const int recovery_probe = argc == 2 && !strcmp(argv[1], RECOVERY_PROBE);
     const int backup_probe = argc == 2 && !strcmp(argv[1], BACKUP_PROBE);
@@ -215,7 +221,7 @@ int main(int argc, char **argv) {
 #ifdef WIFFALTRO_FORWARD_CATALOG
         && !recovery_probe && !recovery_archive && !backup_probe && !restore_missing && !restore_unreadable
 #ifdef WIFFALTRO_COMPAT_READER
-        && !compat_read && !compat_stage && !standard_stage
+        && !compat_read && !compat_stage && !standard_stage && !standard_open && !standard_open_check
 #endif
 #endif
     ) {
@@ -240,6 +246,10 @@ int main(int argc, char **argv) {
 #ifdef WIFFALTRO_COMPAT_READER
     if (compat_read) return installed_compat_read(game, path, argv[1]);
     if (compat_stage || standard_stage) return installed_compat_stage(game, path, argv[1], standard_stage);
+#ifdef WIFFALTRO_STANDARD_COMPAT_OPEN
+    if (standard_open || standard_open_check)
+        return installed_standard_compat_open(game, path, standard_open_check);
+#endif
 #endif
     if (restore_missing)
         return installed_recovery(game, path, argv[1] + sizeof RESTORE_MISSING - 1, true, false);

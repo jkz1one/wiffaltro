@@ -288,6 +288,86 @@ def test_standard_stage(root):
     assert fingerprints == {f.name: (f.stat().st_ino, f.stat().st_mtime_ns) for f in archive.iterdir()}
     assert not list((profile / "save-compat").glob(".pending-*"))
 
+
+def test_standard_open(root):
+    profile = root / "data" / PROFILE
+    profile.mkdir(parents=True, mode=0o700)
+    package = root / "install" / "save-compat" / "standard-base-v1"
+    package.mkdir(parents=True)
+    install = package.parents[1]
+    launcher = install / "Wiffaltro"
+    owner = install / "Wiffaltro.x86_64"
+    subprocess.run([*FLAGS, Path(__file__).with_name("test_owner.c"), "-o", owner], check=True)
+    child = root / "companion.c"
+    child.write_text("""
+#include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+int main(int argc, char **argv) {
+    const char *expected = getenv("QA_EXPECTED_COMPAT_ROOT");
+    const char *root = getenv("XDG_DATA_HOME");
+    if (argc != 1 || !argv[0] || !expected || !root || strcmp(expected, root) ||
+        fcntl(198, F_GETFD) != -1 || errno != EBADF) return 4;
+    puts("standard companion received isolated data only");
+    return 0;
+}
+""")
+    old = package / "Wiffaltro"
+    subprocess.run([*FLAGS, child, "-o", old], check=True)
+    engine, pack = (package / f for f in ("Wiffaltro.x86_64", "Wiffaltro.pck"))
+    engine.write_bytes(b"pinned engine fixture")
+    pack.write_bytes(b"pinned pack fixture")
+    digests = [hashlib.sha256(f.read_bytes()).hexdigest() for f in (engine, pack, old)]
+    defines = [f'-DWIFFALTRO_STANDARD_{name}_SHA="{sha}"'
+               for name, sha in zip(("ENGINE", "PACK", "LAUNCHER"), digests)]
+    cur = TOOLS / "successor_career_linux_launcher.c"
+    subprocess.run([*FLAGS, FEATURE, COMPAT, "-DWIFFALTRO_STANDARD_COMPAT_STAGE",
+                    "-DWIFFALTRO_STANDARD_COMPAT_OPEN", *defines, cur, "-o", launcher, "-lcrypto"], check=True)
+    archive_root = profile / "save-compat" / "standard-base-v1"
+    archive = archive_root / PROFILE
+    env = {**os.environ, "XDG_DATA_HOME": str(profile.parent),
+           "QA_EXPECTED_COMPAT_ROOT": str(archive_root)}
+    originals = {profile / NAME: b"current primary", profile / (NAME + ".bak"): b"current backup"}
+    for f, body in originals.items():
+        f.write_bytes(body)
+        f.chmod(0o600)
+
+    def run(arg, output=b"", held=True):
+        command = [owner, launcher, arg] if held else [launcher, arg]
+        result = subprocess.run(command, env=env, capture_output=True, check=False, timeout=5)
+        assert result.returncode == (0 if output else 3), result
+        assert result.stdout == output, result
+        assert all(f.read_bytes() == b for f, b in originals.items())
+
+    open_arg = "--standard-base-compat-open-v1"
+    probe = "--standard-base-compat-open-check-v1"
+    run(probe)
+    archive.mkdir(parents=True, mode=0o700)
+    archive_root.chmod(0o700)
+    slots = {archive / NAME: b"staged primary", archive / (NAME + ".bak"): b"staged backup"}
+    for f, b in slots.items():
+        f.write_bytes(b)
+        f.chmod(0o600)
+    run(probe, held=False)
+    run(open_arg, held=False)
+    run(probe, b"standard compatibility package ready\n")
+    run(open_arg, b"standard companion received isolated data only\n")
+    stage = archive / (NAME + ".tmp")
+    stage.write_bytes(b"interrupted archive write")
+    stage.chmod(0o600)
+    run(probe)
+    run(open_arg)
+    assert stage.read_bytes() == b"interrupted archive write"
+    stage.unlink()
+    pack.write_bytes(b"different pack fixture")
+    run(probe)
+    run(open_arg)
+    pack.write_bytes(b"pinned pack fixture")
+    run(probe, b"standard compatibility package ready\n")
+    assert all(f.read_bytes() == b for f, b in slots.items())
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as where:
         test(Path(where))
@@ -295,4 +375,6 @@ if __name__ == "__main__":
         test_stage(Path(where))
     with tempfile.TemporaryDirectory() as where:
         test_standard_stage(Path(where))
+    with tempfile.TemporaryDirectory() as where:
+        test_standard_open(Path(where))
     print("Native compatibility dispatch: exact owner and fixed legacy package and atomic archive staging passed; refusal controls passed")

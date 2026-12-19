@@ -53,3 +53,20 @@ In an additional isolated Linux check, the exact generated CP1080 pair
 staged into a new private directory. The pinned older game reopened
 that staged copy with three scores and 6 Season Cash; both the input
 and staged pair remained byte-identical. No historical game was replayed.
+
+## Fixed companion launch boundary
+
+A separate optional Linux build flag enables the native readiness check and
+launch. The build must pin all three bundled artifacts (engine, PCK and
+launcher) by trusted SHA-256 values. Neither command accepts an input path,
+a save identity or artifact digests. The current packaged owner must hold
+the existing lock. The companion receives only the fixed private staged
+data root and does not inherit the original lock. Its own launcher begins
+with an independent lock and its own historical save validation.
+
+The native tests verified default/owner admission, incomplete-archive and
+package-change refusal, and exact scoped launch. In a separate Linux check
+using the authenticated older QA package, the fixed companion reopened the
+staged CP1080 scenario in 0.761 s. The original and staged slot pairs both
+remained byte-identical. This is a native handoff test; the current Career
+menu does not invoke the companion, and no stock or Mac launch is implied.

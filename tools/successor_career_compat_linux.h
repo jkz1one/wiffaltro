@@ -196,4 +196,77 @@ static int installed_compat_read(const char *game, const char *profile, const ch
         !compat_install_pins(artifacts, package, &install_pin, asset_pins)) return 3;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 3;
 }
+#ifdef WIFFALTRO_STANDARD_COMPAT_OPEN
+#ifndef WIFFALTRO_STANDARD_COMPAT_STAGE
+#error "Standard compatibility launch also requires the protected staging feature"
+#endif
+#ifndef WIFFALTRO_STANDARD_ENGINE_SHA
+#error "Pin the exact bundled Standard engine, pack and launcher artifacts"
+#endif
+#define STANDARD_OPEN_ARG "--standard-base-compat-open-v1"
+#define STANDARD_OPEN_CHECK_ARG "--standard-base-compat-open-check-v1"
+#define STANDARD_COMPAT_LAYOUT "save-compat/standard-base-v1"
+_Static_assert(sizeof WIFFALTRO_STANDARD_ENGINE_SHA == 65 &&
+               sizeof WIFFALTRO_STANDARD_PACK_SHA == 65 &&
+               sizeof WIFFALTRO_STANDARD_LAUNCHER_SHA == 65, "Expected packaged SHA-256 strings");
+
+/* A launch is separate from staging. The original owner lock stays with the
+ * current game; only the fixed staged directory is passed to the companion.
+ * The companion acquires its own slot lock and validates its own save dialect.
+ * No caller-supplied paths, catalog identifiers or artifact hashes enter here. */
+static int installed_standard_compat_open(const char *game, const char *profile, bool check) {
+    const pid_t owner = getppid();
+    if (!compat_parent(game, profile, owner) ||
+        prctl(PR_SET_PDEATHSIG, SIGKILL) || getppid() != owner) return 3;
+
+    char install[PATH_MAX], package[PATH_MAX], archive_root[PATH_MAX], leaf_path[PATH_MAX];
+    const char *slash = strrchr(game, '/');
+    if (!slash || slash == game || (size_t)(slash-game) >= sizeof install) return 3;
+    memcpy(install, game, (size_t)(slash-game));
+    install[slash-game] = '\0';
+    int len = snprintf(package, sizeof package, "%s/%s", install, STANDARD_COMPAT_LAYOUT);
+    if (len <= 0 || (size_t)len >= sizeof package) return 3;
+    len = snprintf(archive_root, sizeof archive_root, "%s/%s", profile, STANDARD_COMPAT_LAYOUT);
+    if (len <= 0 || (size_t)len >= sizeof archive_root) return 3;
+    len = snprintf(leaf_path, sizeof leaf_path, "%s/%s", archive_root, DATA_LEAF);
+    if (len <= 0 || (size_t)len >= sizeof leaf_path) return 3;
+
+    int install_fd = open(install, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int artifacts = compat_directory(install_fd, "save-compat", "standard-base-v1");
+    int archive = compat_directory(LOCK_FD, "save-compat", "standard-base-v1");
+    struct stat pin, private_root, assets[3];
+    if (artifacts < 0 || archive < 0 || fstat(artifacts, &pin) ||
+        (pin.st_mode & 0022) || (pin.st_uid != geteuid() && pin.st_uid != 0) ||
+        !wiff_recovery_private_dir(archive, &private_root) ||
+        !compat_same_directory(archive, archive_root)) return 3;
+    int leaf = openat(archive, DATA_LEAF, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct wiff_recovery_set slots;
+    if (leaf < 0 || flock(leaf, LOCK_EX | LOCK_NB) || !wiff_recovery_inspect(leaf, &slots) ||
+        !slots.slots[WIFF_PRIMARY].present || !slots.slots[WIFF_PREVIOUS].present ||
+        slots.slots[WIFF_SAVE_STAGE].present || slots.slots[WIFF_BACKUP_STAGE].present ||
+        !compat_same_directory(leaf, leaf_path)) return 3;
+
+    int engine = compat_artifact(artifacts, "Wiffaltro.x86_64", WIFFALTRO_STANDARD_ENGINE_SHA, &assets[0]);
+    int pack = compat_artifact(artifacts, "Wiffaltro.pck", WIFFALTRO_STANDARD_PACK_SHA, &assets[1]);
+    int launcher = compat_artifact(artifacts, "Wiffaltro", WIFFALTRO_STANDARD_LAUNCHER_SHA, &assets[2]);
+    if (engine < 0 || pack < 0 || launcher < 0 || getppid() != owner ||
+        !wiff_recovery_pins(leaf, &slots) || !compat_same_directory(leaf, leaf_path) ||
+        !compat_install_pins(artifacts, package, &pin, assets)) return 3;
+    if (check) {
+        puts("standard compatibility package ready");
+        return 0;
+    }
+
+    /* The pinned companion is an independent foreground game after launch.
+     * Dropping the inherited reference does not unlock the original owner.
+     * It deliberately receives no forwarded launch arguments. */
+    if (setenv("XDG_DATA_HOME", archive_root, 1) || getppid() != owner ||
+        !compat_parent(game, profile, owner) || close(LOCK_FD) ||
+        close(leaf) || prctl(PR_SET_PDEATHSIG, 0)) return 3;
+    char * const child_args[] = {"Wiffaltro", NULL};
+    fexecve(launcher, child_args, environ);
+    return 4;
+}
+#endif
+
 #endif
