@@ -683,6 +683,57 @@ static func _recovery_native(argument: String, output: Array) -> int:
 	output.append(reply.get_string_from_ascii())
 	return OS.get_process_exit_code(pid)
 
+
+# This is a copy-only, opt-in Linux lane for the exact historical Standard
+# catalog. The active game never adopts or edits the old owner or its reports.
+const STANDARD_LEGACY_COPY_FEATURE: String = "wiffaltro_standard_legacy_copy_v1"
+const STANDARD_LEGACY_GAME_CATALOG: String = "b8586bb7cc2b932360adb6a6dbc76284d57c697c5a6e80fea0ac8471bc55b4b6"
+
+static func _standard_legacy_slot_shape(bytes: PackedByteArray) -> Dictionary:
+	var body:=_installed_payload(bytes)
+	if body.is_empty(): return {}
+	var value: Variant=Owner._bytes_value(body)
+	if not _installed_standard_catalog_mismatch(value) or not value.get("ordinary_state") is Dictionary \
+			or not value.get("common") is Dictionary or not value.common.get("aggregate") is Dictionary:
+		return {}
+	var slot: Dictionary=value.ordinary_state
+	var ordinary: Dictionary=value.ordinary
+	var state: Dictionary=ordinary.state
+	if ordinary.game_catalog!=STANDARD_LEGACY_GAME_CATALOG \
+			or not Codec.whole(slot.get("ordinal"),1,1) or slot.get("status")!="active" \
+			or not slot.get("lineage") is String or slot.lineage.is_empty() \
+			or slot.get("proposal")!={} or slot.get("last_close")!={} or slot.has("archive") \
+			or not Codec.whole(state.get("phase"),SeasonState.Phase.REGULAR,SeasonState.Phase.REGULAR) \
+			or not Codec.whole(state.get("difficulty"),1,1) \
+			or not Codec.whole(state.get("round_index"),1,9) \
+			or not Codec.whole(value.common.get("sequence"),0,0) or value.common.aggregate.get("titles")!={}:
+		return {}
+	return {"lineage":slot.lineage,"seed":value.get("birth_seed")}
+
+static func standard_legacy_copy_offer() -> String:
+	if OS.get_name()!="Linux" or not OS.has_feature(STANDARD_LEGACY_COPY_FEATURE) \
+			or not _recovery_profile() or saving or _ticket!=null or _owner!=null \
+			or _starter_slot_linked() or interrupted_career_present(): return ""
+	var target: String="user://save-compat/standard-base-v1"
+	if DirAccess.dir_exists_absolute(target) or FileAccess.file_exists(target): return ""
+	var primary:=_base_archive_member(INSTALLED_PATH)
+	var backup:=_base_archive_member(INSTALLED_PATH+".bak")
+	if not primary.get("present",false) or not backup.get("present",false): return ""
+	var p:=_standard_legacy_slot_shape(primary.bytes)
+	var b:=_standard_legacy_slot_shape(backup.bytes)
+	if p.is_empty() or not Codec.same(p,b) or primary.bytes==backup.bytes: return ""
+	return Owner._hash(primary.bytes)+":"+Owner._hash(backup.bytes)
+
+static func stage_standard_legacy_copy(approved: String) -> int:
+	if approved.is_empty() or standard_legacy_copy_offer()!=approved: return -1
+	var output: Array=[]
+	var result:=_recovery_native("--standard-base-compat-stage-v1="+approved,output)
+	if result==0 and output==["compat archive staged\n"]: return 0
+	# A timeout or post-publication fsync failure can leave a complete copy,
+	# but the committed input remains untouched. Never retry over that copy.
+	if result==6 or DirAccess.dir_exists_absolute("user://save-compat/standard-base-v1"): return 6
+	return -1
+
 static func _recovery_pin(backup_only: bool=false) -> String:
 	var output: Array=[]
 	var command: String="--career-backup-probe-v1" if backup_only else "--career-recovery-probe-v1"
