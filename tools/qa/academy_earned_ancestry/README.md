@@ -152,3 +152,31 @@ and match the three actual scores and every club's once-per-game reward.
 
 This qualifies the opening round, not season close, D2, or a rendered
 build. Generated save bodies and raw logs stay outside Git.
+
+## Academy Base retry after a banked loss
+
+Use the exact generated closed Academy Base career after the semifinal
+loss. It has 33 scores, 138 spent-season Cash, 496 banked Club Credits and
+no Academy title. Keep the original paired slots read-only; work in a
+private disposable Linux Forward profile under
+`/tmp/wiffaltro-academy-base-retry.*`. This driver is a QA bootstrap tail,
+not part of a distributed build.
+
+In `WIFFALTRO_QA_ACADEMY_BASE_RETRY=draft`, press Continue and the normal
+Academy draft button. Open and cancel confirmation without touching slots
+or archives. Confirm once and check an empty Academy Base draft with zero
+Season Cash, unchanged credits and titles, and the exact old slot rotated
+to backup. Its immutable page contains the exact **canonical body** of
+that full prior slot, not the envelope and its header.
+
+Before running `cold`, independently verify both slot digests and the
+page's digest and decoded bytes. Then launch a fresh process with
+`WIFFALTRO_QA_ACADEMY_RETRY_PIN` set to the audited new primary digest.
+Continue and compare all three files again. The actual first run saved
+the right draft but its original QA assertion compared the canonical
+body with the envelope digest. The independent audit proved the exact
+write, and the corrected driver cold-reopened it without redoing the
+transition. That fresh Continue took about 38 seconds including history
+verification, not a tested ordinary beta-load target. This proves the
+retry draft and preservation, not four draft picks, Academy D1, gameplay
+in the new season, a rendered build or Mac compatibility.
