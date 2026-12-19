@@ -1,0 +1,56 @@
+extends Node
+
+const STORE_PATH: String="res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd"
+const ROUTE: String="earnings:0>earnings:0:retry"
+
+func fixture(count: int, picks: Array) -> Dictionary:
+	var pins: Array=[]
+	var pages: Array=[]
+	for i: int in count:
+		var page: PackedByteArray=("isolated QA page envelope %d" % i).to_utf8_buffer()
+		pages.append(page)
+		pins.append(("isolated QA page envelope %d" % i).sha256_text())
+	var phase: int=SeasonState.Phase.REGULAR if picks.size()==4 else SeasonState.Phase.DRAFT
+	return {"pages":pages,"named_base":{
+		"kind":"installed-earned-named-base-v1","version":1,
+		"head":{"ordinal":count+1,"pages":pins.duplicate()},
+		"offer":{"route":ROUTE,"retry_pages":pins.duplicate()},
+		"receipt":{},"aggregate":{},"current":{"state":{"picks":picks,"round_index":0,"results":[],"phase":phase},
+		"physical":{"pending":{},"reports":[],"needed":{},"projecting":false}}}}
+
+func _ready() -> void:
+	var store: Script=load(STORE_PATH)
+	if store==null or not run_cases(store):
+		push_error("EARNINGS_RETRY_DRAFT_PINS_FAIL")
+		get_tree().quit(1)
+		return
+	print("EARNINGS_RETRY_DRAFT_PINS_PASS: ordinals four and five, pregame only; missing, stale, malformed and duplicate pins rejected; no proof or save written")
+	get_tree().quit(0)
+
+func run_cases(store: Script) -> bool:
+	var early: Dictionary=fixture(3,[])
+	var later: Dictionary=fixture(4,["a","b","c","d"])
+	for source: Dictionary in [early,later]:
+		var pins: PackedStringArray=store._earned_named_draft_checkpoint_pins(source)
+		if pins!=PackedStringArray(source.named_base.head.pages): return false
+		if store._has_earned_external_checkpoint("isolated nonexistent save".to_utf8_buffer(),pins): return false
+		var bad: Dictionary=source.duplicate(true)
+		bad.pages.pop_back()
+		if not store._earned_named_draft_checkpoint_pins(bad).is_empty(): return false
+		bad=source.duplicate(true)
+		bad.named_base.head.pages.reverse()
+		if not store._earned_named_draft_checkpoint_pins(bad).is_empty(): return false
+		bad=source.duplicate(true)
+		bad.named_base.offer.retry_pages[1]=bad.named_base.offer.retry_pages[0]
+		bad.named_base.head.pages[1]=bad.named_base.head.pages[0]
+		if not store._earned_named_draft_checkpoint_pins(bad).is_empty(): return false
+		bad=source.duplicate(true)
+		bad.named_base.head.ordinal+=1
+		if not store._earned_named_draft_checkpoint_pins(bad).is_empty(): return false
+		bad=source.duplicate(true)
+		bad.named_base.current.physical.pending={"unpaid":true}
+		if not store._earned_named_draft_checkpoint_pins(bad).is_empty(): return false
+		bad=source.duplicate(true)
+		bad.named_base.rounds=[{}]
+		if not store._earned_named_draft_checkpoint_pins(bad).is_empty(): return false
+	return store._earned_named_draft_checkpoint_pins(fixture(2,[])).is_empty()
