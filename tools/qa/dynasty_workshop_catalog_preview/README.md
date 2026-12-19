@@ -75,3 +75,16 @@ record remains byte-for-byte as before; only the transient carried
 field may have an overlay. The isolated probe verifies source
 compilation, format and refusal, not an installed positive replay or
 a saved placement from the menu.
+
+## Career placement controls
+
+The closed Career menu offers the exact left/right sites after a paid
+flag is in storage and the base field is already applied. Confirmation
+is free, bound to the currently admitted revision, and applies to the
+next home season. The Store writes only the compact placement record;
+all other fields must stay identical. The isolated menu probe verifies
+stale and unknown requests, Cancel, the unbound-view write refusal,
+and absence of a second action once placed. Its success marker is
+`WORKSHOP_FLAG_MENU_REFUSAL_PASS fabricated view only`.
+A genuinely eligible native purchase, placement, fresh restart and
+first home match are not established by this test.
