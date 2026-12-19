@@ -64,13 +64,13 @@ static func _capture_games(season: SeasonState) -> Dictionary:
 		and season.round_index==0 and season.results.is_empty() and season.player_results.is_empty() \
 		and season.physical!=null and not season.physical.projecting and season.physical.pending.is_empty() \
 		and season.physical.reports.is_empty() and season.build._bank!=null and season.build._bank.revision()==0
-	# D3 Sponsorship uses its own nonrefundable sponsor rules. This
-	# accepts regular-season prefixes only, not the playoff transition.
+	# D3 Sponsorship's nonrefundable journal follows its exact regular
+	# and playoff paths. This projection never grants a Career title.
 	var sponsor_d3_regular: bool=season.league_career and season.league_live \
 		and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("sponsorship",3)) \
 		and starts.detached_sponsorship_d3(basis) and starts.valid(basis) \
 		and season.build.d3_sponsors_valid() and not season.build.d4_sponsors_valid() \
-		and _sponsorship_d3_regular_counts_scope(season)
+		and (_sponsorship_d3_regular_counts_scope(season) or _sponsorship_d3_playoff_counts_scope(season))
 	# Only a fresh, never-played D4 draft may emit this ledger row.
 	var equipment_d4_draft: bool=season.league_career and season.league_live \
 		and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",4)) \
@@ -548,6 +548,85 @@ static func _sponsorship_d3_regular_counts_scope(season: SeasonState) -> bool:
 		earned[str(club)]=SeasonState._winner(season.results[club])==0
 	return ClubCareer.same(bank.view().rewards,earned)
 
+
+# Verify a normal D3 bracket from the same native standings and fixture
+# seeds. Preserve CPU-only, semifinal-loss and managed-final paths; never
+# treat a partial or duplicated score set as a paid close.
+static func _sponsorship_d3_playoff_counts_scope(season: SeasonState) -> bool:
+	var p:=season.physical
+	var paid: int=season.results.size()
+	if season.round_index!=10 or season.picks.size()!=4 or season.schedule.size()!=30 \
+			or paid not in [30,32,33] or season.player_results.size() not in [10,11,12] \
+			or p==null or not p.needed.is_empty() or not p.error.is_empty() \
+			or p.cursor!=p.reports.size() or p.cursor<20 or p.cursor>23: return false
+	# The authored scheduler stores its two season halves interleaved.
+	# Paid results are chronological; locate schedule entries by ID.
+	var fixtures: Dictionary={}
+	for fixture: Dictionary in season.schedule:
+		if not SeasonOwnership._whole(fixture.get("id"),0,29) or fixtures.has(int(fixture.id)): return false
+		fixtures[int(fixture.id)]=fixture
+	for i: int in range(30):
+		var row: Dictionary=season.results[i]
+		if not fixtures.has(i) or row.get("id")!=i or not _sponsorship_d3_score_matches(row,fixtures[i]): return false
+	var managed: Array[int]=[]
+	var companions: Array[int]=[]
+	for date: int in range(10):
+		var id: int=3*date
+		managed.append(id)
+		companions.append(id+1)
+		companions.append(id+2)
+	var seeds: Array[int]=[]
+	for row: Dictionary in season.standings().slice(0,4): seeds.append(int(row.team))
+	if seeds.size()!=4 or not ClubCareer.same(season.playoff_seeds,seeds): return false
+	var semifinals: Array[Dictionary]=[
+		{"id":30,"round":10,"home":seeds[0],"away":seeds[3]},
+		{"id":31,"round":10,"home":seeds[1],"away":seeds[2]}]
+	if not ClubCareer.same(semifinals,season.semifinals): return false
+	var games: Dictionary={}
+	for i: int in range(paid):
+		var row: Dictionary=season.results[i]
+		if not SeasonOwnership._whole(row.get("id"),0,32) or games.has(int(row.id)): return false
+		games[int(row.id)]=row
+	if paid==30:
+		if not seeds.has(0) or season.phase!=SeasonState.Phase.SEMIFINAL \
+				or season.champion!=-1 or not season.final_fixture.is_empty(): return false
+	else:
+		var winners: Array[int]=[]
+		for semi: Dictionary in semifinals:
+			var id: int=int(semi.id)
+			if not games.has(id) or not _sponsorship_d3_score_matches(games[id],semi): return false
+			winners.append(SeasonState._winner(games[id]))
+			if semi.home==0 or semi.away==0: managed.append(id)
+			else: companions.append(id)
+		winners.sort_custom(func(a: int,b: int)->bool: return seeds.find(a)<seeds.find(b))
+		var final: Dictionary={"id":32,"round":11,"home":winners[0],"away":winners[1],"neutral":true}
+		if not ClubCareer.same(season.final_fixture,final): return false
+		if paid==32:
+			if not winners.has(0) or season.phase!=SeasonState.Phase.FINAL or season.champion!=-1: return false
+		else:
+			if season.phase!=SeasonState.Phase.COMPLETE or not p.pending.is_empty() or not games.has(32) \
+					or not _sponsorship_d3_score_matches(games[32],final) or season.champion!=SeasonState._winner(games[32]): return false
+			if winners.has(0): managed.append(32)
+			else: companions.append(32)
+	if managed.size()!=season.player_results.size() or companions.size()!=p.reports.size(): return false
+	var rewards: Dictionary={}
+	for i: int in managed.size():
+		var id: int=managed[i]
+		var row: Dictionary=season.player_results[i]
+		if not games.has(id) or not ClubCareer.same(row,games[id]): return false
+		rewards[str(id)]=SeasonState._winner(row)==0
+	for i: int in companions.size():
+		if p.reports[i].get("fixture")!=companions[i]: return false
+	return ClubCareer.same(season.build._bank.view().rewards,rewards)
+
+static func _sponsorship_d3_score_matches(row: Dictionary,fixture: Dictionary) -> bool:
+	for key: String in ["id","round","home","away"]:
+		if row.get(key)!=fixture.get(key): return false
+	if not SeasonOwnership._whole(row.get("home"),0,5) or not SeasonOwnership._whole(row.get("away"),0,5) \
+			or row.home==row.away or not SeasonOwnership._whole(row.get("round"),0,11): return false
+	return row.get("neutral",false)==fixture.get("neutral",false) \
+		and SeasonOwnership._whole(row.get("away_runs"),0,9999) \
+		and SeasonOwnership._whole(row.get("home_runs"),0,9999) and row.away_runs!=row.home_runs
 
 static func _sponsor_counts(build: SeasonBuild,private_d3: bool=false) -> Dictionary:
 	# Read-only bounded receipt projection. No wallet reconstruction, prices,

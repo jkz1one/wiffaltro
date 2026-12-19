@@ -1,0 +1,134 @@
+# Isolated continuation of a real detached paid D3 snapshot. No owner or title.
+const Codec=preload("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Start=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+const Runtime=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const Fixtures=preload("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd")
+const Common=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_lifecycle.gd")
+const Progress=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_progress.gd")
+const Runner=preload("res://src/gameplay/season/successor_league_general_v2/physical_runner.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Capture=preload("res://src/presentation/season/successor_live_play_v1/capture_human.gd")
+const Pending=preload("res://src/gameplay/season/successor_live_play_v1/pending.gd")
+const Report=preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd")
+
+const INPUT="user://wiffaltro-d3-paid-9-qa.json"
+const REQUEST="user://wiffaltro-d3-finish-request-qa.txt"
+
+func _expect(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("D3_FINISH_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+
+func _launch() -> void:
+	var pin:=FileAccess.get_file_as_string(REQUEST).strip_edges()
+	if not _expect(OS.get_user_data_dir().contains("/sponsor-d3-playoffs.") and pin.length()==64
+			and FileAccess.get_sha256(INPUT)==pin and not FileAccess.file_exists(Store.INSTALLED_PATH)
+			and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"isolated exact paid round nine"): return
+	var blob: Variant=JSON.parse_string(FileAccess.get_file_as_string(INPUT))
+	var draft:=Codec.restore_common(blob)
+	if not _expect(draft!=null and draft.round_index==9 and draft.results.size()==27
+			and not draft.physical.projecting and draft.physical.pending.is_empty() and ClubCareer.same(Codec.capture(draft),blob),
+			"actual backed up prefix opens in a new process"): return
+	for step: int in range(3):
+		draft=await _play_fixture(draft)
+		if draft==null: return
+		var image:=Codec.capture(draft)
+		var recovered:=Codec.restore_common(image)
+		if not _expect(recovered!=null and ClubCareer.same(Codec.capture(recovered),image),
+				"exact native postseason prefix restores"): return
+		var name: String="user://wiffaltro-d3-postseason-%d-qa.json"%draft.results.size()
+		if not _expect(not FileAccess.file_exists(name),"new synthetic proof only"): return
+		var file:=FileAccess.open(name,FileAccess.WRITE)
+		if not _expect(file!=null,"isolated exact postseason evidence"): return
+		file.store_string(JSON.stringify(image,"",true,true));file.close()
+		var sha: String=FileAccess.get_sha256(name)
+		printerr("D3_FINISH_PAID scores=",draft.results.size()," cash=",draft.cash()," sha=",sha)
+		var until:=Time.get_ticks_msec()+1200000
+		while FileAccess.get_file_as_string("user://wiffaltro-d3-finish-verified-qa.txt").strip_edges()!=sha:
+			if not _expect(Time.get_ticks_msec()<until,"waiting for independently verified private backup"): return
+			await get_tree().create_timer(0.5).timeout
+		draft=recovered
+		if draft.phase==SeasonState.Phase.COMPLETE:
+			if not _expect(draft.results.size()==33 and draft.physical.pending.is_empty() and
+					FileAccess.get_sha256(INPUT)==pin and not FileAccess.file_exists(Store.INSTALLED_PATH),
+					"completed bracket without altering earlier snapshot or installed slot"): return
+			print("D3_FINISH_PASS ",JSON.stringify({"scores":33,"managed_games":draft.player_results.size(),
+				"cash":draft.cash(),"champion":draft.champion,"seeded":draft.playoff_seeds.has(0)}))
+			get_tree().quit();return
+	_expect(false,"normal playoff action bound exhausted")
+
+func _play_fixture(draft: SeasonState) -> SeasonState:
+	var fixture:=draft.pending_fixture()
+	var state:=draft.make_match()
+	var field:=SeasonState.field_for_fixture(fixture,draft)
+	if not _expect(state!=null and field!=null and not fixture.is_empty() and (fixture.get("home")==0 or fixture.get("away")==0)
+			and ClubCareer.same(state.league_rules,LeagueRules.capture_tier("sponsorship",3))
+			and draft.build.d3_sponsors_valid() and not Codec.capture(draft).is_empty(),"native D3 opening match and timed rules"): return null
+
+	var app:=App.new()
+	add_child(app)
+	app.season=draft
+	app._fixture_id=int(fixture.id)
+	if not _expect(state.sure_shot.enable_current_evidence(),"native called-out evidence enabled"): return null
+	app._open_match(state,int(fixture.home)==0,true,field.id)
+	var lab: PitchBatLab=app.lab
+	if not _expect(is_instance_valid(lab) and lab._match_state==state,"physical presentation launched"): return null
+	var until:=Time.get_ticks_msec()+480000
+	while lab._match_presentation_director.blocks_gameplay() and Time.get_ticks_msec()<until:
+		await get_tree().physics_frame
+	if not _expect(not lab._match_presentation_director.blocks_gameplay(),"native intro finished"): return null
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=Fixtures.seed_for(draft,fixture)
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	printerr("D3_FINISH_MANAGED_STARTED")
+	while Time.get_ticks_msec()<until:
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			break
+	var human:=Capture._capture_bound(app,func() -> bool:
+		return app.season==draft and app.lab==lab and lab._field_id==field.id and lab._match_state==state)
+	if not _expect(not human.is_empty(),"real managed match captured at outro"): return null
+	draft.physical.pending={"human":human,"reports":[]}
+	if not _expect(not Codec.capture(draft).is_empty(),"exact managed checkpoint is serializable before CPU payout"): return null
+	var proof:=FileAccess.open("user://d3-finisher-managed-%d-qa.json"%int(fixture.id),FileAccess.WRITE)
+	if not _expect(proof!=null,"isolated managed physical evidence"): return null
+	proof.store_string(JSON.stringify(human,"",true,true));proof.close()
+	printerr("D3_FINISH_MANAGED_SCORE ",human[1],":",human[2])
+	for step: int in range(5):
+		var job:=Pending.project(draft)
+		if not _expect(not job.has("error") and job.get("fixture") is Dictionary,"exact queued CPU fixture"): return null
+		var next_fixture: Dictionary=job.fixture
+		var companion: int=int(next_fixture.id)
+		var candidate: SeasonState=job.candidate
+		var cpu:=Fixtures.match_for(candidate,next_fixture)
+		var venue:=SeasonState.field_for_fixture(next_fixture,candidate)
+		if not _expect(cpu!=null and venue!=null,"CPU match builds under authored D3 rules"): return null
+		var run:=Runner.new()
+		add_child(run)
+		var box: Dictionary={}
+		run.finished.connect(func(report: Dictionary) -> void: box.report=report)
+		run.failed.connect(func(reason: String) -> void: box.reason=reason)
+		if not _expect(run.start(cpu,Fixtures.seed_for(candidate,next_fixture),venue.id),"native CPU started"): return null
+		until=Time.get_ticks_msec()+480000
+		while box.is_empty() and Time.get_ticks_msec()<until:
+			await get_tree().physics_frame
+		if not _expect(box.has("report"),"real CPU report captured: "+str(box.get("reason","no report"))): return null
+		var staged:=Pending.stage_report(draft,box.report)
+		if not _expect(not staged.has("error") and staged.has("candidate"),"native result accepted: "+str(staged.get("error",""))): return null
+		var recorded:=FileAccess.open("user://d3-finisher-cpu-%d-qa.json"%companion,FileAccess.WRITE)
+		if not _expect(recorded!=null,"isolated accepted physical CPU report"): return null
+		recorded.store_string(JSON.stringify(box.report,"",true,true));recorded.close()
+		printerr("D3_FINISH_CPU_ACCEPTED fixture=",companion)
+		if staged.has("settled"):
+			app.queue_free()
+			return staged.settled
+		draft=staged.candidate
+	_expect(false,"CPU bracket exceeded bounded current action")
+	return null
