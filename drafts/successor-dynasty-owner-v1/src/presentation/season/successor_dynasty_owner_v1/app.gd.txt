@@ -1012,6 +1012,28 @@ var backup_restore_offer: String=""
 var backup_restore_kind: String=""
 var standard_legacy_offer: String=""
 var _standard_legacy_selected: String=""
+var standard_legacy_open_ready: bool=false
+var _standard_legacy_pid: int=-1
+
+func open_standard_legacy_copy() -> void:
+	if not _available() or season!=null or not standard_legacy_open_ready \
+			or (_standard_legacy_pid>0 and OS.is_process_running(_standard_legacy_pid)): return
+	standard_legacy_open_ready=false
+	_standard_legacy_pid=Store.request_standard_legacy_open()
+	if _standard_legacy_pid<=0:
+		notice="The older game could not be started. Use Continue to check the copy again."
+		show_season()
+		return
+	notice="Requested the older game in a separate window. It checks the copy before opening it. Progress there stays in the copy."
+	show_season()
+	_watch_standard_legacy_launch(_standard_legacy_pid)
+
+func _watch_standard_legacy_launch(pid: int) -> void:
+	await get_tree().create_timer(3.0).timeout
+	if pid!=_standard_legacy_pid or season!=null or not notice.begins_with("Requested the older game"): return
+	if not OS.is_process_running(pid) and OS.get_process_exit_code(pid)!=0:
+		notice="The older game did not start. Use Continue to check the copy again."
+		show_season()
 
 func request_standard_legacy_copy(offer: String) -> void:
 	if not _available() or season!=null or offer.is_empty() or offer!=standard_legacy_offer: return
@@ -1036,6 +1058,7 @@ func _stage_standard_legacy_copy(offer: String) -> void:
 	notice="The older Standard copy could not be confirmed. Your original save and backup were not replaced."
 	if result==0:
 		notice="The older Standard copy is ready for the compatible build. Your original save and backup are unchanged."
+		standard_legacy_open_ready=Store.standard_legacy_open_ready()
 	show_season()
 
 
@@ -1080,6 +1103,7 @@ func reopen_last_complete_save(approved: String) -> void:
 func continue_saved_career() -> void:
 	if not _available(): return
 	standard_legacy_offer=""
+	standard_legacy_open_ready=false
 	interrupted_save_offer=""
 	backup_restore_offer=""
 	Store.forget_interrupted_review()
@@ -4178,6 +4202,7 @@ func _complete_mixed_continue(outcome: String,process_node: Node,epoch: int,expe
 func reload_save() -> void:
 	if not _available(): return
 	standard_legacy_offer=""
+	standard_legacy_open_ready=false
 	backup_restore_offer=""
 	_expire_d1_proof()
 	var kind:=Store.standard_d1_slot_kind()
@@ -4199,6 +4224,9 @@ func reload_save() -> void:
 		notice = Store.last_error
 		if season==null and not before.is_empty():
 			standard_legacy_offer=Store.standard_legacy_copy_offer()
+			if standard_legacy_offer.is_empty() and notice.contains("different gameplay version") \
+					and (_standard_legacy_pid<=0 or not OS.is_process_running(_standard_legacy_pid)):
+				standard_legacy_open_ready=Store.standard_legacy_open_ready()
 		if before.is_empty() and season==null:
 			var backup:=Store.review_previous_complete_backup()
 			if not backup.is_empty():

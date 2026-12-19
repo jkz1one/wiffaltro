@@ -15,12 +15,15 @@ func _stage_button(app: Node,label: String) -> Button:
 func _stage_matches() -> bool:
 	return FileAccess.get_sha256(StageStore.INSTALLED_PATH)==StagePrimary 		and FileAccess.get_sha256(StageStore.INSTALLED_PATH+".bak")==StageBackup
 func _launch() -> void:
-	if not _stage_ok(OS.get_user_data_dir().begins_with("/tmp/wiffaltro-standard-menu-copy.") 			and _stage_matches() and not DirAccess.dir_exists_absolute(StageTarget),"exact isolated synthetic inputs"): return
+	var opener:=OS.get_environment("WIFFALTRO_QA_STANDARD_MENU_OPEN")
+	if not _stage_ok((OS.get_user_data_dir().begins_with("/tmp/wiffaltro-standard-menu-copy.")
+			or (opener in ["ready","missing"] and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-standard-compat."))) 			and _stage_matches() and not DirAccess.dir_exists_absolute(StageTarget),"exact isolated synthetic inputs"): return
 	var app:=StageApp.new()
 	add_child(app)
 	await get_tree().process_frame
 	var con:=_stage_button(app,"CONTINUE SAVED CAREER")
-	if not _stage_ok(con!=null and _stage_button(app,"MAKE OLDER STANDARD SAVE COPY")==null,"normal initial screen"): return
+	if not _stage_ok(con!=null and _stage_button(app,"MAKE OLDER STANDARD SAVE COPY")==null
+			and _stage_button(app,"OPEN OLDER STANDARD COPY")==null,"normal initial screen"): return
 	con.pressed.emit()
 	await get_tree().process_frame
 	var offer:=_stage_button(app,"MAKE OLDER STANDARD SAVE COPY")
@@ -45,6 +48,35 @@ func _launch() -> void:
 			and app.notice.contains("copy is ready"),"one isolated native pair, no active admission: "+app.notice): return
 	if not _stage_ok(StageStore.stage_standard_legacy_copy(StagePrimary+":"+StageBackup)<0
 			and FileAccess.get_sha256(copy)==StagePrimary and _stage_matches(),"repeat did not replace copy"): return
+	var open:=_stage_button(app,"OPEN OLDER STANDARD COPY")
+	if not _stage_ok((open!=null)==(opener=="ready"),"open requires the pinned companion"): return
+	if opener=="ready":
+		con=_stage_button(app,"CONTINUE SAVED CAREER")
+		if not _stage_ok(con!=null,"Continue still available after staging"): return
+		con.pressed.emit()
+		await get_tree().process_frame
+		open=_stage_button(app,"OPEN OLDER STANDARD COPY")
+		if not _stage_ok(open!=null and app.season==null and _stage_matches(),"Continue detects the existing isolated copy"): return
+		open.pressed.emit()
+		var pid: int=app._standard_legacy_pid
+		if not _stage_ok(pid>0 and not app.standard_legacy_open_ready and app.season==null
+				and app.notice.begins_with("Requested the older game"),"direct launch without admitting the old owner"): return
+		app.open_standard_legacy_copy()
+		if not _stage_ok(pid==app._standard_legacy_pid,"duplicate launch suppressed"): return
+		var limit:=Time.get_ticks_msec()+60000
+		while OS.is_process_running(pid) and Time.get_ticks_msec()<limit:
+			OS.delay_msec(25)
+			await get_tree().process_frame
+		if not _stage_ok(not OS.is_process_running(pid),"older test process exceeded the watchdog"): return
+		var exit_code:=OS.get_process_exit_code(pid)
+		if not _stage_ok(exit_code==0,"older test process exit code %d"%exit_code): return
+		if not _stage_ok(FileAccess.get_sha256(copy)==StagePrimary and FileAccess.get_sha256(copy+".bak")==StageBackup
+				and _stage_matches(),"native run completed with both pairs unchanged"): return
+		print("STANDARD_COMPAT_MENU_OPEN_PASS companion_exit=0 originals_unchanged=true staged_pair_unchanged=true")
+	elif opener=="missing":
+		app.open_standard_legacy_copy()
+		if not _stage_ok(app._standard_legacy_pid<0 and _stage_matches(),"missing companion refused"): return
+		print("STANDARD_COMPAT_MENU_MISSING_PASS older_open_hidden=true")
 	print("STANDARD_COMPAT_MENU_COPY_PASS copies=2 original_unchanged=true cancel_no_write=true stale_refused=true repeat_refused=true active_admission=false")
 	app.queue_free()
 	await get_tree().process_frame

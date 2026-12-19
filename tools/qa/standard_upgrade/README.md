@@ -26,3 +26,27 @@ Set `WIFFALTRO_QA_EXPECT` to:
 
 No gameplay, migration, checkpoint reuse, or player-facing build is qualified
 by this check.
+
+## Optional Linux compatibility handoff
+
+This lane opens a separate copy with the pinned older rules; it does not
+migrate a save, make the current game accept it, or enable Mac compatibility.
+The Linux Forward package must explicitly enable both
+`wiffaltro_standard_legacy_copy_v1` and `wiffaltro_standard_legacy_open_v1`,
+compile its native launcher with the protected staging and opening features,
+and install the pinned older companion under `save-compat/standard-base-v1`.
+Stock builds do not expose the action.
+
+With the exact synthetic input above, install the copy-menu QA driver
+instead of the refusal-only driver. Run it first without the companion
+(`WIFFALTRO_QA_STANDARD_MENU_OPEN=missing`) and then with the pinned older QA
+companion (`WIFFALTRO_QA_STANDARD_MENU_OPEN=ready`, `WIFFALTRO_QA_EXPECT=old`).
+Use separate, private test profiles under `/tmp/wiffaltro-standard-compat.*`.
+The second test requires both the current menu success marker and the older
+executable's independent slot-validation marker. Check hashes again after
+both processes exit. The child PID alone is not evidence that a save opened.
+
+The menu prompts before copying. Once the native readiness check passes, the
+player can explicitly launch the older game. The current game retains the
+original profile lock; the older game uses only the copy's own profile.
+Future progress made in the older game stays in that copy.
