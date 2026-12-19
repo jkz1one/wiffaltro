@@ -613,6 +613,24 @@ static func _installed_standard_catalog_mismatch(saved: Variant) -> bool:
 	return not active.is_empty() and BaseArchive._digest(recorded) and recorded!=active \
 		and ordinary.get("player_catalog")==catalog.player_signature()
 
+# Diagnose a known-format Dynasty session only after strict restore refused.
+# Different gameplay rules are not permission to repair, move or reopen it.
+static func _dynasty_game_catalog_mismatch(saved: Variant) -> bool:
+	if not saved is Dictionary or not saved.get("format") is String or saved.get("format")!=Owner.FORMAT \
+			or not Codec.whole(saved.get("version"),4,4) or not saved.get("active") is String \
+			or saved.get("active")!="dynasty" or not saved.get("dynasty") is Dictionary:
+		return false
+	var codec=Adapter.Dynasty
+	var active: Dictionary=saved.dynasty
+	var recorded: Variant=active.get("game_catalog")
+	var current: String=codec.Catalog.game_signature()
+	return Codec.whole(active.get("version"),codec.SESSION_VERSION,codec.SESSION_VERSION) \
+		and active.get("format") is String and active.get("format")==codec.SESSION_FORMAT \
+		and active.get("state") is Dictionary and BaseArchive._digest(recorded) and not current.is_empty() \
+		and recorded!=current and BaseArchive._digest(active.get("player_catalog")) \
+		and active.get("player_catalog")==codec.Catalog.player_signature()
+
+
 # Shared semantic read. A recovery review uses this on the existing primary
 # without admitting it or bypassing the staged-file guard on normal Continue.
 static func _checked_common_candidate(flat: bool, bytes: PackedByteArray, recovery_expected: PackedByteArray=PackedByteArray()) -> RefCounted:
@@ -635,6 +653,8 @@ static func _checked_common_candidate(flat: bool, bytes: PackedByteArray, recove
 		last_error = "This common career has an unsupported version or inconsistent state. No files were changed."
 		if not flat and recovery_expected.is_empty() and _installed_standard_catalog_mismatch(parser.data):
 			last_error = "This Standard save uses a different gameplay version. Neither save file was changed."
+		elif not flat and recovery_expected.is_empty() and _dynasty_game_catalog_mismatch(parser.data):
+			last_error = "This Dynasty save uses a different gameplay version. Try the original build. Neither save file was changed."
 		return null
 	if not flat and not _starter_owner_allowed(season):
 		last_error="This save is outside the Starter Beta slot. No files were changed."
