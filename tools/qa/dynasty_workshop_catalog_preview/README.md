@@ -11,7 +11,7 @@ In a disposable project assembled with `tools/assemble_successor.py
 as a `.gd`) to a plain Node scene. Run that scene with Godot 4.6.3 headlessly
 after import. Set `WIFFALTRO_ISOLATED_TEST=1` and use new HOME and XDG
 directories under a folder named `workshop-stored-receipt`. The probe
-must print `WORKSHOP_STORED_RECEIPT_PASS synthetic history only` and exit zero.
+must print `WORKSHOP_FLAG_DETACHED_LAYOUT_PASS synthetic ledger and field layout only` and exit zero.
 
 The standalone test creates score vectors in memory, not a played dynasty.
 It checks the authored flag's earned gate and current copy price, invalid
@@ -36,3 +36,13 @@ The native stored ledger still passes its synthetic receipt tests.
 This proves source compilation and no-write menu behavior only. A genuine
 earned installed purchase, fresh Continue and later-season carry still need
 one qualification using a verified, compatible synthetic Career archive.
+
+## Detached flag placement compatibility
+
+The same plain-Node probe now uses the native paid sign layout as its base
+and checks the owned flag at both authored ground anchors. The existing
+chair, cone placements, lawn and sign survive; only the flag leaves
+storage. An incompatible copy or unlisted site is refused. The test
+does not write a career, alter the stock ledger, or install a field in
+a played match. The success marker is now
+`WORKSHOP_FLAG_DETACHED_LAYOUT_PASS synthetic ledger and field layout only`.
