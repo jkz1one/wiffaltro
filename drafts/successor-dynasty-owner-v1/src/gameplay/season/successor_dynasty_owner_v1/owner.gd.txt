@@ -253,6 +253,7 @@ static func _archive_valid(owner, current: Dictionary) -> bool:
 	if archive.get("kind")==Common.StandardChain.KIND: return Common.StandardChain.validate(owner,current)
 	if archive.get("kind")==Common.ARCHIVE_CHAIN: return _archive_chain_valid(owner,current)
 	if archive.get("kind")==Common.ACADEMY_REPEAT_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,"academy")
+	if archive.get("kind")==Common.SPONSOR_D3_EARNED_ARCHIVE: return _sponsorship_d3_opening_valid(owner,current)
 	if archive.get("kind")==Common.SPONSOR_D2_EARNED_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,Common.SPONSOR_D2_EARNED_ROUTE)
 	if archive.get("kind")==Common.SPONSOR_D2_RETRY_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,Common.SPONSOR_D2_RETRY_ROUTE)
 	if archive.get("kind")==Common.SPONSOR_D1_RETRY_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,Common.SPONSOR_D1_RETRY_ROUTE)
@@ -330,7 +331,23 @@ static func sponsorship_d3_predecessor_proof(archive: Dictionary,transition: Dic
 	var earned:=Common.sponsorship_d3_title_preview(predecessor,archive.body_sha256)
 	if earned.is_empty() or not Codec.same(earned.basis,transition.basis) \
 			or earned.entitlement.get("source")!=transition.source: return {}
+	var old: Dictionary=Codec.data_fields(predecessor,META_FIELDS)
+	for field: String in ["ordinary_state","common"]:
+		old.erase(field)
+	earned.owner_proof={"basis":earned.basis,"source":source_close.session_sha256,
+		"paused":predecessor.paused,"owner_meta":old,"common":predecessor.common}
 	return earned
+
+static func _sponsorship_d3_opening_valid(owner,current: Dictionary) -> bool:
+	if not Common.sponsorship_d3_opening_scope(owner) or current.is_empty(): return false
+	var state: Dictionary=owner.ordinary_state
+	var store: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+	var archive: Dictionary=state.archive
+	var page: PackedByteArray=store._read_installed_standard_d1_retry_page(archive.source)
+	if page.is_empty(): return false
+	var body:=page.decompress(int(archive.body_bytes),FileAccess.COMPRESSION_DEFLATE)
+	var proof:=sponsorship_d3_predecessor_proof(archive,state.last_transition,body)
+	return not proof.is_empty() and _ordinary_repeat_matches_proof(owner,current,proof.owner_proof)
 
 static func _ordinary_repeat_archive_valid(owner,current: Dictionary,league: String) -> bool:
 	if not Common._ordinary_repeat_identity(owner,league): return false
