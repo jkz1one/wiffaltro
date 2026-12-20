@@ -2023,6 +2023,42 @@ static func prepare_installed_sponsorship_d2_title_and_write(owner: RefCounted,e
 	if earned.is_empty(): return null
 	return prepare_installed_ordinary_repeat_and_write(owner,expected,Owner.Common.SPONSOR_D2_EARNED_ROUTE)
 
+# Installed read-only preview: the exact current closed D2 owner must earn
+# the next tier; this does not issue a ticket, create a page, or bind a draft.
+static func prepare_installed_sponsorship_d3_preview(owner: RefCounted,expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected.size()>MAX_BYTES \
+			or not _installed_dugout_d1_lane() or owner==null or owner!=_owner \
+			or owner.session!=_owner_session or not match_owner(owner,expected):
+		return {}
+	var earned:=Owner.Common.sponsorship_d3_title_preview(owner,BaseArchive._hash(expected))
+	if earned.is_empty(): return {}
+	var draft:=Adapter.OrdinaryRuntime.create_sponsorship_d3_preview(earned.basis)
+	if draft==null or not match_owner(owner,expected): return {}
+	return {"basis":earned.basis,"entitlement":earned.entitlement,"draft":draft}
+
+# Prepare the exact initial D3 draft and predecessor archive in memory only.
+# The resulting frame is not admitted by the ordinary reader and cannot write
+# a slot. A later writer and cold reader must separately bind the earned owner.
+static func stage_installed_sponsorship_d3_draft_frame(owner: RefCounted,expected: PackedByteArray) -> Dictionary:
+	var preview:=prepare_installed_sponsorship_d3_preview(owner,expected)
+	if preview.is_empty(): return {}
+	var compressed:=expected.compress(FileAccess.COMPRESSION_DEFLATE)
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(compressed)
+	if ref.is_empty() or compressed.decompress(expected.size(),FileAccess.COMPRESSION_DEFLATE)!=expected: return {}
+	var state: Dictionary=owner.ordinary_state
+	var close: Dictionary=state.last_close
+	var ordinal: int=int(state.ordinal)
+	var archive: Dictionary={"kind":Owner.Common.SPONSOR_D3_EARNED_ARCHIVE,"source":ref,
+		"body_bytes":expected.size(),"body_sha256":BaseArchive._hash(expected)}
+	var transition: Dictionary={"kind":Owner.Common.SPONSOR_D3_EARNED_TRANSITION,
+		"id":"%s:%d:next"%[state.lineage,ordinal],"source":close.session_sha256,
+		"from":ordinal,"to":ordinal+1,"league":"sponsorship","basis":preview.basis}
+	if not Owner.Common.sponsorship_d3_archive_envelope(archive,transition): return {}
+	var image:=Adapter.capture("ordinary",preview.draft)
+	if image.is_empty() or not match_owner(owner,expected): return {}
+	return {"archive":archive,"transition":transition,"snapshot":image,"page":compressed}
+
 static func installed_academy_repeat_available(owner: RefCounted) -> bool:
 	return installed_ordinary_repeat_available(owner,"academy")
 
