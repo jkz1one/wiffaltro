@@ -86,3 +86,18 @@ of menu adoption. In an isolated assembled engineering project, copy
 Run Godot 4.6.3 headlessly with isolated user-data and the test scene as its
 entry point. Do not include the QA scene in a distributable package. It does not
 test league-specific replay, durable writes, timings or native Mac.
+
+### Sponsorship D1 championship Continue
+
+A new exact Sponsorship D1 retry revision validates immutable history oldest
+to newest. Each page is still required, and each native season, earliest
+embedded archive and predecessor fold is still checked. Only one season's
+predecessor proof carries into the next validation. Other routes keep their
+existing restore paths. No save schema or title rules changed.
+
+Installed Linux QA: the 15–6 championship save with 33 scores and 192
+Season Cash previously stopped its background verifier and strict fallback.
+With the sequential reader, first strict Continue reopened it in 125.827 s
+with both slots byte-identical. A separate synthetic copy missing an older
+required page was refused without changing either slot. This qualifies the
+championship reopen, not a fast first load, title banking, D2 gameplay or Mac.

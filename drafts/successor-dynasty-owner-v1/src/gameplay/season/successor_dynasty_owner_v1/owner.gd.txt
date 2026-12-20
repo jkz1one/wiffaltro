@@ -349,21 +349,24 @@ static func _ordinary_repeat_archive_valid(owner,current: Dictionary,league: Str
 		# season. The current canonical snapshot and fold are still checked.
 		if not hit.is_empty() and _ordinary_repeat_matches_proof(owner,current,hit): return true
 	var predecessor: RefCounted=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd").restore(value)
-	if predecessor==null or not Common.ordinary_repeat_available(predecessor,league): return false
-	var basis:=Common.ordinary_repeat_basis(predecessor,league,_hash(raw))
-	if basis.is_empty(): return false
-	var old: Dictionary=Codec.data_fields(predecessor,META_FIELDS)
-	for field: String in ["ordinary_state","common"]:
-		old.erase(field)
-	var proof: Dictionary={"basis":basis,"source":predecessor.ordinary_state.last_close.session_sha256,
-		"paused":predecessor.paused,"owner_meta":old,"common":predecessor.common}
-	if not _ordinary_repeat_matches_proof(owner,current,proof): return false
+	var proof:=_ordinary_repeat_predecessor_proof(predecessor,league,_hash(raw))
+	if proof.is_empty() or not _ordinary_repeat_matches_proof(owner,current,proof): return false
 	# In-memory only from a strict pass; the Store publishes after binding
 	# the unchanged real slot. The worker and unbound candidates never write.
 	if league=="dugout" and store.LeagueAdmission.installed_career_owned():
 		owner.set_meta("_dugout_repeat_prior_proof",{"prior":raw,"value":value,"proof":proof})
 	return true
 
+
+static func _ordinary_repeat_predecessor_proof(predecessor: RefCounted,league: String,source_hash: String) -> Dictionary:
+	if predecessor==null or not Common.ordinary_repeat_available(predecessor,league): return {}
+	var basis:=Common.ordinary_repeat_basis(predecessor,league,source_hash)
+	if basis.is_empty(): return {}
+	var old: Dictionary=Codec.data_fields(predecessor,META_FIELDS)
+	for field: String in ["ordinary_state","common"]:
+		old.erase(field)
+	return {"basis":basis,"source":predecessor.ordinary_state.last_close.session_sha256,
+		"paused":predecessor.paused,"owner_meta":old,"common":predecessor.common}
 
 static func _ordinary_repeat_matches_proof(owner,current: Dictionary,proof: Dictionary) -> bool:
 	var state: Dictionary=owner.ordinary_state
@@ -489,8 +492,60 @@ static func _restore_canonical(value: Variant) -> CanonicalRestore:
 	native.current=current.captured
 	return native
 
+# Strict cold replay, oldest to newest. Keep only bounded source references
+# during descent and one predecessor proof during ascent, not a live season
+# at every recursion level. Every page, canonical replay and fold is checked.
+static func _restore_sponsorship_d1_retry(value: Dictionary) -> RefCounted:
+	var route: String=Common.SPONSOR_D1_RETRY_ROUTE
+	var store: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+	var state: Variant=value.get("ordinary_state")
+	if not Common.ordinary_repeat_archive_shape(state,route): return null
+	var ordinal: int=int(state.ordinal)
+	var lineage: Variant=state.get("lineage")
+	var refs: Array[Dictionary]=[]
+	var seen: Dictionary={}
+	while ordinal>3:
+		if not Common.ordinary_repeat_archive_shape(state,route): return null
+		var archive: Dictionary=state.archive
+		if seen.has(archive.body_sha256): return null
+		seen[archive.body_sha256]=true
+		refs.append(archive.duplicate(true))
+		var raw: PackedByteArray=store._read_installed_ordinary_repeat_source(archive,route)
+		var prior: Variant=_bytes_value(raw) if not raw.is_empty() else null
+		if not prior is Dictionary or not prior.get("ordinary_state") is Dictionary: return null
+		state=prior.ordinary_state
+		ordinal-=1
+		if state.get("ordinal")!=ordinal or state.get("lineage")!=lineage or state.get("status")!="closed": return null
+	if refs.is_empty() or not state.get("archive") is Dictionary or state.archive.get("kind")!=Common.SPONSOR_D1_CHAIN: return null
+	var oldest_source: PackedByteArray=store._read_installed_ordinary_repeat_source(refs.back(),route)
+	var oldest_value: Variant=_bytes_value(oldest_source) if not oldest_source.is_empty() else null
+	var oldest:=_restore_canonical(oldest_value)
+	if oldest==null or not _archive_valid(oldest.owner,oldest.current): return null
+	var previous: Dictionary=_ordinary_repeat_predecessor_proof(oldest.owner,route,_hash(oldest_source))
+	if previous.is_empty(): return null
+	oldest=null
+	oldest_value=null
+	oldest_source=PackedByteArray()
+	for i: int in range(refs.size()-2,-2,-1):
+		var current_value: Variant=value
+		var current_source:=PackedByteArray()
+		if i>=0:
+			current_source=store._read_installed_ordinary_repeat_source(refs[i],route)
+			if current_source.is_empty(): return null
+			current_value=_bytes_value(current_source)
+		var native:=_restore_canonical(current_value)
+		if native==null or not Common._archive_shape(native.owner) or not Common._ordinary_repeat_identity(native.owner,route) \
+				or not Codec.same(native.owner.ordinary_state.archive,refs[i+1]) \
+				or not _ordinary_repeat_matches_proof(native.owner,native.current,previous): return null
+		if i<0: return native.owner
+		previous=_ordinary_repeat_predecessor_proof(native.owner,route,_hash(current_source))
+		if previous.is_empty(): return null
+	return null
+
 static func restore(value: Variant):
 	if value is Dictionary and MixedAppend.marked_state(value.get("ordinary_state")): return MixedAppend.restore_owned(value)
 	if value is Dictionary and Mixed.marked_state(value.get("ordinary_state")): return Mixed.restore_owned(value)
+	if value is Dictionary and Common.ordinary_repeat_archive_shape(value.get("ordinary_state"),Common.SPONSOR_D1_RETRY_ROUTE):
+		return _restore_sponsorship_d1_retry(value)
 	var native := _restore_canonical(value)
 	return native.owner if native!=null and _archive_valid(native.owner,native.current) else null
