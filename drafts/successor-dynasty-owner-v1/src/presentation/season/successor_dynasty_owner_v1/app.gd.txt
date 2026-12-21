@@ -2370,11 +2370,8 @@ func _open_installed_academy(candidate: RefCounted,expected: PackedByteArray) ->
 	career_owner=candidate; season=candidate.session; saved_bytes=expected
 	_base_archive_view=false; notice=""
 
-# Candidate lane: the earned handoff and actions stay off the public League
-# screen until the rest of the season can continue. A valid existing frame
-# can still use the installed Continue verifier instead of generic restore.
-# Recognize already persisted Academy D2 data without offering a new
-# D2 league start or a misleading route past Opening Day.
+# No Academy D1 promotion is exposed until the rest of Academy D2 is ready.
+# An already-authenticated D2 qualification save can resume Opening Day.
 func _begin_installed_academy_d2_read(expected: PackedByteArray) -> bool:
 	if expected.is_empty() or Store.raw()!=expected or installed_dugout_d1_reading() \
 			or career_owner!=null or season!=null or is_instance_valid(lab): return false
@@ -2403,6 +2400,98 @@ func leave_installed_academy_d2_read() -> void:
 	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="academy_d2_read": return
 	_open_installed_dugout_d1({})
 	show_season()
+
+func _academy_d2_action_ready(expected: PackedByteArray,stage: String) -> bool:
+	return not _busy and not Store.saving and not installed_dugout_d1_reading() and not is_instance_valid(ai_runner) \
+		and not expected.is_empty() and saved_bytes==expected and Store.raw()==expected \
+		and installed_dugout_d1_draft.get("state")=="academy_d2_read" \
+		and installed_dugout_d1_draft.get("stage")==stage and career_owner==null and season==null \
+		and not is_instance_valid(lab) and is_instance_valid(menu) and menu.visible and menu.page=="home"
+
+
+func _apply_academy_d2_action(result: Dictionary) -> bool:
+	var outcome: String=result.get("outcome","")
+	if outcome not in ["saved","renamed_unverified"]: return false
+	var admitted: Dictionary=result.get("view",{})
+	var bytes: PackedByteArray=admitted.get("bytes",PackedByteArray())
+	var view: Dictionary={}
+	if outcome=="saved" and not bytes.is_empty() and Store.raw()==bytes:
+		var draft: SeasonState=admitted.get("session",admitted.get("draft"))
+		view=Store._academy_d2_read_view(bytes,draft,int(admitted.credits),admitted if admitted.has("session") else {})
+	_open_installed_dugout_d1(view)
+	if view.is_empty():
+		if _continue_installed_dugout_d1(): return true
+		notice="Use Continue to verify your Academy D2 save before trying again."
+	show_season()
+	return true
+
+
+func _pick_academy_d2(expected: PackedByteArray,id: String) -> void:
+	if not _academy_d2_action_ready(expected,"draft"): return
+	if _apply_academy_d2_action(Store.pick_installed_academy_d2_draft(expected,id)): return
+	notice="That draft pick was not saved."
+	show_season()
+
+
+func _play_academy_d2(expected: PackedByteArray) -> void:
+	if not _academy_d2_action_ready(expected,"opening"): return
+	if Store.open_installed_academy_d2_game(self,expected): return
+	if is_instance_valid(lab) and not _close_match(false): return
+	Store.retire_installed_academy_d2_match(self)
+	season=null; _season_game=false; _fixture_id=-1
+	notice="Opening Day could not start. Your save is unchanged."
+	show_season()
+
+
+func _finish_academy_d2_game() -> void:
+	if _busy or not is_instance_valid(lab): return
+	if _installed_dugout_d1_return.is_empty():
+		if not Store.installed_academy_d2_match_bound(self,saved_bytes): return
+		_busy=true
+		var result:=Store.save_installed_academy_d2_game(self,saved_bytes)
+		_busy=false
+		if result.get("outcome") not in ["saved","renamed_unverified"]:
+			_installed_game_save_status("This game is still open. Choose Continue to retry its save.")
+			return
+		_installed_dugout_d1_return=result
+	if not _close_match(false):
+		_installed_game_save_status("The result needs verification before leaving. Choose Continue to retry.")
+		return
+	Store.retire_installed_academy_d2_match(self)
+	_clear_installed_game_save_status()
+	_apply_academy_d2_action(_installed_dugout_d1_return)
+
+
+func _play_academy_d2_cpu(expected: PackedByteArray) -> void:
+	if not _academy_d2_action_ready(expected,"held"): return
+	_busy=true
+	if Store.start_installed_academy_d2_cpu(self,expected,_finish_academy_d2_cpu.bind(expected)):
+		show_season()
+		return
+	_busy=false
+	notice="The CPU game could not start. Your earlier results are still saved."
+	show_season()
+
+
+func _finish_academy_d2_cpu(result: Dictionary,expected: PackedByteArray) -> void:
+	if saved_bytes!=expected or installed_dugout_d1_draft.get("state")!="academy_d2_read": return
+	_busy=false
+	if _apply_academy_d2_action(result): return
+	notice="No new CPU result was saved. Use Continue if the save needs verification."
+	show_season()
+
+
+func _cancel_academy_d2_cpu(expected: PackedByteArray) -> void:
+	if saved_bytes==expected and installed_dugout_d1_draft.get("state")=="academy_d2_read" and is_instance_valid(ai_runner):
+		Store.cancel_installed_academy_d2_cpu(self)
+
+
+func _settle_academy_d2(expected: PackedByteArray) -> void:
+	if not _academy_d2_action_ready(expected,"settle_ready"): return
+	if _apply_academy_d2_action(Store.settle_installed_academy_d2_opening(self,expected)): return
+	notice="No new payout was confirmed. Use Continue to check the saved round."
+	show_season()
+
 
 func _begin_installed_academy_d1(expected: PackedByteArray) -> bool:
 	if expected.is_empty() or Store.raw()!=expected or installed_dugout_d1_reading() \
@@ -4697,7 +4786,8 @@ func _confirm_exit() -> void:
 	var exiting_season: SeasonState = _exit_season
 	var envelope: RefCounted = _exit_envelope
 	var d1: bool=not installed_dugout_d1_draft.is_empty() and (Store.installed_dugout_d1_match_bound(self) \
-		or Store.installed_standard_d1_match_bound(self) or Store.installed_academy_d1_match_bound(self,saved_bytes))
+		or Store.installed_standard_d1_match_bound(self) or Store.installed_academy_d1_match_bound(self,saved_bytes) \
+		or Store.installed_academy_d2_match_bound(self,saved_bytes))
 	var matches: bool = mode in ["leave", "quit"] and season == _exit_season \
 		and career_owner == envelope and (d1 or (career_owner != null and career_owner.session == season)) \
 		and is_instance_valid(lab) and lab == _exit_lab and lab._match_state == _exit_state
@@ -4712,6 +4802,7 @@ func _confirm_exit() -> void:
 	if d1:
 		Store.retire_installed_standard_d1_match(self)
 		Store.retire_installed_academy_d1_match(self)
+		Store.retire_installed_academy_d2_match(self)
 		season=null
 	if mode == "quit":
 		_quit_now()
@@ -4905,6 +4996,9 @@ func _played_field_matches() -> bool:
 
 
 func finish_game() -> void:
+	if installed_dugout_d1_draft.get("state")=="academy_d2_read":
+		_finish_academy_d2_game()
+		return
 	if installed_dugout_d1_draft.get("state")=="academy_d1":
 		_finish_academy_d1_game()
 		return

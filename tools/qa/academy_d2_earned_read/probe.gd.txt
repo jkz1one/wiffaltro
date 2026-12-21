@@ -147,6 +147,16 @@ func _launch() -> void:
 			and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and presented.results.is_empty(),
 			"raw score, missing evidence and detached CPU without native staging refused"): return
 	printerr("ACADEMY_D2_OPENING_SETTLEMENT_NEGATIVE_PASS")
+	if OS.get_environment("WIFFALTRO_ACADEMY_D2_QA_ACTIONS_ONLY")=="1":
+		var action_app:=QAApp.new()
+		add_child(action_app)
+		await get_tree().process_frame
+		var opening:=QAStore._academy_d2_read_view(wire.bytes,presented,427)
+		if not await _exercise_academy_d2_actions(action_app,wire.bytes,replay_empty,opening): return
+		action_app.queue_free()
+		await get_tree().process_frame
+		get_tree().quit()
+		return
 	var prior_evidence: String="user://verified-academy-d2-fixture-evidence.variant"
 	if FileAccess.file_exists(prior_evidence):
 		if not _ok(FileAccess.get_sha256(prior_evidence)=="8ae646e5a8540e020823c6373c7562fe8250dc980681868b5ab9f1d3837a910c",
@@ -191,6 +201,7 @@ func _launch() -> void:
 			and summary.get("picks",[]).size()==4 and summary.cash==0 and summary.scores==0
 			and not summary.has("draft") and not summary.has("session")
 			and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"bounded read-only screen data"): return
+	if not await _exercise_academy_d2_actions(qa_app,wire.bytes,replay_empty,summary): return
 	qa_app.queue_free()
 	await get_tree().process_frame
 	printerr("ACADEMY_D2_APP_CONTINUE_BOUNDARY_PASS")
@@ -404,4 +415,34 @@ func _verify_opening_frames(draft: SeasonState,pending: Dictionary,initial_frame
 	wrong.reports.reverse()
 	if not _ok(draft.project_academy_d2_opening(wrong).is_empty(),"wrong CPU order still refused"): return false
 	printerr("ACADEMY_D2_PHYSICAL_PAID ",JSON.stringify({"scores":run_ids,"cash":final.cash(),"original_cash":draft.cash(),"payouts":club_bank.rewards.size()}))
+	return true
+
+
+func _academy_d2_test_button(root: Node,label: String) -> Button:
+	if root is Button and root.text==label and root.is_visible_in_tree(): return root
+	for node: Node in root.get_children():
+		var found:=_academy_d2_test_button(node,label)
+		if found!=null: return found
+	return null
+
+
+func _exercise_academy_d2_actions(qa_app: Node,expected: PackedByteArray,replay_empty: SeasonState,summary: Dictionary) -> bool:
+	var draft_view:=QAStore._academy_d2_read_view(expected,replay_empty,427)
+	if not _ok(draft_view.stage=="draft" and not draft_view.offers.is_empty()
+			and draft_view.draft_names.has(draft_view.offers[0]),"admitted draft model has authored offers"): return false
+	for stage: String in ["draft","opening","held","settle_ready","paid"]:
+		var stage_view: Dictionary=draft_view.duplicate(true) if stage=="draft" else summary.duplicate(true)
+		stage_view.stage=stage
+		qa_app._open_installed_dugout_d1(stage_view)
+		qa_app.show_season()
+		await get_tree().process_frame
+		var label: String={"draft":str(draft_view.draft_names[draft_view.offers[0]]),"opening":"PLAY OPENING DAY",
+			"held":"PLAY CPU GAME","settle_ready":"SETTLE ROUND","paid":"BACK TO CAREER MENU"}[stage]
+		var button: Button=_academy_d2_test_button(qa_app.menu,label)
+		if not _ok(is_instance_valid(button),"Career button "+stage): return false
+		if stage!="paid": button.pressed.emit()
+		if not _ok(not is_instance_valid(qa_app.lab) and not is_instance_valid(qa_app.ai_runner)
+				and QAStore.raw().is_empty() and not FileAccess.file_exists(QAStore.INSTALLED_PATH)
+				and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),"detached UI action cannot write or start "+stage): return false
+	printerr("ACADEMY_D2_OPENING_ACTIONS_BOUNDARY_PASS")
 	return true
