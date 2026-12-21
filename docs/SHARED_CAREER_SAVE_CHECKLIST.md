@@ -140,3 +140,15 @@ reopened in 178.611 seconds with both slots unchanged.
 This qualifies the sponsor's selectable field lock, this regular fixture,
 and save/settlement. It does not qualify timed sponsor expiry, every later
 fixture, the last regular game, postseason, Season Close or macOS.
+
+### Sponsorship D4 postseason boundary checks
+
+An isolated Linux QA case opened the previously validated paid Round 2
+session and exercised direct score-only semifinal, final and award-table
+cases in memory without replaying the entire schedule. The bracket used its
+authored schedule and seeds. The three synthetic 33-score cases calculated
+256 (champion), 129 (runner-up) and 93 (semifinal loss) Club Credits at the
+fixture's specified records. No credits were written: score-only fixtures
+were refused by the physical save/Season Close validators, and both real
+input slots stayed unchanged. Installed D4 postseason gameplay, terminal
+save/restore, actual Close payout, rollover, and Mac remain unqualified.

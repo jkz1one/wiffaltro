@@ -1,0 +1,176 @@
+extends Node
+
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const EarnedD1=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const DYNASTY_NPC: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
+const INTEGRATED: String="res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn"
+
+func _ready() -> void:
+	if scene_file_path==Admission.CAREER_MAIN:
+		if Admission.installed_career_owned():
+			call_deferred("_launch")
+			return
+		if Admission.installed_career_worker():
+			if OS.has_feature(Admission.CAREER_FORWARD_FEATURE):
+				var args: PackedStringArray=OS.get_cmdline_user_args()
+				# Legacy and ordinary career workers do not load the pilot script.
+				if args.size()==1 and args[0].begins_with("--earned-dynasty-npc-v1="):
+					var api: Script=load(DYNASTY_NPC)
+					var dynasty_job: Dictionary=api.parse(args) if api!=null else {}
+					if dynasty_job.is_empty():
+						_refuse()
+						return
+					var fast: Node=api.new()
+					add_child(fast)
+					fast.call_deferred("worker",dynasty_job)
+					return
+				var read_job:=EarnedD1.parse(OS.get_cmdline_user_args())
+				if not read_job.is_empty():
+					var reader: Node=EarnedD1.new()
+					add_child(reader)
+					reader.call_deferred("worker",read_job)
+					return
+			var job:=Npc.parse(OS.get_cmdline_user_args())
+			if not job.is_empty():
+				var worker: Node=Npc.new()
+				add_child(worker)
+				worker.call_deferred("worker",job)
+				return
+	_refuse()
+
+func _refuse() -> void:
+	push_error("Wiffaltro Career Qualification launch refused. Start the Wiffaltro launcher.")
+	get_tree().quit(3)
+
+
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const PAGE_ROOT="user://wiffaltro-installed-dugout-d1-pages-v1/"
+const TITLES={"0":true,"sponsorship:0":true,"sponsorship:1":true,"sponsorship:2":true,"sponsorship:3":true}
+
+func _check(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("SPONSOR_D4_POSTSEASON_BOUNDARY_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _pins() -> Array[String]:
+	return [FileAccess.get_sha256(Store.INSTALLED_PATH),FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")]
+
+func _launch() -> void:
+	var name: String="user://sponsor-d4-paid-opener-cold-qa.json"
+	if not _check(OS.get_user_data_dir().contains("/d4-postseason.direct.") and FileAccess.file_exists(name),"isolated exact D4 request required"): return
+	var rq: Variant=JSON.parse_string(FileAccess.get_file_as_string(name))
+	if not _check(rq is Dictionary and _pins()==[rq.primary,rq.backup] and rq.pages is Array and rq.pages.size()==9,
+			"both exact native slots and nine pinned source pages"): return
+	for h: String in rq.pages:
+		if not _check(Store.BaseArchive._digest(h) and FileAccess.get_sha256(PAGE_ROOT+h+".json")==h,"all immutable pages"): return
+	# This case reads the already cold-verified canonical payload only.
+	# It does not install a new owner, requalify historic pages, or write.
+	var started:=Time.get_ticks_msec()
+	var exact:=FileAccess.get_file_as_bytes(Store.INSTALLED_PATH)
+	var decoded: Variant=JSON.parse_string(Store._installed_payload(exact).get_string_from_utf8())
+	if not _check(decoded is Dictionary and decoded.get("active")=="ordinary","pinned authored envelope"): return
+	var season: SeasonState=Store.Adapter.restore("ordinary",decoded.ordinary)
+	if not _check(season!=null and season.round_index==2 and season.results.size()==6 \
+			and season.cash()==22 and ClubCareer.same(season.picks,rq.picks)
+			and Store.Codec.same(Store.Adapter.capture("ordinary",season),decoded.ordinary),"canonical session restored without installing owner"): return
+	var owner: Variant=Owner.new()
+	owner.active="ordinary"
+	owner.session=season
+	owner.ordinary_state=decoded.ordinary_state.duplicate(true)
+	owner.common=decoded.common.duplicate(true)
+	var states: Dictionary={}
+	for target: String in ["champion","runner_up","semifinal"]:
+		var result:=_exercise_bracket(owner, target)
+		if not _check(not result.is_empty(),"exact synthetic boundary for "+target): return
+		states[target]=result
+	if not _check(_pins()==[rq.primary,rq.backup] and season.round_index==2 and season.results.size()==6
+			and season.cash()==22 and owner.common.aggregate.currency==1589,"exact native starting save untouched"): return
+	print("SPONSOR_D4_POSTSEASON_BOUNDARY_PASS ",JSON.stringify({"cases":states,"starting_wire":rq.primary,"synthetic_close_refused":true,
+		"direct_fixtures_only":true,"direct_decode_and_tests_ms":Time.get_ticks_msec()-started}))
+	get_tree().quit()
+
+
+const Progress=preload("res://src/gameplay/season/successor_live_play_v1/progress.gd")
+const Physics=preload("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd")
+const Playoffs=preload("res://src/gameplay/season/successor_live_play_v1/playoffs.gd")
+const Owner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+
+
+# Deliberately incomplete score-only fixtures: verify salary, bracket and
+# transient admissions directly, but never serialize these as physical saves.
+func _result(season: SeasonState, fixture: Dictionary, winner: int) -> bool:
+	if winner!=int(fixture.away) and winner!=int(fixture.home):
+		printerr("SPONSOR_D4_POSTSEASON_BAD_WINNER fixture=",fixture.id," winner=",winner)
+		return false
+	var row:=fixture.duplicate(true)
+	row.away_runs=5 if row.away==winner else 2
+	row.home_runs=5 if row.home==winner else 2
+	season.results.append(row)
+	if row.away==0 or row.home==0: season.player_results.append(row.duplicate(true))
+	else:
+		season.physical.reports.append({"fixture":int(row.id),"qa_fixture_not_physical":true})
+		season.physical.cursor+=1
+	for team: int in [int(row.away),int(row.home)]:
+		var build: SeasonBuild=season.build if team==0 else season.opponents.clubs[str(team)].build
+		var bank: SeasonOwnership=build._bank
+		var reward:=bank.commit({"id":"qa-reward:%d"%int(row.id),"rev":bank.revision(),"op":"reward","game":int(row.id),"win":winner==team})
+		if not reward.get("ok",false):
+			printerr("SPONSOR_D4_POSTSEASON_NATIVE_WALLET fixture=",row.id," team=",team," reward=",reward.get("error",""))
+			return false
+		var closure:=bank.commit({"id":"qa-sponsor-end:%d"%int(row.id),"rev":bank.revision(),"op":"sponsor_game_end","game":int(row.id)})
+		if not closure.get("ok",false):
+			printerr("SPONSOR_D4_POSTSEASON_NATIVE_WALLET fixture=",row.id," team=",team," closure=",closure.get("error",""))
+			return false
+	return true
+
+
+func _exercise_bracket(original: Variant,target: String) -> Dictionary:
+	var season: SeasonState=original.session.fork_live()
+	if season==null: return _case_fail(target,"stage 1")
+	# Use the actual D4 authored schedule from the real saved roster.
+	for id: int in range(6,30):
+		var f:=SeasonVenues.fixture_for_id(season,id)
+		if f.is_empty(): return _case_fail(target,"missing authored fixture %d"%id)
+		if not _result(season,f,0 if f.away==0 or f.home==0 else int(f.home)): return _case_fail(target,"reward fixture %d"%id)
+	season.round_index=10
+	if not season._begin_playoffs() or season.phase!=SeasonState.Phase.SEMIFINAL or not season.playoff_seeds.has(0) \
+			or not Progress.sponsorship_d4_regular_counts_scope(season): return _case_fail(target,"stage 3")
+	var semi:=season.pending_fixture()
+	if semi.is_empty() or (semi.home==0)==(semi.away==0): return _case_fail(target,"stage 4")
+	season.physical.projecting=true
+	if not Physics.sponsorship_d4_postseason_queue_entry(season): return _case_fail(target,"stage 5")
+	var rest: Dictionary=season.semifinals[1 if int(semi.id)==30 else 0]
+	if not _result(season,semi,0 if target!="semifinal" else int(semi.home if semi.away==0 else semi.away)): return _case_fail(target,"stage 6")
+	if Physics.match_for(season,rest)==null: return _case_fail(target,"stage 7")
+	var wrong:=rest.duplicate(true);wrong.home=0
+	if Physics.match_for(season,wrong)!=null: return _case_fail(target,"stage 8")
+	if not _result(season,rest,int(rest.home)) or not Playoffs.seed_final(season): return _case_fail(target,"stage 9")
+	var final:=season.final_fixture
+	if target=="semifinal":
+		if final.home==0 or final.away==0 or Physics.match_for(season,final)==null: return _case_fail(target,"stage 10")
+	elif (final.home==0)==(final.away==0) or not Physics.sponsorship_d4_postseason_queue_entry(season): return _case_fail(target,"stage 11")
+	if not _result(season,final,0 if target=="champion" else int(final.home if final.away==0 else final.away)): return _case_fail(target,"stage 12")
+	season.champion=0 if target=="champion" else int(final.home if final.away==0 else final.away)
+	season.phase=SeasonState.Phase.COMPLETE
+	season.physical.projecting=false
+	if not Progress.sponsorship_d4_regular_counts_scope(season) or not Store.Codec.same(
+			ClubSeasonRecord.analyze(ClubSeasonRecord.capture(season)).get("finish"),target): return _case_fail(target,"stage 13")
+	if not Store.Adapter.capture("ordinary",season).is_empty(): return _case_fail(target,"stage 14") # Not a saveable physical run.
+	var aggregate: Dictionary=original.common.aggregate
+	var close_id: String="%s:%d:close"%[original.ordinary_state.lineage,original.current_ordinal()]
+	# Score-only fixtures exercise the award table, not the physical close
+	# writer. The real closed Career fold must refuse incomplete evidence.
+	var awarded:=ClubSeasonRecord.receipt(ClubSeasonRecord.capture(season),true,4)
+	if awarded.is_empty() or awarded.finish!=target or awarded.version!=5 \
+			or awarded.first_bonus!=(25 if target=="champion" else 0): return _case_fail(target,"authored D4 receipt")
+	if not Owner.Common.Progress.fold_installed_sponsorship_d4_close(aggregate,season,close_id).is_empty():
+		return _case_fail(target,"invalid physical close unexpectedly accepted")
+	return {"finish":target,"computed_credit":awarded.total,"bracket_results":season.results.size(),"title_bonus":awarded.first_bonus}
+
+
+func _case_fail(target: String, label: String) -> Dictionary:
+	printerr("SPONSOR_D4_POSTSEASON_CASE ",target," ",label)
+	return {}

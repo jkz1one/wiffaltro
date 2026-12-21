@@ -436,16 +436,21 @@ static func sponsorship_d4_archive_envelope(archive: Variant,transition: Variant
 		and transition.id=="%s:%d:next"%[basis.lineage,int(basis.ordinal)-1] \
 		and basis.archive_origin.sha256==archive.body_sha256
 
-# D4 durable regulation uses the same exact owned schedule and journals.
-# Terminal date and the postseason still require their own admission.
+# D4 regular fixtures and bracket use exact native journal boundaries.
+# Active eligibility here does not bank a championship.
 static func sponsorship_d4_regular_scope(owner) -> bool:
 	if owner==null or owner.active!="ordinary" or owner.session==null or not owner.paused.is_empty() \
 			or not owner._missing_dynasty(owner) or not owner.migration_v3.is_empty() \
 			or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE): return false
 	var state: Dictionary=owner.ordinary_state
-	if state.get("status")!="active" or state.get("proposal")!={} or state.get("last_close")!={} \
-			or not sponsorship_d4_archive_envelope(state.get("archive"),state.get("last_transition")): return false
+	if state.get("proposal")!={} or not sponsorship_d4_archive_envelope(state.get("archive"),state.get("last_transition")): return false
 	var season: SeasonState=owner.session
+	var close: Variant=state.get("last_close",{})
+	if not close is Dictionary: return false
+	if state.get("status")=="active":
+		if not close.is_empty(): return false
+	elif state.get("status")!="closed" or season.phase!=SeasonState.Phase.COMPLETE \
+			or close.get("reason")!="complete" or close.get("league")!="sponsorship" or close.get("tier")!=4: return false
 	if not season.league_live or season.career==null or season.physical==null or season.build==null \
 			or season.league_rules.get("league")!="sponsorship" or season.league_rules.get("tier")!=4 \
 			or not Start.detached_sponsorship_d4(season.career.start_basis) \
@@ -920,7 +925,12 @@ static func archived_complete_scope(owner, season: SeasonState) -> bool:
 	return starter_dugout_complete_scope(owner,season) or dugout_repeat_complete_scope(owner,season) \
 		or sponsorship_complete_scope(owner,season) or academy_complete_scope(owner,season) \
 		or sponsorship_d1_complete_scope(owner,season) or sponsorship_d2_complete_scope(owner,season) \
-		or sponsorship_d3_complete_scope(owner,season)
+		or sponsorship_d3_complete_scope(owner,season) or sponsorship_d4_complete_scope(owner,season)
+
+static func sponsorship_d4_complete_scope(owner,season: SeasonState) -> bool:
+	return owner!=null and season!=null and season==owner.session \
+		and season.phase==SeasonState.Phase.COMPLETE and sponsorship_d4_regular_scope(owner) \
+		and _archived_ordinary_paid_terminal(season)
 
 static func sponsorship_d3_complete_scope(owner,season: SeasonState) -> bool:
 	return owner!=null and season!=null and season==owner.session \
@@ -1077,11 +1087,11 @@ static func close(owner, reason: String) -> bool:
 		elif reason!="abandon" or owner.active!="ordinary" or not archived_abandon_scope(owner,owner.session): return false
 	if reason not in ["complete","abandon"] or not valid(owner): return false
 	var season: SeasonState=owner.session
-	# A complete D3 owner remains non-playable. Only its native, active Close
+	# A completed earned Sponsorship owner remains non-playable. Only its native, active Close
 	# may use this terminal exception; a closed owner cannot close again.
-	var d3_close: bool=reason=="complete" and owner.active=="ordinary" and owner.ordinary_state.get("status")=="active" \
-		and sponsorship_d3_complete_scope(owner,season)
-	if not owner.playable() and not d3_close: return false
+	var sponsor_close: bool=reason=="complete" and owner.active=="ordinary" and owner.ordinary_state.get("status")=="active" \
+		and (sponsorship_d3_complete_scope(owner,season) or sponsorship_d4_complete_scope(owner,season))
+	if not owner.playable() and not sponsor_close: return false
 	if season.picks.size()!=4 or not season.physical.pending.is_empty() or not season.physical.needed.is_empty() or season.physical.projecting or season.build.pack_pending(): return false
 	if (reason=="complete")!=(season.phase==SeasonState.Phase.COMPLETE): return false
 	var source: Dictionary=Adapter.capture(owner.active,season)
@@ -1117,6 +1127,8 @@ static func _fold_close_state(owner, reason: String, source: Dictionary) -> bool
 	elif mixed:
 		var projection:=load("res://src/gameplay/season/successor_dynasty_owner_v1/starter_mixed_projection.gd")
 		folded=projection.fold_complete(owner,id,sequence)
+	elif owner.active=="ordinary" and reason=="complete" and sponsorship_d4_complete_scope(owner,season):
+		folded=Progress.fold_installed_sponsorship_d4_close(owner.common.aggregate,season,id)
 	elif owner.active=="ordinary" and reason=="complete" and sponsorship_d3_complete_scope(owner,season):
 		folded=Progress.fold_installed_sponsorship_d3_close(owner.common.aggregate,season,id)
 	elif owner.active=="ordinary" and reason=="complete" and sponsorship_d2_complete_scope(owner,season):

@@ -85,7 +85,7 @@ static func _sponsorship_d4_regular_frame(season: SeasonState) -> bool:
 			or not preload("common_start.gd").valid(season.career.start_basis) \
 			or not ClubCareer.same(season.league_rules,LeagueRules.capture_tier("sponsorship",4)) \
 			or not season.league_career or not season.league_live or season.phase!=SeasonState.Phase.REGULAR \
-			or season.round_index not in range(9) or season.picks.size()!=4 or season.schedule.size()!=30 \
+			or season.round_index not in range(10) or season.picks.size()!=4 or season.schedule.size()!=30 \
 			or season.ownership==null or season.build==null or not season.build.d4_sponsors_valid() \
 			or not season.home_property.is_empty() or not season.npc_venues.is_empty() \
 			or not season.final_venue.is_empty() or not season.inventory_rules.is_empty() \
@@ -128,6 +128,91 @@ static func _sponsorship_d4_regular_cpu(season: SeasonState,fixture: Dictionary)
 	for j: int in i:
 		if season.results[j].get("id")!=j: return false
 	return true
+
+
+# A D4 bracket is derived from the paid standings. These checks govern
+# only native scratch projections, never serialization or banking.
+static func _sponsorship_d4_postseason_frame(season: SeasonState) -> Dictionary:
+	if season==null or not OS.has_feature("wiffaltro_catalog_forward_v1") or season.career==null \
+			or season.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/runtime.gd") \
+			or not preload("common_start.gd").detached_sponsorship_d4(season.career.start_basis) \
+			or not preload("common_start.gd").valid(season.career.start_basis) \
+			or not ClubCareer.same(season.league_rules,LeagueRules.capture_tier("sponsorship",4)) \
+			or not season.league_career or not season.league_live or season.round_index!=10 \
+			or season.phase not in [SeasonState.Phase.SEMIFINAL,SeasonState.Phase.FINAL] \
+			or season.picks.size()!=4 or season.schedule.size()!=30 or season.ownership==null \
+			or season.build==null or not season.build.d4_sponsors_valid() or season.champion!=-1 \
+			or not season.home_property.is_empty() or not season.npc_venues.is_empty() \
+			or not season.final_venue.is_empty() or not season.inventory_rules.is_empty() \
+			or not season._league_home_context.is_empty() or season.results.size()<30 \
+			or season.results.size()>32: return {}
+	var p: SeasonPhysicalFixtures=season.physical
+	if p==null or p.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd") \
+			or not p.projecting or not p.pending.is_empty() or not p.error.is_empty() \
+			or p.cursor<20 or p.cursor>p.reports.size() or p.reports.size()>23: return {}
+	for i: int in 30:
+		if season.results[i].get("id")!=i: return {}
+	for i: int in 20:
+		if p.reports[i].get("fixture")!=3*int(i/2)+(i%2)+1: return {}
+	var seeds: Array[int]=[]
+	for row: Dictionary in season.standings().slice(0,4): seeds.append(int(row.team))
+	if seeds.size()!=4 or not ClubCareer.same(season.playoff_seeds,seeds): return {}
+	var expected: Array[Dictionary]=[
+		{"id":30,"round":10,"home":seeds[0],"away":seeds[3]},
+		{"id":31,"round":10,"home":seeds[1],"away":seeds[2]}]
+	if not ClubCareer.same(season.semifinals,expected): return {}
+	var cpu: Array[Dictionary]=[]
+	var managed: Dictionary={}
+	for f: Dictionary in expected:
+		if f.home==0 or f.away==0: managed=f
+		else: cpu.append(f)
+	for i: int in range(20,mini(20+cpu.size(),p.reports.size())):
+		if p.reports[i].get("fixture")!=cpu[i-20].id: return {}
+	if p.reports.size()>20+cpu.size()+1 or (p.reports.size()==20+cpu.size()+1 and p.reports.back().get("fixture")!=32): return {}
+	return {"seeds":seeds,"managed":managed,"cpu":cpu}
+
+
+static func sponsorship_d4_postseason_queue_entry(season: SeasonState) -> bool:
+	var frame:=_sponsorship_d4_postseason_frame(season)
+	if frame.is_empty() or frame.managed.is_empty() or not season.physical.needed.is_empty(): return false
+	if season.phase==SeasonState.Phase.SEMIFINAL:
+		return season.results.size()==30 and season.player_results.size()==10 and season.physical.cursor==20 \
+			and season.final_fixture.is_empty() and ClubCareer.same(season.pending_fixture(),frame.managed)
+	return season.results.size()==32 and season.player_results.size()==11 and season.physical.cursor==21 \
+		and season.physical.reports.size()==21 and _sponsorship_d4_seeded_final(season,frame) \
+		and (season.final_fixture.home==0 or season.final_fixture.away==0)
+
+
+static func _sponsorship_d4_seeded_final(season: SeasonState,frame: Dictionary) -> bool:
+	var playoffs=preload("playoffs.gd")
+	var rows: Array=playoffs.semifinal_results(season)
+	if rows.size()!=2: return false
+	for row: Dictionary in rows:
+		var authored: Dictionary=season.semifinals[int(row.id)-30]
+		if row.get("home")!=authored.home or row.get("away")!=authored.away or row.get("round")!=10: return false
+	var winners: Array[int]=playoffs.winners(season,rows)
+	if winners.size()!=2: return false
+	winners.sort_custom(func(a: int,b: int)->bool: return frame.seeds.find(a)<frame.seeds.find(b))
+	return ClubCareer.same(season.final_fixture,{"id":32,"round":11,"home":winners[0],"away":winners[1],"neutral":true})
+
+
+static func _sponsorship_d4_postseason_cpu(season: SeasonState,fixture: Dictionary) -> bool:
+	if fixture.is_empty() or not SeasonOwnership._whole(fixture.get("id"),30,32) \
+			or not SeasonOwnership._whole(fixture.get("home"),1,5) or not SeasonOwnership._whole(fixture.get("away"),1,5): return false
+	var frame:=_sponsorship_d4_postseason_frame(season)
+	if frame.is_empty(): return false
+	var p:=season.physical
+	if not p.needed.is_empty() and not ClubCareer.same(p.needed,fixture): return false
+	var managed: bool=not frame.managed.is_empty()
+	if season.phase==SeasonState.Phase.FINAL:
+		return season.results.size()==32 and season.player_results.size()==(11 if managed else 10) \
+			and p.cursor==20+frame.cpu.size() and ClubCareer.same(fixture,season.final_fixture) \
+			and _sponsorship_d4_seeded_final(season,frame)
+	var i: int=p.cursor-20
+	return i<frame.cpu.size() and ClubCareer.same(fixture,frame.cpu[i]) \
+		and season.results.size()==30+i+(1 if managed else 0) \
+		and season.player_results.size()==(11 if managed else 10) and season.final_fixture.is_empty() \
+		and (not managed or season.player_results.back().get("id")==frame.managed.id)
 
 
 # Round two starts from the exact paid opening prefix, with the shop already
@@ -687,7 +772,7 @@ static func match_for(season: SeasonState, fixture: Dictionary) -> MatchState:
 		or season.academy_d1_bracket_cpu(fixture))
 	var projected: bool=academy_opening or (not playoff.is_empty() and ClubCareer.same(playoff,fixture)) \
 		or (not managed.is_empty() and ClubCareer.same(managed,fixture)) or _equipment_d2_opening_cpu(season,fixture) or equipment_d3_opening_cpu(season,fixture) or equipment_d4_opening_cpu(season,fixture) or (season!=null and season.round_index>=1 and equipment_d4_regular_cpu(season,fixture,season.round_index)) or (season!=null and season.round_index>=1 and equipment_d3_regular_cpu(season,fixture,season.round_index)) \
-		or (season!=null and season.round_index>=1 and _equipment_d2_projected_cpu(season,fixture,season.round_index)) or _sponsorship_d4_regular_cpu(season,fixture) \
+		or (season!=null and season.round_index>=1 and _equipment_d2_projected_cpu(season,fixture,season.round_index)) or _sponsorship_d4_regular_cpu(season,fixture) or _sponsorship_d4_postseason_cpu(season,fixture) \
 		or _dugout_d4_opening_cpu(season,fixture) or _dugout_d4_round_two_cpu(season,fixture) \
 		or _dugout_d4_later_regular_cpu(season,fixture) or _dugout_d4_semifinal_cpu(season,fixture) or dugout_d4_cpu_final(season,fixture)
 	if season!=null and season.league_rules.get("league","")=="doubleheader":
