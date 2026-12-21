@@ -29,6 +29,7 @@ const SPONSOR_D3_EARNED_ARCHIVED: String="sponsorship-d3-earned-source-v1"
 const SPONSOR_D3_RETRY_ARCHIVED: String="sponsorship-d3-retry-source-v1"
 const SPONSOR_D4_EARNED_ARCHIVED: String="sponsorship-d4-earned-source-v1"
 const SPONSOR_D4_RETRY_ARCHIVED: String="sponsorship-d4-retry-source-v1"
+const ACADEMY_UPPER_ARCHIVED: String="academy-upper-closed-transition-v1"
 const ACADEMY_D2_REPEAT: String="academy-d2-closed-repeat-v1"
 const ACADEMY_D2_PREVIEW: String="academy-d1-title-to-d2-preview-v1"
 const SPONSOR_D1_RETRY_ARCHIVED: String="sponsorship-d1-retry-source-v1"
@@ -192,6 +193,13 @@ static func valid(value: Variant) -> bool:
 					or not value.lineage is String or not SeasonOwnership._whole(value.ordinal,4,ClubCareer.MAX_RUNS) \
 					or value.common_sequence!=value.ordinal-1 \
 					or origin.close_id!="%s:%d:close"%[value.lineage,int(value.ordinal)-1]: return false
+		elif value.version==3 and origin.get("kind")==ACADEMY_UPPER_ARCHIVED:
+			if not SeasonOwnership._keys(origin,["kind","tier","repeat","sha256","close_id"]) or not sha(origin.sha256) \
+					or not SeasonOwnership._whole(origin.tier,3,4) or not origin.repeat is bool \
+					or not value.lineage is String \
+					or not SeasonOwnership._whole(value.ordinal,3+int(origin.tier)+int(origin.repeat),ClubCareer.MAX_RUNS) \
+					or value.common_sequence!=value.ordinal-1 \
+					or origin.close_id!="%s:%d:close"%[value.lineage,int(value.ordinal)-1]: return false
 		elif value.version==3 and origin.get("kind") in [ACADEMY_D2_PREVIEW,ACADEMY_D2_REPEAT]:
 			if not SeasonOwnership._keys(origin,["kind","sha256","close_id"]) or not sha(origin.sha256) \
 					or not value.lineage is String or not SeasonOwnership._whole(value.ordinal,6 if origin.kind==ACADEMY_D2_REPEAT else 5,ClubCareer.MAX_RUNS) \
@@ -259,6 +267,26 @@ static func academy_d2_preview_basis(basis: Dictionary,source_sha: String,close:
 	result.version=3
 	result.archive_origin={"kind":ACADEMY_D2_REPEAT if repeat else ACADEMY_D2_PREVIEW,"sha256":source_sha,"close_id":close}
 	return result if valid(result) else {}
+
+# Structural runtime selector only. Installed Store owns the title and the
+# exact bytes; a shape that claims D3/D4 never qualifies for generic Continue.
+static func academy_forward_tier(basis: Dictionary) -> int:
+	if detached_academy_d2(basis): return 2
+	var origin: Variant=basis.get("archive_origin")
+	if basis.get("kind")!=KIND or basis.get("version")!=3 or not origin is Dictionary \
+			or origin.get("kind")!=ACADEMY_UPPER_ARCHIVED or not SeasonOwnership._whole(origin.get("tier"),3,4): return 0
+	return int(origin.tier)
+
+static func academy_upper_basis(basis: Dictionary,source_sha: String,close: String,tier: int,repeat: bool=false) -> Dictionary:
+	if not valid(basis) or basis.version!=1 or tier not in [3,4] or not sha(source_sha): return {}
+	var result:=basis.duplicate(true)
+	result.version=3
+	result.archive_origin={"kind":ACADEMY_UPPER_ARCHIVED,"tier":tier,"repeat":repeat,"sha256":source_sha,"close_id":close}
+	return result if valid(result) else {}
+
+static func academy_forward_rules(basis: Dictionary) -> Dictionary:
+	var tier:=academy_forward_tier(basis)
+	return LeagueRules.capture_tier("academy",tier) if tier>=2 and valid(basis) else {}
 
 static func detached_academy_d1(basis: Dictionary) -> bool:
 	return basis.get("kind")==KIND and basis.get("version")==ACADEMY_D1_PREVIEW_VERSION
@@ -571,9 +599,10 @@ static func archive_origin_kind(league: Variant) -> String:
 
 static func _archive_target(basis: Dictionary,build: SeasonBuild) -> bool:
 	if not basis.has("archive_origin"): return true
-	if detached_academy_d2(basis):
-		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("academy",2)) \
-			and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()
+	var academy_tier:=academy_forward_tier(basis)
+	if academy_tier>=2:
+		return ClubCareer.same(build._league_rules,academy_forward_rules(basis)) and build.d1_pricing_valid() \
+			and build.d3_sponsors_valid()==(academy_tier==3) and build.d4_sponsors_valid()==(academy_tier==4)
 	if detached_academy_d1(basis):
 		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("academy",1)) \
 			and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()

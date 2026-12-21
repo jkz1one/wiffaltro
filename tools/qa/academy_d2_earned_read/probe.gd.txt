@@ -52,6 +52,10 @@ func _launch() -> void:
 	var basis: Dictionary=QAStart.academy_d2_preview_basis(base,pin,lineage+":4:close")
 	if not _ok(not before.is_empty() and not basis.is_empty() and QAStart.valid(basis) and QAStart.detached_academy_d2(basis)
 			and not QAStart.detached_academy_d1(basis) and not base.has("archive_origin"),"distinct exact tier and immutable basis"): return
+	if OS.get_environment("WIFFALTRO_ACADEMY_UPPER_QA")=="1":
+		if not _exercise_academy_upper(owner,basis,projection): return
+		get_tree().quit()
+		return
 	var too_early: Dictionary=QAStart.make(50323,lineage,4,3,hash_text,projection)
 	if not _ok(QAStart.academy_d2_preview_basis(too_early,pin,lineage+":3:close").is_empty()
 			and QAStart.academy_d2_preview_basis(base,pin,lineage+":3:close").is_empty()
@@ -862,4 +866,62 @@ func _exercise_academy_d2_promotion_controls() -> bool:
 	app.queue_free()
 	await get_tree().process_frame
 	printerr("ACADEMY_D2_PROMOTION_CONTROL_BOUNDARY_PASS")
+	return true
+
+# No materialized start basis is allowed to claim earned Career authority.
+func _exercise_academy_upper(owner: RefCounted,d2: Dictionary,projection: Dictionary) -> bool:
+	var before: Dictionary=QAAdapter.capture("ordinary",owner.session)
+	var lineage: String=d2.lineage
+	var stamp: String="controlled Academy upper tier".sha256_text()
+	for tier: int in [2,3,4]:
+		var ordinal: int=3+tier
+		var plain:=QAStart.make(50324+tier,lineage,ordinal,ordinal-1,d2.common_sha256,projection)
+		var close_id: String="%s:%d:close"%[lineage,ordinal-1]
+		var basis:=QAStart.academy_upper_basis(plain,stamp,close_id,tier) if tier>=3 else QAStart.academy_d2_preview_basis(plain,stamp,close_id)
+		if not _ok(QAStart.academy_forward_tier(basis)==tier
+				and ClubCareer.same(QAStart.academy_forward_rules(basis),LeagueRules.capture_tier("academy",tier)),
+				"exact Academy tier scope %d"%tier): return false
+		if tier>=3:
+			var wrong:=basis.duplicate(true)
+			wrong.archive_origin.tier=4 if tier==3 else 3
+			if not _ok(QAStart.academy_upper_basis(plain,stamp,close_id,tier,true).is_empty()
+					and QAStart.academy_upper_basis(plain,stamp,close_id,5).is_empty()
+					and QAAdmission.expected({"league":"sponsorship"},basis.seed,basis).is_empty()
+					and QAAdmission.expected({"league":"academy"},basis.seed+1,basis).is_empty()
+					and (tier==4 or QAStart.academy_forward_rules(wrong).is_empty()),
+					"wrong tier, league, seed or retry ordinal refused"): return false
+		var season: SeasonState=QARuntime.create_academy_d2_preview(basis)
+		if season==null:
+			var diagnostic: SeasonBuild=QARuntime.Build.new(int(basis.seed))
+			var catalog_ok: bool=diagnostic.enable_successor_pitch_catalog()
+			var rules_ok: bool=diagnostic.enable_league_rules(QAStart.academy_forward_rules(basis))
+			printerr("UPPER_DETACHED_BUILD_REFUSED D",tier," catalog=",catalog_ok," rules=",rules_ok,
+				" install=",QAStart.install(diagnostic,basis)," economy=",diagnostic.d1_pricing_valid(),
+				" terms=",diagnostic.d3_sponsors_valid()," timed=",diagnostic.d4_sponsors_valid())
+		else:
+			printerr("UPPER_DETACHED_BUILD D",tier," cash=",season.cash()," economy=",season.build.d1_pricing_valid(),
+				" terms=",season.build.d3_sponsors_valid()," timed=",season.build.d4_sponsors_valid(),
+				" generic=",QARuntime.create_common(basis,"academy")!=null)
+		if not _ok(season!=null and season.build.d1_pricing_valid() and season.cash()==0
+				and season.build.d3_sponsors_valid()==(tier==3) and season.build.d4_sponsors_valid()==(tier==4)
+				and QARuntime.create_common(basis,"academy")==null,"authored economy and no generic admission D%d"%tier): return false
+		for pick: int in range(4):
+			if not _ok(not season.offers().is_empty() and season.replay_academy_d2_draft_pick(season.offers()[0]),
+					"exact authored draft pick D%d #%d"%[tier,pick+1]): return false
+		var match_state: MatchState=season.preview_academy_d2_opening()
+		if not _ok(match_state!=null and match_state.away_team!=null and match_state.home_team!=null
+				and ClubCareer.same(match_state.league_rules,LeagueRules.capture_tier("academy",tier)) and season.make_match()==null
+				and season.build.d1_pricing_valid() and season.opponents.clubs.size()==5
+				and QACodec.capture(season).is_empty() and QAAdapter.capture("ordinary",season).is_empty()
+				and season.results.is_empty() and season.cash()==0,
+				"authored Opening Day projection, no generic match or slot D%d"%tier): return false
+		for row: Dictionary in season.opponents.clubs.values():
+			if not _ok(row.build.d3_sponsors_valid()==(tier==3) and row.build.d4_sponsors_valid()==(tier==4),
+					"CPU uses matching tier economy D%d"%tier): return false
+		if not _ok(season.project_academy_d2_regular({}).is_empty() and season.academy_d1_managed_postseason_fixture(tier).is_empty(),
+				"no unwitnessed score or early playoff admission"): return false
+	if not _ok(ClubCareer.same(before,QAAdapter.capture("ordinary",owner.session))
+			and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),
+			"original Base owner and both slots unchanged"): return false
+	printerr("ACADEMY_D2_D3_D4_DETACHED_OPENING_RUNTIME_PASS")
 	return true

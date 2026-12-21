@@ -27,7 +27,7 @@ static func _create_paired_draft(seed_value: int) -> SeasonState:
 
 static func create_common(basis: Dictionary, league: String = "standard") -> SeasonState:
 	if CommonStart.sponsorship_d4_rules_origin(basis) or CommonStart.sponsorship_d3_rules_origin(basis) \
-		or CommonStart.sponsorship_d2_rules_origin(basis) or CommonStart.detached_academy_d2(basis) or CommonStart.detached_academy_d1(basis) or CommonStart.detached_scramble_d1(basis) or CommonStart.detached_equipment_d2_draft(basis) or CommonStart.detached_equipment_d3_draft(basis) \
+		or CommonStart.sponsorship_d2_rules_origin(basis) or CommonStart.academy_forward_tier(basis)>=2 or CommonStart.detached_academy_d1(basis) or CommonStart.detached_scramble_d1(basis) or CommonStart.detached_equipment_d2_draft(basis) or CommonStart.detached_equipment_d3_draft(basis) \
 			or CommonStart.detached_equipment_d4_draft(basis) or CommonStart.detached_earned_doubleheader(basis) \
 			or CommonStart.detached_earned_doubleheader_d1(basis) or CommonStart.detached_earned_doubleheader_d2(basis) \
 			or CommonStart.detached_earned_dugout_d1(basis) \
@@ -68,7 +68,7 @@ static func create_sponsorship_d4_retry_preview(basis: Dictionary) -> SeasonStat
 
 # Detached Academy D2 drafting is not a live Career or a saved game.
 static func create_academy_d2_preview(basis: Dictionary) -> SeasonState:
-	if not OS.has_feature("wiffaltro_catalog_forward_v1") or not CommonStart.detached_academy_d2(basis) \
+	if not OS.has_feature("wiffaltro_catalog_forward_v1") or CommonStart.academy_forward_tier(basis)<2 \
 			or not CommonStart.valid(basis): return null
 	return _create_named(int(basis.seed),"academy",basis)
 
@@ -186,7 +186,7 @@ static func _create_named(seed_value: int, league: String, basis: Dictionary) ->
 		or CommonStart.detached_equipment_d4_draft(basis) or CommonStart.detached_earned_dugout_d2(basis) \
 		or CommonStart.detached_earned_dugout_d3(basis) \
 		or CommonStart.detached_earned_dugout_d4(basis) or CommonStart.detached_dugout_d4_retry_preview(basis) \
-		or CommonStart.detached_earned_doubleheader_d2(basis) or CommonStart.detached_academy_d2(basis): result.opponents.draft_rule=SeasonOpponentDraft.D2_RULE
+		or CommonStart.detached_earned_doubleheader_d2(basis) or CommonStart.academy_forward_tier(basis)>=2: result.opponents.draft_rule=SeasonOpponentDraft.D2_RULE
 	result.physical = Physical.new()
 	var rng: RandomNumberGenerator = RandomNumberGenerator.new(); rng.seed = seed_value
 	result.draft_pool = ClubPlayerCatalog.draft_pool(rng,PitchBatLab.DEBUG_PLAYER_ID,false,SeasonState.LEGACY_IDS)
@@ -292,7 +292,7 @@ func replay_sponsorship_d4_retry_draft_pick(id: String) -> bool:
 
 # Replay only an authored roster choice on a detached Academy D2 draft.
 func replay_academy_d2_draft_pick(id: String) -> bool:
-	if career==null or not CommonStart.detached_academy_d2(career.start_basis) \
+	if career==null or CommonStart.academy_forward_tier(career.start_basis)<2 \
 			or not CommonStart.valid(career.start_basis) or phase!=SeasonState.Phase.DRAFT \
 			or picks.size()>=4 or not offers().has(id): return false
 	set_meta("academy_d2_preview_pick",true)
@@ -317,8 +317,8 @@ func replay_academy_d1_draft_pick(id: String) -> bool:
 # Academy D2 uses the normal league projector for one authenticated round
 # at a time. Preserve the dedicated Opening Day call sites for earlier saves.
 func _academy_d2_regular_identity() -> bool:
-	return career!=null and CommonStart.detached_academy_d2(career.start_basis) and CommonStart.valid(career.start_basis) \
-		and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",2)) and league_live \
+	return career!=null and CommonStart.academy_forward_tier(career.start_basis)>=2 and CommonStart.valid(career.start_basis) \
+		and ClubCareer.same(league_rules,CommonStart.academy_forward_rules(career.start_basis)) and league_live \
 		and phase==Phase.REGULAR and round_index in range(10) and picks.size()==4 \
 		and build!=null and build.d1_pricing_valid() and physical!=null and opponents!=null \
 		and opponents.draft_rule==SeasonOpponentDraft.D2_RULE and opponents.clubs.size()==5
@@ -503,14 +503,14 @@ func academy_d1_managed_postseason_fixture(tier: int=1) -> Dictionary:
 	return fixture
 
 func _academy_d1_postseason_identity(tier: int=1) -> bool:
-	if career==null or tier not in [1,2]: return false
+	if career==null or tier not in [1,2,3,4]: return false
 	var basis: Dictionary=career.start_basis
-	var scope: bool=CommonStart.detached_academy_d1(basis) if tier==1 else CommonStart.detached_academy_d2(basis)
+	var scope: bool=CommonStart.detached_academy_d1(basis) if tier==1 else CommonStart.academy_forward_tier(basis)==tier
 	if not (scope and CommonStart.valid(basis) \
 		and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",tier)) and league_live and round_index==10 \
 		and picks.size()==4 and build!=null and build.d1_pricing_valid() and physical!=null and opponents!=null \
 		and opponents.clubs.size()==5 and champion==-1 and playoff_seeds.size()==4 and semifinals.size()==2): return false
-	if tier==2 and opponents.draft_rule!=SeasonOpponentDraft.D2_RULE: return false
+	if tier>=2 and opponents.draft_rule!=SeasonOpponentDraft.D2_RULE: return false
 	var ranked: Array=standings().slice(0,4).map(func(row: Dictionary) -> int: return int(row.team))
 	if not ClubCareer.same(ranked,playoff_seeds): return false
 	for i: int in 2:
@@ -522,7 +522,7 @@ func preview_academy_d1_postseason(tier: int=1) -> MatchState:
 	set_meta("academy_d1_postseason_preview",true)
 	var match_state:=super.make_match()
 	remove_meta("academy_d1_postseason_preview")
-	if tier==2 and (match_state==null or not match_state.sure_shot.enable_current_evidence()): return null
+	if tier>=2 and (match_state==null or not match_state.sure_shot.enable_current_evidence()): return null
 	return match_state
 
 func project_academy_d1_postseason(pending: Dictionary,tier: int=1) -> Dictionary:
@@ -633,13 +633,14 @@ func project_academy_d1_cpu_bracket(reports: Array,tier: int=1) -> Dictionary:
 	return {"candidate":next} if next.career.sync(next) else {}
 
 func league_context_consistent() -> bool:
-	if career!=null and CommonStart.detached_academy_d2(career.start_basis):
+	if career!=null and CommonStart.academy_forward_tier(career.start_basis)>=2:
 		if has_meta("academy_d2_opening_projection"): return _academy_d2_regular_ready()
 		if has_meta("academy_d2_opening_result"): return _academy_d2_opening_result_scope()
-		if has_meta("academy_d1_postseason_preview"): return not academy_d1_managed_postseason_fixture(2).is_empty()
-		if has_meta("academy_d1_postseason_result"): return _academy_d1_postseason_result_scope(2)
+		var tier:=CommonStart.academy_forward_tier(career.start_basis)
+		if has_meta("academy_d1_postseason_preview"): return not academy_d1_managed_postseason_fixture(tier).is_empty()
+		if has_meta("academy_d1_postseason_result"): return _academy_d1_postseason_result_scope(tier)
 		return has_meta("academy_d2_preview_pick") and phase==SeasonState.Phase.DRAFT \
-			and CommonStart.valid(career.start_basis) and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",2))
+			and CommonStart.valid(career.start_basis) and ClubCareer.same(league_rules,CommonStart.academy_forward_rules(career.start_basis))
 	if career!=null and CommonStart.detached_academy_d1(career.start_basis):
 		if has_meta("academy_d1_opening_projection"): return _academy_d1_regular_ready()
 		if has_meta("academy_d1_opening_result"): return _academy_d1_opening_result_scope()
@@ -791,7 +792,7 @@ func _fork_materialized_live(codec: Script) -> SeasonState:
 	return result
 
 func make_match() -> MatchState:
-	if career!=null and (CommonStart.detached_academy_d2(career.start_basis) or CommonStart.detached_academy_d1(career.start_basis) or CommonStart.detached_equipment_d3_draft(career.start_basis) \
+	if career!=null and (CommonStart.academy_forward_tier(career.start_basis)>=2 or CommonStart.detached_academy_d1(career.start_basis) or CommonStart.detached_equipment_d3_draft(career.start_basis) \
 			or CommonStart.detached_equipment_d4_draft(career.start_basis) or CommonStart.detached_mixed_flat(career.start_basis) \
 			or CommonStart.private_mixed_append_basis(career.start_basis)): return null
 	return null if _paid_standard_draft() or Admissions.paired_draft_only(self) else super.make_match()
@@ -861,8 +862,8 @@ func _begin_playoffs() -> bool:
 	var academy_final: bool=CommonStart.valid(career.start_basis) and ( \
 		(has_meta("academy_d1_opening_result") and CommonStart.detached_academy_d1(career.start_basis) \
 		and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",1))) \
-		or (has_meta("academy_d2_opening_result") and CommonStart.detached_academy_d2(career.start_basis) \
-		and ClubCareer.same(league_rules,LeagueRules.capture_tier("academy",2))))
+		or (has_meta("academy_d2_opening_result") and CommonStart.academy_forward_tier(career.start_basis)>=2 \
+		and ClubCareer.same(league_rules,CommonStart.academy_forward_rules(career.start_basis))))
 	var d2_final: bool=get_meta("equipment_d2_regular_projection",-1)==9 \
 		and CommonStart.detached_equipment_d2_draft(career.start_basis)
 	var d4_final: bool=CommonStart.detached_earned_dugout_d4(career.start_basis) \
