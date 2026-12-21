@@ -52,8 +52,8 @@ func _launch() -> void:
 	var basis: Dictionary=QAStart.academy_d2_preview_basis(base,pin,lineage+":4:close")
 	if not _ok(not before.is_empty() and not basis.is_empty() and QAStart.valid(basis) and QAStart.detached_academy_d2(basis)
 			and not QAStart.detached_academy_d1(basis) and not base.has("archive_origin"),"distinct exact tier and immutable basis"): return
-	if OS.get_environment("WIFFALTRO_EARNINGS_D1_QA")=="1":
-		if not _exercise_earnings_d1(owner,basis,projection): return
+	if OS.get_environment("WIFFALTRO_EARNINGS_D1_QA") in ["1","physical"]:
+		if not await _exercise_earnings_d1(owner,basis,projection): return
 		get_tree().quit()
 		return
 	if OS.get_environment("WIFFALTRO_ACADEMY_D2_QA_LEAN")=="1":
@@ -272,7 +272,7 @@ func _launch() -> void:
 const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 
 func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,initial_frame: Dictionary,
-		opening_paid: Dictionary={},upper_tier: int=0) -> bool:
+		opening_paid: Dictionary={},upper_tier: int=0,earnings: bool=false) -> bool:
 	var field: FieldDefinition=QARuntime.field_for_fixture(fixture,draft)
 	var batting_side: TeamMatchState=state.home_team if fixture.home==0 else state.away_team
 	if not _ok(field!=null and not state.sure_shot.evidence_current(batting_side).is_empty(),
@@ -329,8 +329,15 @@ func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,
 	var pending: Dictionary={"human":human,"reports":[]}
 	if not opening_paid.is_empty() and not _retain_round2_capture(pending): return false
 	if upper_tier>0 and not _retain_academy_upper_opening(pending,upper_tier): return false
+	if earnings and not _retain_earnings_opening(pending): return false
 	for id: int in [int(fixture.id)+1,int(fixture.id)+2]:
-		var projected: Dictionary=draft.project_academy_d2_regular(pending)
+		var projected: Dictionary
+		if earnings:
+			draft.physical.pending=pending.duplicate(true)
+			projected=QAStore.EarnedNamedBase.Equipment.opening_job(draft)
+			draft.physical.pending={}
+		else:
+			projected=draft.project_academy_d2_regular(pending)
 		if not _ok(projected.has("fixture") and projected.fixture.get("id")==id,"next exact D2 CPU fixture "+str(id)): return false
 		var next: Dictionary=projected.fixture
 		var staged: SeasonState=projected.candidate
@@ -355,7 +362,9 @@ func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,
 		pending.reports.append({"fixture":id,"request":request,"report":signal_box.report})
 		if not opening_paid.is_empty() and not _retain_round2_capture(pending): return false
 		if upper_tier>0 and not _retain_academy_upper_opening(pending,upper_tier): return false
+		if earnings and not _retain_earnings_opening(pending): return false
 		printerr("ACADEMY_D2_PHYSICAL_CPU_CAPTURE ",id)
+	if earnings: return _verify_earnings_paid_opening(draft,pending,fixture)
 	if upper_tier>0: return _single_academy_opening_replay(initial_frame,pending,upper_tier)
 	if not opening_paid.is_empty(): return _verify_academy_d2_round2(opening_paid,pending)
 	# Preserve the real synthetic evidence before checking its new save-frame
@@ -1071,4 +1080,45 @@ func _exercise_earnings_d1(owner: RefCounted,context: Dictionary,projection: Dic
 			and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),
 			"no original profile, invented title, or unpaid close"): return false
 	printerr("EARNINGS_D1_NATIVE_DRAFT_AUTHORITY_BOUNDARY_PASS")
+	if OS.get_environment("WIFFALTRO_EARNINGS_D1_QA")=="physical":
+		var match_state: MatchState=restored.make_match()
+		if not _ok(match_state!=null and match_state.sure_shot.enable_current_evidence(),"same current evidence as installed Earnings match"): return false
+		return await _exercise_opening(restored,match_state,restored.pending_fixture().duplicate(true),{},{},0,true)
+	return true
+
+func _retain_earnings_opening(pending: Dictionary) -> bool:
+	var count: int=pending.reports.size()
+	var path: String="user://earnings-d1-opening-proof-%d.variant"%count
+	if FileAccess.file_exists(path) or not QACodec.primitive(pending): return false
+	var file:=FileAccess.open(path,FileAccess.WRITE)
+	if file==null: return false
+	file.store_var(pending,false)
+	file.flush()
+	var status:=file.get_error()
+	file.close()
+	printerr("EARNINGS_D1_OPENING_CAPTURE_",count)
+	return status==OK and not FileAccess.get_sha256(path).is_empty()
+
+func _verify_earnings_paid_opening(draft: SeasonState,pending: Dictionary,fixture: Dictionary) -> bool:
+	draft.physical.pending=pending.duplicate(true)
+	var played: Dictionary=QAStore.EarnedNamedBase.Equipment.opening_job(draft)
+	draft.physical.pending={}
+	if not _ok(played.has("candidate") and not played.has("fixture"),"exact Earnings payout admits both CPU reports"): return false
+	var paid: SeasonState=played.candidate
+	var home: bool=fixture.home==0
+	var own: int=int(pending.human[2] if home else pending.human[1])
+	var opponent: int=int(pending.human[1] if home else pending.human[2])
+	var expected: int=LeagueRules.game_income(draft.league_rules,own>opponent,own,opponent)
+	if not _ok(paid.cash()==expected and paid.results.size()==3 and paid.round_index==1
+			and paid.build._bank.view().rewards.size()==1 and draft.cash()==0 and draft.results.is_empty(),
+			"authored margin pays once and leaves the source untouched"): return false
+	var image: Dictionary=QAAdapter.capture("ordinary",paid)
+	var restored: SeasonState=QAAdapter.restore("ordinary",image)
+	if not _ok(not image.is_empty() and restored!=null and restored.cash()==expected and restored.results.size()==3
+			and ClubCareer.same(restored.results,paid.results) and restored.picks==paid.picks
+			and restored.build._bank.view().rewards.size()==1
+			and QAStore.EarnedNamedBase.Equipment.opening_job(restored).is_empty()
+			and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),
+			"Earnings typed restore retains proof, rejects repeat pay, writes no Career slot"): return false
+	printerr("EARNINGS_D1_PHYSICAL_PAID_REPLAY_PASS club=",own," opponent=",opponent," cash=",expected," scores=3")
 	return true
