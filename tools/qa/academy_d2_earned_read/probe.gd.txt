@@ -167,6 +167,10 @@ func _launch() -> void:
 		input.close()
 		if not _ok(pending is Dictionary and QACodec.primitive(pending),"prior object-free physical shape"): return
 		printerr("ACADEMY_D2_PHYSICAL_EVIDENCE_REUSED")
+		if OS.get_environment("WIFFALTRO_ACADEMY_D2_QA_ROUND2")=="1":
+			if not await _exercise_academy_d2_round2(ordered,pending): return
+			get_tree().quit()
+			return
 		if not _verify_opening_frames(presented,pending,ordered): return
 	else:
 		if not await _exercise_opening(presented,matchup,fixture,ordered): return
@@ -213,7 +217,8 @@ func _launch() -> void:
 # shim cannot mint ancestry, enroll a draft or call any save method.
 const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 
-func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,initial_frame: Dictionary) -> bool:
+func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,initial_frame: Dictionary,
+		opening_paid: Dictionary={}) -> bool:
 	var field: FieldDefinition=QARuntime.field_for_fixture(fixture,draft)
 	var batting_side: TeamMatchState=state.home_team if fixture.home==0 else state.away_team
 	if not _ok(field!=null and not state.sure_shot.evidence_current(batting_side).is_empty(),
@@ -263,13 +268,14 @@ func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,
 			"called_fields":called_proof.size(),"called_valid":called.accepts(draft.build,called_proof),
 			"manual_qc_installed":lab._ac02_issued_history}))
 
-	if not _ok(not human.is_empty() and human[0]==0 and human[1]!=human[2],"normal physical managed capture"): return false
+	if not _ok(not human.is_empty() and human[0]==fixture.id and human[1]!=human[2],"normal physical managed capture"): return false
 	printerr("ACADEMY_D2_PHYSICAL_MANAGED_CAPTURE ",JSON.stringify(human.slice(0,3)))
 	app.queue_free()
 	await get_tree().process_frame
 	var pending: Dictionary={"human":human,"reports":[]}
-	for id: int in [1,2]:
-		var projected: Dictionary=draft.project_academy_d2_opening(pending)
+	if not opening_paid.is_empty() and not _retain_round2_capture(pending): return false
+	for id: int in [int(fixture.id)+1,int(fixture.id)+2]:
+		var projected: Dictionary=draft.project_academy_d2_regular(pending)
 		if not _ok(projected.has("fixture") and projected.fixture.get("id")==id,"next exact D2 CPU fixture "+str(id)): return false
 		var next: Dictionary=projected.fixture
 		var staged: SeasonState=projected.candidate
@@ -292,7 +298,9 @@ func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,
 		runner.queue_free()
 		await get_tree().process_frame
 		pending.reports.append({"fixture":id,"request":request,"report":signal_box.report})
+		if not opening_paid.is_empty() and not _retain_round2_capture(pending): return false
 		printerr("ACADEMY_D2_PHYSICAL_CPU_CAPTURE ",id)
+	if not opening_paid.is_empty(): return _verify_academy_d2_round2(opening_paid,pending)
 	# Preserve the real synthetic evidence before checking its new save-frame
 	# wrapper, so a serializer failure does not force another physical replay.
 	var retained:=FileAccess.open("user://academy-d2-opening-detached-qa-evidence.json",FileAccess.WRITE)
@@ -445,4 +453,64 @@ func _exercise_academy_d2_actions(qa_app: Node,expected: PackedByteArray,replay_
 				and QAStore.raw().is_empty() and not FileAccess.file_exists(QAStore.INSTALLED_PATH)
 				and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),"detached UI action cannot write or start "+stage): return false
 	printerr("ACADEMY_D2_OPENING_ACTIONS_BOUNDARY_PASS")
+	return true
+
+# This exercise starts from the previously captured physical opening,
+# not a granted title or an installed profile. It runs only the new round.
+func _exercise_academy_d2_round2(initial: Dictionary,opening_evidence: Dictionary) -> bool:
+	var opened:=QAStore._academy_d2_opening_frame(initial,opening_evidence,true)
+	var paid:=QAStore._replay_academy_d2_opening(opened)
+	if not _ok(not paid.is_empty() and paid.paid and paid.session.round_index==1
+			and paid.session.results.size()==3 and paid.session.cash()==12,"prior real exact v2 paid state"): return false
+	var session: SeasonState=paid.session
+	var fixture: Dictionary=session.pending_fixture().duplicate(true)
+	var game: MatchState=session.preview_academy_d2_regular()
+	if not _ok(fixture.get("id")==3 and fixture.get("round")==1 and game!=null
+			and session.preview_academy_d2_opening()==null and session.make_match()==null
+			and session.results.size()==3 and session.cash()==12,"only exact later field allowed"): return false
+	printerr("ACADEMY_D2_ROUND2_FIELD_READY")
+	return await _exercise_opening(session,game,fixture,initial,opened)
+
+
+func _retain_round2_capture(pending: Dictionary) -> bool:
+	var name: String="user://academy-d2-round2-held-%d.variant"%pending.reports.size()
+	var retained:=FileAccess.open(name,FileAccess.WRITE)
+	if not _ok(retained!=null,"retain isolated Round 2 evidence"): return false
+	retained.store_var(pending,false)
+	retained.flush()
+	var okay: bool=retained.get_error()==OK
+	retained.close()
+	return _ok(okay,"isolated Round 2 evidence flushed")
+
+
+func _verify_academy_d2_round2(opened: Dictionary,pending: Dictionary) -> bool:
+	var changed:=opened.duplicate(true)
+	var v2_wire:=QAStore._native_materialize(opened,true)
+	if not _ok(not v2_wire.is_empty() and QAStore._advance_academy_d2_opening(opened,pending,true).is_empty(),
+			"no direct later payout"): return false
+	for count: int in range(3):
+		var subset: Dictionary={"human":pending.human,"reports":pending.reports.slice(0,count)}
+		var next:=QAStore._advance_academy_d2_opening(changed,subset,false)
+		var wire:=QAStore._native_materialize(next,true)
+		var rec: Dictionary=QAStore._replay_academy_d2_progress(wire.get("value",{}))
+		if not _ok(not wire.is_empty() and not rec.is_empty() and next.version==3 and not rec.paid
+				and rec.settle_ready==(count==2) and rec.session.results.size()==3 and rec.session.cash()==12
+				and ClubCareer.same(next.opening,opened.opening),"exact held v3 state %d"%count): return false
+		if count<2:
+			var job:=QAStore._academy_d2_opening_cpu_job(wire.value,rec)
+			if not _ok(not job.is_empty() and job.row.fixture==4+count
+					and job.row.request==pending.reports[count].request,"exact same CPU job from v3 bytes"): return false
+		if not _ok(QAStore._advance_academy_d2_opening(next,subset,false).is_empty(),"duplicate append refused"): return false
+		changed=wire.value
+	var paid_frame:=QAStore._advance_academy_d2_opening(changed,pending,true)
+	var paid_wire:=QAStore._native_materialize(paid_frame,true)
+	var paid:=QAStore._replay_academy_d2_progress(paid_wire.get("value",{}))
+	if not _ok(not paid.is_empty() and paid.paid and paid.session.results.size()==6 and paid.session.round_index==2
+			and paid.session.cash()>12 and paid.session.cash()<=36 and paid.session.pending_fixture().id==6
+			and QAStore._advance_academy_d2_opening(paid_frame,pending,true).is_empty()
+			and v2_wire.bytes==QAStore._native_materialize(opened,true).get("bytes")
+			and QAStore.read_installed_academy_d2_opening_progress(paid_wire.bytes).is_empty()
+			and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),
+			"v3 restores next game, one payout, old v2 unchanged, no install ownership"): return false
+	printerr("ACADEMY_D2_ROUND2_PAID_PASS ",JSON.stringify({"cash":paid.session.cash(),"scores":paid.session.results.size(),"next":6}))
 	return true
