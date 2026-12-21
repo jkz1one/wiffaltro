@@ -12,6 +12,7 @@ const EQUIPMENT_D1_RETRY: String="equipment-d1-missed-retry-v1"
 const ACADEMY_D1_PREVIEW_VERSION: int=23
 const ACADEMY_D1_PREVIEW: String="academy-base-title-to-d1-preview-v1"
 const SCRAMBLE_D1_VERSION: int=20
+const SCRAMBLE_FORWARD: String="scramble-bank-to-draft-v1"
 const SCRAMBLE_D1_TITLE: String="scramble-base-title-to-d1-v1"
 const EQUIPMENT_D1_RETRY_VERSION: int=16
 const EQUIPMENT_D2_DRAFT: String="equipment-d1-title-to-equipment-d2-draft-v1"
@@ -207,6 +208,12 @@ static func valid(value: Variant) -> bool:
 			for pin: Variant in origin.ordered_sha256:
 				if not sha(pin) or seen_earnings.has(pin): return false
 				seen_earnings[pin]=true
+		elif value.version==3 and origin.get("kind")==SCRAMBLE_FORWARD:
+			if not SeasonOwnership._keys(origin,["kind","tier","sha256","close_id"]) or not sha(origin.sha256) \
+					or not SeasonOwnership._whole(origin.tier,1,4) or not value.lineage is String \
+					or not SeasonOwnership._whole(value.ordinal,3+int(origin.tier),ClubCareer.MAX_RUNS) \
+					or value.common_sequence!=value.ordinal-1 \
+					or origin.close_id!="%s:%d:close"%[value.lineage,int(value.ordinal)-1]: return false
 		elif value.version==3 and origin.get("kind")==ACADEMY_UPPER_ARCHIVED:
 			if not SeasonOwnership._keys(origin,["kind","tier","repeat","sha256","close_id"]) or not sha(origin.sha256) \
 					or not SeasonOwnership._whole(origin.tier,3,4) or not origin.repeat is bool \
@@ -335,6 +342,22 @@ static func academy_d1_preview_basis(basis: Dictionary,source_sha: String,source
 
 static func detached_scramble_d1(basis: Dictionary) -> bool:
 	return basis.get("kind")==KIND and basis.get("version")==SCRAMBLE_D1_VERSION
+
+# A bound format selector only. The Career owner is responsible for proving
+# the previous close and authorizing either a repeat or the next tier.
+static func scramble_forward_tier(basis: Dictionary) -> int:
+	if detached_scramble_d1(basis): return 1
+	var origin: Variant=basis.get("archive_origin")
+	if basis.get("kind")!=KIND or basis.get("version")!=3 or not origin is Dictionary \
+		or origin.get("kind")!=SCRAMBLE_FORWARD or not SeasonOwnership._whole(origin.get("tier"),1,4): return 0
+	return int(origin.tier)
+
+static func scramble_forward_basis(basis: Dictionary,source_sha: String,source_close: String,tier: int) -> Dictionary:
+	if not valid(basis) or basis.version!=1 or tier not in [1,2,3,4]: return {}
+	var result:=basis.duplicate(true)
+	result.version=3
+	result.archive_origin={"kind":SCRAMBLE_FORWARD,"tier":tier,"sha256":source_sha,"close_id":source_close}
+	return result if valid(result) else {}
 
 static func scramble_d1_basis(basis: Dictionary,source_sha: String,source_close: String) -> Dictionary:
 	if not valid(basis) or basis.version!=1: return {}
@@ -645,9 +668,11 @@ static func _archive_target(basis: Dictionary,build: SeasonBuild) -> bool:
 	if detached_academy_d1(basis):
 		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("academy",1)) \
 			and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()
-	if detached_scramble_d1(basis):
-		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("scramble",1,basis.seed)) \
-			and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()
+	var scramble_tier:=scramble_forward_tier(basis)
+	if scramble_tier>0:
+		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("scramble",scramble_tier,basis.seed)) \
+			and build.d1_pricing_valid() and build.d3_sponsors_valid()==(scramble_tier==3) \
+			and build.d4_sponsors_valid()==(scramble_tier==4)
 	if detached_equipment_d4_draft(basis):
 		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("equipment",4)) \
 			and build.d1_pricing_valid() and build.d4_sponsors_valid()
