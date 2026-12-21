@@ -52,6 +52,15 @@ func _launch() -> void:
 	var basis: Dictionary=QAStart.academy_d2_preview_basis(base,pin,lineage+":4:close")
 	if not _ok(not before.is_empty() and not basis.is_empty() and QAStart.valid(basis) and QAStart.detached_academy_d2(basis)
 			and not QAStart.detached_academy_d1(basis) and not base.has("archive_origin"),"distinct exact tier and immutable basis"): return
+	if OS.get_environment("WIFFALTRO_ACADEMY_D2_QA_LEAN")=="1":
+		if not _exercise_academy_d2_lean(owner,basis): return
+		get_tree().quit()
+		return
+	var test_tier: String=OS.get_environment("WIFFALTRO_ACADEMY_UPPER_PHYSICAL")
+	if test_tier in ["3","4"]:
+		if not await _exercise_academy_upper_physical(basis,projection,int(test_tier)): return
+		get_tree().quit()
+		return
 	if OS.get_environment("WIFFALTRO_ACADEMY_UPPER_QA")=="1":
 		if not _exercise_academy_upper(owner,basis,projection): return
 		get_tree().quit()
@@ -259,7 +268,7 @@ func _launch() -> void:
 const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 
 func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,initial_frame: Dictionary,
-		opening_paid: Dictionary={}) -> bool:
+		opening_paid: Dictionary={},upper_tier: int=0) -> bool:
 	var field: FieldDefinition=QARuntime.field_for_fixture(fixture,draft)
 	var batting_side: TeamMatchState=state.home_team if fixture.home==0 else state.away_team
 	if not _ok(field!=null and not state.sure_shot.evidence_current(batting_side).is_empty(),
@@ -315,6 +324,7 @@ func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,
 	await get_tree().process_frame
 	var pending: Dictionary={"human":human,"reports":[]}
 	if not opening_paid.is_empty() and not _retain_round2_capture(pending): return false
+	if upper_tier>0 and not _retain_academy_upper_opening(pending,upper_tier): return false
 	for id: int in [int(fixture.id)+1,int(fixture.id)+2]:
 		var projected: Dictionary=draft.project_academy_d2_regular(pending)
 		if not _ok(projected.has("fixture") and projected.fixture.get("id")==id,"next exact D2 CPU fixture "+str(id)): return false
@@ -340,7 +350,9 @@ func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,
 		await get_tree().process_frame
 		pending.reports.append({"fixture":id,"request":request,"report":signal_box.report})
 		if not opening_paid.is_empty() and not _retain_round2_capture(pending): return false
+		if upper_tier>0 and not _retain_academy_upper_opening(pending,upper_tier): return false
 		printerr("ACADEMY_D2_PHYSICAL_CPU_CAPTURE ",id)
+	if upper_tier>0: return _single_academy_opening_replay(initial_frame,pending,upper_tier)
 	if not opening_paid.is_empty(): return _verify_academy_d2_round2(opening_paid,pending)
 	# Preserve the real synthetic evidence before checking its new save-frame
 	# wrapper, so a serializer failure does not force another physical replay.
@@ -952,3 +964,71 @@ func _exercise_academy_upper(owner: RefCounted,d2: Dictionary,projection: Dictio
 			"original Base owner and both slots unchanged"): return false
 	printerr("ACADEMY_D2_D3_D4_DETACHED_OPENING_RUNTIME_PASS")
 	return true
+
+func _single_academy_opening_replay(initial: Dictionary,pending: Dictionary,tier: int) -> bool:
+	# Validate the exact paid journal once. No per-prefix replay or new game.
+	var frame:=QAStore._academy_d2_opening_frame(initial,pending,true)
+	var wire: Dictionary=QAStore._native_materialize(frame,true)
+	if not _ok(not frame.is_empty() and not wire.is_empty(),"paid frame materializes"): return false
+	var value: Variant=QAOwner._bytes_value(wire.bytes)
+	var result:=QAStore._replay_academy_d2_opening(value)
+	if not _ok(not result.is_empty() and result.paid and result.session.results.size()==3
+			and result.session.round_index==1 and result.session.cash()>0
+			and ClubCareer.same(result.session.league_rules,LeagueRules.capture_tier("academy",tier)),
+			"real managed game and two CPU results settle after a fresh frame read"): return false
+	var settled: SeasonState=result.session
+	if not _ok(settled.build._bank.view().rewards.size()==1
+			and settled.build._bank.completion_closed() and settled.results[0].get("id")==0
+			and settled.results[1].get("id")==1 and settled.results[2].get("id")==2
+			and QAStore._advance_academy_d2_opening(value,pending,true).is_empty()
+			and QAStore.read_installed_academy_d2_opening_progress(wire.bytes).is_empty()
+			and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),
+			"one paid match; duplicate and missing installed history refused"): return false
+	printerr("ACADEMY_LEAN_OPENING_PAID_REPLAY_PASS D",tier," cash=",settled.cash()," scores=",settled.results.size())
+	return true
+
+func _exercise_academy_d2_lean(owner: RefCounted,basis: Dictionary) -> bool:
+	var file: String="user://verified-academy-d2-fixture-evidence.variant"
+	if not _ok(FileAccess.file_exists(file) and FileAccess.get_sha256(file)=="8ae646e5a8540e020823c6373c7562fe8250dc980681868b5ab9f1d3837a910c",
+			"exact earlier synthetic physical capture"): return false
+	var input:=FileAccess.open(file,FileAccess.READ)
+	var pending: Variant=input.get_var(false)
+	input.close()
+	if not _ok(pending is Dictionary and QACodec.primitive(pending),"bounded object-free proof"): return false
+	var archive:=QAStore._academy_d1_archive_payload('{"close":"unearned"}'.to_utf8_buffer())
+	var seed: Dictionary=basis.duplicate(true)
+	seed.archive_origin.sha256=archive.archive.body_sha256
+	var draft:=QARuntime.create_academy_d2_preview(seed)
+	if not _ok(draft!=null,"D2 exact seed available"): return false
+	for i: int in range(4):
+		if not _ok(draft.replay_academy_d2_draft_pick(draft.offers()[0]),"D2 exact ordered pick"): return false
+	var frame:=QAStore._academy_d2_draft_frame(archive.archive,seed,draft.picks)
+	return _single_academy_opening_replay(frame,pending,2)
+
+func _retain_academy_upper_opening(pending: Dictionary,tier: int) -> bool:
+	var count: int=pending.reports.size()
+	var path: String="user://academy-upper-d%d-opening-proof-%d.variant"%[tier,count]
+	if FileAccess.file_exists(path) or not QACodec.primitive(pending): return false
+	var file:=FileAccess.open(path,FileAccess.WRITE)
+	if file==null: return false
+	file.store_var(pending,false)
+	file.flush()
+	var status:=file.get_error()
+	file.close()
+	printerr("ACADEMY_UPPER_D",tier,"_OPENING_CAPTURE_",count)
+	return status==OK and not FileAccess.get_sha256(path).is_empty()
+
+func _exercise_academy_upper_physical(d2: Dictionary,projection: Dictionary,tier: int) -> bool:
+	var ordinal: int=3+tier
+	var archive:=QAStore._academy_d2_repeat_payload('{"close":"unearned-upper-physical-test"}'.to_utf8_buffer())
+	var base:=QAStart.make(50324+tier,d2.lineage,ordinal,ordinal-1,d2.common_sha256,projection)
+	var basis:=QAStart.academy_upper_basis(base,archive.archive.body_sha256,"%s:%d:close"%[d2.lineage,ordinal-1],tier)
+	var draft: SeasonState=QARuntime.create_academy_d2_preview(basis)
+	if not _ok(draft!=null and draft.cash()==0,"fresh isolated upper tier"): return false
+	for i: int in range(4):
+		if not _ok(draft.replay_academy_d2_draft_pick(draft.offers()[0]),"authored upper-tier roster"): return false
+	var frame:=QAStore._academy_d2_draft_frame(archive.archive,basis,draft.picks)
+	var matchup: MatchState=draft.preview_academy_d2_opening()
+	if not _ok(not frame.is_empty() and matchup!=null and QAStore._academy_d2_archive_authority(frame).is_empty(),
+			"physical test does not earn or bypass Career admission"): return false
+	return await _exercise_opening(draft,matchup,draft.pending_fixture().duplicate(true),frame,{},tier)
