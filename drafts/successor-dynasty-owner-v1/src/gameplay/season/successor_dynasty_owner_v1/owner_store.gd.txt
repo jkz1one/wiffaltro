@@ -17,6 +17,7 @@ const INSTALLED_BACKUP_STAGE: String = ".bak.tmp"
 const INSTALLED_DUGOUT_D1_KIND := "installed-forward-dugout-d1-draft-v1"
 const ACADEMY_D1_FRAME_KIND := "installed-forward-academy-d1-initial-draft-v1"
 const ACADEMY_D1_FRAME_LIMIT := 512*1024
+const ACADEMY_D2_REPEAT_ARCHIVE := "installed-academy-d2-closed-page-v1"
 const ACADEMY_D2_DRAFT_KIND := "installed-forward-academy-d2-draft-v1"
 const ACADEMY_D2_DRAFT_LIMIT := 512*1024
 const ACADEMY_D2_OPENING_LIMIT := 2*1024*1024
@@ -3258,10 +3259,71 @@ static func preview_installed_academy_d2_earned(expected: PackedByteArray) -> Di
 
 # Academy D2 draft is a staging frame only. It cannot be admitted by the
 # ordinary session codec or resume a match until the later live handoff.
+static func _academy_d2_repeat_archive(archive: Variant) -> bool:
+	return Codec.keys(archive,["kind","source","body_bytes","body_sha256"]) \
+		and archive.kind==ACADEMY_D2_REPEAT_ARCHIVE and Codec.whole(archive.body_bytes,1,ACADEMY_D2_REGULAR_LIMIT) \
+		and BaseArchive._digest(archive.body_sha256) and preload("standard_d1_transition.gd").valid_retry_page(archive.source)
+
+static func _read_academy_d2_repeat_page(archive: Dictionary) -> PackedByteArray:
+	if not _academy_d2_repeat_archive(archive): return PackedByteArray()
+	var packed:=_read_installed_standard_d1_retry_page(archive.source)
+	if packed.is_empty(): return PackedByteArray()
+	var body:=packed.decompress(int(archive.body_bytes),FileAccess.COMPRESSION_DEFLATE)
+	return body if body.size()==int(archive.body_bytes) and BaseArchive._hash(body)==archive.body_sha256 else PackedByteArray()
+
+static func _academy_d2_repeat_payload(body: PackedByteArray) -> Dictionary:
+	if body.is_empty() or body.size()>ACADEMY_D2_REGULAR_LIMIT: return {}
+	var packed:=body.compress(FileAccess.COMPRESSION_DEFLATE)
+	var ref:=preload("standard_d1_transition.gd").retry_page(packed)
+	if ref.is_empty(): return {}
+	return {"archive":{"kind":ACADEMY_D2_REPEAT_ARCHIVE,"source":ref,"body_bytes":body.size(),
+		"body_sha256":BaseArchive._hash(body)},"packed":packed}
+
+# Walk the exact banked D2 pages before replay. Keep only pins and start
+# bases on descent; full saved journals are re-read one at a time on ascent.
+static func _academy_d2_archive_authority(frame: Dictionary) -> Dictionary:
+	var child:=frame
+	var archive: Dictionary=child.archive
+	var pins:=PackedStringArray()
+	var links: Array[Dictionary]=[]
+	for ignored: int in range(ClubCareer.MAX_RUNS):
+		if not _academy_d2_repeat_archive(archive): break
+		var pin: String=archive.source.source_sha256
+		if pins.has(pin): return {}
+		var body:=_read_academy_d2_repeat_page(archive)
+		if body.is_empty(): return {}
+		var predecessor: Variant=Owner._bytes_value(body)
+		if not _academy_d2_closed_shape(predecessor) \
+				or int(predecessor.basis.ordinal)+1!=int(child.basis.ordinal) \
+				or predecessor.basis.lineage!=child.basis.lineage \
+				or predecessor.close.id!=child.basis.archive_origin.close_id: return {}
+		pins.append(pin)
+		links.push_front({"archive":archive,"child_basis":child.basis})
+		child=predecessor
+		archive=child.archive
+	var authority:=_archived_academy_d2_earned(archive)
+	if authority.is_empty() or not Codec.same(authority.basis,child.basis): return {}
+	for pin: String in authority.pins:
+		if pins.has(pin): return {}
+	pins.append_array(authority.pins)
+	for link: Dictionary in links:
+		var body:=_read_academy_d2_repeat_page(link.archive)
+		if body.is_empty(): return {}
+		var closed: Variant=Owner._bytes_value(body)
+		if not _academy_d2_closed_shape(closed) or not Codec.same(authority.basis,closed.basis): return {}
+		var played:=_replay_academy_d2_post(_academy_d2_closed_prefix(closed))
+		if played.is_empty() or not played.get("paid",false): return {}
+		authority=Owner.Common.academy_d2_repeat_basis(played.session,authority.aggregate,closed.close,link.archive.body_sha256)
+		if authority.is_empty() or not Codec.same(authority.basis,link.child_basis): return {}
+	authority.pins=pins
+	return authority
+
 static func _academy_d2_draft_frame(archive: Dictionary,basis: Dictionary,picks: Array=[]) -> Dictionary:
 	var starts=Adapter.OrdinaryRuntime.CommonStart
-	if not Owner.Common.academy_d1_archive_reference(archive) or not starts.detached_academy_d2(basis) \
-			or not starts.valid(basis) or basis.archive_origin.sha256!=archive.body_sha256 or picks.size()>4: return {}
+	if not starts.detached_academy_d2(basis) or not starts.valid(basis) or picks.size()>4: return {}
+	var repeat: bool=basis.archive_origin.kind==starts.ACADEMY_D2_REPEAT
+	if not (_academy_d2_repeat_archive(archive) if repeat else Owner.Common.academy_d1_archive_reference(archive)) \
+			or basis.archive_origin.sha256!=archive.body_sha256: return {}
 	var seen: Dictionary={}
 	for id: Variant in picks:
 		if not id is String or not SeasonPlayerCatalog.ROWS.has(id) or seen.has(id): return {}
@@ -3293,7 +3355,7 @@ static func read_installed_academy_d2_draft(expected: PackedByteArray) -> Dictio
 			or expected.size()>ACADEMY_D2_DRAFT_LIMIT or not _matches(expected): return {}
 	var frame: Variant=Owner._bytes_value(expected)
 	if not _academy_d2_draft_shape(frame): return {}
-	var next:=_archived_academy_d2_earned(frame.archive)
+	var next:=_academy_d2_archive_authority(frame)
 	if next.is_empty() or not Codec.same(next.basis,frame.basis) or not _matches(expected): return {}
 	var draft:=_replay_academy_d2_draft(frame)
 	if draft==null or not _matches(expected): return {}
@@ -3666,7 +3728,7 @@ static func read_installed_academy_d2_opening_progress(expected: PackedByteArray
 			or expected.size()>ACADEMY_D2_REGULAR_LIMIT or not _matches(expected): return {}
 	var frame: Variant=Owner._bytes_value(expected)
 	if not _academy_d2_progress_shape(frame): return {}
-	var earned:=_archived_academy_d2_earned(frame.archive)
+	var earned:=_academy_d2_archive_authority(frame)
 	if earned.is_empty() or not Codec.same(earned.basis,frame.basis) or not _matches(expected): return {}
 	var result:=_replay_academy_d2_progress(frame,earned.aggregate)
 	if result.is_empty() or not _matches(expected): return {}
@@ -3810,7 +3872,7 @@ static func close_installed_academy_d2(app: Variant,expected: PackedByteArray) -
 			or expected.size()>ACADEMY_D2_REGULAR_LIMIT or not _matches(expected): return {}
 	var current: Variant=Owner._bytes_value(expected)
 	if not _academy_d2_post_shape(current): return {}
-	var earned:=_archived_academy_d2_earned(current.archive)
+	var earned:=_academy_d2_archive_authority(current)
 	if earned.is_empty() or not Codec.same(earned.basis,current.basis) or not _matches(expected): return {}
 	var progress:=_replay_academy_d2_post(current)
 	if progress.is_empty() or not progress.paid or progress.session.phase!=SeasonState.Phase.COMPLETE: return {}
@@ -3829,8 +3891,36 @@ static func close_installed_academy_d2(app: Variant,expected: PackedByteArray) -
 	progress.close=wire.value.close
 	return _commit_academy_d2_verified_progress(expected,wire.bytes,progress,int(folded.aggregate.currency),earned.pins)
 
+static func repeat_installed_academy_d2(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _academy_d1_app(app,expected) or app.season!=null or is_instance_valid(app.lab) or is_instance_valid(app.ai_runner) \
+			or not _academy_d2_match.is_empty() or not _academy_d2_cpu.is_empty() or not _academy_d1_cpu.is_empty() \
+			or not _installed_dugout_d1_lane() or saving or _ticket!=null or expected.is_empty() \
+			or expected.size()>ACADEMY_D2_REGULAR_LIMIT or not _matches(expected): return {}
+	var closed: Variant=Owner._bytes_value(expected)
+	if not _academy_d2_closed_shape(closed): return {}
+	var authority:=_academy_d2_archive_authority(closed)
+	if authority.is_empty(): return {}
+	var played:=_replay_academy_d2_post(_academy_d2_closed_prefix(closed))
+	if played.is_empty() or not played.get("paid",false): return {}
+	var archived:=_academy_d2_repeat_payload(expected)
+	if archived.is_empty() or authority.pins.has(archived.archive.source.source_sha256): return {}
+	var next:=Owner.Common.academy_d2_repeat_basis(played.session,authority.aggregate,closed.close,archived.archive.body_sha256)
+	if next.is_empty(): return {}
+	var frame:=_academy_d2_draft_frame(archived.archive,next.basis)
+	var wire:=_native_materialize(frame,true)
+	if wire.is_empty() or wire.bytes.size()>ACADEMY_D2_DRAFT_LIMIT or not _matches(expected): return {}
+	var draft:=_replay_academy_d2_draft(wire.value)
+	if draft==null or not Codec.same(wire.value,frame): return {}
+	saving=true
+	var kept:=_keep_installed_dugout_d1_page(archived.packed)
+	saving=false
+	if not kept or _read_academy_d2_repeat_page(archived.archive)!=expected or not _matches(expected): return {}
+	var pins: PackedStringArray=authority.pins.duplicate()
+	pins.insert(0,archived.archive.source.source_sha256)
+	return _commit_academy_d2_verified_progress(expected,wire.bytes,{"draft":draft},int(next.aggregate.currency),pins)
+
 static func _write_academy_d2_verified_progress(expected: PackedByteArray,next: Dictionary,paid: bool) -> Dictionary:
-	var earned:=_archived_academy_d2_earned(next.archive)
+	var earned:=_academy_d2_archive_authority(next)
 	if earned.is_empty() or not Codec.same(earned.basis,next.basis) or not _matches(expected): return {}
 	var wire:=_native_materialize(next,true)
 	if wire.is_empty() or wire.bytes.size()>ACADEMY_D2_REGULAR_LIMIT: return {}
@@ -4032,7 +4122,7 @@ static func _verify_academy_d2_cold_frame(source: Dictionary) -> bool:
 	var is_progress:=_academy_d2_progress_shape(frame)
 	if not is_progress and not _academy_d2_draft_shape(frame): return false
 	if source.get("pin")!=frame.archive.source.source_sha256: return false
-	var earned:=_archived_academy_d2_earned(frame.archive)
+	var earned:=_academy_d2_archive_authority(frame)
 	if earned.is_empty() or not Codec.same(earned.basis,frame.basis): return false
 	return not _replay_academy_d2_progress(frame,earned.aggregate).is_empty() if is_progress else _replay_academy_d2_draft(frame)!=null
 
@@ -4059,6 +4149,7 @@ static func _academy_d2_read_view(expected: PackedByteArray,draft: SeasonState,c
 		"post_label":"FINAL" if draft.phase==SeasonState.Phase.FINAL or progress.get("next_cpu",{}).get("id")==32 else "SEMIFINAL",
 		"held_post":progress.get("held_post",false),
 		"banked":progress.get("close",{}).get("receipt",{}).get("total",0),
+		"next_available":stage=="closed" and int(draft.career.start_basis.ordinal)<ClubCareer.MAX_RUNS,
 		"shop":_academy_d1_pack_view(draft) if between_games else {},
 		"offers":offers,"draft_names":_academy_d1_player_names(draft,draft.picks+offers),
 		"credits":credits,"cash":draft.cash(),"scores":draft.results.size()}
