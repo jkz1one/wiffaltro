@@ -17,6 +17,8 @@ const INSTALLED_BACKUP_STAGE: String = ".bak.tmp"
 const INSTALLED_DUGOUT_D1_KIND := "installed-forward-dugout-d1-draft-v1"
 const ACADEMY_D1_FRAME_KIND := "installed-forward-academy-d1-initial-draft-v1"
 const ACADEMY_D1_FRAME_LIMIT := 512*1024
+const ACADEMY_D2_DRAFT_KIND := "installed-forward-academy-d2-draft-v1"
+const ACADEMY_D2_DRAFT_LIMIT := 512*1024
 const ACADEMY_D1_REGULAR_LIMIT := 6*1024*1024
 const INSTALLED_DUGOUT_D4_DRAFT_VERSION := 24
 const INSTALLED_DUGOUT_D4_OPENING_VERSION := 25
@@ -3243,6 +3245,78 @@ static func preview_installed_academy_d2_earned(expected: PackedByteArray) -> Di
 	var draft:=Adapter.OrdinaryRuntime.create_academy_d2_preview(next.basis)
 	if draft==null or not _matches(expected): return {}
 	return {"basis":next.basis,"credits":int(next.aggregate.currency),"draft":draft}
+
+# Academy D2 draft is a staging frame only. It cannot be admitted by the
+# ordinary session codec or resume a match until the later live handoff.
+static func _academy_d2_draft_frame(archive: Dictionary,basis: Dictionary,picks: Array=[]) -> Dictionary:
+	var starts=Adapter.OrdinaryRuntime.CommonStart
+	if not Owner.Common.academy_d1_archive_reference(archive) or not starts.detached_academy_d2(basis) \
+			or not starts.valid(basis) or basis.archive_origin.sha256!=archive.body_sha256 or picks.size()>4: return {}
+	var seen: Dictionary={}
+	for id: Variant in picks:
+		if not id is String or not SeasonPlayerCatalog.ROWS.has(id) or seen.has(id): return {}
+		seen[id]=true
+	return {"kind":ACADEMY_D2_DRAFT_KIND,"version":1,"archive":archive.duplicate(true),
+		"basis":basis.duplicate(true),"picks":picks.duplicate()}
+
+static func _academy_d2_draft_shape(value: Variant) -> bool:
+	if not Codec.keys(value,["kind","version","archive","basis","picks"]) or value.kind!=ACADEMY_D2_DRAFT_KIND \
+			or not Codec.whole(value.version,1,1) or not value.archive is Dictionary or not value.basis is Dictionary \
+			or not value.picks is Array: return false
+	var actual:=_academy_d2_draft_frame(value.archive,value.basis,value.picks)
+	return not actual.is_empty() and Codec.same(actual,value)
+
+static func _replay_academy_d2_draft(frame: Dictionary) -> SeasonState:
+	if not _academy_d2_draft_shape(frame): return null
+	var draft:=Adapter.OrdinaryRuntime.create_academy_d2_preview(frame.basis)
+	if draft==null: return null
+	for id: String in frame.picks:
+		if not draft.replay_academy_d2_draft_pick(id): return null
+	var phase: int=SeasonState.Phase.REGULAR if frame.picks.size()==4 else SeasonState.Phase.DRAFT
+	return draft if draft.phase==phase and Codec.same(draft.picks,frame.picks) and draft.cash()==0 \
+		and draft.round_index==0 and draft.results.is_empty() else null
+
+# Never trust basis or picks merely because the frame parses. Rebuild the
+# exact archived predecessor title and replay only legal, ordered offers.
+static func read_installed_academy_d2_draft(expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_lane() or saving or _ticket!=null or expected.is_empty() \
+			or expected.size()>ACADEMY_D2_DRAFT_LIMIT or not _matches(expected): return {}
+	var frame: Variant=Owner._bytes_value(expected)
+	if not _academy_d2_draft_shape(frame): return {}
+	var next:=_archived_academy_d2_earned(frame.archive)
+	if next.is_empty() or not Codec.same(next.basis,frame.basis) or not _matches(expected): return {}
+	var draft:=_replay_academy_d2_draft(frame)
+	if draft==null or not _matches(expected): return {}
+	return {"bytes":expected.duplicate(),"basis":frame.basis,"draft":draft,
+		"credits":int(next.aggregate.currency),"pins":next.pins}
+
+# Do not invoke from the menu until normal Continue and Opening Day are
+# wired. Keep immutable predecessor first, then commit against exact slot.
+static func write_installed_academy_d2_draft(expected: PackedByteArray) -> Dictionary:
+	if not _academy_d1_cpu.is_empty() or not _academy_d1_match.is_empty(): return {}
+	var source:=_bound_academy_d1_source(expected)
+	if source.is_empty() or not source.frame.has("close") or source.frame.version not in [7,9] \
+			or source.frame.close.receipt.get("finish")!="champion": return {}
+	var archive:=_academy_d1_archive_payload(expected)
+	if archive.is_empty(): return {}
+	var progress:=_academy_d1_progress_for_source(source)
+	var next:=_derive_academy_d2_earned(source.frame,source.history,progress,archive.archive.body_sha256)
+	if next.is_empty() or next.aggregate.currency!=_academy_d1_bound.credits or not _matches(expected): return {}
+	var frame:=_academy_d2_draft_frame(archive.archive,next.basis)
+	if _replay_academy_d2_draft(frame)==null: return {}
+	var wire:=_native_materialize(frame,true)
+	if wire.is_empty() or wire.bytes.size()>ACADEMY_D2_DRAFT_LIMIT or not _matches(expected): return {}
+	saving=true
+	var kept:=_keep_installed_dugout_d1_page(archive.packed)
+	saving=false
+	if not kept or _read_installed_academy_d1_source(archive.archive)!=expected or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(wire.bytes,expected,false)
+	saving=false
+	if outcome!="not_renamed": _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	var reopened:=read_installed_academy_d2_draft(wire.bytes)
+	return {"outcome":"renamed_unverified"} if reopened.is_empty() else {"outcome":"saved","view":reopened}
 
 static func repeat_installed_academy_d1(expected: PackedByteArray) -> Dictionary:
 	if not _academy_d1_cpu.is_empty() or not _academy_d1_match.is_empty(): return {}
