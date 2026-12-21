@@ -71,6 +71,8 @@ func playable() -> bool:
 	# Earned D3 uses the same native controls through the managed playoffs.
 	if ordinary_state.get("archive",{}).get("kind")==Common.SPONSOR_D3_EARNED_ARCHIVE:
 		return Common.sponsorship_d3_opening_scope(self) and session.phase!=SeasonState.Phase.COMPLETE
+	if ordinary_state.get("archive",{}).get("kind")==Common.SPONSOR_D4_EARNED_ARCHIVE:
+		return Common.sponsorship_d4_draft_scope(self) and session.phase==SeasonState.Phase.DRAFT
 	if ordinary_state.has("archive"): return active=="ordinary" and ordinary_state.status=="active" and Common.archive_play_scope(session)
 	if paired_draft_only(): return ordinary_state.get("status")=="active" and session.phase==SeasonState.Phase.DRAFT
 	return (active=="ordinary" and ordinary_state.get("status")=="active") or (active=="dynasty" and status=="active")
@@ -258,6 +260,7 @@ static func _archive_valid(owner, current: Dictionary) -> bool:
 	if archive.get("kind")==Common.ARCHIVE_CHAIN: return _archive_chain_valid(owner,current)
 	if archive.get("kind")==Common.ACADEMY_REPEAT_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,"academy")
 	if archive.get("kind")==Common.SPONSOR_D3_EARNED_ARCHIVE: return _sponsorship_d3_opening_valid(owner,current)
+	if archive.get("kind")==Common.SPONSOR_D4_EARNED_ARCHIVE: return _sponsorship_d4_draft_valid(owner,current)
 	if archive.get("kind")==Common.SPONSOR_D2_EARNED_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,Common.SPONSOR_D2_EARNED_ROUTE)
 	if archive.get("kind")==Common.SPONSOR_D2_RETRY_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,Common.SPONSOR_D2_RETRY_ROUTE)
 	if archive.get("kind")==Common.SPONSOR_D1_RETRY_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,Common.SPONSOR_D1_RETRY_ROUTE)
@@ -351,6 +354,47 @@ static func _sponsorship_d3_opening_valid(owner,current: Dictionary) -> bool:
 	if page.is_empty(): return false
 	var body:=page.decompress(int(archive.body_bytes),FileAccess.COMPRESSION_DEFLATE)
 	var proof:=sponsorship_d3_predecessor_proof(archive,state.last_transition,body)
+	return not proof.is_empty() and _ordinary_repeat_matches_proof(owner,current,proof.owner_proof)
+
+# Reopen only the exact closed D3 predecessor from a separately verified
+# archive member. This proof does not install an owner or grant write access.
+static func sponsorship_d4_predecessor_proof(archive: Dictionary,transition: Dictionary,raw: PackedByteArray) -> Dictionary:
+	if not Common.sponsorship_d4_archive_envelope(archive,transition) \
+			or raw.size()!=int(archive.body_bytes) or _hash(raw)!=archive.body_sha256: return {}
+	var value: Variant=_bytes_value(raw)
+	if not value is Dictionary or value.get("format")!=FORMAT or value.get("version")!=4 \
+			or value.get("active")!="ordinary" or not value.get("ordinary_state") is Dictionary: return {}
+	var state: Dictionary=value.ordinary_state
+	var source_close: Variant=state.get("last_close")
+	if state.get("ordinal")!=transition.from or state.get("lineage")!=transition.basis.lineage \
+			or state.get("status")!="closed" or not source_close is Dictionary \
+			or source_close.get("id")!=transition.basis.archive_origin.close_id \
+			or source_close.get("session_sha256")!=transition.source \
+			or source_close.get("league")!="sponsorship" or source_close.get("tier")!=3 \
+			or source_close.get("reason")!="complete" or source_close.get("first_title")!=true \
+			or not state.get("archive") is Dictionary \
+			or not Common.sponsorship_d3_archive_envelope(state.archive,state.get("last_transition")): return {}
+	var predecessor: RefCounted=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd").restore(value)
+	if predecessor==null: return {}
+	var earned:=Common.sponsorship_d4_title_preview(predecessor,archive.body_sha256)
+	if earned.is_empty() or not Codec.same(earned.basis,transition.basis) \
+			or earned.entitlement.get("source")!=transition.source: return {}
+	var old: Dictionary=Codec.data_fields(predecessor,META_FIELDS)
+	for field: String in ["ordinary_state","common"]:
+		old.erase(field)
+	earned.owner_proof={"basis":earned.basis,"source":source_close.session_sha256,
+		"paused":predecessor.paused,"owner_meta":old,"common":predecessor.common}
+	return earned
+
+static func _sponsorship_d4_draft_valid(owner,current: Dictionary) -> bool:
+	if not Common.sponsorship_d4_draft_scope(owner) or current.is_empty(): return false
+	var state: Dictionary=owner.ordinary_state
+	var store: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+	var archive: Dictionary=state.archive
+	var page: PackedByteArray=store._read_installed_standard_d1_retry_page(archive.source)
+	if page.is_empty(): return false
+	var body:=page.decompress(int(archive.body_bytes),FileAccess.COMPRESSION_DEFLATE)
+	var proof:=sponsorship_d4_predecessor_proof(archive,state.last_transition,body)
 	return not proof.is_empty() and _ordinary_repeat_matches_proof(owner,current,proof.owner_proof)
 
 static func _ordinary_repeat_archive_valid(owner,current: Dictionary,league: String) -> bool:
