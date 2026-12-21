@@ -1,0 +1,145 @@
+extends Node
+
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const EarnedD1=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const DYNASTY_NPC: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
+const INTEGRATED: String="res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn"
+
+func _ready() -> void:
+	if scene_file_path==Admission.CAREER_MAIN:
+		if Admission.installed_career_owned():
+			call_deferred("_launch")
+			return
+		if Admission.installed_career_worker():
+			if OS.has_feature(Admission.CAREER_FORWARD_FEATURE):
+				var args: PackedStringArray=OS.get_cmdline_user_args()
+				# Legacy and ordinary career workers do not load the pilot script.
+				if args.size()==1 and args[0].begins_with("--earned-dynasty-npc-v1="):
+					var api: Script=load(DYNASTY_NPC)
+					var dynasty_job: Dictionary=api.parse(args) if api!=null else {}
+					if dynasty_job.is_empty():
+						_refuse()
+						return
+					var fast: Node=api.new()
+					add_child(fast)
+					fast.call_deferred("worker",dynasty_job)
+					return
+				var read_job:=EarnedD1.parse(OS.get_cmdline_user_args())
+				if not read_job.is_empty():
+					var reader: Node=EarnedD1.new()
+					add_child(reader)
+					reader.call_deferred("worker",read_job)
+					return
+			var job:=Npc.parse(OS.get_cmdline_user_args())
+			if not job.is_empty():
+				var worker: Node=Npc.new()
+				add_child(worker)
+				worker.call_deferred("worker",job)
+				return
+	_refuse()
+
+func _refuse() -> void:
+	push_error("Wiffaltro Career Qualification launch refused. Start the Wiffaltro launcher.")
+	get_tree().quit(3)
+
+
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const PAGE_ROOT="user://wiffaltro-installed-dugout-d1-pages-v1/"
+const TITLES={"0":true,"sponsorship:0":true,"sponsorship:1":true,"sponsorship:2":true,"sponsorship:3":true}
+
+func _check(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("D4_NATIVE_POSTSEASON_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _pins() -> Array[String]:
+	return [FileAccess.get_sha256(Store.INSTALLED_PATH),FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")]
+
+func _launch() -> void:
+	var name: String="user://sponsor-d4-closed-cold-qa.json"
+	if not _check(OS.get_user_data_dir().contains("/sponsor-d4-retry-detached.") and FileAccess.file_exists(name),"isolated exact D4 request required"): return
+	var rq: Variant=JSON.parse_string(FileAccess.get_file_as_string(name))
+	if not _check(rq is Dictionary and _pins()==[rq.primary,rq.backup] and rq.pages is Array and rq.pages.size()==9,
+			"both exact native slots and nine pinned source pages"): return
+	for h: String in rq.pages:
+		if not _check(Store.BaseArchive._digest(h) and FileAccess.get_sha256(PAGE_ROOT+h+".json")==h,"all immutable pages"): return
+	var app:=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume: Button
+	for node: Node in app.menu.find_children("*","Button",true,false):
+		if node is Button and node.text=="CONTINUE SAVED CAREER" and node.is_visible_in_tree() and not node.disabled: resume=node; break
+	if not _check(resume!=null,"normal installed Continue"): return
+	var started:=Time.get_ticks_msec()
+	resume.pressed.emit()
+	await get_tree().process_frame
+	while app.installed_dugout_d1_reading() or app.mixed_continue_running() or app._busy:
+		if not _check(Time.get_ticks_msec()<started+480000,"native Continue time bound"): return
+		await get_tree().process_frame
+	var season: SeasonState=app.season
+	var owner: Variant=app.career_owner
+	if not _check(season!=null and owner!=null and app._owned() and Store.installed_owner_shape(owner)
+			and owner.current_ordinal()==12 and owner.lifecycle_status()=="closed"
+			and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("sponsorship",4))
+			and season.phase==SeasonState.Phase.COMPLETE and season.physical.pending.is_empty()
+			and season.results.size()==33 and ClubCareer.same(season.picks,rq.picks)
+			and int(owner.common.aggregate.currency)==int(rq.credits)
+			and season.cash()==int(rq.cash) and season.champion==int(rq.champion),"exact installed closed D4 root"): return
+	var scores: Array=[]
+	for row: Dictionary in season.results:
+		scores.append([row.id,row.away_runs,row.home_runs])
+	if not _check(ClubCareer.same(scores,rq.scores)
+			and ClubCareer.same(owner.common.aggregate.titles,rq.titles)
+			and ClubCareer.same(owner.ordinary_state.last_close.receipt,rq.receipt)
+			and ClubCareer.same(season.build._bank.view().rewards,rq.rewards)
+			and ClubCareer.same(season.build._bank.view().sponsors,rq.sponsors)
+			and owner.ordinary_state.last_close.receipt.version==5
+			and _button(app,"CLOSE COMPLETED SEASON")==null,"closed scores, titles, receipts, and payout history"): return
+	app.close_current("complete")
+	app.resume_round()
+	if not _check(owner.lifecycle_status()=="closed" and _pins()==[rq.primary,rq.backup]
+			and not FileAccess.file_exists(Store.INSTALLED_PATH+".tmp")
+			and int(owner.common.aggregate.currency)==int(rq.credits)
+			and season.cash()==int(rq.cash),"repeat close and settlement are byte-inert"): return
+	for h: String in rq.pages:
+		if not _check(FileAccess.get_sha256(PAGE_ROOT+h+".json")==h,"archive unchanged after reopening"): return
+	var Close=Store.Owner.Common
+	var Live=Store.Adapter.OrdinaryRuntime
+	if not _check(Close.sponsorship_d4_retry_available(owner)
+			and not Close.sponsorship_d3_retry_available(owner),"exact banked D4 loss is not a D3 retry"): return
+	var basis: Dictionary=Close.sponsorship_d4_retry_basis(owner,rq.primary)
+	if not _check(not basis.is_empty() and basis.ordinal==13 and basis.common_sequence==12
+			and basis.archive_origin.sha256==rq.primary and basis.archive_origin.close_id==owner.ordinary_state.last_close.id
+			and Live.CommonStart.detached_sponsorship_d4_retry(basis)
+			and not Live.CommonStart.detached_sponsorship_d4(basis)
+			and Close.sponsorship_d4_retry_basis(owner,"invalid").is_empty()
+			and Live.create_common(basis,"sponsorship")==null and Live.create_sponsorship_d4_preview(basis)==null,
+			"strict, distinct closed-loss origin only"): return
+	var draft: SeasonState=Live.create_sponsorship_d4_retry_preview(basis)
+	if not _check(draft!=null,"retry draft creation and fresh ledger row"): return
+	if not _check(draft.phase==SeasonState.Phase.DRAFT and draft.cash()==0
+			and ClubCareer.same(draft.league_rules,LeagueRules.capture_tier("sponsorship",4))
+			and draft.opponents.draft_rule==SeasonOpponentDraft.D2_RULE and draft.build.d4_sponsors_valid()
+			and not draft.offers().is_empty() and not draft.choose_player(draft.offers()[0]),
+			"tier-four financing and opponents; generic pick closed"): return
+	for count: int in range(1,5):
+		var offers: Array[String]=draft.offers()
+		if not _check(not offers.is_empty() and draft.replay_sponsorship_d4_retry_draft_pick(offers[0])
+				and draft.picks.size()==count and Store.Adapter.capture("ordinary",draft).is_empty(),
+				"isolated legal choice only: %d"%count): return
+	if not _check(draft.phase==SeasonState.Phase.REGULAR and draft.cash()==0 and draft.results.is_empty()
+			and _pins()==[rq.primary,rq.backup] and int(owner.common.aggregate.currency)==int(rq.credits)
+			and season.results.size()==33 and ClubCareer.same(owner.common.aggregate.titles,rq.titles),
+			"source score, credits, title bank and slots remain unchanged"): return
+	print("D4_RETRY_DETACHED_EARNED_PASS ",JSON.stringify({"picks":draft.picks.size(),"credits":int(rq.credits),"prior_scores":scores.size(),"new_cash":draft.cash()}))
+	get_tree().quit()
+
+
+func _button(app: Node, label: String) -> Button:
+	for node: Node in app.menu.find_children("*","Button",true,false):
+		if node is Button and node.text==label and node.is_visible_in_tree() and not node.disabled and not node.is_queued_for_deletion():
+			return node
+	return null
