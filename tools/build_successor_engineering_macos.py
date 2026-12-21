@@ -15,7 +15,8 @@ import zipfile
 sys.dont_write_bytecode = True
 import assemble_successor
 from build_successor_engineering_linux import (
-    BOOTSTRAP, STARTER_BOOTSTRAP, EDITOR_SHA, PINNED_CONFIG_SHA, PROFILE_SHA, clean_identity,
+    BOOTSTRAP, STARTER_BOOTSTRAP, EDITOR_SHA, PINNED_CONFIG_SHA, PROFILE_SHA,
+    FORWARD_PROFILE_SHA, clean_identity,
     TEMPLATE_ARCHIVE_SHA, USER_DIR, VERSION, digest, prune_tests, run,
 )
 from test_successor_schedule_wiring import environment
@@ -87,7 +88,8 @@ def bundle_contents(app, bundle_id=BUNDLE_ID):
     return native, pack
 
 
-def build(repo, root, editor, templates, starter=False):
+def build(repo, root, editor, templates, starter=False, forward_profile=False):
+    require(not (starter and forward_profile), "forward profile is for the private engineering export")
     require(digest(editor) == EDITOR_SHA, 'unexpected official Linux editor SHA-256')
     if starter:
         revision, tree, parent = clean_identity(repo)
@@ -139,8 +141,10 @@ def build(repo, root, editor, templates, starter=False):
     profile = json.loads(pins.read_bytes())
     reviewed = profile['reviewed']
     rows = ''.join(f'{p}:{reviewed[p]}\n' for p in sorted(reviewed)).encode()
-    require(len(reviewed) == 1246 and hashlib.sha256(rows).hexdigest() == PROFILE_SHA,
+    expected_profile_sha = FORWARD_PROFILE_SHA if forward_profile else PROFILE_SHA
+    require(len(reviewed) == 1246 and hashlib.sha256(rows).hexdigest() == expected_profile_sha,
             'reviewed source profile changed')
+    # Only the reviewed resource pin differs; bundle and runtime safeguards stay identical.
     keep = prune_tests(project, reviewed)
     shutil.rmtree(project/'.godot')
     plugin = project/'addons/wiffaltro_exact_export'
@@ -222,6 +226,7 @@ notarization/notarization=0
     metadata = {'revision':revision,'engine':VERSION,'native_sha256':digest(exe),
                 'pck_sha256':digest(pack),'scope':'offline; unsigned; not launched on macOS',
                 'source_broad_sha256':profile['broad_sha256'],
+                'reviewed_profile_sha256':expected_profile_sha,
                 'pack_broad_sha256':next(line.split()[-1] for line in result.splitlines()
                                          if line.startswith('MAC_PACK_STATIC_PASS '))}
     if starter:
@@ -238,10 +243,14 @@ if __name__ == '__main__':
     parser.add_argument('--godot',type=Path,required=True)
     parser.add_argument('--templates',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--starter-beta',action='store_true',help='Export the separate no-save Starter candidate')
+    variant = parser.add_mutually_exclusive_group()
+    variant.add_argument('--starter-beta', action='store_true', help='Export the separate no-save Starter candidate')
+    variant.add_argument('--forward-profile', action='store_true',
+                         help='Use the exact reviewed forward profile for the private engineering export')
     args = parser.parse_args()
     if not sys.platform.startswith('linux') or sys.flags.optimize:
         parser.error('use ordinary Python 3 on x86_64 Linux with the pinned editor')
     output = args.output.resolve()
     output.mkdir()
-    build(Path(__file__).resolve().parents[1], output, args.godot.resolve(),args.templates.resolve(),starter=args.starter_beta)
+    build(Path(__file__).resolve().parents[1], output, args.godot.resolve(), args.templates.resolve(),
+          starter=args.starter_beta, forward_profile=args.forward_profile)
