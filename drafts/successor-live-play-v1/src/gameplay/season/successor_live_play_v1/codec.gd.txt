@@ -1134,9 +1134,14 @@ static func _restore_shape(value: Variant,d1: bool,checked_capture: Variant=null
 		# Normalize ONLY known rule holders after strict semantic admission, then
 		# independently prove serialized recapture stays exactly the same.
 		if not _canonical_named_context(result): return null
-		var canonical: Dictionary=_capture_structural(result)
-		if canonical.is_empty() or not same(canonical,captured): return null
-		captured=canonical
+		# Sponsorship normalization only changes the authored rule holders.
+		# Repeat structural admission and prove every changed serialized field
+		# is unchanged before reusing the immutable first image.
+		if not (result.league_rules.get("league")=="sponsorship" and _structural_valid(result,false) \
+				and _same_sponsorship_rule_images(result,captured)):
+			var canonical: Dictionary=_capture_structural(result)
+			if canonical.is_empty() or not same(canonical,captured): return null
+			captured=canonical
 	if checked_capture is Dictionary: checked_capture.image=captured
 	return result
 
@@ -1297,6 +1302,26 @@ static func _paid_history_valid(season: SeasonState) -> bool:
 	for row: Dictionary in season.player_results:
 		if not _human_score(season,row): return false
 	return PairedHistory.validate_settled(season)
+
+# These dictionary-backed fields are the complete mutation set of
+# _canonical_named_context. Use the same JSON boundary as the full capture.
+static func _same_sponsorship_rule_image(actual: Dictionary, prior: Variant) -> bool:
+	if not prior is Dictionary: return false
+	var normalized:=_normalized_image({"value":actual})
+	return not normalized.is_empty() and JSON.stringify(normalized.value,"",true,true)==JSON.stringify(prior,"",true,true)
+
+static func _same_sponsorship_build_rule_images(build: SeasonBuild, prior: Dictionary) -> bool:
+	return _same_sponsorship_rule_image(build._league_rules,prior.build._league_rules) \
+		and _same_sponsorship_rule_image(build._bank._league_rules,prior.bank._league_rules) \
+		and _same_sponsorship_rule_image(build._book._league_rules,prior.book._league_rules)
+
+static func _same_sponsorship_rule_images(season: SeasonState, prior: Dictionary) -> bool:
+	if not _same_sponsorship_rule_image(season.league_rules,prior.state.league_rules) \
+			or not _same_sponsorship_rule_image(season.ownership._league_rules,prior.ownership.data._league_rules) \
+			or not _same_sponsorship_build_rule_images(season.build,prior.build): return false
+	for id: String in season.opponents.clubs:
+		if not _same_sponsorship_build_rule_images(season.opponents.clubs[id].build,prior.opponents.clubs[id].build): return false
+	return true
 
 static func _canonical_named_context(season: SeasonState) -> bool:
 	var expected: Dictionary=Admissions.expected(season.league_rules,season.season_seed,season.career.start_basis)
