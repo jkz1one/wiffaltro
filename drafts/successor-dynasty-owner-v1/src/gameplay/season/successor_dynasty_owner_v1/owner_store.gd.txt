@@ -148,6 +148,7 @@ static var _academy_d1_bound: Dictionary={}
 static var _academy_d1_match: Dictionary={}
 static var _academy_d1_cpu: Dictionary={}
 static var _academy_d2_match: Dictionary={}
+static var _academy_d2_cpu: Dictionary={}
 static var _dugout_d4_verified_carried_basis: Dictionary={}
 static var _installed_dugout_d1_play: Dictionary={}
 static var _installed_dugout_d1_cpu: Dictionary={}
@@ -3443,7 +3444,7 @@ static func _write_installed_academy_d2_opening(expected: PackedByteArray,pendin
 # field, lab and session when opening, not an externally supplied object.
 static func open_installed_academy_d2_game(app: Variant,expected: PackedByteArray) -> bool:
 	if not _academy_d1_app(app,expected) or app.season!=null or is_instance_valid(app.lab) \
-			or is_instance_valid(app.ai_runner) or not _academy_d2_match.is_empty(): return false
+			or is_instance_valid(app.ai_runner) or not _academy_d2_match.is_empty() or not _academy_d2_cpu.is_empty(): return false
 	var opening:=read_installed_academy_d2_opening(expected)
 	if opening.is_empty(): return false
 	var draft: SeasonState=opening.draft
@@ -3479,6 +3480,89 @@ static func save_installed_academy_d2_game(app: Variant,expected: PackedByteArra
 	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func(): return installed_academy_d2_match_bound(app,expected))
 	if human.is_empty() or not installed_academy_d2_match_bound(app,expected): return {}
 	return _write_installed_academy_d2_opening(expected,{"human":human,"reports":[]},false)
+
+# Derive exactly the next CPU fixture and its native request from the
+# already reconstructed held stage, not from a caller-supplied report.
+static func _academy_d2_opening_cpu_job(frame: Dictionary,progress: Dictionary) -> Dictionary:
+	if not _academy_d2_opening_shape(frame) or frame.opening.paid or progress.is_empty() \
+			or progress.get("paid",true) or not progress.get("session") is SeasonState \
+			or progress.get("next_cpu",{}).is_empty(): return {}
+	var pending:=_decode_academy_d2_opening_evidence(frame)
+	if pending.is_empty() or pending.reports.size()>=2: return {}
+	var draft: SeasonState=progress.session
+	var projected: Dictionary=draft.project_academy_d2_opening(pending)
+	if not projected.has("fixture") or not Codec.same(projected.fixture,progress.next_cpu): return {}
+	var fixture: Dictionary=projected.fixture
+	if fixture.get("id")!=pending.reports.size()+1: return {}
+	var candidate: SeasonState=projected.candidate
+	var api: Script=Adapter.OrdinaryFixtures
+	var key: String=api.request_key(candidate,fixture)
+	var state: MatchState=api.match_for(candidate,fixture)
+	var field: FieldDefinition=Adapter.OrdinaryRuntime.field_for_fixture(fixture,candidate)
+	if key.is_empty() or state==null or field==null: return {}
+	return {"row":{"fixture":int(fixture.id),"request":key},"pending":pending,
+		"seed":api.seed_for(candidate,fixture),"state":state,"field":field}
+
+# The real CPU runner owns its finished signal. No public method accepts
+# scores or reports. A stale slot, replaced App, or canceled runner cannot pay.
+static func start_installed_academy_d2_cpu(app: Variant,expected: PackedByteArray,done: Callable) -> bool:
+	if not _academy_d1_app(app,expected) or not done.is_valid() or is_instance_valid(app.lab) \
+			or is_instance_valid(app.ai_runner) or not _academy_d2_match.is_empty() \
+			or not _academy_d2_cpu.is_empty() or not _academy_d1_cpu.is_empty(): return false
+	var progress:=read_installed_academy_d2_opening_progress(expected)
+	var frame: Variant=Owner._bytes_value(expected)
+	if progress.is_empty() or not frame is Dictionary: return false
+	var cpu:=_academy_d2_opening_cpu_job(frame,progress)
+	if cpu.is_empty() or not _matches(expected): return false
+	var runner: Node=Adapter.runner("ordinary").new()
+	var lease: RefCounted=RefCounted.new()
+	_academy_d2_cpu={"lease":lease,"app":weakref(app),"runner":weakref(runner),"expected":expected.duplicate(),
+		"row":cpu.row,"pending":cpu.pending,"done":done}
+	app.ai_runner=runner
+	app.add_child(runner)
+	runner.finished.connect(func(report: Dictionary): _finish_academy_d2_cpu(lease,report),CONNECT_ONE_SHOT)
+	runner.failed.connect(func(_problem: String): _finish_academy_d2_cpu(lease,{}),CONNECT_ONE_SHOT)
+	runner.tree_exiting.connect(func(): _finish_academy_d2_cpu(lease,{}),CONNECT_ONE_SHOT)
+	if runner.start(cpu.state,cpu.seed,cpu.field.id): return true
+	_finish_academy_d2_cpu(lease,{})
+	return false
+
+static func _finish_academy_d2_cpu(lease: RefCounted,report: Dictionary) -> void:
+	if lease==null or _academy_d2_cpu.get("lease")!=lease: return
+	var job:=_academy_d2_cpu
+	_academy_d2_cpu={}
+	var app: Variant=job.app.get_ref()
+	var runner: Node=job.runner.get_ref()
+	if not is_instance_valid(app) or not is_instance_valid(runner) or runner!=app.ai_runner: return
+	app.ai_runner=null
+	runner.queue_free()
+	var result: Dictionary={}
+	if not report.is_empty() and _academy_d1_app(app,job.expected) and not is_instance_valid(app.lab) \
+			and _academy_d2_match.is_empty() and _matches(job.expected):
+		var pending: Dictionary=job.pending.duplicate(true)
+		var row: Dictionary=job.row.duplicate()
+		row.report=report
+		pending.reports.append(row)
+		# The same exact write gate reprojects this actual report and ensures
+		# the saved prefix/hash still match before any atomic write.
+		result=_write_installed_academy_d2_opening(job.expected,pending,false)
+	if job.done.is_valid(): job.done.call(result)
+
+static func cancel_installed_academy_d2_cpu(app: Variant) -> void:
+	if _academy_d2_cpu.is_empty() or _academy_d2_cpu.app.get_ref()!=app: return
+	_finish_academy_d2_cpu(_academy_d2_cpu.lease,{})
+
+# An explicit separate action publishes the already-complete exact round
+# once. No managed result or CPU report can change during settlement.
+static func settle_installed_academy_d2_opening(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _academy_d1_app(app,expected) or is_instance_valid(app.lab) or is_instance_valid(app.ai_runner) \
+			or not _academy_d2_match.is_empty() or not _academy_d2_cpu.is_empty() or not _academy_d1_cpu.is_empty(): return {}
+	var progress:=read_installed_academy_d2_opening_progress(expected)
+	if progress.is_empty() or progress.paid or not progress.settle_ready: return {}
+	var frame: Variant=Owner._bytes_value(expected)
+	if not frame is Dictionary: return {}
+	var pending:=_decode_academy_d2_opening_evidence(frame)
+	return {} if pending.is_empty() else _write_installed_academy_d2_opening(expected,pending,true)
 
 # Do not invoke from the menu until normal Continue and Opening Day are
 # wired. Keep immutable predecessor first, then commit against exact slot.
