@@ -29,6 +29,7 @@ const SPONSOR_D3_EARNED_ARCHIVED: String="sponsorship-d3-earned-source-v1"
 const SPONSOR_D3_RETRY_ARCHIVED: String="sponsorship-d3-retry-source-v1"
 const SPONSOR_D4_EARNED_ARCHIVED: String="sponsorship-d4-earned-source-v1"
 const SPONSOR_D4_RETRY_ARCHIVED: String="sponsorship-d4-retry-source-v1"
+const EARNINGS_D1_ARCHIVED: String="earnings-base-title-to-d1-v1"
 const ACADEMY_UPPER_ARCHIVED: String="academy-upper-closed-transition-v1"
 const ACADEMY_D2_REPEAT: String="academy-d2-closed-repeat-v1"
 const ACADEMY_D2_PREVIEW: String="academy-d1-title-to-d2-preview-v1"
@@ -193,6 +194,16 @@ static func valid(value: Variant) -> bool:
 					or not value.lineage is String or not SeasonOwnership._whole(value.ordinal,4,ClubCareer.MAX_RUNS) \
 					or value.common_sequence!=value.ordinal-1 \
 					or origin.close_id!="%s:%d:close"%[value.lineage,int(value.ordinal)-1]: return false
+		elif value.version==3 and origin.get("kind")==EARNINGS_D1_ARCHIVED:
+			if not SeasonOwnership._keys(origin,["kind","ordered_sha256","close_id"]) \
+					or not value.lineage is String or not SeasonOwnership._whole(value.ordinal,4,ClubCareer.MAX_RUNS) \
+					or value.common_sequence!=value.ordinal-1 or not origin.ordered_sha256 is Array \
+					or origin.ordered_sha256.size()!=int(value.ordinal)-1 \
+					or origin.close_id!="%s:%d:close"%[value.lineage,int(value.ordinal)-1]: return false
+			var seen_earnings: Dictionary={}
+			for pin: Variant in origin.ordered_sha256:
+				if not sha(pin) or seen_earnings.has(pin): return false
+				seen_earnings[pin]=true
 		elif value.version==3 and origin.get("kind")==ACADEMY_UPPER_ARCHIVED:
 			if not SeasonOwnership._keys(origin,["kind","tier","repeat","sha256","close_id"]) or not sha(origin.sha256) \
 					or not SeasonOwnership._whole(origin.tier,3,4) or not origin.repeat is bool \
@@ -257,6 +268,17 @@ static func _equipment_ordered_origin(basis: Dictionary,origin: Dictionary,kind:
 
 # A structural tag only; the installed Store must re-derive the finished title.
 # Shape-only marker: it does not grant a title, live match, or save authority.
+static func earnings_d1_origin(basis: Dictionary) -> bool:
+	var origin: Variant=basis.get("archive_origin")
+	return basis.get("kind")==KIND and basis.get("version")==3 and origin is Dictionary and origin.get("kind")==EARNINGS_D1_ARCHIVED
+
+static func earnings_d1_basis(basis: Dictionary,pins: Array,source_close: String) -> Dictionary:
+	if not valid(basis) or basis.version!=1: return {}
+	var tagged:=basis.duplicate(true)
+	tagged.version=3
+	tagged.archive_origin={"kind":EARNINGS_D1_ARCHIVED,"ordered_sha256":pins.duplicate(),"close_id":source_close}
+	return tagged if valid(tagged) else {}
+
 static func detached_academy_d2(basis: Dictionary) -> bool:
 	var origin: Variant=basis.get("archive_origin")
 	return basis.get("kind")==KIND and basis.get("version")==3 and origin is Dictionary and origin.get("kind") in [ACADEMY_D2_PREVIEW,ACADEMY_D2_REPEAT]
@@ -599,6 +621,9 @@ static func archive_origin_kind(league: Variant) -> String:
 
 static func _archive_target(basis: Dictionary,build: SeasonBuild) -> bool:
 	if not basis.has("archive_origin"): return true
+	if earnings_d1_origin(basis):
+		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("earnings",1)) \
+			and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()
 	var academy_tier:=academy_forward_tier(basis)
 	if academy_tier>=2:
 		return ClubCareer.same(build._league_rules,academy_forward_rules(basis)) and build.d1_pricing_valid() \
