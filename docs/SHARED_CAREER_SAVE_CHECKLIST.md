@@ -128,3 +128,15 @@ submission was declined. A fresh Continue reopened the exact sponsor receipt
 and balance in 192.562 seconds; opening the same Shop
 showed it under active sponsors without a write. This qualifies purchase and
 durability only, not gameplay effects, later dates, performance or Mac.
+
+### Sponsorship D4 sponsored regular game
+
+Installed Linux QA continued the exact Cornerstone Concrete purchase.
+Round 2 accepted the normal Field setup and Anchor controls; the defensive
+position stayed locked after a real pitch. The managed score was
+19–20 (away–home). Both scheduled companions and
+one native payout settled; all six scores and 22 Season Cash
+reopened in 178.611 seconds with both slots unchanged.
+This qualifies the sponsor's selectable field lock, this regular fixture,
+and save/settlement. It does not qualify timed sponsor expiry, every later
+fixture, the last regular game, postseason, Season Close or macOS.
