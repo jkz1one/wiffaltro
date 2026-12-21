@@ -31,8 +31,9 @@ def derive(payload):
             start = code.index('\tif not value is Dictionary:')
             end = code.index('\n\nstatic func matches', start)
             code = code[:start] + (
-                '\treturn OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and value is Dictionary \\\n'
-                '\t\tand ClubCareer.same(value,LeagueRules.capture_tier("doubleheader",2))\n'
+                '\tif not OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") or not value is Dictionary: return false\n'
+                '\tvar tier: Variant=value.get("tier")\n'
+                '\treturn SeasonOwnership._whole(tier,2,4) and ClubCareer.same(value,LeagueRules.capture_tier("doubleheader",int(tier)))\n'
             ) + code[end:]
             code = replace(code, 'or state.away_team == null or state.home_team == null:', (
                 'or state.away_team == null or state.home_team == null:\n\t\treturn false\n'

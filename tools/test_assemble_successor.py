@@ -147,7 +147,11 @@ class AssemblyTests(unittest.TestCase):
         self.assertEqual(generated, derive(payload))
         self.assertEqual(set(generated), {D2 + name + '.gd' for name in PINS})
         self.assertIn(b'physical-doubleheader-d2-opening-v1', generated[D2 + 'physical_report.gd'])
-        self.assertIn(b'LeagueRules.capture_tier("doubleheader",2)', generated[D2 + 'physical_context.gd'])
+        context = generated[D2 + 'physical_context.gd']
+        self.assertIn(b'SeasonOwnership._whole(tier,2,4)', context)
+        self.assertIn(b'LeagueRules.capture_tier("doubleheader",int(tier))', context)
+        self.assertIn(b'scheduled_cpu(state.away_team.league_pair', context)
+        self.assertIn(b'wiffaltro_doubleheader_d1_compat_v1', context)
         payload[GENERAL + 'physical_context.gd'] += b'\n'
         with self.assertRaises(ValueError):
             derive(payload)
