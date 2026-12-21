@@ -39,6 +39,8 @@ const SPONSOR_D2_RETRY_ARCHIVE: String="common-ordinary-sponsorship-d2-retry-poi
 const SPONSOR_D2_RETRY_TRANSITION: String="common-ordinary-sponsorship-d2-retry-transition-v1"
 const SPONSOR_D3_EARNED_ARCHIVE: String="common-ordinary-sponsorship-d3-earned-pointer-v1"
 const SPONSOR_D3_EARNED_TRANSITION: String="common-ordinary-sponsorship-d3-earned-transition-v1"
+const SPONSOR_D4_EARNED_ARCHIVE: String="common-ordinary-sponsorship-d4-earned-pointer-v1"
+const SPONSOR_D4_EARNED_TRANSITION: String="common-ordinary-sponsorship-d4-earned-transition-v1"
 const SPONSOR_D1_CHAIN: String="common-sponsorship-champion-to-d1-predecessors-v1"
 const SPONSOR_D1_TRANSITION: String="common-sponsorship-champion-to-d1-transition-v1"
 const CROSS_KIND: String="common-ordinary-league-proposal-v1"
@@ -414,6 +416,23 @@ static func sponsorship_d3_archive_envelope(archive: Variant,transition: Variant
 		and transition.id=="%s:%d:next"%[basis.lineage,int(basis.ordinal)-1] \
 		and basis.archive_origin.sha256==archive.body_sha256
 
+# Detached archive envelope only. The exact source bytes and their paid D3
+# title must still be replayed by an independent reader before any admission.
+static func sponsorship_d4_archive_envelope(archive: Variant,transition: Variant) -> bool:
+	if not C.keys(archive,["kind","source","body_bytes","body_sha256"]) \
+			or archive.kind!=SPONSOR_D4_EARNED_ARCHIVE or not C.whole(archive.body_bytes,1,ACADEMY_REPEAT_MAX_BODY) \
+			or not Start.sha(archive.body_sha256): return false
+	var contract: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+	if not contract.valid_retry_page(archive.source) \
+			or not C.keys(transition,["kind","id","source","from","to","league","basis"]) \
+			or transition.kind!=SPONSOR_D4_EARNED_TRANSITION or transition.league!="sponsorship" \
+			or not Start.sha(transition.source) or not Start.valid(transition.basis) \
+			or not Start.detached_sponsorship_d4(transition.basis): return false
+	var basis: Dictionary=transition.basis
+	return transition.from==basis.ordinal-1 and transition.to==basis.ordinal \
+		and transition.id=="%s:%d:next"%[basis.lineage,int(basis.ordinal)-1] \
+		and basis.archive_origin.sha256==archive.body_sha256
+
 # D3 remains earned-only. Use the ordinary native codec and journal for the
 # regular dates, the exact native bracket and the fully paid terminal close.
 static func sponsorship_d3_opening_scope(owner) -> bool:
@@ -605,6 +624,31 @@ static func sponsorship_d3_title_preview(owner,source_sha: String) -> Dictionary
 	var seed: int=("ordinary:%s:%d:nextseed"%[state.lineage,ordinal+1]).hash() & 0x7fffffff
 	var basis:=Start.make(seed,state.lineage,ordinal+1,ordinal,Life.digest(bank),projection(owner))
 	var preview:=Start.bind_sponsorship_d3(basis,source_sha,entitlement.close)
+	return {} if preview.is_empty() else {"basis":preview,"entitlement":entitlement}
+
+# Preview only. Nothing can activate this draft or write an archive here.
+# Require the authenticated, fully paid D3 championship close, not just a title flag.
+static func sponsorship_d4_title_preview(owner,source_sha: String) -> Dictionary:
+	if not Start.sha(source_sha) or owner==null or owner.session==null \
+			or owner.session.champion!=0 or not sponsorship_d3_complete_scope(owner,owner.session) or not valid(owner): return {}
+	var state: Dictionary=owner.ordinary_state
+	var ordinal: int=int(state.ordinal)
+	var row: Dictionary=state.last_close
+	var bank: Dictionary=owner.common.aggregate
+	var fold: Dictionary=owner.common.get("last_fold",{})
+	if state.status!="closed" or ordinal<5 or ordinal>=ClubCareer.MAX_RUNS \
+			or owner.common.sequence!=ordinal or owner.common.get("cursors",{}).get("ordinary")!=ordinal \
+			or row.get("reason")!="complete" or row.get("first_title")!=true \
+			or row.get("league")!="sponsorship" or row.get("tier")!=3 \
+			or bank.titles.get(Progress.ClubLeagueCareer.title_key("sponsorship",2),false)!=true \
+			or fold.get("side")!="ordinary" or fold.get("ordinal")!=ordinal or fold.get("sequence")!=ordinal \
+			or fold.get("id")!=row.get("id") or fold.get("source")!=row.get("session_sha256") \
+			or fold.get("aggregate_sha256")!=Life.digest(bank) or not C.same(fold.get("receipt"),row.get("receipt")): return {}
+	var entitlement:=Progress.earned_next_tier(owner.session,"sponsorship",4,row.id,row.session_sha256,row.receipt,bank)
+	if entitlement.is_empty(): return {}
+	var seed: int=("ordinary:%s:%d:nextseed"%[state.lineage,ordinal+1]).hash() & 0x7fffffff
+	var basis:=Start.make(seed,state.lineage,ordinal+1,ordinal,Life.digest(bank),projection(owner))
+	var preview:=Start.bind_sponsorship_d4(basis,source_sha,entitlement.close)
 	return {} if preview.is_empty() else {"basis":preview,"entitlement":entitlement}
 
 static func sponsorship_d2_retry_available(owner) -> bool:
