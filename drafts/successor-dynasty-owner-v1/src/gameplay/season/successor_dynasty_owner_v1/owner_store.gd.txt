@@ -3564,6 +3564,40 @@ static func settle_installed_academy_d2_opening(app: Variant,expected: PackedByt
 	var pending:=_decode_academy_d2_opening_evidence(frame)
 	return {} if pending.is_empty() else _write_installed_academy_d2_opening(expected,pending,true)
 
+# Cold Continue authority runs in the existing read-only child. The
+# source descriptor includes no caller-supplied path, owner, or result.
+static func _installed_academy_d2_read_source(worker: bool=false) -> Dictionary:
+	if saving or _ticket!=null: return {}
+	if worker:
+		if not _installed_dugout_d1_read_worker() or _installed_paths_blocked() \
+				or not _base_archive_absent(INSTALLED_PATH+".tmp") \
+				or not _base_archive_absent(INSTALLED_PATH+INSTALLED_BACKUP_STAGE): return {}
+	elif not _installed_dugout_d1_lane(): return {}
+	var slot:=_base_archive_member(INSTALLED_PATH)
+	if slot.is_empty() or not slot.present: return {}
+	var bytes:=_installed_payload(slot.bytes)
+	if bytes.is_empty() or bytes.size()>ACADEMY_D2_OPENING_LIMIT: return {}
+	var frame: Variant=Owner._bytes_value(bytes)
+	if not _academy_d2_opening_shape(frame) \
+			and (bytes.size()>ACADEMY_D2_DRAFT_LIMIT or not _academy_d2_draft_shape(frame)): return {}
+	var archive: Dictionary=frame.archive
+	if archive.source.source_sha256.is_empty(): return {}
+	return {"bytes":bytes,"pin":archive.source.source_sha256,"frame":frame}
+
+# Pure verification. The installed child replays the exact predecessor and
+# the current archive-referenced frame. It never opens a lab or writes slots.
+static func _verify_academy_d2_cold_frame(source: Dictionary) -> bool:
+	var frame: Variant=source.get("frame")
+	var is_opening:=_academy_d2_opening_shape(frame)
+	if not is_opening and not _academy_d2_draft_shape(frame): return false
+	if source.get("pin")!=frame.archive.source.source_sha256: return false
+	var earned:=_archived_academy_d2_earned(frame.archive)
+	if earned.is_empty() or not Codec.same(earned.basis,frame.basis): return false
+	return not _replay_academy_d2_opening(frame).is_empty() if is_opening else _replay_academy_d2_draft(frame)!=null
+
+static func worker_verify_academy_d2_frame(source: Dictionary) -> bool:
+	return _installed_dugout_d1_read_worker() and _verify_academy_d2_cold_frame(source)
+
 # Do not invoke from the menu until normal Continue and Opening Day are
 # wired. Keep immutable predecessor first, then commit against exact slot.
 static func write_installed_academy_d2_draft(expected: PackedByteArray) -> Dictionary:
