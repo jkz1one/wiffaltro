@@ -29,6 +29,7 @@ const SPONSOR_D3_EARNED_ARCHIVED: String="sponsorship-d3-earned-source-v1"
 const SPONSOR_D3_RETRY_ARCHIVED: String="sponsorship-d3-retry-source-v1"
 const SPONSOR_D4_EARNED_ARCHIVED: String="sponsorship-d4-earned-source-v1"
 const SPONSOR_D4_RETRY_ARCHIVED: String="sponsorship-d4-retry-source-v1"
+const EARNINGS_UPPER_ARCHIVED: String="earnings-upper-tier-archive-v1"
 const EARNINGS_D1_ARCHIVED: String="earnings-base-title-to-d1-v1"
 const ACADEMY_UPPER_ARCHIVED: String="academy-upper-closed-transition-v1"
 const ACADEMY_D2_REPEAT: String="academy-d2-closed-repeat-v1"
@@ -194,9 +195,11 @@ static func valid(value: Variant) -> bool:
 					or not value.lineage is String or not SeasonOwnership._whole(value.ordinal,4,ClubCareer.MAX_RUNS) \
 					or value.common_sequence!=value.ordinal-1 \
 					or origin.close_id!="%s:%d:close"%[value.lineage,int(value.ordinal)-1]: return false
-		elif value.version==3 and origin.get("kind")==EARNINGS_D1_ARCHIVED:
-			if not SeasonOwnership._keys(origin,["kind","ordered_sha256","close_id"]) \
-					or not value.lineage is String or not SeasonOwnership._whole(value.ordinal,4,ClubCareer.MAX_RUNS) \
+		elif value.version==3 and origin.get("kind") in [EARNINGS_D1_ARCHIVED,EARNINGS_UPPER_ARCHIVED]:
+			var upper: bool=origin.kind==EARNINGS_UPPER_ARCHIVED
+			if not SeasonOwnership._keys(origin,["kind","ordered_sha256","close_id","tier"] if upper else ["kind","ordered_sha256","close_id"]) \
+					or (upper and not SeasonOwnership._whole(origin.tier,2,4)) \
+					or not value.lineage is String or not SeasonOwnership._whole(value.ordinal,3+int(origin.get("tier",1)),ClubCareer.MAX_RUNS) \
 					or value.common_sequence!=value.ordinal-1 or not origin.ordered_sha256 is Array \
 					or origin.ordered_sha256.size()!=int(value.ordinal)-1 \
 					or origin.close_id!="%s:%d:close"%[value.lineage,int(value.ordinal)-1]: return false
@@ -272,11 +275,20 @@ static func earnings_d1_origin(basis: Dictionary) -> bool:
 	var origin: Variant=basis.get("archive_origin")
 	return basis.get("kind")==KIND and basis.get("version")==3 and origin is Dictionary and origin.get("kind")==EARNINGS_D1_ARCHIVED
 
-static func earnings_d1_basis(basis: Dictionary,pins: Array,source_close: String) -> Dictionary:
-	if not valid(basis) or basis.version!=1: return {}
+static func earnings_forward_tier(basis: Dictionary) -> int:
+	if earnings_d1_origin(basis): return 1
+	var origin: Variant=basis.get("archive_origin")
+	if basis.get("kind")!=KIND or basis.get("version")!=3 or not origin is Dictionary \
+			or origin.get("kind")!=EARNINGS_UPPER_ARCHIVED or not SeasonOwnership._whole(origin.get("tier"),2,4): return 0
+	return int(origin.tier)
+
+static func earnings_d1_basis(basis: Dictionary,pins: Array,source_close: String,tier: int=1) -> Dictionary:
+	if not valid(basis) or basis.version!=1 or tier not in [1,2,3,4]: return {}
 	var tagged:=basis.duplicate(true)
 	tagged.version=3
-	tagged.archive_origin={"kind":EARNINGS_D1_ARCHIVED,"ordered_sha256":pins.duplicate(),"close_id":source_close}
+	tagged.archive_origin={"kind":EARNINGS_D1_ARCHIVED if tier==1 else EARNINGS_UPPER_ARCHIVED,
+		"ordered_sha256":pins.duplicate(),"close_id":source_close}
+	if tier>1: tagged.archive_origin.tier=tier
 	return tagged if valid(tagged) else {}
 
 static func detached_academy_d2(basis: Dictionary) -> bool:
@@ -621,9 +633,11 @@ static func archive_origin_kind(league: Variant) -> String:
 
 static func _archive_target(basis: Dictionary,build: SeasonBuild) -> bool:
 	if not basis.has("archive_origin"): return true
-	if earnings_d1_origin(basis):
-		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("earnings",1)) \
-			and build.d1_pricing_valid() and not build.d3_sponsors_valid() and not build.d4_sponsors_valid()
+	var earnings_tier:=earnings_forward_tier(basis)
+	if earnings_tier>0:
+		return ClubCareer.same(build._league_rules,LeagueRules.capture_tier("earnings",earnings_tier)) \
+			and build.d1_pricing_valid() and build.d3_sponsors_valid()==(earnings_tier==3) \
+			and build.d4_sponsors_valid()==(earnings_tier==4)
 	var academy_tier:=academy_forward_tier(basis)
 	if academy_tier>=2:
 		return ClubCareer.same(build._league_rules,academy_forward_rules(basis)) and build.d1_pricing_valid() \
