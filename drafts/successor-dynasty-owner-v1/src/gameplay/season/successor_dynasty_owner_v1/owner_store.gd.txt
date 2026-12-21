@@ -19,6 +19,8 @@ const ACADEMY_D1_FRAME_KIND := "installed-forward-academy-d1-initial-draft-v1"
 const ACADEMY_D1_FRAME_LIMIT := 512*1024
 const ACADEMY_D2_DRAFT_KIND := "installed-forward-academy-d2-draft-v1"
 const ACADEMY_D2_DRAFT_LIMIT := 512*1024
+const ACADEMY_D2_OPENING_LIMIT := 2*1024*1024
+const ACADEMY_D2_OPENING_EVIDENCE_LIMIT := 1024*1024
 const ACADEMY_D1_REGULAR_LIMIT := 6*1024*1024
 const INSTALLED_DUGOUT_D4_DRAFT_VERSION := 24
 const INSTALLED_DUGOUT_D4_OPENING_VERSION := 25
@@ -3313,6 +3315,86 @@ static func read_installed_academy_d2_opening(expected: PackedByteArray) -> Dict
 	if view.is_empty() or not _matches(expected): return {}
 	return {"bytes":admitted.bytes,"basis":admitted.basis,"credits":admitted.credits,
 		"pins":admitted.pins,"draft":admitted.draft,"fixture":view.fixture,"match":view.match}
+
+# Opening Day adds one bounded v2 frame. The v1 draft stays byte-for-byte
+# compatible; no generic Career hydration or cross-tier report is admitted.
+static func _academy_d2_opening_frame(draft_frame: Dictionary,pending: Dictionary,paid: bool) -> Dictionary:
+	if not _academy_d2_draft_shape(draft_frame) or draft_frame.picks.size()!=4 or not Codec.primitive(pending):
+		return {}
+	var evidence:=preload("res://src/gameplay/season/successor_live_play_v1/evidence_boundary.gd")
+	var catalog:=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
+	if not evidence.pending_shape(pending,LeagueRules.capture_tier("academy",2),catalog.game_signature()) \
+			or pending.human[0]!=0 or pending.reports.size()>2 or (paid and pending.reports.size()!=2): return {}
+	for i: int in pending.reports.size():
+		if pending.reports[i].fixture!=i+1: return {}
+	# Native JSON round trips can move an exact stamina/physics number by
+	# one bit. Keep the existing atomic JSON envelope, but encode only its
+	# bounded, object-free evidence payload with Godot's exact Variant codec.
+	var encoded:=var_to_bytes(pending)
+	if encoded.is_empty() or encoded.size()>ACADEMY_D2_OPENING_EVIDENCE_LIMIT: return {}
+	var frame:=draft_frame.duplicate(true)
+	frame.version=2
+	frame.opening={"evidence":Marshalls.raw_to_base64(encoded),"paid":paid}
+	return frame
+
+static func _academy_d2_opening_base(frame: Dictionary) -> Dictionary:
+	return _academy_d2_draft_frame(frame.archive,frame.basis,frame.picks)
+
+# Check the bounded JSON envelope before any evidence decoding or replay.
+static func _academy_d2_opening_shape(value: Variant) -> bool:
+	if not Codec.keys(value,["kind","version","archive","basis","picks","opening"]) \
+			or value.kind!=ACADEMY_D2_DRAFT_KIND or not Codec.whole(value.version,2,2) \
+			or not value.archive is Dictionary or not value.basis is Dictionary or not value.picks is Array \
+			or not Codec.keys(value.opening,["evidence","paid"]) or not value.opening.evidence is String \
+			or not value.opening.paid is bool or value.picks.size()!=4: return false
+	var wire: String=value.opening.evidence
+	return not wire.is_empty() and wire.length()<=4*ceili(float(ACADEMY_D2_OPENING_EVIDENCE_LIMIT)/3.0) \
+		and wire.length()%4==0 and not _academy_d2_opening_base(value).is_empty()
+
+static func _decode_academy_d2_opening_evidence(frame: Dictionary) -> Dictionary:
+	if not _academy_d2_opening_shape(frame): return {}
+	var text: String=frame.opening.evidence
+	var bytes:=Marshalls.base64_to_raw(text)
+	if bytes.is_empty() or bytes.size()>ACADEMY_D2_OPENING_EVIDENCE_LIMIT or Marshalls.raw_to_base64(bytes)!=text: return {}
+	# bytes_to_var never permits object construction. The native evidence
+	# contract plus byte-for-byte rebuild rejects extra/trailing values.
+	var decoded: Variant=bytes_to_var(bytes)
+	if not decoded is Dictionary or not Codec.primitive(decoded) or var_to_bytes(decoded)!=bytes: return {}
+	var exact:=_academy_d2_opening_frame(_academy_d2_opening_base(frame),decoded,frame.opening.paid)
+	return decoded if not exact.is_empty() and Codec.same(exact,frame) else {}
+
+static func _replay_academy_d2_opening(frame: Dictionary) -> Dictionary:
+	if not _academy_d2_opening_shape(frame): return {}
+	var draft:=_replay_academy_d2_draft(_academy_d2_opening_base(frame))
+	if draft==null: return {}
+	var pending:=_decode_academy_d2_opening_evidence(frame)
+	if pending.is_empty(): return {}
+	var projection: Dictionary=draft.project_academy_d2_opening(pending)
+	if not projection.has("candidate"): return {}
+	var needs_cpu: bool=pending.reports.size()<2
+	if needs_cpu:
+		if frame.opening.paid or projection.get("fixture",{}).get("id")!=pending.reports.size()+1: return {}
+	elif projection.has("fixture"):
+		return {}
+	var published: SeasonState=projection.candidate if frame.opening.paid else draft
+	return {"session":published,"paid":frame.opening.paid,"settle_ready":not needs_cpu and not frame.opening.paid,
+		"next_cpu":projection.get("fixture",{}).duplicate(true)}
+
+# Open only the exact installed bytes and independently reconstructed
+# archived Academy D1 title. A v2 held frame never displays provisional Cash.
+static func read_installed_academy_d2_opening_progress(expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_lane() or saving or _ticket!=null or expected.is_empty() \
+			or expected.size()>ACADEMY_D2_OPENING_LIMIT or not _matches(expected): return {}
+	var frame: Variant=Owner._bytes_value(expected)
+	if not _academy_d2_opening_shape(frame): return {}
+	var earned:=_archived_academy_d2_earned(frame.archive)
+	if earned.is_empty() or not Codec.same(earned.basis,frame.basis) or not _matches(expected): return {}
+	var result:=_replay_academy_d2_opening(frame)
+	if result.is_empty() or not _matches(expected): return {}
+	result.bytes=expected.duplicate()
+	result.credits=int(earned.aggregate.currency)
+	result.pins=earned.pins
+	return result
 
 # Do not invoke from the menu until normal Continue and Opening Day are
 # wired. Keep immutable predecessor first, then commit against exact slot.
