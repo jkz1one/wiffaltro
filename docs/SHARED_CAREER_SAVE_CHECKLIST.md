@@ -104,3 +104,16 @@ With the sequential reader, first strict Continue reopened it in 125.827 s
 with both slots byte-identical. A separate synthetic copy missing an older
 required page was refused without changing either slot. This qualifies the
 championship reopen, not a fast first load, title banking, D2 gameplay or Mac.
+
+### Sponsorship D4 Opening Day
+
+Installed Linux QA continued the exact D4 draft earned from the banked D3
+championship. Opening Day accepted native batting and pitching controls;
+the managed score was 13–3 (away–home). The managed
+hold and its two scheduled CPU companions stayed unpaid until settlement.
+Settlement restored all three exact scores, paid 16 Season Cash
+once, and kept the roster and 1,589 Club Credits intact. A fresh installed
+process reopened the paid save in 158.227 seconds and
+left both slots unchanged. Repeating settlement did not change the balance.
+This is qualification of Opening Day only, not a fast-load, Shop, later D4
+fixtures, public D4 entry, Season Close, Dynasty, or macOS claim.
