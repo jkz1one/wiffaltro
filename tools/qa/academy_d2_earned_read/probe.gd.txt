@@ -56,6 +56,11 @@ func _launch() -> void:
 		if not _exercise_scramble_terminal_close(owner,basis,projection): return
 		get_tree().quit()
 		return
+	var scramble_physical: String=OS.get_environment("WIFFALTRO_SCRAMBLE_UPPER_PHYSICAL")
+	if scramble_physical in ["2","3","4"]:
+		if not await _exercise_scramble_physical(owner,basis,projection,int(scramble_physical)): return
+		get_tree().quit()
+		return
 	var earnings_physical: String=OS.get_environment("WIFFALTRO_EARNINGS_UPPER_PHYSICAL")
 	if OS.get_environment("WIFFALTRO_EARNINGS_UPPER_QA")=="1" or earnings_physical in ["2","3","4"]:
 		if not await _exercise_earnings_upper(owner,basis,projection,int(earnings_physical)): return
@@ -282,6 +287,7 @@ const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/ap
 
 func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,initial_frame: Dictionary,
 		opening_paid: Dictionary={},upper_tier: int=0,earnings: bool=false) -> bool:
+	var scramble: bool=draft.league_rules.get("league")=="scramble"
 	var field: FieldDefinition=QARuntime.field_for_fixture(fixture,draft)
 	var batting_side: TeamMatchState=state.home_team if fixture.home==0 else state.away_team
 	if not _ok(field!=null and not state.sure_shot.evidence_current(batting_side).is_empty(),
@@ -339,11 +345,16 @@ func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,
 	if not opening_paid.is_empty() and not _retain_round2_capture(pending): return false
 	if upper_tier>0 and not _retain_academy_upper_opening(pending,upper_tier): return false
 	if earnings and not _retain_earnings_opening(pending,int(draft.league_rules.tier)): return false
-	for id: int in [int(fixture.id)+1,int(fixture.id)+2]:
+	if scramble and not _retain_scramble_opening(pending,int(draft.league_rules.tier)): return false
+	return await _exercise_opening_cpu(draft,fixture,initial_frame,opening_paid,upper_tier,earnings,pending,scramble)
+
+func _exercise_opening_cpu(draft: SeasonState,fixture: Dictionary,initial_frame: Dictionary,opening_paid: Dictionary,
+		upper_tier: int,earnings: bool,pending: Dictionary,scramble: bool=false) -> bool:
+	for id: int in range(int(fixture.id)+1+pending.reports.size(),int(fixture.id)+3):
 		var projected: Dictionary
-		if earnings:
+		if earnings or scramble:
 			draft.physical.pending=pending.duplicate(true)
-			projected=QAStore.EarnedNamedBase.Equipment.opening_job(draft)
+			projected=QAStore._standard_scramble_opening_projection(draft) if scramble else QAStore.EarnedNamedBase.Equipment.opening_job(draft)
 			draft.physical.pending={}
 		else:
 			projected=draft.project_academy_d2_regular(pending)
@@ -372,8 +383,10 @@ func _exercise_opening(draft: SeasonState,state: MatchState,fixture: Dictionary,
 		if not opening_paid.is_empty() and not _retain_round2_capture(pending): return false
 		if upper_tier>0 and not _retain_academy_upper_opening(pending,upper_tier): return false
 		if earnings and not _retain_earnings_opening(pending,int(draft.league_rules.tier)): return false
+		if scramble and not _retain_scramble_opening(pending,int(draft.league_rules.tier)): return false
 		printerr("ACADEMY_D2_PHYSICAL_CPU_CAPTURE ",id)
 	if earnings: return _verify_earnings_paid_opening(draft,pending,fixture)
+	if scramble: return _verify_scramble_paid_opening(draft,pending,fixture)
 	if upper_tier>0: return _single_academy_opening_replay(initial_frame,pending,upper_tier)
 	if not opening_paid.is_empty(): return _verify_academy_d2_round2(opening_paid,pending)
 	# Preserve the real synthetic evidence before checking its new save-frame
@@ -1172,6 +1185,73 @@ func _exercise_earnings_upper(owner: RefCounted,context: Dictionary,projection: 
 			"upper Earnings test leaves all saves alone"): return false
 	printerr("EARNINGS_D2_D3_D4_NATIVE_DRAFT_AUTHORITY_BOUNDARY_PASS")
 	return true
+
+func _retain_scramble_opening(pending: Dictionary,tier: int) -> bool:
+	var path: String="user://scramble-d%d-opening-proof-%d.variant"%[tier,pending.reports.size()]
+	if FileAccess.file_exists(path) or not QACodec.primitive(pending): return false
+	var file:=FileAccess.open(path,FileAccess.WRITE)
+	if file==null: return false
+	file.store_var(pending,false)
+	file.flush()
+	var status:=file.get_error()
+	file.close()
+	printerr("SCRAMBLE_D",tier,"_OPENING_CAPTURE_",pending.reports.size())
+	return status==OK and not FileAccess.get_sha256(path).is_empty()
+
+func _verify_scramble_paid_opening(draft: SeasonState,pending: Dictionary,fixture: Dictionary) -> bool:
+	var codecs:=pending.duplicate(true)
+	for i: int in pending.reports.size():
+		var bytes:=QAStore._standard_scramble_draft_wire(pending.reports[i])
+		var row:=QAStore._standard_scramble_cpu_page(bytes,i+1)
+		if not _ok(not row.is_empty(),"exact current Scramble CPU page"): return false
+		codecs.reports[i]=row
+	draft.physical.pending=codecs
+	var step:=QAStore._standard_scramble_opening_projection(draft)
+	var paid: SeasonState=step.get("candidate")
+	var receipt:=QAStore._standard_scramble_opening_paid(draft,paid) if paid!=null and not step.has("fixture") else {}
+	draft.physical.pending={}
+	if not _ok(not receipt.is_empty(),"Scramble managed and both physical CPU results produce a canonical payout receipt"): return false
+	var club_home: bool=fixture.home==0
+	var ours: int=int(pending.human[2] if club_home else pending.human[1])
+	var opponents: int=int(pending.human[1] if club_home else pending.human[2])
+	var expected_cash:=LeagueRules.game_income(draft.league_rules,ours>opponents)
+	var fork: SeasonState=paid.fork_live()
+	if not _ok(paid.cash()==expected_cash and paid.results.size()==3 and paid.round_index==1
+			and paid.build._bank.view().rewards.size()==1 and draft.cash()==0 and draft.results.is_empty()
+			and fork!=null and fork.cash()==expected_cash and ClubCareer.same(fork.results,paid.results)
+			and QAStore._standard_scramble_opening_projection(paid).is_empty()
+			and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),
+			"Scramble paid once; typed clone holds three scores; unauthenticated Career slot absent"): return false
+	printerr("SCRAMBLE_D",int(draft.league_rules.tier),"_PHYSICAL_PAID_PASS club=",ours," opponent=",opponents," cash=",expected_cash," scores=3")
+	return true
+
+func _exercise_scramble_physical(owner: RefCounted,context: Dictionary,projection: Dictionary,tier: int) -> bool:
+	var ordinal: int=3+tier
+	var close_id: String="%s:%d:close"%[context.lineage,ordinal-1]
+	var basis:=QAStart.make(63131+tier,context.lineage,ordinal,ordinal-1,context.common_sha256,projection)
+	var tagged:=QAStart.scramble_forward_basis(basis,"synthetic Scramble close for isolated play".sha256_text(),close_id,tier)
+	var draft: SeasonState=QARuntime.create_scramble_forward_draft(tagged)
+	if not _ok(draft!=null and draft.cash()==0,"fresh native Scramble draft for controlled physical QA only"): return false
+	for i: int in range(4):
+		if not _ok(not draft.offers().is_empty() and draft.choose_player(draft.offers()[0]),"known legal native Scramble pick"): return false
+	var fixture:=draft.pending_fixture().duplicate(true)
+	var resume: String=OS.get_environment("WIFFALTRO_SCRAMBLE_OPENING_RESUME")
+	if resume in ["0","1","2"]:
+		var path: String="user://scramble-d%d-opening-proof-%s.variant"%[tier,resume]
+		var file:=FileAccess.open(path,FileAccess.READ)
+		if not _ok(file!=null and file.get_length()>4 and file.get_length()<=1048576,"read exact existing generated opening only"): return false
+		var length:=file.get_32()
+		var native:=file.get_buffer(length) if length==file.get_length()-4 else PackedByteArray()
+		file.close()
+		var row: Variant=bytes_to_var(native)
+		if not _ok(row is Dictionary and QACodec.primitive(row) and var_to_bytes(row)==native
+				and QACodec.keys(row,["human","reports"]) and row.human is Array and row.human.size()==13
+				and row.reports is Array and row.reports.size()==int(resume),"exact bounded synthetic capture"): return false
+		return await _exercise_opening_cpu(draft,fixture,{},{},0,false,row,true)
+	var state: MatchState=draft.make_match()
+	if not _ok(state!=null and state.sure_shot.enable_current_evidence() and owner.session!=draft,
+			"actual Scramble matchup, not a prior Career session"): return false
+	return await _exercise_opening(draft,state,fixture,{})
 
 func _exercise_scramble_terminal_close(owner: RefCounted,context: Dictionary,projection: Dictionary) -> bool:
 	var before: Dictionary=QAAdapter.capture("ordinary",owner.session)
