@@ -415,7 +415,7 @@ static func sponsorship_d3_archive_envelope(archive: Variant,transition: Variant
 		and basis.archive_origin.sha256==archive.body_sha256
 
 # D3 remains earned-only. Use the ordinary native codec and journal for the
-# regular dates and their native bracket handoff; postseason play and Close stay gated.
+# regular dates and the exact native bracket. Season Close remains gated.
 static func sponsorship_d3_opening_scope(owner) -> bool:
 	if owner==null or owner.active!="ordinary" or owner.session==null or not owner.paused.is_empty() \
 			or not owner._missing_dynasty(owner) or not owner.migration_v3.is_empty() \
@@ -438,18 +438,26 @@ static func sponsorship_d3_opening_scope(owner) -> bool:
 		return picks==4 and season.phase==SeasonState.Phase.REGULAR and season.pending_fixture().get("id")==0 \
 			and (pending.is_empty() or (C.keys(pending,["human","reports"]) and pending.human is Array \
 				and pending.human.size()==13 and pending.human[0]==0 and pending.reports is Array and pending.reports.size()<=2))
-	# Game 10 hands off to the native bracket. A missed berth may
-	# complete CPU-only; neither route banks a title here.
+	# Let the native ledger validate the paid bracket and exact fixture IDs.
+	# Held human/CPU proofs use the same normal capture/restore codec.
 	if season.round_index==10:
-		if picks!=4 or season.player_results.size()!=10 or not pending.is_empty() \
-				or season.physical.projecting or season.build.pack_pending(): return false
-		if season.phase==SeasonState.Phase.SEMIFINAL:
-			var fixture: Dictionary=season.pending_fixture()
-			if season.results.size()!=30 or not C.whole(fixture.get("id"),30,31) \
-					or not (fixture.get("home")==0 or fixture.get("away")==0): return false
-		elif season.phase!=SeasonState.Phase.COMPLETE or season.results.size()!=33: return false
+		if picks!=4 or season.build.pack_pending(): return false
 		var native_progress: Script=load("res://src/gameplay/season/successor_live_play_v1/progress.gd")
-		return native_progress._sponsorship_d3_playoff_counts_scope(season)
+		if not native_progress._sponsorship_d3_playoff_counts_scope(season): return false
+		if season.phase==SeasonState.Phase.COMPLETE:
+			return pending.is_empty() and not season.physical.projecting
+		if season.phase not in [SeasonState.Phase.SEMIFINAL,SeasonState.Phase.FINAL]: return false
+		var fixture: Dictionary=season.pending_fixture()
+		var expected: bool=C.whole(fixture.get("id"),30,31) if season.phase==SeasonState.Phase.SEMIFINAL else fixture.get("id")==32
+		if not expected or not (fixture.get("home")==0 or fixture.get("away")==0): return false
+		if pending.is_empty(): return true
+		if not C.keys(pending,["human","reports"]) or not (pending.human is Array) \
+				or pending.human.size()!=13 or pending.human[0]!=fixture.id or not (pending.reports is Array): return false
+		if not C.whole(pending.human[1],0,9999) or not C.whole(pending.human[2],0,9999) or pending.human[1]==pending.human[2]: return false
+		if season.phase==SeasonState.Phase.FINAL: return pending.reports.is_empty()
+		var won: bool=SeasonState._winner({"away":fixture.away,"home":fixture.home, \
+			"away_runs":pending.human[1],"home_runs":pending.human[2]})==0
+		return pending.reports.size()<=(1 if won else 2)
 	# The shared codec checks the exact scheduled fixtures, reward ledger,
 	# settled physical reports and native Shop journal on capture/restore.
 	if not C.whole(season.round_index,1,9) or picks!=4 or season.phase!=SeasonState.Phase.REGULAR \
