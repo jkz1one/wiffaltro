@@ -2373,6 +2373,37 @@ func _open_installed_academy(candidate: RefCounted,expected: PackedByteArray) ->
 # Candidate lane: the earned handoff and actions stay off the public League
 # screen until the rest of the season can continue. A valid existing frame
 # can still use the installed Continue verifier instead of generic restore.
+# Recognize already persisted Academy D2 data without offering a new
+# D2 league start or a misleading route past Opening Day.
+func _begin_installed_academy_d2_read(expected: PackedByteArray) -> bool:
+	if expected.is_empty() or Store.raw()!=expected or installed_dugout_d1_reading() \
+			or career_owner!=null or season!=null or is_instance_valid(lab): return false
+	_installed_dugout_d1_epoch+=1
+	var reader:=InstalledD1Reader.new()
+	_installed_dugout_d1_reader=reader
+	add_child(reader)
+	reader.completed.connect(_finish_installed_academy_d2_read.bind(reader,_installed_dugout_d1_epoch,expected),CONNECT_ONE_SHOT)
+	notice="Checking your Academy D2 save. Nothing is being written."
+	show_season()
+	if not reader.start_academy_d2_cold(expected):
+		_finish_installed_academy_d2_read("refused",reader,_installed_dugout_d1_epoch,expected)
+	return true
+
+func _finish_installed_academy_d2_read(outcome: String,reader: Node,epoch: int,expected: PackedByteArray) -> void:
+	if reader!=_installed_dugout_d1_reader or epoch!=_installed_dugout_d1_epoch: return
+	_busy=true
+	var view:=Store.adopt_installed_academy_d2_read(reader,expected) if outcome=="verified" else {}
+	_drop_installed_dugout_d1()
+	_open_installed_dugout_d1(view)
+	_busy=false
+	if view.is_empty(): notice="Academy D2 save could not be verified. Neither save file was changed."
+	show_season()
+
+func leave_installed_academy_d2_read() -> void:
+	if _busy or installed_dugout_d1_reading() or installed_dugout_d1_draft.get("state")!="academy_d2_read": return
+	_open_installed_dugout_d1({})
+	show_season()
+
 func _begin_installed_academy_d1(expected: PackedByteArray) -> bool:
 	if expected.is_empty() or Store.raw()!=expected or installed_dugout_d1_reading() \
 		or career_owner!=null or season!=null or is_instance_valid(lab): return false
@@ -2547,6 +2578,7 @@ func _continue_installed_dugout_d1() -> bool:
 	if Store.installed_standard_d1_header(expected): return _begin_installed_standard_d1(expected)
 	var value: Dictionary=Owner._bytes_value(expected)
 	if value.get("kind")==Store.ACADEMY_D1_FRAME_KIND: return _begin_installed_academy_d1(expected)
+	if Store.installed_academy_d2_header(expected): return _begin_installed_academy_d2_read(expected)
 	if value.get("kind") in [Store.INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND,Store.INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND]:
 		return _begin_standard_scramble_draft_read(expected)
 	if Store._installed_academy_history_shape(value): return _begin_installed_academy(expected)

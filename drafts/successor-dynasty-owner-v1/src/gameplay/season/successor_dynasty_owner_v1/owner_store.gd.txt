@@ -3595,6 +3595,36 @@ static func _verify_academy_d2_cold_frame(source: Dictionary) -> bool:
 	if earned.is_empty() or not Codec.same(earned.basis,frame.basis): return false
 	return not _replay_academy_d2_opening(frame).is_empty() if is_opening else _replay_academy_d2_draft(frame)!=null
 
+static func installed_academy_d2_header(expected: PackedByteArray) -> bool:
+	if expected.is_empty() or expected.size()>ACADEMY_D2_OPENING_LIMIT: return false
+	var frame: Variant=Owner._bytes_value(expected)
+	return _academy_d2_opening_shape(frame) or (expected.size()<=ACADEMY_D2_DRAFT_LIMIT and _academy_d2_draft_shape(frame))
+
+static func _academy_d2_read_view(expected: PackedByteArray,draft: SeasonState,credits: int,progress: Dictionary={}) -> Dictionary:
+	if draft==null or credits<0: return {}
+	var stage: String="draft" if draft.phase==SeasonState.Phase.DRAFT else "opening"
+	if not progress.is_empty():
+		if progress.get("paid",false): stage="paid"
+		elif progress.get("settle_ready",false): stage="settle_ready"
+		elif not progress.get("next_cpu",{}).is_empty(): stage="held"
+		else: return {}
+	return {"state":"academy_d2_read","stage":stage,"bytes":expected.duplicate(),"picks":draft.picks.duplicate(),
+		"credits":credits,"cash":draft.cash(),"scores":draft.results.size()}
+
+# This first Continue route is intentionally read-only. It checks the
+# genuine child and exact revision, then uses the existing strict reader;
+# a future resumable view may use the verified predecessor more cheaply.
+static func adopt_installed_academy_d2_read(reader: Node,expected: PackedByteArray) -> Dictionary:
+	if not is_instance_valid(reader) or reader.get_script()!=load("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd") \
+			or not reader.verified_academy_d2_revision(expected): return {}
+	var frame: Variant=Owner._bytes_value(expected)
+	var progress:=read_installed_academy_d2_opening_progress(expected) if _academy_d2_opening_shape(frame) else {}
+	var draft:=read_installed_academy_d2_draft(expected) if _academy_d2_draft_shape(frame) else {}
+	if not reader.verified_academy_d2_revision(expected): return {}
+	if not progress.is_empty(): return _academy_d2_read_view(expected,progress.session,progress.credits,progress)
+	if not draft.is_empty(): return _academy_d2_read_view(expected,draft.draft,draft.credits)
+	return {}
+
 static func worker_verify_academy_d2_frame(source: Dictionary) -> bool:
 	return _installed_dugout_d1_read_worker() and _verify_academy_d2_cold_frame(source)
 
