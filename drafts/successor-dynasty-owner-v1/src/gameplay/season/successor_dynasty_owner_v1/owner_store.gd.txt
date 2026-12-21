@@ -147,6 +147,7 @@ static var _installed_dugout_d1_bound: Dictionary={}
 static var _academy_d1_bound: Dictionary={}
 static var _academy_d1_match: Dictionary={}
 static var _academy_d1_cpu: Dictionary={}
+static var _academy_d2_match: Dictionary={}
 static var _dugout_d4_verified_carried_basis: Dictionary={}
 static var _installed_dugout_d1_play: Dictionary={}
 static var _installed_dugout_d1_cpu: Dictionary={}
@@ -1047,6 +1048,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 	return same
 
 static func _invalidate() -> void:
+	_academy_d2_match={}
 	_academy_d1_bound={}
 	_academy_d1_match={}
 	_d1_verified_shop={}
@@ -3395,6 +3397,88 @@ static func read_installed_academy_d2_opening_progress(expected: PackedByteArray
 	result.credits=int(earned.aggregate.currency)
 	result.pins=earned.pins
 	return result
+
+# Advance only one native opening state. A managed result establishes the
+# hold, a CPU report appends exactly one row, and paying cannot change rows.
+static func _advance_academy_d2_opening(current: Dictionary,pending: Dictionary,paid: bool) -> Dictionary:
+	if _academy_d2_draft_shape(current):
+		if paid or not pending.get("reports") is Array or not pending.reports.is_empty(): return {}
+		return _academy_d2_opening_frame(current,pending,false)
+	if not _academy_d2_opening_shape(current) or current.opening.paid: return {}
+	var prior:=_decode_academy_d2_opening_evidence(current)
+	var next:=_academy_d2_opening_frame(_academy_d2_opening_base(current),pending,paid)
+	if prior.is_empty() or next.is_empty() or not Codec.same(pending.human,prior.human): return {}
+	if paid:
+		return next if Codec.same(pending,prior) else {}
+	return next if pending.reports.size()==prior.reports.size()+1 \
+		and Codec.same(pending.reports.slice(0,prior.reports.size()),prior.reports) else {}
+
+# Do not call from a menu. The private writer needs the exact installed
+# predecessor and replays the serialized candidate before its atomic write.
+static func _write_installed_academy_d2_opening(expected: PackedByteArray,pending: Dictionary,paid: bool) -> Dictionary:
+	if not _installed_dugout_d1_lane() or saving or _ticket!=null or expected.is_empty() \
+			or expected.size()>ACADEMY_D2_OPENING_LIMIT or not _matches(expected): return {}
+	var current: Variant=Owner._bytes_value(expected)
+	if not current is Dictionary: return {}
+	var next:=_advance_academy_d2_opening(current,pending,paid)
+	if next.is_empty(): return {}
+	var earned:=_archived_academy_d2_earned(next.archive)
+	if earned.is_empty() or not Codec.same(earned.basis,next.basis) or not _matches(expected): return {}
+	var wire:=_native_materialize(next,true)
+	if wire.is_empty() or wire.bytes.size()>ACADEMY_D2_OPENING_LIMIT: return {}
+	var projected:=_replay_academy_d2_opening(wire.value)
+	if projected.is_empty() or projected.paid!=paid or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(wire.bytes,expected,false)
+	saving=false
+	if outcome!="not_renamed": _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	if not _matches(wire.bytes): return {"outcome":"renamed_unverified"}
+	projected.bytes=wire.bytes
+	projected.credits=int(earned.aggregate.currency)
+	projected.pins=earned.pins
+	return {"outcome":"saved","view":projected}
+
+# Use the existing integrated App identity check. Bind the exact authored
+# field, lab and session when opening, not an externally supplied object.
+static func open_installed_academy_d2_game(app: Variant,expected: PackedByteArray) -> bool:
+	if not _academy_d1_app(app,expected) or app.season!=null or is_instance_valid(app.lab) \
+			or is_instance_valid(app.ai_runner) or not _academy_d2_match.is_empty(): return false
+	var opening:=read_installed_academy_d2_opening(expected)
+	if opening.is_empty(): return false
+	var draft: SeasonState=opening.draft
+	var match_state: MatchState=opening.match
+	var field: FieldDefinition=Adapter.OrdinaryRuntime.field_for_fixture(opening.fixture,draft)
+	if field==null or not _matches(expected): return false
+	app.season=draft
+	app._fixture_id=int(opening.fixture.id)
+	app._open_match(match_state,opening.fixture.home==0,true,field.id)
+	if not is_instance_valid(app.lab): return false
+	_academy_d2_match={"app":weakref(app),"lab":weakref(app.lab),"state":match_state,"season":draft,
+		"bytes":expected.duplicate(),"fixture":opening.fixture,"field":field}
+	if installed_academy_d2_match_bound(app,expected): return true
+	_academy_d2_match={}
+	return false
+
+static func installed_academy_d2_match_bound(app: Variant,expected: PackedByteArray) -> bool:
+	var bound:=_academy_d2_match
+	if bound.is_empty() or not _academy_d1_app(app,expected) or bound.bytes!=expected \
+			or bound.app.get_ref()!=app or not is_instance_valid(app.lab) or bound.lab.get_ref()!=app.lab \
+			or app.season!=bound.season or app._fixture_id!=0 or not app._season_game: return false
+	var lab: PitchBatLab=app.lab
+	return lab._match_state==bound.state and lab._field_definition==bound.field and lab._field_id==bound.field.id \
+		and lab._player_home==(bound.fixture.home==0) and Codec.same(app.season.pending_fixture(),bound.fixture) \
+		and Codec.same(bound.state.league_rules,LeagueRules.capture_tier("academy",2)) \
+		and bound.state.pitch_catalog==app.season.build.pitch_catalog_signature()
+
+static func retire_installed_academy_d2_match(app: Variant) -> void:
+	if not _academy_d2_match.is_empty() and _academy_d2_match.app.get_ref()==app: _academy_d2_match={}
+
+static func save_installed_academy_d2_game(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not installed_academy_d2_match_bound(app,expected) or not _matches(expected): return {}
+	var human: Array=Adapter.OrdinaryCapture._capture_bound(app,func(): return installed_academy_d2_match_bound(app,expected))
+	if human.is_empty() or not installed_academy_d2_match_bound(app,expected): return {}
+	return _write_installed_academy_d2_opening(expected,{"human":human,"reports":[]},false)
 
 # Do not invoke from the menu until normal Continue and Opening Day are
 # wired. Keep immutable predecessor first, then commit against exact slot.

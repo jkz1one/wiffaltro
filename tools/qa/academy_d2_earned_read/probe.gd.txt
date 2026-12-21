@@ -295,7 +295,32 @@ func _verify_opening_frames(draft: SeasonState,pending: Dictionary,initial_frame
 				"held Cash stays zero; missing installed authority refuses "+str(count)): return false
 		if count<2 and not _ok(QAStore._academy_d2_opening_frame(initial_frame,subset,true).is_empty(),
 				"incomplete round cannot be marked paid"): return false
-	var paid_frame:=QAStore._academy_d2_opening_frame(initial_frame,pending,true)
+	# Exact native transition, not direct construction: cold bytes at each
+	# held frontier, append one CPU result, and pay its unchanged evidence.
+	var advanced: Dictionary=initial_frame
+	for count: int in range(3):
+		var subset: Dictionary={"human":human,"reports":pending.reports.slice(0,count)}
+		var step:=QAStore._advance_academy_d2_opening(advanced,subset,false)
+		var wire:=QAStore._native_materialize(step,true)
+		if not _ok(not step.is_empty() and not wire.is_empty()
+				and QAStore._write_installed_academy_d2_opening(wire.bytes,subset,false).is_empty(),
+				"one append from exact prior; unearned writer refused "+str(count)): return false
+		if count<2 and not _ok(QAStore._advance_academy_d2_opening(step,subset,true).is_empty()
+				and QAStore._advance_academy_d2_opening(step,pending,true).is_empty(),
+				"cannot pay while reports are missing"): return false
+		advanced=QAOwner._bytes_value(wire.bytes)
+	var wrong_result:=pending.duplicate(true)
+	wrong_result.human[1]=int(wrong_result.human[1])+1
+	if not _ok(QAStore._advance_academy_d2_opening(initial_frame,pending,false).is_empty()
+			and QAStore._advance_academy_d2_opening(advanced,pending,false).is_empty()
+			and QAStore._advance_academy_d2_opening(advanced,wrong_result,true).is_empty()
+			and not QAStore.open_installed_academy_d2_game(null,PackedByteArray())
+			and QAStore.save_installed_academy_d2_game(null,PackedByteArray()).is_empty(),
+			"skipped report, duplicate report, changed score and unbound App refused"): return false
+	var paid_frame:=QAStore._advance_academy_d2_opening(advanced,pending,true)
+	if not _ok(not paid_frame.is_empty() and QAStore._advance_academy_d2_opening(paid_frame,pending,true).is_empty(),
+			"one paid transition only"): return false
+	printerr("ACADEMY_D2_NATIVE_OPENING_WRITER_BOUNDARY_PASS")
 	var paid_wire:=QAStore._native_materialize(paid_frame,true)
 	if not _ok(not paid_wire.is_empty(),"paid native wire"): return false
 	var reopened_paid:=QAStore._replay_academy_d2_opening(QAOwner._bytes_value(paid_wire.bytes))
