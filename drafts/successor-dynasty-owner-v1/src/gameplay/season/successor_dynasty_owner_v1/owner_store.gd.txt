@@ -11208,6 +11208,8 @@ const STANDARD_SCRAMBLE_ROUND_TWO_HUMAN_KIND: String="standard-scramble-round-tw
 const STANDARD_SCRAMBLE_REGULAR_HUMAN_KIND: String="standard-scramble-regular-human-v1"
 const STANDARD_SCRAMBLE_FINAL_HUMAN_KIND: String="standard-scramble-final-human-v1"
 const STANDARD_SCRAMBLE_SEMIFINAL_HUMAN_KIND: String="standard-scramble-semifinal-human-v1"
+const INSTALLED_SCRAMBLE_FORWARD_KIND: String="installed-scramble-forward-draft-v1"
+const SCRAMBLE_FORWARD_ORIGIN_KIND: String="installed-scramble-banked-parent-v1"
 static var _installed_standard_scramble_bound: PackedByteArray
 
 static func _standard_scramble_origin_shape(value: Variant) -> bool:
@@ -11218,7 +11220,31 @@ static func _standard_scramble_origin_shape(value: Variant) -> bool:
 		and value.aggregate is Dictionary and value.initial is Dictionary
 
 static func _standard_scramble_origin_basis(origin: Dictionary) -> Dictionary:
-	return origin.basis if origin.kind==STANDARD_D4_SCRAMBLE_ORIGIN_KIND else origin.preview.carrier.basis
+	return origin.basis if origin.kind in [STANDARD_D4_SCRAMBLE_ORIGIN_KIND,SCRAMBLE_FORWARD_ORIGIN_KIND] else origin.preview.carrier.basis
+
+static func _scramble_forward_origin_shape(value: Variant) -> bool:
+	if not Codec.keys(value,["version","kind","source","tier","basis","aggregate","initial"]) \
+		or not Codec.whole(value.version,1,1) or value.kind!=SCRAMBLE_FORWARD_ORIGIN_KIND \
+		or not Codec.whole(value.tier,0,4) or not value.basis is Dictionary \
+		or not value.aggregate is Dictionary or not value.initial is Dictionary \
+		or not preload("standard_d1_transition.gd").valid_retry_page(value.source): return false
+	var starts: Script=Adapter.OrdinaryRuntime.CommonStart
+	var basis: Dictionary=value.basis
+	if not starts.valid(basis) or not Codec.whole(basis.ordinal,5,ClubCareer.MAX_RUNS) \
+		or basis.common_sequence!=basis.ordinal-1: return false
+	if int(value.tier)==0: return basis.version==1
+	var tag: Dictionary=basis.get("archive_origin",{})
+	return starts.scramble_forward_tier(basis)==int(value.tier) and tag.get("kind")==starts.SCRAMBLE_FORWARD \
+		and tag.get("sha256")==value.source.source_sha256
+
+static func _scramble_root_tier(value: Dictionary) -> int:
+	return int(value.origin.tier) if value.kind==INSTALLED_SCRAMBLE_FORWARD_KIND else 0
+
+static func _scramble_root_draft(origin: Dictionary) -> SeasonState:
+	var basis:=_standard_scramble_origin_basis(origin)
+	if origin.kind==SCRAMBLE_FORWARD_ORIGIN_KIND and int(origin.tier)>0:
+		return Adapter.OrdinaryRuntime.create_scramble_forward_draft(basis)
+	return Adapter.OrdinaryRuntime.create_common(basis,"scramble")
 
 static func _standard_scramble_draft_shape(value: Variant) -> bool:
 	if not value is Dictionary: return false
@@ -11251,6 +11277,8 @@ static func _standard_scramble_draft_shape(value: Variant) -> bool:
 			if not _standard_scramble_origin_shape(value.origin): return false
 		INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND:
 			if not _standard_d4_scramble_origin_shape(value.origin): return false
+		INSTALLED_SCRAMBLE_FORWARD_KIND:
+			if not _scramble_forward_origin_shape(value.origin) or value.has("next_scramble") or value.has("next_started"): return false
 		_: return false
 	if value.has("opening_lineup") and not _standard_scramble_lineup_valid(value.opening_lineup,value.picks): return false
 	if value.has("round_two_lineup") and (not value.has("paid") \
@@ -11469,7 +11497,7 @@ static func _standard_scramble_draft_local(value: Dictionary) -> SeasonState:
 	var life:=preload("lifecycle.gd")
 	if life.digest(origin.aggregate)!=basis.common_sha256 or int(origin.aggregate.closed)!=int(basis.common_sequence): return null
 	if origin.kind==STANDARD_D2_SCRAMBLE_ORIGIN_KIND and int(origin.aggregate.currency)!=int(origin.preview.carrier.credits): return null
-	var draft: SeasonState=Adapter.OrdinaryRuntime.create_common(basis,"scramble")
+	var draft:=_scramble_root_draft(origin)
 	if draft==null or not Codec.same(Adapter.capture("ordinary",draft),origin.initial): return null
 	for id: String in value.picks:
 		if not draft.choose_player(id): return null
@@ -11627,9 +11655,9 @@ static func _standard_scramble_live_rules(season: SeasonState) -> bool:
 	var base:=LeagueRules.capture("scramble",0,season.season_seed)
 	if Codec.same(season.league_rules,base): return true
 	var starts: Script=Adapter.OrdinaryRuntime.CommonStart
-	if season.career==null or not starts.detached_scramble_d1(season.career.start_basis) \
-			or not starts.valid(season.career.start_basis): return false
-	return Codec.same(season.league_rules,LeagueRules.capture_tier("scramble",1,season.season_seed))
+	if season.career==null or not starts.valid(season.career.start_basis): return false
+	var tier: int=starts.scramble_forward_tier(season.career.start_basis)
+	return tier>0 and Codec.same(season.league_rules,LeagueRules.capture_tier("scramble",tier,season.season_seed))
 
 static func _standard_scramble_opening_projection(draft: SeasonState) -> Dictionary:
 	if draft==null or draft.round_index!=0 or draft.phase!=SeasonState.Phase.REGULAR \
@@ -12066,14 +12094,92 @@ static func _standard_scramble_draft_fingerprint(draft: SeasonState) -> String:
 	if image.is_empty(): return ""
 	return preload("standard_d1_transition.gd")._slot_text(image).sha256_text()
 
+# Replay the previously banked season, not its UI fields or an unlocked flag.
+static func _scramble_forward_bank(value: Dictionary,terminal: SeasonState) -> Dictionary:
+	if terminal==null or not value.has("career_close"): return {}
+	var closed:=_project_standard_scramble_career_close(value,terminal)
+	if closed.is_empty() or not Codec.same(value.career_close,closed.close): return {}
+	var basis:=_standard_scramble_origin_basis(value.origin)
+	var tier:=_scramble_root_tier(value)
+	if value.has("next_started"):
+		var active: Dictionary=value.next_started
+		if not active.has("career_close"): return {}
+		var edge:=_project_standard_scramble_next(value,closed)
+		if edge.is_empty(): return {}
+		terminal=_standard_scramble_active_next(value,edge)
+		basis=edge.basis
+		tier=int(edge.proposal.tier)
+		closed=_project_standard_scramble_chapter_close(active,terminal,basis,edge.prior,tier)
+		if closed.is_empty() or not Codec.same(active.career_close,closed.close): return {}
+	return {"basis":basis,"tier":tier,"close":closed.close,"aggregate":closed.aggregate}
+
+static func _scramble_forward_tier_allowed(bank: Dictionary,tier: int) -> bool:
+	if bank.is_empty() or tier not in [0,1,2,3,4]: return false
+	var previous: int=int(bank.tier)
+	if tier==previous: return true
+	return tier==previous+1 and bank.close.award.finish=="champion" \
+		and bank.aggregate.titles.get("scramble:%d"%previous,false) \
+		and not bank.aggregate.titles.get("scramble:%d"%tier,false)
+
+static func _scramble_forward_origin_from_bank(bank: Dictionary,ref: Dictionary,tier: int) -> Dictionary:
+	if not _scramble_forward_tier_allowed(bank,tier) or not preload("standard_d1_transition.gd").valid_retry_page(ref): return {}
+	var starts: Script=Adapter.OrdinaryRuntime.CommonStart
+	var old: Dictionary=bank.basis
+	var ordinal: int=int(old.ordinal)+1
+	var seed: int=preload("standard_d1_transition.gd").retry_seed(old.lineage,ordinal)
+	var aggregate: Dictionary=bank.aggregate
+	var projection:=preload("common_lifecycle.gd").projection_from(aggregate,old)
+	var basis: Dictionary=starts.make(seed,old.lineage,ordinal,int(bank.close.sequence),preload("lifecycle.gd").digest(aggregate),projection)
+	if basis.is_empty() or seed==int(old.seed): return {}
+	if tier>0: basis=starts.scramble_forward_basis(basis,ref.source_sha256,bank.close.id,tier)
+	if basis.is_empty(): return {}
+	var origin: Dictionary={"version":1,"kind":SCRAMBLE_FORWARD_ORIGIN_KIND,"source":ref,"tier":tier,
+		"basis":basis,"aggregate":aggregate,"initial":{}}
+	var draft:=_scramble_root_draft(origin)
+	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() or draft.cash()!=0: return {}
+	origin.initial=Adapter.capture("ordinary",draft)
+	return origin if not origin.initial.is_empty() and _scramble_forward_origin_shape(origin) else {}
+
+# Bounded ordered chain. The old Standard-origin save is the only root,
+# and each later edge must prove its immediate predecessor before play.
+static func _scramble_verify_origin(value: Dictionary) -> Dictionary:
+	var path: Array[Dictionary]=[]
+	var row:=value
+	var used: Dictionary={}
+	while row.kind==INSTALLED_SCRAMBLE_FORWARD_KIND:
+		var basis: Dictionary=row.origin.basis
+		var ref: Dictionary=row.origin.source
+		if path.size()>=ClubCareer.MAX_RUNS or used.has(ref.source_sha256): return {}
+		used[ref.source_sha256]=true
+		var bytes:=_installed_payload(_read_installed_standard_d1_retry_page(ref))
+		if bytes.is_empty() or bytes.size()>MAX_BYTES: return {}
+		var parent: Variant=Owner._bytes_value(bytes)
+		if not _standard_scramble_draft_shape(parent) or bytes.size()>_standard_scramble_draft_limit(parent) \
+			or _standard_scramble_draft_wire(parent)!=bytes: return {}
+		var oldest:=_standard_scramble_origin_basis(parent.origin)
+		var ordinal: int=int(parent.next_scramble.ordinal) if parent.has("next_started") else int(oldest.ordinal)
+		if basis.lineage!=oldest.lineage or int(basis.ordinal)!=ordinal+1: return {}
+		path.push_back(row)
+		row=parent
+	var origin_bytes:=_standard_scramble_draft_wire(row.origin)
+	var origin:=replay_installed_standard_d4_scramble_origin(origin_bytes) \
+		if row.kind==INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND else _replay_standard_d2_scramble_origin(origin_bytes)
+	if origin.is_empty(): return {}
+	while not path.is_empty():
+		var predecessor:=row.duplicate()
+		predecessor.origin=origin
+		var terminal:=_standard_scramble_draft_local(predecessor)
+		var bank:=_scramble_forward_bank(predecessor,terminal)
+		row=path.pop_back()
+		origin=_scramble_forward_origin_from_bank(bank,row.origin.source,int(row.origin.tier))
+		if origin.is_empty() or not Codec.same(row.origin,origin): return {}
+	return origin
+
 static func worker_standard_scramble_draft_cold(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
 	var value: Dictionary=source.value
 	var archive: PackedStringArray=_standard_scramble_snapshot_inventory() if value.has("paid") or _standard_scramble_pregame_value(value) else PackedStringArray()
-	var contract=preload("standard_d1_transition.gd")
-	var origin_bytes: PackedByteArray=contract._slot_text(value.origin).to_utf8_buffer()
-	var verified:=replay_installed_standard_d4_scramble_origin(origin_bytes) \
-		if value.kind==INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND else _replay_standard_d2_scramble_origin(origin_bytes)
+	var verified:=_scramble_verify_origin(value)
 	if verified.is_empty(): return {}
 	var replay_value:=value.duplicate()
 	replay_value.origin=verified
@@ -12086,7 +12192,7 @@ static func worker_standard_scramble_draft_cold(source: Dictionary) -> Dictionar
 	var plan: Dictionary={"draft_sha256":Owner._hash(canonical),"archive_sha256":""}
 	if not archive.is_empty() and _standard_scramble_snapshot_inventory()==archive:
 		plan.archive_sha256=_standard_scramble_snapshot_page_hash(archive)
-		if value.has("paid") and canonical.size()<=STANDARD_SCRAMBLE_SNAPSHOT_LIMIT:
+		if value.has("paid") and _scramble_root_tier(value)==0 and canonical.size()<=STANDARD_SCRAMBLE_SNAPSHOT_LIMIT:
 			var packed:=canonical.compress(FileAccess.COMPRESSION_DEFLATE)
 			var encoded:=Marshalls.raw_to_base64(packed)
 			if not packed.is_empty() and encoded.length()<=STANDARD_SCRAMBLE_READER_IMAGE_WIRE:
@@ -12141,12 +12247,12 @@ static func _standard_scramble_close_row_shape(value: Dictionary,basis: Dictiona
 # Only the staged native final can supply the Common career ledger fold.
 # Finish, award, and carry state are all derived rather than accepted claims.
 static func _project_standard_scramble_career_close(value: Dictionary,draft: SeasonState) -> Dictionary:
-	return _project_standard_scramble_chapter_close(value,draft,_standard_scramble_origin_basis(value.origin),value.origin.aggregate,0)
+	return _project_standard_scramble_chapter_close(value,draft,_standard_scramble_origin_basis(value.origin),value.origin.aggregate,_scramble_root_tier(value))
 
 static func _project_standard_scramble_chapter_close(value: Dictionary,draft: SeasonState,basis: Dictionary,prior: Dictionary,tier: int) -> Dictionary:
 	if draft==null or draft.career==null or draft.phase!=SeasonState.Phase.COMPLETE \
 		or draft.results.size()!=33 or not _standard_scramble_live_rules(draft) \
-		or tier not in [0,1] or not Codec.whole(draft.league_rules.get("tier"),tier,tier): return {}
+		or tier not in [0,1,2,3,4] or not Codec.whole(draft.league_rules.get("tier"),tier,tier): return {}
 	var terminal:=EquipmentBase.finish(draft)
 	var finish: String={"final_champion":"champion","final_runner_up":"runner_up","semifinal_exit":"semifinal","missed":"missed"}.get(terminal,"")
 	var terminal_pin:=_standard_scramble_terminal_stamp(value,finish)
@@ -12159,7 +12265,7 @@ static func _project_standard_scramble_chapter_close(value: Dictionary,draft: Se
 	var sequence: int=int(prior.closed)+1
 	var id: String="%s:%d:close"%[basis.lineage,int(basis.ordinal)]
 	var folded: Dictionary=progress.fold(prior,"ordinary",draft,id,sequence,"complete") if tier==0 \
-		else progress.fold_installed_scramble_d1_close(prior,draft,id)
+		else progress.fold_installed_scramble_forward_close(prior,draft,id)
 	if folded.is_empty() or folded.receipt.get("finish")!=finish: return {}
 	var titles: Dictionary=prior.titles.duplicate(true)
 	if finish=="champion": titles["scramble:%d"%tier]=true
@@ -12440,6 +12546,7 @@ static func _standard_scramble_next_active_view(bytes: PackedByteArray,value: Di
 				view.credits=int(active.career_close.credits)
 				if active.career_close.award.finish=="champion":
 					view.titles["scramble:%d"%int(projected.proposal.tier)]=true
+				_scramble_forward_close_actions(view,active.career_close,int(projected.proposal.tier),int(projected.basis.ordinal))
 	for id: String in view.offers:
 		var entry: Dictionary=fresh.build.player(id)
 		if not entry.get("stats") is Dictionary: continue
@@ -12478,6 +12585,49 @@ static func _standard_scramble_next_postseason(fresh: SeasonState,chapter: Dicti
 		view.semifinal_can_settle=not view.more_cpu and int(job.count)==total
 		view.club_score=fresh.physical.pending.human.slice(1,3)
 	return view
+
+# A new flat chapter archives the exact banked save before it can replace
+# the active slot. The predecessor remains restorable without relying on .bak.
+static func start_installed_scramble_forward(app: Variant,expected: PackedByteArray,tier: int) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or saving or _ticket!=null \
+		or app.saved_bytes!=expected or expected.is_empty() or expected!=_installed_standard_scramble_bound \
+		or not _installed_dugout_d1_lane() or not _matches(expected): return {}
+	var source:=_installed_standard_scramble_draft_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var value: Dictionary=source.value
+	if value.kind!=INSTALLED_SCRAMBLE_FORWARD_KIND and not value.has("next_started"): return {}
+	var verified:=_scramble_verify_origin(value)
+	if verified.is_empty() or not Codec.same(verified,value.origin): return {}
+	var terminal:=_standard_scramble_chapter_terminal(value,expected)
+	var bank:=_scramble_forward_bank(value,terminal)
+	if not _scramble_forward_tier_allowed(bank,tier): return {}
+	var page:=_installed_wire(expected)
+	var ref:=preload("standard_d1_transition.gd").retry_page(page)
+	var origin:=_scramble_forward_origin_from_bank(bank,ref,tier)
+	if origin.is_empty(): return {}
+	var next: Dictionary={"version":1,"kind":INSTALLED_SCRAMBLE_FORWARD_KIND,"origin":origin,"picks":[]}
+	var body:=_standard_scramble_draft_wire(next)
+	var parsed: Variant=Owner._bytes_value(body)
+	if body.is_empty() or body.size()>_standard_scramble_draft_limit(next) or not _standard_scramble_draft_shape(parsed) \
+		or _standard_scramble_draft_wire(parsed)!=body or not _matches(expected): return {}
+	var draft:=_standard_scramble_draft_local(parsed)
+	if draft==null or not _matches(expected): return {}
+	saving=true
+	var saved:=_write_exact_result(body,expected,true) if _keep_installed_dugout_d1_page(page) and _matches(expected) else "not_renamed"
+	saving=false
+	if saved=="renamed_unverified":
+		_invalidate()
+		return {"state":"standard_scramble_recheck","bytes":body}
+	if saved!="saved": return {}
+	_invalidate()
+	_installed_standard_scramble_bound=body.duplicate()
+	_remember_standard_scramble_pregame(body,parsed,draft,_standard_scramble_snapshot_inventory())
+	return _installed_standard_scramble_view(body,parsed,draft)
+
+static func _scramble_forward_close_actions(view: Dictionary,close: Dictionary,tier: int,ordinal: int) -> void:
+	view.scramble_forward_retry=ordinal<ClubCareer.MAX_RUNS
+	view.scramble_forward_promote=ordinal<ClubCareer.MAX_RUNS and tier<4 and close.award.finish=="champion" \
+		and not view.titles.get("scramble:%d"%(tier+1),false)
 
 static func write_installed_standard_scramble_next(app: Variant,expected: PackedByteArray,id: String="") -> Dictionary:
 	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null \
@@ -12600,7 +12750,7 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		ready=_standard_scramble_round_two_ready(draft) if paid else EquipmentBase.play_slot(draft)=="regular"
 		if later_paid: ready=_standard_scramble_regular_ready(draft,draft.round_index) and EquipmentBase.play_slot(draft)=="regular"
 	var view: Dictionary={"state":"scramble_paid" if paid else ("scramble_held" if held else "scramble_draft"),
-		"from_standard":true,"bytes":bytes.duplicate(),
+		"from_standard":true,"bytes":bytes.duplicate(),"scramble_tier":_scramble_root_tier(value),
 		"credits":int(value.origin.aggregate.currency),"cash":draft.cash(),"picks":draft.picks.duplicate(),
 		"offers":draft.offers(),"round":draft.round_index,"stage":"regular" if held or ready or paid else "","finish":"",
 		"can_play":ready,"can_shop":false,"offer_ratings":{},"club_score":value.held.human.slice(1,3) if held else [],"team_stats":_standard_scramble_team_stats(draft)}
@@ -12648,9 +12798,16 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 				if value.has("career_close"):
 					view.standard_scramble_close=value.career_close.duplicate(true)
 					view.credits=int(value.career_close.credits)
-					view.standard_scramble_next_available=not value.has("next_scramble") and int(_standard_scramble_origin_basis(value.origin).ordinal)<ClubCareer.MAX_RUNS
-					view.standard_scramble_d1_available=value.career_close.award.finish=="champion" \
-						and not value.has("next_started") and int(_standard_scramble_origin_basis(value.origin).ordinal)<ClubCareer.MAX_RUNS
+					var ordinal: int=int(_standard_scramble_origin_basis(value.origin).ordinal)
+					if value.kind==INSTALLED_SCRAMBLE_FORWARD_KIND:
+						view.titles=value.origin.aggregate.titles.duplicate(true)
+						if value.career_close.award.finish=="champion":
+							view.titles["scramble:%d"%int(view.scramble_tier)]=true
+						_scramble_forward_close_actions(view,value.career_close,int(view.scramble_tier),ordinal)
+					else:
+						view.standard_scramble_next_available=not value.has("next_scramble") and ordinal<ClubCareer.MAX_RUNS
+						view.standard_scramble_d1_available=value.career_close.award.finish=="champion" \
+							and not value.has("next_started") and ordinal<ClubCareer.MAX_RUNS
 					if value.has("next_scramble"):
 						view.standard_scramble_next=value.next_scramble.duplicate(true)
 						view.standard_scramble_start_available=true
@@ -12962,7 +13119,7 @@ static func _standard_scramble_pregame_value(value: Dictionary) -> bool:
 	var fields: Array=["kind","version","origin","picks"]
 	if value.has("opening_lineup"): fields.append("opening_lineup")
 	return Codec.keys(value,fields) \
-		and value.kind in [INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND,INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND]
+		and value.kind in [INSTALLED_STANDARD_SCRAMBLE_DRAFT_KIND,INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND,INSTALLED_SCRAMBLE_FORWARD_KIND]
 
 static func _standard_scramble_pregame_state(value: Dictionary,draft: SeasonState) -> bool:
 	return _standard_scramble_pregame_value(value) and draft!=null and draft.round_index==0 \
