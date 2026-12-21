@@ -74,7 +74,7 @@ func playable() -> bool:
 	if Mixed.marked_state(ordinary_state): return Mixed.season_owner_scope(self)
 	# Use the same native controls for repeated D3 regular dates.
 	# Earned D3 uses the same native controls through the managed playoffs.
-	if ordinary_state.get("archive",{}).get("kind")==Common.SPONSOR_D3_EARNED_ARCHIVE:
+	if ordinary_state.get("archive",{}).get("kind") in [Common.SPONSOR_D3_EARNED_ARCHIVE,Common.SPONSOR_D3_RETRY_ARCHIVE]:
 		return Common.sponsorship_d3_opening_scope(self) and session.phase!=SeasonState.Phase.COMPLETE
 	if ordinary_state.get("archive",{}).get("kind")==Common.SPONSOR_D4_EARNED_ARCHIVE:
 		return Common.sponsorship_d4_regular_scope(self) and session.phase!=SeasonState.Phase.COMPLETE
@@ -264,7 +264,7 @@ static func _archive_valid(owner, current: Dictionary) -> bool:
 	if archive.get("kind")==Common.StandardChain.KIND: return Common.StandardChain.validate(owner,current)
 	if archive.get("kind")==Common.ARCHIVE_CHAIN: return _archive_chain_valid(owner,current)
 	if archive.get("kind")==Common.ACADEMY_REPEAT_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,"academy")
-	if archive.get("kind")==Common.SPONSOR_D3_EARNED_ARCHIVE: return _sponsorship_d3_opening_valid(owner,current)
+	if archive.get("kind") in [Common.SPONSOR_D3_EARNED_ARCHIVE,Common.SPONSOR_D3_RETRY_ARCHIVE]: return _sponsorship_d3_opening_valid(owner,current)
 	if archive.get("kind")==Common.SPONSOR_D4_EARNED_ARCHIVE: return _sponsorship_d4_opening_valid(owner,current)
 	if archive.get("kind")==Common.SPONSOR_D2_EARNED_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,Common.SPONSOR_D2_EARNED_ROUTE)
 	if archive.get("kind")==Common.SPONSOR_D2_RETRY_ARCHIVE: return _ordinary_repeat_archive_valid(owner,current,Common.SPONSOR_D2_RETRY_ROUTE)
@@ -320,8 +320,8 @@ static func _starter_dugout_chain_valid(owner, current: Dictionary) -> bool:
 		saved.erase(name);previous.erase(name)
 	return Codec.same(saved,previous) and _archive_fold_matches(owner,predecessor,current)
 
-# Reopen only the exact closed D2 predecessor from a separately verified
-# archive member. This proof does not install an owner or grant write access.
+# Reopen an exact D2 champion or D3 loss, depending on the archive tag.
+# This proof grants no write access.
 static func sponsorship_d3_predecessor_proof(archive: Dictionary,transition: Dictionary,raw: PackedByteArray) -> Dictionary:
 	if not Common.sponsorship_d3_archive_envelope(archive,transition) \
 			or raw.size()!=int(archive.body_bytes) or _hash(raw)!=archive.body_sha256: return {}
@@ -330,19 +330,29 @@ static func sponsorship_d3_predecessor_proof(archive: Dictionary,transition: Dic
 			or value.get("active")!="ordinary" or not value.get("ordinary_state") is Dictionary: return {}
 	var state: Dictionary=value.ordinary_state
 	var source_close: Variant=state.get("last_close")
+	var retry: bool=archive.kind==Common.SPONSOR_D3_RETRY_ARCHIVE
 	if state.get("ordinal")!=transition.from or state.get("lineage")!=transition.basis.lineage \
 			or state.get("status")!="closed" or not source_close is Dictionary \
 			or source_close.get("id")!=transition.basis.archive_origin.close_id \
 			or source_close.get("session_sha256")!=transition.source \
-			or source_close.get("league")!="sponsorship" or source_close.get("tier")!=2 \
-			or source_close.get("reason")!="complete" or source_close.get("first_title")!=true \
+			or source_close.get("league")!="sponsorship" or source_close.get("reason")!="complete": return {}
+	if retry:
+		if source_close.get("tier")!=3 or source_close.get("first_title")!=false \
+				or not Common.sponsorship_d3_archive_envelope(state.get("archive"),state.get("last_transition")): return {}
+	elif source_close.get("tier")!=2 or source_close.get("first_title")!=true \
 			or not (Common.ordinary_repeat_archive_shape(state,Common.SPONSOR_D2_EARNED_ROUTE) \
 				or Common.ordinary_repeat_archive_shape(state,Common.SPONSOR_D2_RETRY_ROUTE)): return {}
 	var predecessor: RefCounted=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd").restore(value)
 	if predecessor==null: return {}
-	var earned:=Common.sponsorship_d3_title_preview(predecessor,archive.body_sha256)
-	if earned.is_empty() or not Codec.same(earned.basis,transition.basis) \
-			or earned.entitlement.get("source")!=transition.source: return {}
+	var earned: Dictionary
+	if retry:
+		var basis:=Common.sponsorship_d3_retry_basis(predecessor,archive.body_sha256)
+		if basis.is_empty() or not Codec.same(basis,transition.basis): return {}
+		earned={"basis":basis}
+	else:
+		earned=Common.sponsorship_d3_title_preview(predecessor,archive.body_sha256)
+		if earned.is_empty() or not Codec.same(earned.basis,transition.basis) \
+				or earned.entitlement.get("source")!=transition.source: return {}
 	var old: Dictionary=Codec.data_fields(predecessor,META_FIELDS)
 	for field: String in ["ordinary_state","common"]:
 		old.erase(field)

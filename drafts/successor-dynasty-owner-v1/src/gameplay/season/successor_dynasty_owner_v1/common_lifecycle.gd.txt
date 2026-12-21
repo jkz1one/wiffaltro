@@ -39,6 +39,8 @@ const SPONSOR_D2_RETRY_ARCHIVE: String="common-ordinary-sponsorship-d2-retry-poi
 const SPONSOR_D2_RETRY_TRANSITION: String="common-ordinary-sponsorship-d2-retry-transition-v1"
 const SPONSOR_D3_EARNED_ARCHIVE: String="common-ordinary-sponsorship-d3-earned-pointer-v1"
 const SPONSOR_D3_EARNED_TRANSITION: String="common-ordinary-sponsorship-d3-earned-transition-v1"
+const SPONSOR_D3_RETRY_ARCHIVE: String="common-ordinary-sponsorship-d3-retry-pointer-v1"
+const SPONSOR_D3_RETRY_TRANSITION: String="common-ordinary-sponsorship-d3-retry-transition-v1"
 const SPONSOR_D4_EARNED_ARCHIVE: String="common-ordinary-sponsorship-d4-earned-pointer-v1"
 const SPONSOR_D4_EARNED_TRANSITION: String="common-ordinary-sponsorship-d4-earned-transition-v1"
 const SPONSOR_D1_CHAIN: String="common-sponsorship-champion-to-d1-predecessors-v1"
@@ -136,6 +138,8 @@ static func valid(owner) -> bool:
 				if t.league!="sponsorship" or not Start.detached_sponsorship_d2_retry(t.basis): return false
 			elif t.get("kind")==SPONSOR_D3_EARNED_TRANSITION:
 				if t.league!="sponsorship" or not Start.detached_sponsorship_d3(t.basis): return false
+			elif t.get("kind")==SPONSOR_D3_RETRY_TRANSITION:
+				if t.league!="sponsorship" or not Start.detached_sponsorship_d3_retry(t.basis): return false
 			elif t.get("kind")==SPONSOR_D4_EARNED_TRANSITION:
 				if t.league!="sponsorship" or not Start.detached_sponsorship_d4(t.basis): return false
 			elif t.get("kind")==StandardChain.TRANSITION:
@@ -251,7 +255,7 @@ static func _archive_shape(owner) -> bool:
 	if a is Dictionary and a.get("kind")==STARTER_DUGOUT_CHAIN: return starter_dugout_chain_scope(owner)
 	if a is Dictionary and a.get("kind")==DUGOUT_REPEAT_ARCHIVE: return dugout_repeat_scope(owner)
 	if a is Dictionary and a.get("kind") in [ACADEMY_CHAIN,SPONSOR_D1_CHAIN,ACADEMY_REPEAT_ARCHIVE,SPONSOR_REPEAT_ARCHIVE,SPONSOR_D1_RETRY_ARCHIVE,SPONSOR_D2_EARNED_ARCHIVE,SPONSOR_D2_RETRY_ARCHIVE]: return sponsor_successor_chain_scope(owner)
-	if a is Dictionary and a.get("kind")==SPONSOR_D3_EARNED_ARCHIVE: return sponsorship_d3_opening_scope(owner)
+	if a is Dictionary and a.get("kind") in [SPONSOR_D3_EARNED_ARCHIVE,SPONSOR_D3_RETRY_ARCHIVE]: return sponsorship_d3_opening_scope(owner)
 	if a is Dictionary and a.get("kind")==SPONSOR_D4_EARNED_ARCHIVE: return sponsorship_d4_regular_scope(owner)
 	if a is Dictionary and a.get("kind")==ARCHIVE_CHAIN:
 		return owner.active=="ordinary" and owner.paused.is_empty() and owner._missing_dynasty(owner) \
@@ -402,19 +406,22 @@ static func academy_d1_archive_reference(archive: Variant) -> bool:
 		and C.whole(archive.body_bytes,1,ACADEMY_REPEAT_MAX_BODY) and Start.sha(archive.body_sha256) \
 		and contract.valid_retry_page(archive.source)
 
-# Detached archive envelope only. The exact source bytes and their paid D2
-# title must still be replayed by an independent reader before any admission.
+# A pointer identifies an earned D2 title or a banked D3 loss.
+# The exact predecessor and receipt still require strict restore.
 static func sponsorship_d3_archive_envelope(archive: Variant,transition: Variant) -> bool:
 	if not C.keys(archive,["kind","source","body_bytes","body_sha256"]) \
-			or archive.kind!=SPONSOR_D3_EARNED_ARCHIVE or not C.whole(archive.body_bytes,1,ACADEMY_REPEAT_MAX_BODY) \
+			or archive.kind not in [SPONSOR_D3_EARNED_ARCHIVE,SPONSOR_D3_RETRY_ARCHIVE] or not C.whole(archive.body_bytes,1,ACADEMY_REPEAT_MAX_BODY) \
 			or not Start.sha(archive.body_sha256): return false
 	var contract: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
 	if not contract.valid_retry_page(archive.source) \
 			or not C.keys(transition,["kind","id","source","from","to","league","basis"]) \
-			or transition.kind!=SPONSOR_D3_EARNED_TRANSITION or transition.league!="sponsorship" \
-			or not Start.sha(transition.source) or not Start.valid(transition.basis) \
-			or not Start.detached_sponsorship_d3(transition.basis): return false
+			or transition.league!="sponsorship" or not Start.sha(transition.source) \
+			or not Start.valid(transition.basis): return false
 	var basis: Dictionary=transition.basis
+	var retry: bool=archive.kind==SPONSOR_D3_RETRY_ARCHIVE
+	if retry:
+		if transition.kind!=SPONSOR_D3_RETRY_TRANSITION or not Start.detached_sponsorship_d3_retry(basis): return false
+	elif transition.kind!=SPONSOR_D3_EARNED_TRANSITION or not Start.detached_sponsorship_d3(basis): return false
 	return transition.from==basis.ordinal-1 and transition.to==basis.ordinal \
 		and transition.id=="%s:%d:next"%[basis.lineage,int(basis.ordinal)-1] \
 		and basis.archive_origin.sha256==archive.body_sha256
@@ -477,7 +484,7 @@ static func sponsorship_d3_opening_scope(owner) -> bool:
 		return false
 	if not season.league_live or season.career==null or season.physical==null or season.build==null \
 			or season.league_rules.get("league")!="sponsorship" or season.league_rules.get("tier")!=3 \
-			or not Start.detached_sponsorship_d3(season.career.start_basis) \
+			or not Start.sponsorship_d3_rules_origin(season.career.start_basis) \
 			or not season.build.d3_sponsors_valid(): return false
 	var picks: int=season.picks.size()
 	var pending: Dictionary=season.physical.pending
@@ -705,6 +712,35 @@ static func sponsorship_d2_retry_basis(owner,source_sha: String) -> Dictionary:
 	var seed: int=("ordinary:%s:%d:nextseed"%[state.lineage,ordinal+1]).hash() & 0x7fffffff
 	var basis:=Start.make(seed,state.lineage,ordinal+1,ordinal,Life.digest(owner.common.aggregate),projection(owner))
 	return Start.bind_sponsorship_d2_retry(basis,source_sha,state.last_close.id)
+
+static func sponsorship_d3_retry_available(owner) -> bool:
+	if owner==null or not sponsorship_d3_complete_scope(owner,owner.session) or not valid(owner): return false
+	var state: Dictionary=owner.ordinary_state
+	var row: Dictionary=state.last_close
+	var fold: Dictionary=owner.common.get("last_fold",{})
+	var bank: Dictionary=owner.common.aggregate
+	var ordinal: int=int(state.ordinal)
+	# Exact fully banked D3 loss; a new D3 title must not be consumed as a retry.
+	if state.status!="closed" or ordinal>=ClubCareer.MAX_RUNS or owner.common.sequence!=ordinal \
+			or owner.common.get("cursors",{}).get("ordinary")!=ordinal \
+			or row.get("league")!="sponsorship" or row.get("tier")!=3 or row.get("reason")!="complete" \
+			or row.get("first_title")!=false or owner.session.champion==0 \
+			or bank.titles.get(Progress.ClubLeagueCareer.title_key("sponsorship",2),false)!=true \
+			or bank.titles.has(Progress.ClubLeagueCareer.title_key("sponsorship",3)) \
+			or fold.get("side")!="ordinary" or fold.get("ordinal")!=ordinal or fold.get("sequence")!=ordinal \
+			or fold.get("id")!=row.get("id") or fold.get("source")!=row.get("session_sha256") \
+			or fold.get("aggregate_sha256")!=Life.digest(bank) or not C.same(fold.get("receipt"),row.get("receipt")): return false
+	var evidence:=ClubSeasonRecord.capture(owner.session)
+	var receipt:=ClubSeasonRecord.receipt(evidence,false,3)
+	return not receipt.is_empty() and receipt.get("finish") in ["missed","semifinal","runner_up"] and C.same(receipt,row.receipt)
+
+static func sponsorship_d3_retry_basis(owner,source_sha: String) -> Dictionary:
+	if not Start.sha(source_sha) or not sponsorship_d3_retry_available(owner): return {}
+	var state: Dictionary=owner.ordinary_state
+	var ordinal: int=int(state.ordinal)
+	var seed: int=("ordinary:%s:%d:nextseed"%[state.lineage,ordinal+1]).hash() & 0x7fffffff
+	var basis:=Start.make(seed,state.lineage,ordinal+1,ordinal,Life.digest(owner.common.aggregate),projection(owner))
+	return Start.bind_sponsorship_d3_retry(basis,source_sha,state.last_close.id)
 
 static func academy_d1_title_preview(owner,source_sha256: String) -> Dictionary:
 	if owner==null or not Start.sha(source_sha256) or not ordinary_repeat_available(owner,"academy") or not valid(owner):
