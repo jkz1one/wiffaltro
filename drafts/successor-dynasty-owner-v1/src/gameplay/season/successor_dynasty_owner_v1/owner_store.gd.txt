@@ -2046,11 +2046,25 @@ static func installed_sponsorship_upper_available(owner: RefCounted,expected: Pa
 	return not (Owner.Common.sponsorship_d3_title_preview(owner,source_sha) if target==3 \
 		else Owner.Common.sponsorship_d4_title_preview(owner,source_sha)).is_empty()
 
+static func installed_sponsorship_d3_retry_available(owner: RefCounted,expected: PackedByteArray) -> bool:
+	return not saving and _ticket==null and not expected.is_empty() and expected.size()<=MAX_BYTES \
+		and _installed_dugout_d1_lane() and owner!=null and owner==_owner and owner.session==_owner_session \
+		and match_owner(owner,expected) and Owner.Common.sponsorship_d3_retry_available(owner)
+
+static func _prepare_installed_sponsorship_d3_retry_preview(owner: RefCounted,expected: PackedByteArray) -> Dictionary:
+	if not installed_sponsorship_d3_retry_available(owner,expected): return {}
+	var basis:=Owner.Common.sponsorship_d3_retry_basis(owner,BaseArchive._hash(expected))
+	if basis.is_empty(): return {}
+	var draft:=Adapter.OrdinaryRuntime.create_sponsorship_d3_preview(basis)
+	if draft==null or not match_owner(owner,expected): return {}
+	return {"basis":basis,"draft":draft}
+
 # Prepare the exact initial D3 draft and predecessor archive in memory only.
 # The resulting frame is not admitted by the ordinary reader and cannot write
 # a slot. A later writer and cold reader must separately bind the earned owner.
-static func stage_installed_sponsorship_d3_draft_frame(owner: RefCounted,expected: PackedByteArray) -> Dictionary:
-	var preview:=prepare_installed_sponsorship_d3_preview(owner,expected)
+static func stage_installed_sponsorship_d3_draft_frame(owner: RefCounted,expected: PackedByteArray,retry: bool=false) -> Dictionary:
+	var preview:=_prepare_installed_sponsorship_d3_retry_preview(owner,expected) if retry \
+		else prepare_installed_sponsorship_d3_preview(owner,expected)
 	if preview.is_empty(): return {}
 	var compressed:=expected.compress(FileAccess.COMPRESSION_DEFLATE)
 	var contract=preload("standard_d1_transition.gd")
@@ -2059,9 +2073,9 @@ static func stage_installed_sponsorship_d3_draft_frame(owner: RefCounted,expecte
 	var state: Dictionary=owner.ordinary_state
 	var close: Dictionary=state.last_close
 	var ordinal: int=int(state.ordinal)
-	var archive: Dictionary={"kind":Owner.Common.SPONSOR_D3_EARNED_ARCHIVE,"source":ref,
+	var archive: Dictionary={"kind":Owner.Common.SPONSOR_D3_RETRY_ARCHIVE if retry else Owner.Common.SPONSOR_D3_EARNED_ARCHIVE,"source":ref,
 		"body_bytes":expected.size(),"body_sha256":BaseArchive._hash(expected)}
-	var transition: Dictionary={"kind":Owner.Common.SPONSOR_D3_EARNED_TRANSITION,
+	var transition: Dictionary={"kind":Owner.Common.SPONSOR_D3_RETRY_TRANSITION if retry else Owner.Common.SPONSOR_D3_EARNED_TRANSITION,
 		"id":"%s:%d:next"%[state.lineage,ordinal],"source":close.session_sha256,
 		"from":ordinal,"to":ordinal+1,"league":"sponsorship","basis":preview.basis}
 	if not Owner.Common.sponsorship_d3_archive_envelope(archive,transition): return {}
@@ -2107,9 +2121,15 @@ static func stage_installed_sponsorship_d4_draft_frame(owner: RefCounted,expecte
 
 # Bound earned D3 start. Only the unplayed opening is admitted by the D3 owner scope.
 static func prepare_installed_sponsorship_d3_title_and_write(owner: RefCounted,expected: PackedByteArray) -> RefCounted:
+	return _prepare_installed_sponsorship_d3_and_write(owner,expected,false)
+
+static func prepare_installed_sponsorship_d3_retry_and_write(owner: RefCounted,expected: PackedByteArray) -> RefCounted:
+	return _prepare_installed_sponsorship_d3_and_write(owner,expected,true)
+
+static func _prepare_installed_sponsorship_d3_and_write(owner: RefCounted,expected: PackedByteArray,retry: bool) -> RefCounted:
 	forget_projection()
 	last_error=""
-	var frame:=stage_installed_sponsorship_d3_draft_frame(owner,expected)
+	var frame:=stage_installed_sponsorship_d3_draft_frame(owner,expected,retry)
 	if frame.is_empty(): return null
 	var opening:=Adapter.checked_restore("ordinary",frame.snapshot)
 	if opening.is_empty() or not match_owner(owner,expected): return null

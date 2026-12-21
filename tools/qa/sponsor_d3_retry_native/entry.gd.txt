@@ -1,0 +1,167 @@
+extends Node
+
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const EarnedD1=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const DYNASTY_NPC: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
+const INTEGRATED: String="res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn"
+
+func _ready() -> void:
+	if scene_file_path==Admission.CAREER_MAIN:
+		if Admission.installed_career_owned():
+			call_deferred("_launch")
+			return
+		if Admission.installed_career_worker():
+			if OS.has_feature(Admission.CAREER_FORWARD_FEATURE):
+				var args: PackedStringArray=OS.get_cmdline_user_args()
+				# Legacy and ordinary career workers do not load the pilot script.
+				if args.size()==1 and args[0].begins_with("--earned-dynasty-npc-v1="):
+					var api: Script=load(DYNASTY_NPC)
+					var dynasty_job: Dictionary=api.parse(args) if api!=null else {}
+					if dynasty_job.is_empty():
+						_refuse()
+						return
+					var fast: Node=api.new()
+					add_child(fast)
+					fast.call_deferred("worker",dynasty_job)
+					return
+				var read_job:=EarnedD1.parse(OS.get_cmdline_user_args())
+				if not read_job.is_empty():
+					var reader: Node=EarnedD1.new()
+					add_child(reader)
+					reader.call_deferred("worker",read_job)
+					return
+			var job:=Npc.parse(OS.get_cmdline_user_args())
+			if not job.is_empty():
+				var worker: Node=Npc.new()
+				add_child(worker)
+				worker.call_deferred("worker",job)
+				return
+	_refuse()
+
+func _refuse() -> void:
+	push_error("Wiffaltro Career Qualification launch refused. Start the Wiffaltro launcher.")
+	get_tree().quit(3)
+
+const PAGE_ROOT="user://wiffaltro-installed-dugout-d1-pages-v1/"
+const PAGES=["1a9aa55513c03ea7c49f596d96f4c0a217ac591d7835ed3fea41cbd006fcb924",
+	"341c209247d28d18a077808101fc599c770a54989f9f564f641b92a5c8535e87",
+	"3a625093a7b2d7b9ea3bc7ded2a359a731f1795972ed75e546bfbdde32adb7a8",
+	"cead54ee63e4acc788f6471f657e8a4eacf732780b041c511ee02e53e35456f5",
+	"dcb7a2f97b4bd93dbe9f54f43be3c99de18b5d2673e9fc1719dadc660b493fbf",
+	"0bd9542b4f61b7b124628008392c70dc13e21bff6f4ffae499eddd919f4062f4"]
+
+# Read-only verification of the exact installed Game 10 handoff.
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const TITLES={"0":true,"sponsorship:0":true,"sponsorship:1":true,"sponsorship:2":true}
+
+func _check(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("SPONSOR_D3_RETRY_NATIVE_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _pin() -> Array[String]:
+	return [FileAccess.get_sha256(Store.INSTALLED_PATH),FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")]
+
+func _button(app: Variant, label: String) -> Button:
+	for node: Node in app.menu.find_children("*","Button",true,false):
+		if node is Button and node.text==label and not node.disabled and node.is_visible_in_tree(): return node
+	return null
+
+func _pages() -> Dictionary:
+	var result: Dictionary={}
+	for path: String in DirAccess.get_files_at(PAGE_ROOT):
+		result[path]=FileAccess.get_sha256(PAGE_ROOT+path)
+	return result
+
+func _launch() -> void:
+	var rq: Variant=JSON.parse_string(FileAccess.get_file_as_string("user://sponsor-d3-retry-native-qa.json"))
+	if not _check(OS.get_user_data_dir().contains("/sponsor-d3-retry-native.") and rq is Dictionary,"isolated profile"): return
+	var before:=_pin()
+	var pages:=_pages()
+	if not _check(before==[rq.primary,rq.backup] and ClubCareer.same(pages,rq.pages),"exact slots and predecessor pages"): return
+	var app:=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=_button(app,"CONTINUE SAVED CAREER")
+	if not _check(resume!=null,"normal installed Continue exists"): return
+	var started:=Time.get_ticks_msec()
+	resume.pressed.emit()
+	await get_tree().process_frame
+	while app.installed_dugout_d1_reading() or app.mixed_continue_running() or app._busy:
+		if not _check(Time.get_ticks_msec()<started+600000,"cold Continue time bound"): return
+		await get_tree().process_frame
+	var owner: Variant=app.career_owner
+	if not _check(app._owned() and owner!=null and owner.current_ordinal()==int(rq.ordinal)
+			and owner.common.aggregate.currency==int(rq.credits)
+			and ClubCareer.same(owner.common.aggregate.titles,rq.titles)
+			and _pin()==before and _pages()==pages,"strict installed Continue kept exact history: "+app.notice): return
+	if rq.mode=="cold":
+		if not _check(app.season.league_rules.get("tier")==3 and app.season.phase==SeasonState.Phase.REGULAR
+				and app.season.picks==rq.picks and app.season.cash()==0 and app.season.results.is_empty()
+				and _button(app,"PLAY NEXT GAME")!=null and owner.playable(),
+				"new process restored exact retry and playable Opening Day"): return
+		print("SPONSOR_D3_RETRY_NATIVE_COLD_PASS ",Time.get_ticks_msec()-started)
+		get_tree().quit()
+		return
+	if not _check(owner.lifecycle_status()=="closed" and app.season.results.size()==33
+			and app.season.champion!=0 and not owner.common.aggregate.titles.has("sponsorship:3")
+			and _button(app,"START SPONSORSHIP D4…")==null,"real closed D3 loss and D4 stays locked"): return
+	var next:=_button(app,"DRAFT NEXT SPONSORSHIP D3 SEASON…")
+	if not _check(next!=null,"visible retry button exists after a banked loss"): return
+	next.pressed.emit()
+	await get_tree().process_frame
+	if not _check(app._lifecycle_dialog.visible and app._lifecycle_action=="installed_sponsorship_d3_retry"
+			and _pin()==before and _pages()==pages,"normal confirmation does not write"): return
+	app._lifecycle_dialog.canceled.emit()
+	if not _check(not app._lifecycle_dialog.visible and _pin()==before and _pages()==pages,"cancel did not write"): return
+	next.pressed.emit()
+	await get_tree().process_frame
+	if not _check(app._lifecycle_dialog.visible,"normal confirmation opens again"): return
+	var old_pin: PackedByteArray=app.saved_bytes.duplicate()
+	app.saved_bytes=PackedByteArray()
+	app._lifecycle_dialog.confirmed.emit()
+	app.saved_bytes=old_pin
+	if not _check(_pin()==before and _pages()==pages and not app._lifecycle_dialog.visible,"stale confirmation did not write"): return
+	next.pressed.emit()
+	await get_tree().process_frame
+	if not _check(app._lifecycle_dialog.visible,"current confirmation opens"): return
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not await _saved(app): return
+	var new_pins:=_pin()
+	var durable:=_pages()
+	if not _check(new_pins[0]!=before[0] and new_pins[1]==before[0] and durable.size()==pages.size()+1
+			and app._owned() and app.career_owner.current_ordinal()==int(rq.ordinal)+1
+			and app.career_owner.ordinary_state.last_transition.get("kind")==Store.Owner.Common.SPONSOR_D3_RETRY_TRANSITION
+			and app.season.league_rules.get("tier")==3 and app.season.phase==SeasonState.Phase.DRAFT
+			and app.season.picks.is_empty() and app.season.cash()==0 and app.season.results.is_empty(),
+			"exact zero-Cash next D3 season, separate retry origin"): return
+	for path: String in pages:
+		if not _check(durable.get(path)==pages[path],"prior immutable page unchanged"): return
+	for count: int in range(1,5):
+		var offers: Array[String]=app.season.offers()
+		if not _check(not offers.is_empty(),"authored draft offers"): return
+		var pick_before:=_pin()
+		app.draft(offers[0])
+		if not await _saved(app): return
+		if not _check(_pin()[0]!=pick_before[0] and _pin()[1]==pick_before[0] and app.season.picks.size()==count,
+				"saved legal pick %d"%count): return
+	if not _check(app.season.phase==SeasonState.Phase.REGULAR and app.season.pending_fixture().get("id")==0
+			and app.career_owner.playable() and _button(app,"PLAY NEXT GAME")!=null and _pages()==durable
+			and app.career_owner.common.aggregate.currency==int(rq.credits)
+			and ClubCareer.same(app.career_owner.common.aggregate.titles,rq.titles)
+			and _button(app,"START SPONSORSHIP D4…")==null,
+			"opening day controls, exact credits and titles, no unearned D4"): return
+	print("SPONSOR_D3_RETRY_NATIVE_PASS ",JSON.stringify({"empty":new_pins,"pins":_pin(),"pages":durable,
+		"picks":app.season.picks,"credits":rq.credits,"ordinal":app.career_owner.current_ordinal()}))
+	get_tree().quit()
+
+func _saved(app: Variant) -> bool:
+	var until:=Time.get_ticks_msec()+180000
+	while app._busy or Store.saving:
+		if not _check(Time.get_ticks_msec()<until,"native save time bound"): return false
+		await get_tree().process_frame
+	return _check(app._owned() and app.retained==null,"native save confirms: "+app.notice)
