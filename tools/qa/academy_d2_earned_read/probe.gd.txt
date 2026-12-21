@@ -143,6 +143,10 @@ func _launch() -> void:
 		if not await _exercise_academy_d2_postseason(presented,ordered): return
 		get_tree().quit()
 		return
+	if OS.get_environment("WIFFALTRO_ACADEMY_D2_QA_CLOSE")=="1":
+		if not await _exercise_academy_d2_close(owner,base,archive): return
+		get_tree().quit()
+		return
 	var fixture: Dictionary=presented.pending_fixture().duplicate(true)
 	var matchup: MatchState=presented.preview_academy_d2_opening()
 	if not _ok(matchup!=null and matchup.away_team!=null and matchup.home_team!=null
@@ -693,4 +697,83 @@ func _exercise_academy_d2_postseason(source: SeasonState,ordered: Dictionary) ->
 			and missed.project_academy_d1_cpu_bracket([row,row],2).is_empty()
 			and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"real CPU proof only advances exact next fixture, no installed slot"): return false
 	printerr("ACADEMY_D2_POSTSEASON_CONTROLLED_SEMIFINAL_PASS")
+	return true
+
+# Controlled reducer test: no archive is persisted, no player profile is
+# touched, and these score rows do not constitute earned play.
+func _exercise_academy_d2_close(owner: RefCounted,prior_basis: Dictionary,archive: Dictionary) -> bool:
+	var before: Dictionary=owner.common.aggregate.duplicate(true)
+	before.closed=4
+	before.completed=4
+	before.currency=427
+	before.titles[QAOwner.Common.Progress.ClubLeagueCareer.title_key("academy",0)]=true
+	before.titles[QAOwner.Common.Progress.ClubLeagueCareer.title_key("academy",1)]=true
+	if not _ok(QAOwner.Common.Progress.valid(before),"controlled pre-season ledger shape"): return false
+	var common_hash: String=QAOwner.Common.Life.digest(before)
+	var base:=QAStart.make(50324,prior_basis.lineage,5,4,common_hash,QAOwner.Common.projection_from(before,prior_basis))
+	var seed:=QAStart.academy_d2_preview_basis(base,archive.body_sha256,prior_basis.lineage+":4:close")
+	var draft:=QARuntime.create_academy_d2_preview(seed)
+	if not _ok(draft!=null,"isolated exact D2 team basis"): return false
+	for i: int in range(4):
+		if not _ok(draft.replay_academy_d2_draft_pick(draft.offers()[0]),"authored roster"): return false
+	var season:=_academy_d2_seeded_test_bracket(draft,false)
+	if not _ok(season!=null and not season.playoff_seeds.has(0),"controlled missed playoff path"): return false
+	for fixture: Dictionary in season.semifinals:
+		var row:=fixture.duplicate(true)
+		row.home_runs=4
+		row.away_runs=1
+		season.results.append(row)
+	var playoff:=preload("res://src/gameplay/season/successor_live_play_v1/playoffs.gd")
+	if not _ok(playoff.seed_final(season),"neutral final from controlled semifinal winners"): return false
+	var final: Dictionary=season.final_fixture.duplicate(true)
+	final.home_runs=4
+	final.away_runs=1
+	season.results.append(final)
+	season.champion=int(final.home)
+	season.phase=SeasonState.Phase.COMPLETE
+	for i: int in 3: season.physical.reports.append({})
+	season.physical.cursor=23
+	var id: String="%s:5:close"%prior_basis.lineage
+	if not _ok(QAOwner.Common.Progress.academy_d2_terminal_receipt(season,true).is_empty()
+			and QAOwner.Common.Progress.fold_installed_academy_d2_close(before,season,id).is_empty(),
+			"terminal without matching rewards does not qualify"): return false
+	# Unit-test the award reducer only, using real synthetic bank commands.
+	for row: Dictionary in season.player_results:
+		var event: Dictionary={"id":"test-game-%d"%row.id,"rev":season.build._bank.revision(),"op":"reward","game":row.id,"win":false}
+		if not _ok(season.build._bank.commit(event).get("ok",false),"controlled test-only reward journal"): return false
+	var receipt:=QAOwner.Common.Progress.academy_d2_terminal_receipt(season,true)
+	if not _ok(receipt.get("version")==3 and receipt.get("finish")=="missed" and receipt.get("total")==38
+			and QAOwner.Common.Progress.academy_d1_terminal_receipt(season,true).is_empty(),"authored D2 close receipt, not D1"): return false
+	# The score/reward-only harness intentionally cannot stand in for real
+	# signed pitching and roster history. Even the valid quote cannot bank.
+	var folded:=QAOwner.Common.Progress.fold_installed_academy_d2_close(before,season,id)
+	var lacked:=before.duplicate(true)
+	lacked.titles.erase(QAOwner.Common.Progress.ClubLeagueCareer.title_key("academy",1))
+	if not _ok(folded.is_empty() and before.currency==427 and before.closed==4
+			and QAOwner.Common.Progress.fold_installed_academy_d2_close(lacked,season,id).is_empty(),
+			"controlled score data cannot bank or replace the prior title"): return false
+	var dummy: Dictionary={"evidence":"AAAA","paid":true}
+	var fake_post:=QAStore._academy_d2_draft_frame(archive,seed,draft.picks)
+	fake_post.version=5
+	fake_post.opening=dummy.duplicate()
+	fake_post.later_rounds=[]
+	for i: int in range(9): fake_post.later_rounds.append(dummy.duplicate())
+	fake_post.post={"managed":[],"cpu":["AAAA","AAAA","AAAA"]}
+	var close: Dictionary={"id":id,"receipt":receipt,"ledger_sha256":common_hash}
+	var wrong:=close.duplicate(true)
+	wrong.receipt.version=2
+	var changed:=QAStore._academy_d2_closed_frame(fake_post,close)
+	if not _ok(not changed.is_empty() and QAStore._academy_d2_closed_shape(changed)
+			and QAStore._academy_d2_closed_frame(fake_post,wrong).is_empty()
+			and QAStore._academy_d2_replay_closed(changed,before).is_empty()
+			and QAStore._academy_d2_replay_closed(changed,{}).is_empty(),"v6 close structure retains version 3 and still rejects fake history"): return false
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	if not _ok(QAStore.close_installed_academy_d2(app,PackedByteArray()).is_empty()
+			and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),
+			"unearned close does not write"): return false
+	app.queue_free()
+	await get_tree().process_frame
+	printerr("ACADEMY_D2_CONTROLLED_SEASON_CLOSE_PASS")
 	return true

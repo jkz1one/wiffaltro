@@ -640,16 +640,23 @@ static func close_acquisitions(build: SeasonBuild, include_spares: bool) -> Arra
 # A real native terminal may quote a close, but cannot grant its own
 # Career authority. The fold below also requires the verified before-ledger.
 static func academy_d1_terminal_receipt(season: SeasonState,first_title: bool) -> Dictionary:
+	return _academy_terminal_receipt(season,first_title,1)
+
+static func academy_d2_terminal_receipt(season: SeasonState,first_title: bool) -> Dictionary:
+	return _academy_terminal_receipt(season,first_title,2)
+
+static func _academy_terminal_receipt(season: SeasonState,first_title: bool,tier: int) -> Dictionary:
+	if tier not in [1,2]: return {}
 	if season==null or season.career==null or not season.league_live or season.phase!=SeasonState.Phase.COMPLETE \
 		or season.round_index!=10 or season.results.size()!=33 or season.player_results.size() not in [10,11,12] \
 		or season.build==null or not season.build.d1_pricing_valid() or season.build.pack_pending() or season.physical==null \
 		or season.physical.projecting or not season.physical.pending.is_empty() or not season.physical.needed.is_empty() \
 		or not season.physical.error.is_empty() or season.physical.cursor!=33-season.player_results.size() \
 		or season.physical.reports.size()!=season.physical.cursor \
-		or not C.same(season.league_rules,LeagueRules.capture_tier("academy",1)): return {}
+		or not C.same(season.league_rules,LeagueRules.capture_tier("academy",tier)): return {}
 	var starts: Script=Adapter.OrdinaryRuntime.CommonStart
 	var basis: Dictionary=season.career.start_basis
-	if not starts.detached_academy_d1(basis) or not starts.valid(basis): return {}
+	if not (starts.detached_academy_d1(basis) if tier==1 else starts.detached_academy_d2(basis)) or not starts.valid(basis): return {}
 	var terminal: Dictionary=season.results.back()
 	if terminal.get("id")!=32 or terminal.get("neutral")!=true \
 		or SeasonState._winner(terminal)!=season.champion: return {}
@@ -674,7 +681,7 @@ static func academy_d1_terminal_receipt(season: SeasonState,first_title: bool) -
 		var key: String=str(int(game.id))
 		if not rewards.has(key) or rewards[key]!=(SeasonState._winner(game)==0): return {}
 	var proof:=ClubSeasonRecord.capture(season)
-	var receipt:=ClubSeasonRecord.receipt(proof,first_title,1)
+	var receipt:=ClubSeasonRecord.receipt(proof,first_title,tier)
 	return receipt if receipt.get("finish")==finish else {}
 
 static func fold_installed_academy_d1_close(before: Dictionary,season: SeasonState,close_id: String) -> Dictionary:
@@ -687,6 +694,21 @@ static func fold_installed_academy_d1_close(before: Dictionary,season: SeasonSta
 		or preload("lifecycle.gd").digest(before)!=basis.common_sha256 \
 		or close_id!="%s:%d:close"%[basis.lineage,ordinal]: return {}
 	var folded:=_fold_native(before,"ordinary",season,close_id,ordinal,"complete",0,false,false,false,"",1,"",1,false,0,true)
+	return folded if not folded.is_empty() and C.same(folded.receipt,receipt) else {}
+
+# Store may call this only after reading the exact signed-off D1 ancestry
+# and replaying every D2 round and the applicable physical playoff path.
+static func fold_installed_academy_d2_close(before: Dictionary,season: SeasonState,close_id: String) -> Dictionary:
+	if not valid(before) or not _close_id(close_id) or not before.titles.get(ClubLeagueCareer.title_key("academy",0),false) \
+			or not before.titles.get(ClubLeagueCareer.title_key("academy",1),false): return {}
+	var receipt:=academy_d2_terminal_receipt(season,not before.titles.get(ClubLeagueCareer.title_key("academy",2),false))
+	if receipt.is_empty(): return {}
+	var basis: Dictionary=season.career.start_basis
+	var ordinal: int=int(before.closed)+1
+	if basis.ordinal!=ordinal or basis.common_sequence!=ordinal-1 \
+			or preload("lifecycle.gd").digest(before)!=basis.common_sha256 \
+			or close_id!="%s:%d:close"%[basis.lineage,ordinal]: return {}
+	var folded:=_fold_native(before,"ordinary",season,close_id,ordinal,"complete",0,false,false,false,"",1,"",1,false,0,false,false,false,false,false,true)
 	return folded if not folded.is_empty() and C.same(folded.receipt,receipt) else {}
 
 
@@ -774,7 +796,7 @@ static func fold_installed_sponsorship_d4_close(before: Dictionary,season: Seaso
 	return folded if not folded.is_empty() and C.same(folded.receipt,receipt) else {}
 
 
-static func _fold_native(before: Dictionary, side: String, season: SeasonState, close_id: String, fold_index: int, reason: String, installed_dugout_tier: int=0, installed_doubleheader_missed: bool=false, installed_doubleheader_qualified_loss: bool=false, installed_doubleheader_managed: bool=false, installed_standard_d1: String="",installed_standard_tier: int=1, installed_equipment: String="",installed_equipment_tier: int=1,include_spares: bool=false,installed_doubleheader_finish_tier: int=0,installed_academy_d1: bool=false, installed_sponsorship_d1: bool=false,installed_sponsorship_d2: bool=false,installed_sponsorship_d3: bool=false,installed_sponsorship_d4: bool=false) -> Dictionary:
+static func _fold_native(before: Dictionary, side: String, season: SeasonState, close_id: String, fold_index: int, reason: String, installed_dugout_tier: int=0, installed_doubleheader_missed: bool=false, installed_doubleheader_qualified_loss: bool=false, installed_doubleheader_managed: bool=false, installed_standard_d1: String="",installed_standard_tier: int=1, installed_equipment: String="",installed_equipment_tier: int=1,include_spares: bool=false,installed_doubleheader_finish_tier: int=0,installed_academy_d1: bool=false, installed_sponsorship_d1: bool=false,installed_sponsorship_d2: bool=false,installed_sponsorship_d3: bool=false,installed_sponsorship_d4: bool=false,installed_academy_d2: bool=false) -> Dictionary:
 	var proof: Dictionary=ClubSeasonRecord.capture(season)
 	var summary: Dictionary=ClubSeasonRecord.analyze(proof)
 	if summary.is_empty() or (reason=="complete")!=(season.phase==SeasonState.Phase.COMPLETE) or (reason=="complete")!=(summary.finish!="unfinished"): return {}
@@ -787,9 +809,10 @@ static func _fold_native(before: Dictionary, side: String, season: SeasonState, 
 	if installed_sponsorship_d1 or installed_sponsorship_d2 or installed_sponsorship_d3 or installed_sponsorship_d4:
 		var sponsorship_tier: int=4 if installed_sponsorship_d4 else (3 if installed_sponsorship_d3 else (2 if installed_sponsorship_d2 else 1))
 		if side!="ordinary" or reason!="complete" or league!="sponsorship" or tier!=sponsorship_tier: return {}
-	elif installed_academy_d1:
-		if side!="ordinary" or reason!="complete" or league!="academy" or tier!=1 \
-			or academy_d1_terminal_receipt(season,false).get("finish")!=summary.finish: return {}
+	elif installed_academy_d1 or installed_academy_d2:
+		var academy_tier: int=2 if installed_academy_d2 else 1
+		if side!="ordinary" or reason!="complete" or league!="academy" or tier!=academy_tier \
+			or _academy_terminal_receipt(season,false,academy_tier).get("finish")!=summary.finish: return {}
 	elif not installed_standard_d1.is_empty():
 		if side!="ordinary" or league!="standard" or reason!="complete" \
 				or tier not in [1,2,3,4] or (tier in [2,4] and installed_standard_d1!="champion") \
