@@ -2099,8 +2099,19 @@ static func prepare_installed_sponsorship_d4_preview(owner: RefCounted,expected:
 # Prepare the exact initial D4 draft and predecessor archive in memory only.
 # The resulting frame is not admitted by the ordinary reader and cannot write
 # a slot. A later writer and cold reader must separately bind the earned owner.
-static func stage_installed_sponsorship_d4_draft_frame(owner: RefCounted,expected: PackedByteArray) -> Dictionary:
-	var preview:=prepare_installed_sponsorship_d4_preview(owner,expected)
+static func installed_sponsorship_d4_retry_available(owner: RefCounted,expected: PackedByteArray) -> bool:
+	return not saving and _ticket==null and _installed_dugout_d1_lane() and owner!=null and owner==_owner \
+		and owner.session==_owner_session and match_owner(owner,expected) and Owner.Common.sponsorship_d4_retry_available(owner)
+
+static func _prepare_installed_sponsorship_d4_retry_preview(owner: RefCounted,expected: PackedByteArray) -> Dictionary:
+	if expected.is_empty() or expected.size()>MAX_BYTES or not installed_sponsorship_d4_retry_available(owner,expected): return {}
+	var basis:=Owner.Common.sponsorship_d4_retry_basis(owner,BaseArchive._hash(expected))
+	if basis.is_empty(): return {}
+	var draft:=Adapter.OrdinaryRuntime.create_sponsorship_d4_retry_preview(basis)
+	return {} if draft==null or not match_owner(owner,expected) else {"basis":basis,"draft":draft}
+
+static func stage_installed_sponsorship_d4_draft_frame(owner: RefCounted,expected: PackedByteArray,retry: bool=false) -> Dictionary:
+	var preview:=_prepare_installed_sponsorship_d4_retry_preview(owner,expected) if retry else prepare_installed_sponsorship_d4_preview(owner,expected)
 	if preview.is_empty(): return {}
 	var compressed:=expected.compress(FileAccess.COMPRESSION_DEFLATE)
 	var contract=preload("standard_d1_transition.gd")
@@ -2109,9 +2120,9 @@ static func stage_installed_sponsorship_d4_draft_frame(owner: RefCounted,expecte
 	var state: Dictionary=owner.ordinary_state
 	var close: Dictionary=state.last_close
 	var ordinal: int=int(state.ordinal)
-	var archive: Dictionary={"kind":Owner.Common.SPONSOR_D4_EARNED_ARCHIVE,"source":ref,
+	var archive: Dictionary={"kind":Owner.Common.SPONSOR_D4_RETRY_ARCHIVE if retry else Owner.Common.SPONSOR_D4_EARNED_ARCHIVE,"source":ref,
 		"body_bytes":expected.size(),"body_sha256":BaseArchive._hash(expected)}
-	var transition: Dictionary={"kind":Owner.Common.SPONSOR_D4_EARNED_TRANSITION,
+	var transition: Dictionary={"kind":Owner.Common.SPONSOR_D4_RETRY_TRANSITION if retry else Owner.Common.SPONSOR_D4_EARNED_TRANSITION,
 		"id":"%s:%d:next"%[state.lineage,ordinal],"source":close.session_sha256,
 		"from":ordinal,"to":ordinal+1,"league":"sponsorship","basis":preview.basis}
 	if not Owner.Common.sponsorship_d4_archive_envelope(archive,transition): return {}
@@ -2161,9 +2172,15 @@ static func _prepare_installed_sponsorship_d3_and_write(owner: RefCounted,expect
 
 # Bound earned D4 start. Only the untouched draft is admitted by the owner and native codec.
 static func prepare_installed_sponsorship_d4_title_and_write(owner: RefCounted,expected: PackedByteArray) -> RefCounted:
+	return _prepare_installed_sponsorship_d4_and_write(owner,expected,false)
+
+static func prepare_installed_sponsorship_d4_retry_and_write(owner: RefCounted,expected: PackedByteArray) -> RefCounted:
+	return _prepare_installed_sponsorship_d4_and_write(owner,expected,true)
+
+static func _prepare_installed_sponsorship_d4_and_write(owner: RefCounted,expected: PackedByteArray,retry: bool) -> RefCounted:
 	forget_projection()
 	last_error=""
-	var frame:=stage_installed_sponsorship_d4_draft_frame(owner,expected)
+	var frame:=stage_installed_sponsorship_d4_draft_frame(owner,expected,retry)
 	if frame.is_empty(): return null
 	var opening:=Adapter.checked_restore("ordinary",frame.snapshot)
 	if opening.is_empty() or not match_owner(owner,expected): return null
@@ -3759,7 +3776,7 @@ static func prepare_session_and_write(owner: RefCounted, expected: PackedByteArr
 				or Owner.Common.ordinary_repeat_archive_shape(owner.ordinary_state,"sponsorship")):
 			if operation!="close" or reason!="complete" \
 					or not Owner.Common.sponsorship_complete_scope(owner,owner.session): return null
-		elif _installed_dugout_d1_lane() and owner.ordinary_state.last_transition.get("kind")==Owner.Common.SPONSOR_D4_EARNED_TRANSITION:
+		elif _installed_dugout_d1_lane() and owner.ordinary_state.last_transition.get("kind") in [Owner.Common.SPONSOR_D4_EARNED_TRANSITION,Owner.Common.SPONSOR_D4_RETRY_TRANSITION]:
 			if operation!="close" or reason!="complete" or not Owner.Common.sponsorship_d4_complete_scope(owner,owner.session): return null
 		elif _installed_dugout_d1_lane() and owner.ordinary_state.last_transition.get("kind") in [Owner.Common.SPONSOR_D3_EARNED_TRANSITION,Owner.Common.SPONSOR_D3_RETRY_TRANSITION]:
 			if operation!="close" or reason!="complete" or not Owner.Common.sponsorship_d3_complete_scope(owner,owner.session): return null
