@@ -137,6 +137,12 @@ func _launch() -> void:
 	if not _ok(replay_empty.preview_academy_d2_opening()==null and d1.preview_academy_d2_opening()==null
 			and presented.make_match()==null and QAAdapter.capture("ordinary",presented).is_empty(),
 			"wrong tier, unfinished draft and generic matchup still refused"): return
+	# Controlled standings exercise authored playoff entry without claiming
+	# the ten regular dates were earned or writing any Career authority.
+	if OS.get_environment("WIFFALTRO_ACADEMY_D2_QA_POSTSEASON")=="1":
+		if not await _exercise_academy_d2_postseason(presented,ordered): return
+		get_tree().quit()
+		return
 	var fixture: Dictionary=presented.pending_fixture().duplicate(true)
 	var matchup: MatchState=presented.preview_academy_d2_opening()
 	if not _ok(matchup!=null and matchup.away_team!=null and matchup.home_team!=null
@@ -608,4 +614,83 @@ func _exercise_academy_d2_shop(initial: Dictionary,opening: Dictionary) -> bool:
 	app.queue_free()
 	await get_tree().process_frame
 	printerr("ACADEMY_D2_SHOP_ROUNDTRIP_PASS ",JSON.stringify({"cash":12,"price":quote,"scores":6,"next":6,"item":selected.item}))
+	return true
+
+func _academy_d2_seeded_test_bracket(source: SeasonState,club_wins: bool) -> SeasonState:
+	var fork: SeasonState=source._fork_materialized_live(QACodec)
+	if fork==null: return null
+	fork.round_index=10
+	for fixture: Dictionary in fork.schedule:
+		var row:=fixture.duplicate(true)
+		var winner: int=int(fixture.home)
+		if 0 in [fixture.home,fixture.away]:
+			winner=0 if club_wins else int(fixture.home if fixture.away==0 else fixture.away)
+		row.home_runs=4 if winner==fixture.home else 1
+		row.away_runs=4 if winner==fixture.away else 1
+		fork.results.append(row)
+		if 0 in [fixture.home,fixture.away]: fork.player_results.append(row.duplicate(true))
+		else: fork.physical.reports.append({})
+	fork.results.sort_custom(func(a: Dictionary,b: Dictionary) -> bool: return a.id<b.id)
+	fork.physical.cursor=20
+	fork.physical.projecting=true
+	fork.set_meta("academy_d2_opening_result",true)
+	if not fork._begin_playoffs(): return null
+	fork.remove_meta("academy_d2_opening_result")
+	fork.physical.projecting=false
+	return fork
+
+
+func _exercise_academy_d2_postseason(source: SeasonState,ordered: Dictionary) -> bool:
+	var entered:=_academy_d2_seeded_test_bracket(source,true)
+	if not _ok(entered!=null and entered.phase==SeasonState.Phase.SEMIFINAL and entered.playoff_seeds.has(0)
+			and entered.results.size()==30 and entered.physical.cursor==20,"controlled qualified bracket seeds"): return false
+	var expected: Dictionary=entered.academy_d1_managed_postseason_fixture(2)
+	var match_preview: MatchState=entered.preview_academy_d1_postseason(2)
+	if not _ok(not expected.is_empty() and int(expected.id) in [30,31] and 0 in [expected.home,expected.away]
+			and match_preview!=null and ClubCareer.same(match_preview.league_rules,LeagueRules.capture_tier("academy",2))
+			and entered.preview_academy_d1_postseason()==null and entered.project_academy_d1_cpu_bracket([],2).is_empty(),
+			"legitimate authored semifinal matchup only; wrong tier and CPU takeover refused"): return false
+	var missed:=_academy_d2_seeded_test_bracket(source,false)
+	if not _ok(missed!=null and not missed.playoff_seeds.has(0) and missed.results.size()==30
+			and missed.academy_d1_managed_postseason_fixture(2).is_empty(),"missed playoffs starts with no fabricated games"): return false
+	var cpu: Dictionary=missed.project_academy_d1_cpu_bracket([],2)
+	if not _ok(cpu.has("fixture") and cpu.fixture.id==30 and 0 not in [cpu.fixture.home,cpu.fixture.away]
+			and QAAdapter.OrdinaryFixtures.match_for(cpu.candidate,cpu.fixture)!=null
+			and not QAAdapter.OrdinaryFixtures.request_key(cpu.candidate,cpu.fixture).is_empty()
+			and missed.results.size()==30 and missed.cash()==0,"exact opening CPU fixture without changing earlier scores or paying club"): return false
+	var neutral: Dictionary={"id":32,"round":11,"home":0,"away":1,"neutral":true}
+	if not _ok(entered.project_academy_d1_postseason({"human":[32,5,2],"reports":[]},2).is_empty()
+			and QAAdapter.OrdinaryFixtures.match_for(cpu.candidate,neutral)==null
+			and QAStore._advance_academy_d2_post(ordered,{},false).is_empty()
+			and QAStore.read_installed_academy_d2_opening_progress(PackedByteArray()).is_empty()
+			and not FileAccess.file_exists(QAStore.INSTALLED_PATH) and not FileAccess.file_exists(QAStore.INSTALLED_PATH+".bak"),
+			"wrong fixture, no exact regular-season receipt, and missing Career ownership refused"): return false
+	printerr("ACADEMY_D2_POSTSEASON_ENTRY_BOUNDARY_PASS")
+	var fixture: Dictionary=cpu.fixture
+	var candidate: SeasonState=cpu.candidate
+	var api: Script=QAAdapter.OrdinaryFixtures
+	var game: MatchState=api.match_for(candidate,fixture)
+	var field: FieldDefinition=QARuntime.field_for_fixture(fixture,candidate)
+	var key: String=api.request_key(candidate,fixture)
+	if not _ok(game!=null and field!=null and not key.is_empty(),"authored controlled CPU semifinal ready"): return false
+	var runner: Node=QAAdapter.runner("ordinary").new()
+	add_child(runner)
+	var capture: Dictionary={}
+	runner.finished.connect(func(report: Dictionary): capture.report=report,CONNECT_ONE_SHOT)
+	runner.failed.connect(func(problem: String): capture.failure=problem,CONNECT_ONE_SHOT)
+	if not _ok(runner.start(game,api.seed_for(candidate,fixture),field.id),"start controlled CPU semifinal"): return false
+	var started:=Time.get_ticks_msec()
+	while capture.is_empty() and Time.get_ticks_msec()-started<120000:
+		await get_tree().create_timer(0.2).timeout
+	if not _ok(capture.has("report"),"controlled real CPU semifinal completed"): return false
+	runner.queue_free()
+	await get_tree().process_frame
+	var row: Dictionary={"fixture":30,"request":key,"report":capture.report}
+	var replay: Dictionary=missed.project_academy_d1_cpu_bracket([row],2)
+	if not _ok(QAStore._academy_d2_post_cpu_row(row,30)
+			and replay.has("fixture") and replay.fixture.id==31 and replay.candidate.results.size()==31
+			and replay.candidate.physical.cursor==21 and missed.results.size()==30 and missed.cash()==0
+			and missed.project_academy_d1_cpu_bracket([row,row],2).is_empty()
+			and not FileAccess.file_exists(QAStore.INSTALLED_PATH),"real CPU proof only advances exact next fixture, no installed slot"): return false
+	printerr("ACADEMY_D2_POSTSEASON_CONTROLLED_SEMIFINAL_PASS")
 	return true

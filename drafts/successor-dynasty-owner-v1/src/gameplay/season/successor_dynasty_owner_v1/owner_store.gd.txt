@@ -21,7 +21,7 @@ const ACADEMY_D2_DRAFT_KIND := "installed-forward-academy-d2-draft-v1"
 const ACADEMY_D2_DRAFT_LIMIT := 512*1024
 const ACADEMY_D2_OPENING_LIMIT := 2*1024*1024
 const ACADEMY_D2_OPENING_EVIDENCE_LIMIT := 1024*1024
-const ACADEMY_D2_REGULAR_LIMIT := 12*1024*1024
+const ACADEMY_D2_REGULAR_LIMIT := 16*1024*1024
 const ACADEMY_D1_REGULAR_LIMIT := 6*1024*1024
 const INSTALLED_DUGOUT_D4_DRAFT_VERSION := 24
 const INSTALLED_DUGOUT_D4_OPENING_VERSION := 25
@@ -3463,14 +3463,126 @@ static func _academy_d2_replay_shop_at(frame: Dictionary,session: SeasonState) -
 			if not session.apply_academy_d2_shop(command): return false
 	return true
 
+# Playoffs extend only an exact ten-date regular journal. Older formats
+# stay readable and retain all settled dates and purchased development.
+static func _academy_d2_post_prefix(frame: Dictionary) -> Dictionary:
+	var prefix:=frame.duplicate()
+	prefix.erase("post")
+	prefix.version=4 if prefix.has("shops") else 3
+	return prefix
+
+static func _academy_d2_post_entry(pending: Dictionary,is_final: bool,paid: bool) -> Dictionary:
+	if not Codec.primitive(pending): return {}
+	var evidence:=preload("res://src/gameplay/season/successor_live_play_v1/evidence_boundary.gd")
+	var catalog:=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
+	if not evidence.pending_shape(pending,LeagueRules.capture_tier("academy",2),catalog.game_signature()): return {}
+	var id: int=int(pending.human[0])
+	if is_final:
+		if id!=32 or not pending.reports.is_empty(): return {}
+	elif id not in [30,31] or pending.reports.size()>1 or (paid and pending.reports.size()!=1) \
+			or (not pending.reports.is_empty() and pending.reports[0].fixture!=61-id): return {}
+	var bytes:=var_to_bytes(pending)
+	if bytes.is_empty() or bytes.size()>ACADEMY_D2_OPENING_EVIDENCE_LIMIT: return {}
+	return {"evidence":Marshalls.raw_to_base64(bytes),"paid":paid}
+
+static func _decode_academy_d2_post_entry(entry: Dictionary,is_final: bool) -> Dictionary:
+	if not _academy_d2_regular_entry_shape(entry): return {}
+	var payload:=_academy_d2_post_decode(entry.evidence)
+	if payload.is_empty(): return {}
+	return payload if Codec.same(entry,_academy_d2_post_entry(payload,is_final,entry.paid)) else {}
+
+static func _academy_d2_post_decode(wire: String) -> Dictionary:
+	var bytes:=Marshalls.base64_to_raw(wire)
+	if bytes.is_empty() or bytes.size()>ACADEMY_D2_OPENING_EVIDENCE_LIMIT or Marshalls.raw_to_base64(bytes)!=wire: return {}
+	var value: Variant=bytes_to_var(bytes)
+	return value if value is Dictionary and Codec.primitive(value) and var_to_bytes(value)==bytes else {}
+
+static func _academy_d2_post_cpu_row(row: Dictionary,id: int) -> bool:
+	if not Codec.keys(row,["fixture","request","report"]) or not Codec.whole(row.fixture,id,id) \
+			or not BaseArchive._digest(row.request) or not row.report is Dictionary or not Codec.primitive(row): return false
+	var catalog:=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
+	return preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd").valid(row.report,catalog.game_signature())
+
+static func _academy_d2_post_shape(frame: Variant) -> bool:
+	if not frame is Dictionary or not Codec.whole(frame.get("version"),5,5) \
+			or not Codec.keys(frame.get("post"),["managed","cpu"]) or not frame.post.managed is Array or not frame.post.cpu is Array: return false
+	var regular:=_academy_d2_post_prefix(frame)
+	if not _academy_d2_regular_shape(regular) or _academy_d2_paid_dates(regular)!=10: return false
+	var managed: Array=frame.post.managed
+	var cpu: Array=frame.post.cpu
+	if managed.size()>2 or (managed.is_empty() and cpu.is_empty()) \
+			or cpu.size()>(3 if managed.is_empty() else 1): return false
+	for i: int in managed.size():
+		if not _academy_d2_regular_entry_shape(managed[i]) or (i+1<managed.size() and not managed[i].paid): return false
+	if not cpu.is_empty() and not managed.is_empty() and (managed.size()!=1 or not managed[0].paid): return false
+	for wire: Variant in cpu:
+		if not wire is String or not _academy_d2_regular_entry_shape({"evidence":wire,"paid":true}): return false
+	return true
+
+static func _academy_d2_post_current(frame: Dictionary) -> Dictionary:
+	if not _academy_d2_post_shape(frame) or frame.post.managed.is_empty() or frame.post.managed.back().paid: return {}
+	return _decode_academy_d2_post_entry(frame.post.managed.back(),frame.post.managed.size()==2)
+
+static func _academy_d2_post_cpu_rows(frame: Dictionary) -> Array:
+	var records: Array=[]
+	if not _academy_d2_post_shape(frame): return records
+	for i: int in frame.post.cpu.size():
+		var row:=_academy_d2_post_decode(frame.post.cpu[i])
+		if not _academy_d2_post_cpu_row(row,(30 if frame.post.managed.is_empty() else 32)+i): return []
+		records.append(row)
+	return records
+
+static func _academy_d2_post_next(session: SeasonState,reports: Array=[]) -> Dictionary:
+	var result: Dictionary={"session":session,"paid":true,"settle_ready":false,"next_cpu":{}}
+	if session.phase==SeasonState.Phase.REGULAR: return result
+	if session.phase==SeasonState.Phase.COMPLETE:
+		return result if reports.is_empty() else {}
+	if reports.is_empty() and not session.academy_d1_managed_postseason_fixture(2).is_empty():
+		result.post_managed=true
+		return result
+	var cpu: Dictionary=session.project_academy_d1_cpu_bracket(reports,2)
+	if not cpu.has("candidate"): return {}
+	if cpu.has("fixture"):
+		result.cpu_post=true
+		result.next_cpu=cpu.fixture.duplicate(true)
+	else:
+		result.session=cpu.candidate
+	return result
+
+static func _replay_academy_d2_post(frame: Dictionary) -> Dictionary:
+	if not _academy_d2_post_shape(frame): return {}
+	var regular:=_replay_academy_d2_regular(_academy_d2_post_prefix(frame))
+	if regular.is_empty() or not regular.paid: return {}
+	var session: SeasonState=regular.session
+	for i: int in frame.post.managed.size():
+		var entry: Dictionary=frame.post.managed[i]
+		var known:=_decode_academy_d2_post_entry(entry,i==1)
+		if known.is_empty(): return {}
+		var projected: Dictionary=session.project_academy_d1_postseason(known,2)
+		if not projected.has("candidate"): return {}
+		if not entry.paid:
+			return {"session":session,"paid":false,"settle_ready":not projected.has("fixture"),
+				"next_cpu":projected.get("fixture",{}).duplicate(true),"held_post":true}
+		if projected.has("fixture"): return {}
+		session=projected.candidate
+	var reports:=_academy_d2_post_cpu_rows(frame)
+	if reports.size()!=frame.post.cpu.size(): return {}
+	return _academy_d2_post_next(session,reports)
+
 static func _academy_d2_progress_shape(frame: Variant) -> bool:
-	return _academy_d2_opening_shape(frame) or _academy_d2_regular_shape(frame)
+	return _academy_d2_opening_shape(frame) or _academy_d2_regular_shape(frame) or _academy_d2_post_shape(frame)
 
 static func _replay_academy_d2_progress(frame: Dictionary) -> Dictionary:
 	# Native JSON parses whole numbers as floats; Array.has is type-sensitive.
-	return _replay_academy_d2_regular(frame) if Codec.whole(frame.get("version"),3,4) else _replay_academy_d2_opening(frame)
+	if Codec.whole(frame.get("version"),5,5): return _replay_academy_d2_post(frame)
+	if not Codec.whole(frame.get("version"),3,4): return _replay_academy_d2_opening(frame)
+	var state:=_replay_academy_d2_regular(frame)
+	if not state.is_empty() and state.paid and state.session.round_index==10:
+		return _academy_d2_post_next(state.session)
+	return state
 
 static func _academy_d2_active_pending(frame: Dictionary) -> Dictionary:
+	if _academy_d2_post_shape(frame): return _academy_d2_post_current(frame)
 	if _academy_d2_opening_shape(frame):
 		return {} if frame.opening.paid else _decode_academy_d2_opening_evidence(frame)
 	if not _academy_d2_regular_shape(frame) or frame.later_rounds.is_empty(): return {}
@@ -3548,7 +3660,49 @@ static func _advance_academy_d2_regular(current: Dictionary,pending: Dictionary,
 	frame.later_rounds=suffix
 	return frame if _academy_d2_regular_shape(frame) else {}
 
+static func _academy_d2_post_base(current: Dictionary) -> Dictionary:
+	if _academy_d2_post_shape(current): return current.duplicate(true)
+	if not _academy_d2_regular_shape(current) or _academy_d2_paid_dates(current)!=10: return {}
+	var frame:=current.duplicate(true)
+	frame.version=5
+	frame.post={"managed":[],"cpu":[]}
+	return frame
+
+static func _advance_academy_d2_post(current: Dictionary,pending: Dictionary,paid: bool) -> Dictionary:
+	var frame:=_academy_d2_post_base(current)
+	if frame.is_empty() or not frame.post.cpu.is_empty(): return {}
+	var rows: Array=frame.post.managed
+	var previous: Dictionary={} if rows.is_empty() else rows.back()
+	if previous.is_empty() or previous.paid:
+		if paid or rows.size()>=2 or not pending.get("reports") is Array or not pending.reports.is_empty(): return {}
+		var fresh:=_academy_d2_post_entry(pending,rows.size()==1,false)
+		if fresh.is_empty(): return {}
+		rows.append(fresh)
+	else:
+		var old:=_decode_academy_d2_post_entry(previous,rows.size()==2)
+		var next:=_academy_d2_post_entry(pending,rows.size()==2,paid)
+		if old.is_empty() or next.is_empty() or not Codec.same(old.human,pending.human): return {}
+		if paid:
+			if not Codec.same(old,pending): return {}
+		elif pending.reports.size()!=old.reports.size()+1 \
+				or not Codec.same(old.reports,pending.reports.slice(0,old.reports.size())): return {}
+		rows[-1]=next
+	return frame if _academy_d2_post_shape(frame) else {}
+
+static func _advance_academy_d2_cpu_post(current: Dictionary,row: Dictionary) -> Dictionary:
+	var frame:=_academy_d2_post_base(current)
+	if frame.is_empty() or frame.post.managed.size()>1 \
+			or (not frame.post.managed.is_empty() and not frame.post.managed[0].paid): return {}
+	var id: int=(30 if frame.post.managed.is_empty() else 32)+frame.post.cpu.size()
+	if id>32 or not _academy_d2_post_cpu_row(row,id): return {}
+	var bytes:=var_to_bytes(row)
+	if bytes.is_empty() or bytes.size()>ACADEMY_D2_OPENING_EVIDENCE_LIMIT: return {}
+	frame.post.cpu.append(Marshalls.raw_to_base64(bytes))
+	return frame if _academy_d2_post_shape(frame) else {}
+
 static func _advance_academy_d2_opening(current: Dictionary,pending: Dictionary,paid: bool) -> Dictionary:
+	if _academy_d2_post_shape(current) or (_academy_d2_regular_shape(current) and _academy_d2_paid_dates(current)==10):
+		return _advance_academy_d2_post(current,pending,paid)
 	if _academy_d2_regular_shape(current) or (_academy_d2_opening_shape(current) and current.opening.paid):
 		return _advance_academy_d2_regular(current,pending,paid)
 	if _academy_d2_draft_shape(current):
@@ -3630,10 +3784,16 @@ static func open_installed_academy_d2_game(app: Variant,expected: PackedByteArra
 		var progress:=read_installed_academy_d2_opening_progress(expected)
 		if progress.is_empty() or not progress.paid: return false
 		var paid: SeasonState=progress.session
-		if paid.phase!=SeasonState.Phase.REGULAR or paid.round_index not in range(1,10): return false
-		var match_after_payment: MatchState=paid.preview_academy_d2_regular()
-		if match_after_payment==null: return false
-		opening={"draft":paid,"fixture":paid.pending_fixture().duplicate(true),"match":match_after_payment}
+		var following: Dictionary
+		var match_after_payment: MatchState
+		if paid.phase==SeasonState.Phase.REGULAR and paid.round_index in range(1,10):
+			following=paid.pending_fixture().duplicate(true)
+			match_after_payment=paid.preview_academy_d2_regular()
+		elif progress.get("post_managed",false):
+			following=paid.academy_d1_managed_postseason_fixture(2).duplicate(true)
+			match_after_payment=paid.preview_academy_d1_postseason(2)
+		if following.is_empty() or match_after_payment==null: return false
+		opening={"draft":paid,"fixture":following,"match":match_after_payment}
 	var draft: SeasonState=opening.draft
 	var match_state: MatchState=opening.match
 	var field: FieldDefinition=Adapter.OrdinaryRuntime.field_for_fixture(opening.fixture,draft)
@@ -3672,22 +3832,33 @@ static func save_installed_academy_d2_game(app: Variant,expected: PackedByteArra
 # already reconstructed held stage, not from a caller-supplied report.
 static func _academy_d2_opening_cpu_job(frame: Dictionary,progress: Dictionary) -> Dictionary:
 	if not _academy_d2_progress_shape(frame) or progress.is_empty() \
-			or progress.get("paid",true) or not progress.get("session") is SeasonState \
-			or progress.get("next_cpu",{}).is_empty(): return {}
-	var pending:=_academy_d2_active_pending(frame)
-	if pending.is_empty() or pending.reports.size()>=2: return {}
+			or not progress.get("session") is SeasonState or progress.get("next_cpu",{}).is_empty(): return {}
 	var draft: SeasonState=progress.session
-	var projected: Dictionary=draft.project_academy_d2_regular(pending)
+	var pending: Dictionary={}
+	var projected: Dictionary={}
+	var cpu_post: bool=progress.get("cpu_post",false)
+	if cpu_post:
+		var reports: Array=_academy_d2_post_cpu_rows(frame) if _academy_d2_post_shape(frame) else []
+		if _academy_d2_post_shape(frame) and reports.size()!=frame.post.cpu.size(): return {}
+		projected=draft.project_academy_d1_cpu_bracket(reports,2)
+	else:
+		if progress.get("paid",true): return {}
+		pending=_academy_d2_active_pending(frame)
+		if pending.is_empty() or pending.reports.size()>=2: return {}
+		if progress.get("held_post",false):
+			projected=draft.project_academy_d1_postseason(pending,2)
+		else:
+			projected=draft.project_academy_d2_regular(pending)
+			if projected.get("fixture",{}).get("id")!=3*draft.round_index+pending.reports.size()+1: return {}
 	if not projected.has("fixture") or not Codec.same(projected.fixture,progress.next_cpu): return {}
 	var fixture: Dictionary=projected.fixture
-	if fixture.get("id")!=3*draft.round_index+pending.reports.size()+1: return {}
 	var candidate: SeasonState=projected.candidate
 	var api: Script=Adapter.OrdinaryFixtures
 	var key: String=api.request_key(candidate,fixture)
 	var state: MatchState=api.match_for(candidate,fixture)
 	var field: FieldDefinition=Adapter.OrdinaryRuntime.field_for_fixture(fixture,candidate)
 	if key.is_empty() or state==null or field==null: return {}
-	return {"row":{"fixture":int(fixture.id),"request":key},"pending":pending,
+	return {"row":{"fixture":int(fixture.id),"request":key},"pending":pending,"cpu_post":cpu_post,
 		"seed":api.seed_for(candidate,fixture),"state":state,"field":field}
 
 # The real CPU runner owns its finished signal. No public method accepts
@@ -3704,7 +3875,7 @@ static func start_installed_academy_d2_cpu(app: Variant,expected: PackedByteArra
 	var runner: Node=Adapter.runner("ordinary").new()
 	var lease: RefCounted=RefCounted.new()
 	_academy_d2_cpu={"lease":lease,"app":weakref(app),"runner":weakref(runner),"expected":expected.duplicate(),
-		"row":cpu.row,"pending":cpu.pending,"done":done}
+		"row":cpu.row,"pending":cpu.pending,"cpu_post":cpu.cpu_post,"done":done}
 	app.ai_runner=runner
 	app.add_child(runner)
 	runner.finished.connect(func(report: Dictionary): _finish_academy_d2_cpu(lease,report),CONNECT_ONE_SHOT)
@@ -3726,13 +3897,18 @@ static func _finish_academy_d2_cpu(lease: RefCounted,report: Dictionary) -> void
 	var result: Dictionary={}
 	if not report.is_empty() and _academy_d1_app(app,job.expected) and not is_instance_valid(app.lab) \
 			and _academy_d2_match.is_empty() and _matches(job.expected):
-		var pending: Dictionary=job.pending.duplicate(true)
 		var row: Dictionary=job.row.duplicate()
 		row.report=report
-		pending.reports.append(row)
-		# The same exact write gate reprojects this actual report and ensures
-		# the saved prefix/hash still match before any atomic write.
-		result=_write_installed_academy_d2_opening(job.expected,pending,false)
+		if job.cpu_post:
+			var current: Variant=Owner._bytes_value(job.expected)
+			if current is Dictionary:
+				var frame:=_advance_academy_d2_cpu_post(current,row)
+				if not frame.is_empty(): result=_write_academy_d2_verified_progress(job.expected,frame,true)
+		else:
+			var pending: Dictionary=job.pending.duplicate(true)
+			pending.reports.append(row)
+			# Both write paths reproject the actual report before atomically saving.
+			result=_write_installed_academy_d2_opening(job.expected,pending,false)
 	if job.done.is_valid(): job.done.call(result)
 
 static func cancel_installed_academy_d2_cpu(app: Variant) -> void:
@@ -3791,7 +3967,9 @@ static func _academy_d2_read_view(expected: PackedByteArray,draft: SeasonState,c
 	if draft==null or credits<0: return {}
 	var stage: String="draft" if draft.phase==SeasonState.Phase.DRAFT else "opening"
 	if not progress.is_empty():
-		if progress.get("paid",false): stage="paid"
+		if progress.get("cpu_post",false): stage="cpu_post"
+		elif progress.get("post_managed",false): stage="post_game"
+		elif progress.get("paid",false): stage="season_end" if draft.phase==SeasonState.Phase.COMPLETE else "paid"
 		elif progress.get("settle_ready",false): stage="settle_ready"
 		elif not progress.get("next_cpu",{}).is_empty(): stage="held"
 		else: return {}
@@ -3799,6 +3977,8 @@ static func _academy_d2_read_view(expected: PackedByteArray,draft: SeasonState,c
 	var between_games: bool=stage=="paid" and draft.phase==SeasonState.Phase.REGULAR and draft.round_index in range(1,10)
 	return {"state":"academy_d2_read","stage":stage,"bytes":expected.duplicate(),"picks":draft.picks.duplicate(),
 		"round":draft.round_index,"can_play":between_games and not draft.build.pack_pending(),
+		"post_label":"FINAL" if draft.phase==SeasonState.Phase.FINAL or progress.get("next_cpu",{}).get("id")==32 else "SEMIFINAL",
+		"held_post":progress.get("held_post",false),
 		"shop":_academy_d1_pack_view(draft) if between_games else {},
 		"offers":offers,"draft_names":_academy_d1_player_names(draft,draft.picks+offers),
 		"credits":credits,"cash":draft.cash(),"scores":draft.results.size()}
