@@ -3117,6 +3117,11 @@ static func _d1_champion_ordered_head(head_bytes: PackedByteArray,pages: Array,c
 # that exact page and basis, then replay the D1 journal and managed close.
 static func _prove_d1_champion_prefix(source: Dictionary,pages: Array) -> SeasonState:
 	if not _d1_managed_champion_archive_shape(source): return null
+	return _prove_d1_native_close_prefix(source,pages)
+
+static func _prove_d1_native_close_prefix(source: Dictionary,pages: Array) -> SeasonState:
+	if not doubleheader_d1(source) or not _route_value(source) \
+		or (not source.has("cpu_close") and not source.has("club_close")): return null
 	var head_bytes:=Archive._wire(source.head)
 	var head:=_d1_champion_ordered_head(head_bytes,pages,3)
 	if head.is_empty() or head.pages!=page_ids(source) or Archive._hash(head_bytes)!=source.offer.get("head_sha256"): return null
@@ -3574,7 +3579,7 @@ static func encode_doubleheader_d2_close(body: PackedByteArray,record: Dictionar
 			or not Archive.C.keys(record,["id","ordinal","reason","league","tier","session_sha256","aggregate_sha256","receipt"]) \
 			or not Progress._close_id(record.id) or not Archive.C.whole(record.ordinal,int(head.ordinal),int(head.ordinal)) \
 			or record.reason!="complete" or record.league!="doubleheader" \
-			or not Archive.C.whole(record.tier,2,mini(4,int(head.ordinal)-3)) \
+			or not Archive.C.whole(record.tier,1,mini(4,int(head.ordinal)-3)) \
 			or record.session_sha256!=Archive._hash(body) or not Archive._digest(record.aggregate_sha256) \
 			or not record.receipt is Dictionary or record.receipt.get("finish") not in ["missed","semifinal","runner_up","champion"] \
 			or not Archive.C.primitive(record.receipt): return PackedByteArray()
@@ -3614,7 +3619,7 @@ static func doubleheader_d2_close_projection(body: PackedByteArray,read: Diction
 	var ordinal: int=int(basis.get("ordinal",0))
 	var tier: int=Paired.Live.CommonStart.doubleheader_forward_tier(basis)
 	var id: String="%s:%d:close"%[basis.get("lineage",""),ordinal]
-	if tier<2 or not _doubleheader_d2_origin_matches(read.get("head_bytes"),candidate) \
+	if tier<1 or not _doubleheader_d2_origin_matches(read.get("head_bytes"),candidate) \
 		or Life.digest(before)!=basis.get("common_sha256"): return {}
 	var fold:=Progress.fold_installed_doubleheader_d2(before,candidate,id)
 	if fold.is_empty(): return {}
@@ -3637,7 +3642,7 @@ static func verify_doubleheader_d2_close(wire: PackedByteArray,pages: Array) -> 
 # The route selector is evaluated after the previous physical bracket and
 # entire ledger fold agree. A title bit alone, or skipped tier, cannot advance.
 static func doubleheader_forward_allowed(bank: Dictionary,tier: int) -> bool:
-	if bank.is_empty() or tier not in [2,3,4]: return false
+	if bank.is_empty() or tier not in [1,2,3,4]: return false
 	var previous: int=int(bank.record.tier)
 	if tier==previous: return true
 	return tier==previous+1 and bank.record.receipt.finish=="champion" \
@@ -3683,6 +3688,39 @@ static func _doubleheader_forward_build(head_bytes: PackedByteArray,bank: Dictio
 		or not Archive.C.same(draft.schedule,SeasonDoubleheaderRules.schedule()): return null
 	return draft
 
+const DOUBLEHEADER_D1_FORWARD_RETRY_IMAGE: String="doubleheader-d1-forward-retry-page-v1"
+
+static func doubleheader_d1_banked_retry_available(value: Dictionary) -> bool:
+	if not doubleheader_d1(value) or not _route_value(value): return false
+	var closed: Dictionary=value.get("club_close",value.get("cpu_close",{}))
+	return closed.get("receipt",{}).get("finish") in ["missed","semifinal","runner_up"]
+
+static func _doubleheader_d1_forward_retry_proof(source: Dictionary,pages: Array) -> Dictionary:
+	if not doubleheader_d1_banked_retry_available(source): return {}
+	var terminal:=_prove_d1_native_close_prefix(source,pages)
+	if terminal==null or terminal.career==null: return {}
+	var closed: Dictionary=source.get("club_close",source.get("cpu_close",{}))
+	var aggregate: Dictionary=closed.aggregate
+	if not Progress.valid(aggregate) or aggregate.closed!=4 or not aggregate.titles.get("doubleheader:0",false) \
+		or aggregate.titles.has("doubleheader:1") or Life.digest(aggregate)!=closed.aggregate_sha256: return {}
+	var compact:=_doubleheader_d1_retry_source_image(source) if source.has("cpu_close") else _compact_d1_managed_archive(source)
+	if compact.is_empty(): return {}
+	var image: Dictionary={"kind":DOUBLEHEADER_D1_FORWARD_RETRY_IMAGE,"source":compact}
+	var record: Dictionary=closed.duplicate()
+	record.erase("aggregate")
+	record.native_session_sha256=record.session_sha256
+	record.session_sha256=Life.digest(image)
+	var linked:=Archive.make_page_and_head(Archive._wire(source.head),image,record)
+	if linked.is_empty(): return {}
+	var bank: Dictionary={"basis":terminal.career.start_basis,"record":record,"aggregate":aggregate}
+	var draft:=_doubleheader_forward_build(linked.head,bank,1)
+	if draft==null: return {}
+	var bytes:=encode_doubleheader_d2_draft(linked.head,[])
+	return {"bytes":bytes,"head":linked.head,"page":linked.page,"draft":draft,"aggregate":aggregate} if not bytes.is_empty() else {}
+
+static func stage_doubleheader_d1_forward_retry(source: Dictionary,pages: Array) -> Dictionary:
+	return _doubleheader_d1_forward_retry_proof(source,pages)
+
 # Read earlier exact D1 title ancestry once, then replay one paid paired
 # season at a time. Every new edge must be present, in order, and identical.
 static func _prove_doubleheader_forward_head(head_bytes: PackedByteArray,pages: Array) -> Dictionary:
@@ -3695,16 +3733,29 @@ static func _prove_doubleheader_forward_head(head_bytes: PackedByteArray,pages: 
 	first.ordinal=5
 	first.pages=head.pages.slice(0,4)
 	var prefix:=Archive._wire(first)
-	var proved:=prove_doubleheader_d1_champion_page(prefix,pages.slice(0,4))
-	if proved.is_empty(): return {}
-	var draft:=_build_doubleheader_d2_draft(prefix,proved.source,proved.regular.career.start_basis)
-	if draft==null: return {}
-	var current: Dictionary={"draft":draft,"aggregate":proved.source.club_close.aggregate}
+	var first_page:=Archive._page(pages[3],first,4)
+	if first_page.is_empty(): return {}
+	var current: Dictionary={}
+	var draft: SeasonState
+	if first_page.image.get("kind")==DOUBLEHEADER_D1_FORWARD_RETRY_IMAGE:
+		if not Archive.C.keys(first_page.image,["kind","source"]) or not first_page.image.source is Dictionary: return {}
+		var compact: Dictionary=first_page.image.source
+		var prior:=restore_doubleheader_d1_retry_source(compact) if compact.get("kind")==DOUBLEHEADER_D1_RETRY_SOURCE_IMAGE else _expand_d1_managed_archive(compact)
+		if prior.is_empty(): return {}
+		var replay:=_doubleheader_d1_forward_retry_proof(prior,pages.slice(0,3))
+		if replay.is_empty() or replay.page!=pages[3] or replay.head!=prefix: return {}
+		current={"draft":replay.draft,"aggregate":replay.aggregate}
+	else:
+		var proved:=prove_doubleheader_d1_champion_page(prefix,pages.slice(0,4))
+		if proved.is_empty(): return {}
+		draft=_build_doubleheader_d2_draft(prefix,proved.source,proved.regular.career.start_basis)
+		if draft==null: return {}
+		current={"draft":draft,"aggregate":proved.source.club_close.aggregate}
 	for i: int in range(4,pages.size()):
 		var page:=Archive._page(pages[i],head,i+1)
 		if page.is_empty() or not Archive.C.keys(page.image,["kind","season","next_tier"]) \
 			or page.image.kind!="doubleheader-verified-forward-close-v1" or not page.image.season is Dictionary \
-			or not Archive.C.whole(page.image.next_tier,2,4): return {}
+			or not Archive.C.whole(page.image.next_tier,1,4): return {}
 		var closed_wire:=Archive._wire(page.image.season)
 		var read:=decode_doubleheader_d2_close(closed_wire)
 		if read.is_empty() or read.head_bytes!=prefix: return {}
