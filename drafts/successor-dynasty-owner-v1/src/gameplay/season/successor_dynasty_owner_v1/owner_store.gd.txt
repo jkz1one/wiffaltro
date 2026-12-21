@@ -3417,25 +3417,59 @@ static func _academy_d2_regular_opening(frame: Dictionary) -> Dictionary:
 	return {"kind":frame.kind,"version":2,"basis":frame.basis,"archive":frame.archive,"picks":frame.picks,"opening":frame.opening}
 
 static func _academy_d2_regular_shape(frame: Variant) -> bool:
-	if not Codec.keys(frame,["kind","version","archive","basis","picks","opening","later_rounds"]) \
-			or not Codec.whole(frame.version,3,3) or not frame.later_rounds is Array \
-			or frame.later_rounds.size() not in range(1,10) or not _academy_d2_opening_shape(_academy_d2_regular_opening(frame)) \
-			or not frame.opening.paid: return false
+	if not frame is Dictionary or not Codec.whole(frame.get("version"),3,4): return false
+	var with_shop: bool=frame.version==4
+	var keys: Array=["kind","version","archive","basis","picks","opening","later_rounds"]
+	if with_shop: keys.append("shops")
+	if not Codec.keys(frame,keys) or not frame.later_rounds is Array \
+			or frame.later_rounds.size() not in range(0 if with_shop else 1,10) \
+			or not _academy_d2_opening_shape(_academy_d2_regular_opening(frame)) or not frame.opening.paid: return false
 	for i: int in frame.later_rounds.size():
 		var entry: Variant=frame.later_rounds[i]
 		if not _academy_d2_regular_entry_shape(entry) or (i+1<frame.later_rounds.size() and not entry.paid): return false
+	if not with_shop: return true
+	var latest_paid:=_academy_d2_paid_dates(frame)
+	if not frame.shops is Array or frame.shops.is_empty() or frame.shops.size()>9: return false
+	var prior:=0
+	for row: Variant in frame.shops:
+		if not Codec.keys(row,["date","commands"]) or not Codec.whole(row.date,prior+1,mini(latest_paid,9)) \
+				or not row.commands is Array or row.commands.is_empty() or row.commands.size()>4: return false
+		prior=int(row.date)
+		for command: Variant in row.commands:
+			if not _academy_d2_shop_command_shape(command): return false
+	return true
+
+static func _academy_d2_paid_dates(frame: Dictionary) -> int:
+	var suffix: Array=frame.get("later_rounds",[])
+	return 1+suffix.size()-int(not suffix.is_empty() and not suffix.back().paid)
+
+static func _academy_d2_shop_command_shape(command: Variant) -> bool:
+	if not command is Dictionary or not Codec.primitive(command) or not command.get("id") is String \
+			or not Codec.whole(command.get("rev"),0,SeasonBuild.MAX_EVENTS) or command.id!="academy-d2-shop-%d"%int(command.rev): return false
+	if command.get("op") in ["open","pack_open","pack_skip"]: return Codec.keys(command,["id","op","rev"])
+	return command.get("op")=="pack_pick" and Codec.keys(command,["id","op","rev","item","player","pitch","replace"]) \
+		and command.item is String and DevelopmentShopCatalog.CARDS.has(command.item) \
+		and command.player is String and SeasonPlayerCatalog.ROWS.has(command.player) \
+		and command.pitch is String and command.pitch.length()<=64 and command.replace is String and command.replace.length()<=64
+
+static func _academy_d2_replay_shop_at(frame: Dictionary,session: SeasonState) -> bool:
+	for row: Dictionary in frame.get("shops",[]):
+		if int(row.date)!=session.round_index: continue
+		for command: Dictionary in row.commands:
+			if not session.apply_academy_d2_shop(command): return false
 	return true
 
 static func _academy_d2_progress_shape(frame: Variant) -> bool:
 	return _academy_d2_opening_shape(frame) or _academy_d2_regular_shape(frame)
 
 static func _replay_academy_d2_progress(frame: Dictionary) -> Dictionary:
-	return _replay_academy_d2_regular(frame) if frame.get("version")==3 else _replay_academy_d2_opening(frame)
+	# Native JSON parses whole numbers as floats; Array.has is type-sensitive.
+	return _replay_academy_d2_regular(frame) if Codec.whole(frame.get("version"),3,4) else _replay_academy_d2_opening(frame)
 
 static func _academy_d2_active_pending(frame: Dictionary) -> Dictionary:
 	if _academy_d2_opening_shape(frame):
 		return {} if frame.opening.paid else _decode_academy_d2_opening_evidence(frame)
-	if not _academy_d2_regular_shape(frame): return {}
+	if not _academy_d2_regular_shape(frame) or frame.later_rounds.is_empty(): return {}
 	var entry: Dictionary=frame.later_rounds.back()
 	return {} if entry.paid else _decode_academy_d2_regular_entry(entry,frame.later_rounds.size())
 
@@ -3444,6 +3478,7 @@ static func _replay_academy_d2_regular(frame: Dictionary) -> Dictionary:
 	var opening:=_replay_academy_d2_opening(_academy_d2_regular_opening(frame))
 	if opening.is_empty() or not opening.paid: return {}
 	var session: SeasonState=opening.session
+	if not _academy_d2_replay_shop_at(frame,session): return {}
 	for i: int in frame.later_rounds.size():
 		var round_index:=i+1
 		var entry: Dictionary=frame.later_rounds[i]
@@ -3458,6 +3493,7 @@ static func _replay_academy_d2_regular(frame: Dictionary) -> Dictionary:
 		if not entry.paid:
 			return {"session":session,"paid":false,"settle_ready":fixture.is_empty(),"next_cpu":fixture.duplicate(true)}
 		session=projection.candidate
+		if not _academy_d2_replay_shop_at(frame,session): return {}
 	return {"session":session,"paid":true,"settle_ready":false,"next_cpu":{}}
 
 # Open only the exact installed bytes and independently reconstructed
@@ -3504,7 +3540,7 @@ static func _advance_academy_d2_regular(current: Dictionary,pending: Dictionary,
 		elif pending.reports.size()!=prior.reports.size()+1 \
 				or not Codec.same(prior.reports,pending.reports.slice(0,prior.reports.size())): return {}
 		suffix[-1]=next
-	frame.version=3
+	frame.version=4 if frame.has("shops") else 3
 	frame.later_rounds=suffix
 	return frame if _academy_d2_regular_shape(frame) else {}
 
@@ -3532,6 +3568,37 @@ static func _write_installed_academy_d2_opening(expected: PackedByteArray,pendin
 	if not current is Dictionary: return {}
 	var next:=_advance_academy_d2_opening(current,pending,paid)
 	if next.is_empty(): return {}
+	return _write_academy_d2_verified_progress(expected,next,paid)
+
+static func _advance_academy_d2_shop(current: Dictionary,command: Dictionary) -> Dictionary:
+	if not _academy_d2_shop_command_shape(command) or not _academy_d2_progress_shape(current) \
+			or not _academy_d2_active_pending(current).is_empty(): return {}
+	if _academy_d2_opening_shape(current) and not current.opening.paid: return {}
+	var next:=current.duplicate(true)
+	var date:=_academy_d2_paid_dates(next)
+	if date not in range(1,10): return {}
+	var shops: Array=next.get("shops",[])
+	if shops.is_empty() or int(shops.back().date)!=date:
+		shops.append({"date":date,"commands":[]})
+	var commands: Array=shops.back().commands
+	if commands.any(func(logged: Dictionary) -> bool: return logged.id==command.id): return {}
+	commands.append(command.duplicate(true))
+	next.version=4
+	next.later_rounds=next.get("later_rounds",[])
+	next.shops=shops
+	return next if _academy_d2_regular_shape(next) else {}
+
+static func write_installed_academy_d2_shop(app: Variant,expected: PackedByteArray,command: Dictionary) -> Dictionary:
+	if not _academy_d1_app(app,expected) or is_instance_valid(app.lab) or is_instance_valid(app.ai_runner) \
+			or not _academy_d2_match.is_empty() or not _academy_d2_cpu.is_empty() or not _academy_d1_cpu.is_empty() \
+			or not _installed_dugout_d1_lane() or saving or _ticket!=null or expected.is_empty() \
+			or expected.size()>ACADEMY_D2_REGULAR_LIMIT or not _matches(expected): return {}
+	var current: Variant=Owner._bytes_value(expected)
+	if not current is Dictionary: return {}
+	var next:=_advance_academy_d2_shop(current,command)
+	return _write_academy_d2_verified_progress(expected,next,true) if not next.is_empty() else {}
+
+static func _write_academy_d2_verified_progress(expected: PackedByteArray,next: Dictionary,paid: bool) -> Dictionary:
 	var earned:=_archived_academy_d2_earned(next.archive)
 	if earned.is_empty() or not Codec.same(earned.basis,next.basis) or not _matches(expected): return {}
 	var wire:=_native_materialize(next,true)
@@ -3725,8 +3792,10 @@ static func _academy_d2_read_view(expected: PackedByteArray,draft: SeasonState,c
 		elif not progress.get("next_cpu",{}).is_empty(): stage="held"
 		else: return {}
 	var offers: Array=draft.offers().duplicate() if stage=="draft" else []
+	var between_games: bool=stage=="paid" and draft.phase==SeasonState.Phase.REGULAR and draft.round_index in range(1,10)
 	return {"state":"academy_d2_read","stage":stage,"bytes":expected.duplicate(),"picks":draft.picks.duplicate(),
-		"round":draft.round_index,"can_play":stage=="paid" and draft.phase==SeasonState.Phase.REGULAR and draft.round_index in range(1,10),
+		"round":draft.round_index,"can_play":between_games and not draft.build.pack_pending(),
+		"shop":_academy_d1_pack_view(draft) if between_games else {},
 		"offers":offers,"draft_names":_academy_d1_player_names(draft,draft.picks+offers),
 		"credits":credits,"cash":draft.cash(),"scores":draft.results.size()}
 
