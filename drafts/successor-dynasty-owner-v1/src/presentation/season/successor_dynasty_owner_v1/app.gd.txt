@@ -2370,8 +2370,7 @@ func _open_installed_academy(candidate: RefCounted,expected: PackedByteArray) ->
 	career_owner=candidate; season=candidate.session; saved_bytes=expected
 	_base_archive_view=false; notice=""
 
-# No Academy D1 promotion is exposed until the rest of Academy D2 is ready.
-# An already-authenticated D2 qualification save can resume Opening Day.
+# Resume an Academy D2 frame only after verifying its exact archived D1 title.
 func _begin_installed_academy_d2_read(expected: PackedByteArray) -> bool:
 	if expected.is_empty() or Store.raw()!=expected or installed_dugout_d1_reading() \
 			or career_owner!=null or season!=null or is_instance_valid(lab): return false
@@ -2612,6 +2611,33 @@ func _bank_academy_d1_season(expected: PackedByteArray) -> bool:
 	if not _academy_d1_action_ready(expected) or not installed_dugout_d1_draft.has("finish") \
 		or installed_dugout_d1_draft.finish.get("banked",false): return false
 	return _apply_academy_d1_action(Store.close_installed_academy_d1(expected))
+
+func _academy_d2_promotion_ready(expected: PackedByteArray) -> bool:
+	if not _academy_d1_action_ready(expected): return false
+	var finish: Dictionary=installed_dugout_d1_draft.get("finish",{})
+	var receipt: Dictionary=finish.get("receipt",{})
+	return finish.get("banked",false) and finish.get("club_won",false) \
+		and finish.get("next_available",false) and receipt.get("finish")=="champion"
+
+
+func request_academy_d2_promotion(expected: PackedByteArray) -> void:
+	if not _academy_d2_promotion_ready(expected) or not _lifecycle_action.is_empty(): return
+	_lifecycle_action="academy_d2_promotion"
+	_lifecycle_bytes=expected.duplicate()
+	_lifecycle_dialog.title="Start Academy D2?"
+	_lifecycle_dialog.dialog_text="Your D1 championship, scores and banked Club Credits stay saved. Academy D2 starts with a fresh four-player draft and no Season Cash."
+	_lifecycle_dialog.popup_centered(Vector2i(640,240))
+	_lifecycle_dialog.get_cancel_button().grab_focus()
+
+
+func _complete_academy_d2_promotion(expected: PackedByteArray) -> void:
+	if not _busy or saved_bytes!=expected or installed_dugout_d1_draft.get("state")!="academy_d1": return
+	var result:=Store.write_installed_academy_d2_draft(expected)
+	_busy=false
+	if not _apply_academy_d2_action(result):
+		notice="The D2 draft could not be verified. Your banked D1 season is unchanged."
+		show_season()
+
 
 func request_academy_d1_next(expected: PackedByteArray) -> void:
 	if not _academy_d1_action_ready(expected) or not _lifecycle_action.is_empty() \
@@ -5734,6 +5760,15 @@ func _confirm_lifecycle() -> void:
 		if view.is_empty(): notice="The next draft was not confirmed. Your saved Equipment season is unchanged."
 		else: _open_installed_dugout_d1(view)
 		show_season()
+		return
+	if action=="academy_d2_promotion":
+		var before:=_lifecycle_bytes.duplicate()
+		_cancel_lifecycle()
+		if not _academy_d2_promotion_ready(before): return
+		_busy=true
+		notice="Checking the banked D1 title and preparing your Academy D2 draft."
+		show_season()
+		_complete_academy_d2_promotion.call_deferred(before)
 		return
 	if action=="academy_d1_next":
 		var before:=_lifecycle_bytes.duplicate()
