@@ -117,3 +117,14 @@ process reopened the paid save in 158.227 seconds and
 left both slots unchanged. Repeating settlement did not change the balance.
 This is qualification of Opening Day only, not a fast-load, Shop, later D4
 fixtures, public D4 entry, Season Close, Dynasty, or macOS claim.
+
+### Sponsorship D4 first Shop visit
+
+Installed Linux QA opened the normal Shop from the exact paid Opening Day
+save. The quote and cancellation left both slots untouched. Confirming
+Cornerstone Concrete deducted 10 once from 16 Season Cash; the roster,
+all three scores, the payout and 1,589 Club Credits stayed intact. A duplicate
+submission was declined. A fresh Continue reopened the exact sponsor receipt
+and balance in 192.562 seconds; opening the same Shop
+showed it under active sponsors without a write. This qualifies purchase and
+durability only, not gameplay effects, later dates, performance or Mac.
