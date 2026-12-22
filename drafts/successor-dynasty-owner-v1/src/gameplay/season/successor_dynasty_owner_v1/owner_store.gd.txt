@@ -1321,6 +1321,54 @@ static func prepare_shop_and_write(owner: RefCounted, expected: PackedByteArray,
 	_write_admitted()
 	return _ticket
 
+# Quote is only a detached preview. The writer authenticates the installed
+# owner again, then derives this exact receipt's refund from its journal.
+static func _dynasty_hub_sale_candidate(owner: RefCounted,receipt: String) -> Dictionary:
+	if owner==null or owner.get_script()!=Owner or owner.active!="dynasty" or not owner.playable() or not SeasonOwnership._text(receipt): return {}
+	var session: SeasonState=owner.session
+	if session==null or not Adapter.scope("dynasty",session) or session.physical==null or not session.physical.pending.is_empty() \
+			or session.phase not in [SeasonState.Phase.REGULAR,SeasonState.Phase.SEMIFINAL,SeasonState.Phase.FINAL] \
+			or session.picks.size()!=4 or session.player_results.is_empty() or session.build.pack_pending(): return {}
+	var fixture:=session.pending_fixture()
+	if fixture.is_empty() or 0 not in [fixture.get("away"),fixture.get("home")]: return {}
+	var rev: int=session.build.revision()
+	var command: Dictionary={"id":"dynasty-hub-sale:%d"%rev,"rev":rev,"op":"dynasty_hub_sale_v1","receipt":receipt}
+	if session.build._requests.has(command.id): return {}
+	var owned:=SeasonOwnership._owned(session.build._bank.view(),receipt)
+	if owned.is_empty(): return {}
+	var next: SeasonBuild=session.build.candidate(command)
+	if next==null or next.revision()!=rev+1 or next.cash()<session.cash() \
+			or not SeasonOwnership._owned(next._bank.view(),receipt).is_empty(): return {}
+	return {"build":next,"quote":{"receipt":receipt,"item":owned.item,"kind":owned.kind,"revision":rev,
+		"cash_before":session.cash(),"cash_after":next.cash(),"refund":next.cash()-session.cash()}}
+
+static func dynasty_hub_sale_quote(owner: RefCounted,receipt: String) -> Dictionary:
+	return _dynasty_hub_sale_candidate(owner,receipt).get("quote",{})
+
+static func prepare_dynasty_hub_sale(app: Variant,expected: PackedByteArray,confirmed_quote: Dictionary) -> RefCounted:
+	last_error=""
+	if saving or _ticket!=null or expected.is_empty() or not Codec.primitive(confirmed_quote) \
+			or not confirmed_quote.get("receipt") is String: return null
+	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
+			or app._busy or app.retained!=null or is_instance_valid(app.lab) or is_instance_valid(app.ai_runner) \
+			or is_instance_valid(app._loadout_modal) or not app._lifecycle_action.is_empty() or not app._exit_mode.is_empty() \
+			or app.saved_bytes!=expected: return null
+	var owner: RefCounted=app.career_owner
+	if owner==null or app.season!=owner.session or not match_owner(owner,expected): return null
+	var proposal:=_dynasty_hub_sale_candidate(owner,confirmed_quote.receipt)
+	if proposal.is_empty() or not Codec.same(proposal.quote,confirmed_quote):
+		last_error="The receipt or refund changed. Review the item again."
+		return null
+	var next: SeasonState=owner.session.fork_live()
+	if next==null: return null
+	next.adopt_build(proposal.build)
+	if next.build!=proposal.build: return null
+	var envelope: RefCounted=Owner.new()
+	envelope.session=next
+	if not Codec.install_fields(envelope,Owner.DATA_FIELDS,Codec.data_fields(owner,Owner.DATA_FIELDS)): return null
+	# Preserve existing native owner pin checks and atomic slot verification.
+	return prepare_and_write(owner,envelope,expected)
+
 static func prepare_mixed_round_human(app: Variant) -> RefCounted:
 	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd"): return null
 	var owner: RefCounted=app.career_owner
