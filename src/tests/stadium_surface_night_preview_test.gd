@@ -1,6 +1,6 @@
 extends Node3D
 ## One SYNTHETIC paid composition, one paired optical point, private reversible presentation.
-## No real pitch/contact, season/save/report activation, or general layout12 night qualification.
+## No real pitch/contact, season/save/report activation, or generalized night qualification.
 
 const SIZE: Vector2i = Vector2i(1280, 720)
 const POINT: Vector3 = Vector3(0, 0.0365, 1)
@@ -44,23 +44,32 @@ class PaletteFailurePreview:
 var _checks: int = 0
 var _failures: int = 0
 var _capture_dir: String = ""
+var _transitions_only: bool = false
 
 
 func _ready() -> void:
 	for argument: String in OS.get_cmdline_user_args():
 		if argument.begins_with("--ui-capture-dir="):
 			_capture_dir = argument.trim_prefix("--ui-capture-dir=")
-	_check(
-		DisplayServer.get_name() != "headless" and not _capture_dir.is_empty(),
-		"one-view qualification requires native rendering and an explicit capture directory"
-	)
+		elif argument == "--transitions-only":
+			_transitions_only = true
+	if not _transitions_only:
+		_check(
+			DisplayServer.get_name() != "headless" and not _capture_dir.is_empty(),
+			"optical qualification requires rendering and an explicit capture directory"
+		)
 	if _failures == 0:
 		await _exercise()
 		# Coroutine-local adapters/world/environment references have now left scope.
 		await get_tree().process_frame
-		await RenderingServer.frame_post_draw
+		if not _transitions_only:
+			await RenderingServer.frame_post_draw
 	await TestAudioDrain.finish(get_tree())
-	if _failures == 0:
+	if _transitions_only and _failures == 0:
+		_check(_checks >= 30, "the full transition and rollback checks ran")
+	if _failures == 0 and _transitions_only:
+		print("WORKSHOP_MODERN_PREVIEW_TRANSITION_PASS %d (no optical evidence)" % _checks)
+	elif _failures == 0:
 		print(
 			(
 				"Wiffaltro surface-night preview checks passed (%d): " % _checks
@@ -122,7 +131,8 @@ func _exercise() -> void:
 	_check(
 		(
 			entry.version == 8
-			and entry.layout.version == 12
+			and entry.layout.version == 40
+			and candidate.candidate_version == 4
 			and entry.tier == "expanded"
 			and (
 				entry.layout.surface
@@ -186,7 +196,8 @@ func _preview_installed_property(
 	lab.add_child(ball)
 	_pose(lab, ball)
 	await get_tree().process_frame
-	await RenderingServer.frame_post_draw
+	if not _transitions_only:
+		await RenderingServer.frame_post_draw
 	_check(
 		(
 			viewport.find_world_3d() != get_viewport().find_world_3d()
@@ -237,10 +248,12 @@ func _preview_installed_property(
 		),
 		"stale paid-prefix declaration refuses before writes"
 	)
-	var day: Dictionary = await _contrast(lab._camera, ball)
-	if day.is_empty():
-		viewport.queue_free()
-		return
+	var day: Dictionary = {}
+	if not _transitions_only:
+		day = await _contrast(lab._camera, ball)
+		if day.is_empty():
+			viewport.queue_free()
+			return
 	var preview: StadiumSurfaceNightPreview = StadiumSurfaceNightPreview.new()
 	var bound: bool = preview.bind(lab, candidate, ledger)
 	_check(
@@ -280,16 +293,24 @@ func _preview_installed_property(
 		),
 		"applied presentation changes no physical or paid gameplay authority"
 	)
-	var night: Dictionary = await _contrast(lab._camera, ball)
-	if night.is_empty():
-		preview.restore(lab)
-		viewport.queue_free()
-		return
-	var cutoff: float = maxf(0.03, float(day.difference) * 0.65)
-	_check(
-		float(night.difference) >= cutoff,
-		"one plate-sand night contrast meets unchanged max(0.03, day*0.65)"
-	)
+	var lit_count: int = 0
+	for lamp: Dictionary in night_state.lamps.values():
+		if lamp.visible and lamp.emission:
+			lit_count += 1
+	_check(lit_count == 4, "all four owned lamp beams and lenses switch on")
+	var night: Dictionary = {}
+	var cutoff: float = 0.0
+	if not _transitions_only:
+		night = await _contrast(lab._camera, ball)
+		if night.is_empty():
+			preview.restore(lab)
+			viewport.queue_free()
+			return
+		cutoff = maxf(0.03, float(day.difference) * 0.65)
+		_check(
+			float(night.difference) >= cutoff,
+			"one plate-sand night contrast meets unchanged max(0.03, day*0.65)"
+		)
 	_check(
 		_camera(lab._camera) == camera_data and ball.global_position == POINT,
 		"all four contrast operands use the exact same camera and ball pose"
@@ -342,7 +363,7 @@ func _preview_installed_property(
 			"each partial failure preserves exact physics, gameplay and paid journal"
 		)
 	var evidence: Dictionary = {
-		"schema": "owned-surface-night-preview-one-view-v1",
+		"schema": "owned-surface-night-preview-one-view-v2",
 		"synthetic_paid_fixture": true,
 		"candidate": candidate,
 		"candidate_sha256": candidate_data.sha256_text(),
@@ -356,10 +377,10 @@ func _preview_installed_property(
 		"ball_radius_m": ball.radius_m,
 		"ball_point": [ball.global_position.x, ball.global_position.y, ball.global_position.z],
 		"dimensions": [SIZE.x, SIZE.y],
-		"day": day.operands,
-		"night": night.operands,
-		"day_contrast": day.difference,
-		"night_contrast": night.difference,
+		"day": day.get("operands", {}),
+		"night": night.get("operands", {}),
+		"day_contrast": day.get("difference"),
+		"night_contrast": night.get("difference"),
 		"threshold": cutoff,
 		"png": PNG_NAME,
 		"geometry_before_sha256": _bytes(geometry).sha256_text(),
@@ -411,7 +432,8 @@ func _preview_installed_property(
 		"abandoned restoration remains refused"
 	)
 	# Remove this abandoned private preview as a unit; no restoration into replacement owners.
-	await RenderingServer.frame_post_draw
+	if not _transitions_only:
+		await RenderingServer.frame_post_draw
 	viewport.queue_free()
 	await get_tree().process_frame
 	_check(
@@ -430,7 +452,8 @@ func _preview_installed_property(
 	evidence["shared_viewport_unchanged"] = (
 		StadiumSurfaceNightPreview._shadows(get_viewport()) == shared_shadows
 	)
-	_write_evidence(evidence, night.image)
+	if not _transitions_only:
+		_write_evidence(evidence, night.image)
 
 
 func _pose(lab: PitchBatLab, ball: BattedBallBody) -> void:
