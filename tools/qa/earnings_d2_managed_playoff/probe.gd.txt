@@ -1,0 +1,171 @@
+extends Node
+## Controlled regular standings only. No installed career, archive or awards.
+const Owner = preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const Store = preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Adapter = preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const Runtime = preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const Start = preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+const Equipment = preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_equipment_base.gd")
+
+
+func _ready() -> void:
+	if not await _run():
+		get_tree().quit(1)
+		return
+	get_tree().quit()
+
+
+func _run() -> bool:
+	var owner: RefCounted = Owner.create_ordinary(10909, "academy")
+	if owner == null:
+		return _fail("detached root")
+	var tier: int = 2
+	var ordinal: int = 3 + tier
+	var before: Dictionary = Adapter.capture("ordinary", owner.session)
+	var lineage: String = owner.ordinary_state.lineage
+	var pins: Array = []
+	for index: int in range(ordinal - 1):
+		pins.append(("synthetic Earnings playoff prefix %d" % index).sha256_text())
+	var basis: Dictionary = Start.make(
+		63129 + tier, lineage, ordinal, ordinal - 1, Owner.Common.Life.digest(owner.common.aggregate),
+		Owner.Common.projection(owner)
+	)
+	var tagged: Dictionary = Start.earnings_d1_basis(
+		basis, pins, "%s:%d:close" % [lineage, ordinal - 1], tier
+	)
+	var season: SeasonState = Runtime.create_common(tagged, "earnings")
+	if season == null or not Equipment.named_runtime(season):
+		return _fail("authored Earnings D2 draft")
+	for i: int in range(4):
+		if season.offers().is_empty() or not season.choose_player(season.offers()[0]):
+			return _fail("authored choice")
+	season.round_index = 10
+	for fixture: Dictionary in season.schedule:
+		var row := fixture.duplicate(true)
+		var winner: int = 0 if 0 in [fixture.home, fixture.away] else int(fixture.home)
+		row.home_runs = 4 if winner == fixture.home else 1
+		row.away_runs = 4 if winner == fixture.away else 1
+		season.results.append(row)
+		if 0 in [fixture.home, fixture.away]:
+			season.player_results.append(row.duplicate(true))
+		else:
+			season.physical.reports.append({})
+	season.results.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.id < b.id)
+	season.physical.cursor = 20
+	season.physical.projecting = true
+	if not season._begin_playoffs():
+		return _fail("season bracket")
+	season.physical.projecting = false
+	var pair: Dictionary = Equipment.DugoutTitle.semifinal_pair(season)
+	if (
+		Equipment.play_slot(season) != "semifinal" or Equipment.finish(season) != "semifinal"
+		or pair.is_empty() or not ClubCareer.same(season.pending_fixture(), pair.club)
+		or 0 in [pair.cpu.home, pair.cpu.away]
+	):
+		return _fail("shared named league semifinal menu/fixture")
+	var match_state: MatchState = Adapter.OrdinaryFixtures.match_for(season, pair.club)
+	var field: FieldDefinition = Runtime.field_for_fixture(pair.club, season)
+	if (
+		match_state == null or field == null
+		or not ClubCareer.same(match_state.league_rules, LeagueRules.capture_tier("earnings", tier))
+		or not match_state.sure_shot.enable_current_evidence()
+	):
+		return _fail("normal authored gameplay and capture")
+	if (
+		Store.EarnedNamedBase.earnings_close_ready({}, season)
+		or Store.EarnedNamedBase.earnings_d1_available({})
+		or FileAccess.file_exists(Store.INSTALLED_PATH)
+		or FileAccess.file_exists(Store.INSTALLED_PATH + ".bak")
+		or not ClubCareer.same(before, Adapter.capture("ordinary", owner.session))
+	):
+		return _fail("controlled scores must not grant Career authority or touch original")
+	print("EARNINGS_D2_CONTROLLED_MANAGED_BRACKET_READY ", pair.club.id, " ", field.id)
+	return await _physical(season, match_state, pair.club, field)
+
+
+func _fail(reason: String) -> bool:
+	printerr("EARNINGS_PLAYOFF_TEST_FAIL ", reason)
+	return false
+
+
+func _physical(
+	season: SeasonState, _state: MatchState, fixture: Dictionary, _field: FieldDefinition
+) -> bool:
+	var starting_cash: int = season.cash()
+	var retained: Array = season.results.duplicate(true)
+	var args: PackedStringArray = OS.get_cmdline_user_args()
+	if args.size() != 2 or args[1] not in ["0", "1", "2"]:
+		return _fail("expected exact synthetic receipt index")
+	var index_from: int = int(args[1])
+	var path: String = "user://earnings-d2-playoff-exact-%d.bin" % index_from
+	var file: FileAccess = FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() < 4 or file.get_length() > 1048576:
+		return _fail("controlled prior receipt missing")
+	var bytes: PackedByteArray = file.get_buffer(file.get_length())
+	var replay: Variant = bytes_to_var(bytes)
+	if (
+		not replay is Dictionary or replay.size() != 2 or not replay.get("human") is Array
+		or replay.human.size() != 13 or replay.human[0] != fixture.id or replay.human[1] == replay.human[2]
+		or not replay.get("reports") is Array or replay.reports.size() != index_from
+		or var_to_bytes(replay) != bytes
+	):
+		return _fail("exact typed controlled receipt refused")
+	season.physical.pending = replay
+	var human: Array = replay.human
+	print("EARNINGS_D2_PHYSICAL_SEMIFINAL_RESUME ",index_from," ", human.slice(0,3))
+	var active: SeasonState = season
+	var native: Dictionary = Adapter.OrdinaryPending.project(active)
+	if native.get("error") != "The completed game or saved physical evidence failed validation.":
+		return _fail("unexpected controlled native result")
+	var reward: Script = load("res://src/gameplay/season/successor_league_general_v2/reward.gd")
+	var exotic: Script = load("res://src/gameplay/season/successor_league_general_v2/exotic_access.gd")
+	var eligibility: Script = load("res://src/gameplay/season/successor_league_general_v2/exotic_eligibility.gd")
+	var own: int = int(human[2]) if fixture.home == 0 else int(human[1])
+	var opponent: int = int(human[1]) if fixture.home == 0 else int(human[2])
+	var command: Dictionary = {
+		"id": "game:%d" % int(fixture.id), "rev": season.build.revision(), "op": "reward",
+		"game": int(fixture.id), "win": own > opponent, "own_runs": own, "opponent_runs": opponent,
+		"performance": human[3], "pitching": human[9].pitching, "pitching_current": human[9]
+	}
+	var variants: Dictionary = {
+		"used_gear": human[4], "tactics": human[5], "batting": human[6], "stances": human[7],
+		"fielding": human[8], "field_supply": human[10], "frozen": human[11]
+	}
+	for key: String in variants:
+		if not variants[key].is_empty():
+			command[key] = variants[key]
+	var envelope: Dictionary = reward.envelope(season.build, command)
+	var candidate: SeasonBuild = season.build.candidate(envelope) if not envelope.is_empty() else null
+	if candidate == null:
+		return _fail("exact managed evidence rejected before Exotic history")
+	var club: Array = season.teams[0].roster.duplicate()
+	club.sort()
+	var result: Dictionary = {
+		"id": int(fixture.id), "club_roster": club, "performance": human[3],
+		"pitching": human[9].pitching, "pitching_current": human[9]
+	}
+	var change: int = candidate.cash() - starting_cash
+	var repeat: SeasonBuild = candidate.candidate(envelope)
+	var full_missing_rejected: bool = exotic.finalized_candidate(candidate, season.player_results, result) == null
+	var first_row: Dictionary = eligibility._capture_game(result)
+	var source_proof: Dictionary = eligibility.capture(season)
+	var replay_equal: bool = repeat != null and repeat.cash() == candidate.cash() \
+		and ClubCareer.same(repeat.to_data(), candidate.to_data())
+	var expected: int = clampi(15+own-opponent, 10, 24)
+	var isolated: bool = starting_cash == season.cash() and ClubCareer.same(season.results, retained) \
+		and not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak")
+	print("EARNINGS_D2_REWARD_OPERANDS ", JSON.stringify({
+		"delta":change,"expected":expected,"exact_replay":replay_equal,
+		"raw_row_shape":not first_row.is_empty(),"unpaid_history_rejected":full_missing_rejected,
+		"source_proof_missing":source_proof.is_empty(),"no_writes":isolated
+	}))
+	if change != expected or not replay_equal or not full_missing_rejected \
+			or not source_proof.is_empty() or not isolated:
+		return _fail("isolated reward or missing paid history proof")
+
+	print("EARNINGS_D2_EXACT_MANAGED_REWARD_AND_HISTORY_GUARD_PASS ",
+		JSON.stringify({"own":own,"other":opponent,"candidate_delta":change,
+			"source_cash":season.cash(),"source_prior_rows":season.player_results.size(),
+			"production_payout":false}))
+	return true
+
