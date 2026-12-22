@@ -1,0 +1,112 @@
+extends Node
+## Read-only Career boundary probe. Uses the real generated D4 Opening Day receipt.
+const Owner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Runtime=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const Start=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+const Display=preload("res://src/gameplay/season/successor_league_general_v2/progression.gd")
+const ProofPath: String="user://scramble-d4-opening-proof-2.variant"
+
+
+func _ready() -> void:
+	get_tree().quit(0 if _run() else 1)
+
+
+func _run() -> bool:
+	if OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" 			or FileAccess.file_exists(Store.INSTALLED_PATH) or FileAccess.file_exists(Store.INSTALLED_PATH+".bak"):
+		return _fail("requires an empty isolated Career profile")
+	print("SCRAMBLE_D4_QA_STAGE checked input ready ",Time.get_ticks_msec())
+	var witness:=_proof()
+	var owner: RefCounted=Owner.create_ordinary(10909,"academy")
+	if witness.is_empty() or owner==null: return _fail("exact retained opening receipt")
+	var lineage: String=owner.ordinary_state.lineage
+	var basis:=Start.make(63135,lineage,7,6,Owner.Common.Life.digest(owner.common.aggregate),
+		Owner.Common.projection(owner))
+	var tagged:=Start.scramble_forward_basis(basis,"synthetic Scramble close for isolated play".sha256_text(),
+		"%s:6:close"%lineage,4)
+	var season: SeasonState=Runtime.create_scramble_forward_draft(tagged)
+	if season==null: return _fail("exact D4 authored draft")
+	for i: int in range(4):
+		if season.offers().is_empty() or not season.choose_player(season.offers()[0]):
+			return _fail("exact D4 draft choice")
+	season.physical.pending=witness.duplicate(true)
+	print("SCRAMBLE_D4_QA_STAGE native roster drafted ",Time.get_ticks_msec())
+	var step: Dictionary=Store._standard_scramble_opening_projection(season)
+	var paid: SeasonState=step.get("candidate")
+	if paid==null or step.has("fixture") or Store._standard_scramble_opening_paid(season,paid).is_empty():
+		return _fail("complete physical results must settle under exact D4 rules")
+	if paid.cash()!=18 or paid.round_index!=1 or paid.results.size()!=3:
+		return _fail("retained payout should match 18 Cash, three scores")
+	print("SCRAMBLE_D4_QA_STAGE opening receipt reprojected ",Time.get_ticks_msec())
+	var steps: Array[Dictionary]=[]
+	var current: SeasonState=paid
+	var command: Dictionary={"id":"shop-open:%d"%current.build.revision(),
+		"rev":current.build.revision(),"op":"open"}
+	current=Store._standard_scramble_opening_shop_step(current,witness,command)
+	if current==null: return _fail("opening a legal native Scramble visit")
+	steps.append(command)
+	print("SCRAMBLE_D4_QA_STAGE first visit opened ",Time.get_ticks_msec())
+	var price: int=current.build.pack_price()
+	command={"id":"qa-d4-pack-open","rev":current.build.revision(),"op":"pack_open"}
+	current=Store._standard_scramble_opening_shop_step(current,witness,command)
+	if current==null or price<=0 or current.cash()!=18-price or not current.build.pack_pending():
+		return _fail("opening fixed reveal charges its authored price once")
+	steps.append(command)
+	print("SCRAMBLE_D4_QA_STAGE pack reveal paid ",Time.get_ticks_msec())
+	var reveal: Array=current.build._visit.cards.duplicate(true)
+	var selected: Dictionary={}
+	for id: String in reveal:
+		var item: Dictionary=Display.display_item(id)
+		if item.get("op")!="stat": continue
+		for target: Dictionary in current.build.targets(id):
+			var before: Dictionary=current.build.player(target.player)
+			var authored: Dictionary=SeasonPlayerCatalog.profile(target.player)
+			if before.stats[item.family] != authored.stats[item.family]:
+				selected={"item":id,"family":item.family,"player":target.player}
+				break
+		if not selected.is_empty(): break
+	if selected.is_empty(): return _fail("no eligible revealed card with a distinct scrambled destination")
+	var before: Dictionary=current.build.player(selected.player).duplicate(true)
+	var original: Dictionary=SeasonPlayerCatalog.profile(selected.player).duplicate(true)
+	command={"id":"qa-d4-pack-pick","rev":current.build.revision(),"op":"pack_pick",
+		"item":selected.item,"player":selected.player,"pitch":"","replace":""}
+	var after: SeasonState=Store._standard_scramble_opening_shop_step(current,witness,command)
+	if after==null: return _fail("native stat-card pick")
+	steps.append(command)
+	var expected: Dictionary=before.duplicate(true)
+	expected.stats[selected.family]=int(expected.stats[selected.family])+1
+	if not ClubCareer.same(after.build.player(selected.player),expected) 			or not ClubCareer.same(SeasonPlayerCatalog.profile(selected.player),original) 			or not ClubCareer.same(after.build._visit.cards,reveal) or after.build.pack_pending() 			or after.cash()!=18-price or not ClubCareer.same(after.results,paid.results) 			or Store._standard_scramble_opening_shop_step(after,witness,command)!=null:
+		return _fail("one rating changes, reveal/history/definitions stay fixed, duplicate refuses")
+	print("SCRAMBLE_D4_QA_STAGE stat applied ",Time.get_ticks_msec())
+	var replay: SeasonState=paid
+	for entry: Dictionary in steps:
+		replay=Store._standard_scramble_opening_shop_step(replay,witness,entry)
+		if replay==null: return _fail("same native reducer rejects exact retained Shop journal")
+	if not ClubCareer.same(replay.build.to_data(),after.build.to_data()) 			or not ClubCareer.same(paid.results,after.results) 			or FileAccess.file_exists(Store.INSTALLED_PATH) or FileAccess.file_exists(Store.INSTALLED_PATH+".bak"):
+		return _fail("exact replay or save isolation")
+	print("SCRAMBLE_D4_PAID_SHOP_REPLAY_PASS ",JSON.stringify({"initial_cash":18,"price":price,
+		"cash":after.cash(),"stat":selected.family,"before":before.stats[selected.family],
+		"after":expected.stats[selected.family],"authored":original.stats[selected.family],"scores":3,
+		"career_write":false}))
+	return true
+
+
+func _proof() -> Dictionary:
+	var file:=FileAccess.open(ProofPath,FileAccess.READ)
+	if file==null or file.get_length()!=580812 			or FileAccess.get_sha256(ProofPath)!="254a3d65ecbb549bb0110bad8b12ba81972d300d529c35a3ff74528faba9b725":
+		return {}
+	var length:=file.get_32()
+	if length!=file.get_length()-4: return {}
+	var bytes:=file.get_buffer(length)
+	var data: Variant=bytes_to_var(bytes)
+	if not data is Dictionary or not ClubCareer.same(data.human.slice(0,3),[0,9,4]) 			or data.reports.size()!=2 or var_to_bytes(data)!=bytes: return {}
+	for i: int in range(2):
+		var page:=Store._standard_scramble_draft_wire(data.reports[i])
+		data.reports[i]=Store._standard_scramble_cpu_page(page,i+1)
+		if data.reports[i].is_empty(): return {}
+	return data
+
+
+func _fail(reason: String) -> bool:
+	printerr("SCRAMBLE_D4_PAID_SHOP_REPLAY_FAIL ",reason)
+	return false
