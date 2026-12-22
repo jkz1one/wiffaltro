@@ -1,0 +1,7 @@
+# Academy D4 first development purchase
+
+The isolated Linux probe reads the archived synthetic Academy D4 Opening Day (8–6 managed win and two CPU reports), buys a Pitch Mastery development pack, resolves it, and reopens the serialized result using the game reader. It does not play or simulate a new match, create an installed Career slot, mint a title, or qualify earned Academy D4.
+
+Verified on Godot 4.6.3 Linux: price 12 Season Cash, exactly one charge (18 → 6), all three scores preserved, mastery survives journal reopen, and fixture 3 (Game 2) is ready. Caller-supplied pricing and duplicate purchase are refused; an unresolved pack blocks starting Game 2. The evidence was generated in an isolated profile and is kept privately, not in Git.
+
+Run only with an isolated HOME and XDG data/cache/config directories under a path named `academy-d4-first-shop.*`, `WIFFALTRO_ISOLATED_TEST=1`, the appropriate Linux Wiffaltro QA PCK, and the verified synthetic `Wiffaltro-Academy-D4-Opening-Day-synthetic-evidence.zip` as the sole argument after `--`. Start Godot with `--headless --audio-driver Dummy --main-pack <QA PCK> --script launch.gd` before the argument separator. The probe refuses existing Career slots and refuses to replace a previously retained QA journal. The verified QA PCK SHA-256 is `0522a9afe9bac0bb766760f53a62b6ecca90ee55b29a90c0dd4a6810555d78cf`. This is a correctness test, not a measurement of actual Play or Continue time.
