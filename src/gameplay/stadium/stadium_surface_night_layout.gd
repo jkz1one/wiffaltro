@@ -6,6 +6,8 @@ const CANDIDATE_VERSION: int = 1
 const FAMILY: String = "owned-surface-night-candidate-v1"
 const FLOODLIGHT_CANDIDATE_VERSION: int = 2
 const FLOODLIGHT_FAMILY: String = "owned-floodlight-night-candidate-v2"
+const CURRENT_POLES_VERSION: int = 4
+const CURRENT_POLES_FAMILY: String = "owned-four-pole-night-candidate-v4"
 const RUNTIME_READY: bool = false
 const PUBLIC_READY: bool = false
 
@@ -42,6 +44,14 @@ static func capture(ledger: ClubAssetLedger) -> Dictionary:
 	var entry: Dictionary = StadiumLayoutSnapshot.capture(ledger)
 	if StadiumLightingKitNightCandidate.is_candidate_layout(entry.get("layout")):
 		return StadiumLightingKitNightCandidate.capture(ledger)
+	if StadiumSalvageCarItems.is_family(entry.get("layout")):
+		var current: Dictionary = {
+			"candidate_version": CURRENT_POLES_VERSION,
+			"family": CURRENT_POLES_FAMILY,
+			"contract": current_poles_signature(),
+			"entry": entry.duplicate(true)
+		}
+		return current if valid(current, ledger) else {}
 	if not _eligible(entry):
 		return {}
 	var floodlight: bool = StadiumFloodlightOwnedItems.is_family(entry.layout)
@@ -59,9 +69,10 @@ static func valid(candidate: Variant, ledger: ClubAssetLedger) -> bool:
 		return StadiumLightingKitNightCandidate.valid(candidate, ledger)
 	if ledger == null or not candidate_shape(candidate):
 		return false
-	# matches() binds the complete declaration to its authentic paid journal prefix,
+	# candidate_shape() checks eligibility; matches() binds the complete
+	# declaration to its authentic paid journal prefix,
 	# including older retained entries. Later ownership cannot repair an earlier entry.
-	return _eligible(candidate.entry) and StadiumLayoutSnapshot.matches(candidate.entry, ledger)
+	return StadiumLayoutSnapshot.matches(candidate.entry, ledger)
 
 
 static func floodlight_signature() -> String:
@@ -86,6 +97,48 @@ static func floodlight_signature() -> String:
 	)
 
 
+static func current_poles_signature() -> String:
+	return JSON.stringify({
+		"candidate_version": CURRENT_POLES_VERSION,
+		"family": CURRENT_POLES_FAMILY,
+		"legacy_poles": signature(),
+		"layout": StadiumSalvageCarItems.LAYOUT_VERSION,
+		"layout_family": StadiumSalvageCarItems.FAMILY,
+		"extra_installations": "default-v40-or-fixed-starter-salvage"
+	}, "", true, true).sha256_text()
+
+
+static func _eligible_current_poles(entry: Dictionary) -> bool:
+	if (
+		not StadiumLayoutSnapshot.valid(entry)
+		or not SeasonOwnership._whole(entry.get("version"), 8, 8)
+		or entry.tier not in ["backyard", "expanded"]
+		or not StadiumSalvageCarItems.is_family(entry.get("layout"))
+	):
+		return false
+	var layout: Dictionary = entry.layout
+	# Compare against the exact default upgrade, not a subset of recognized
+	# installations. Extra construction must be qualified separately.
+	var surface: Dictionary = {
+		"version": StadiumSurfaceLayout.VERSION, "family": StadiumSurfaceLayout.FAMILY
+	}
+	for field: String in [
+		"receiver", "obstacles", "seating", "styles", "displays", "ground",
+		"bleachers", "target", "net", "lights", "bases", "walls", "surface"
+	]:
+		surface[field] = layout[field]
+	var access: Array[String] = StadiumLayoutSnapshot.surface_access(entry)
+	var expected: Dictionary = StadiumSalvageCarItems.upgrade(surface, access)
+	var starter: Array = [{"copy": StadiumStock.SALVAGE_COPY, "site": StadiumSalvageCarItems.SITE}]
+	if ClubCareer.same(layout.salvage_cars, starter):
+		expected.salvage_cars = starter
+	if not ClubCareer.same(layout, expected):
+		return false
+	if not ClubCareer.same(surface.walls, StadiumWallLayout.empty()):
+		return false
+	return _complete_poles(surface, entry.tier, StadiumLayoutSnapshot.ownership(entry), access)
+
+
 static func candidate_shape(candidate: Variant) -> bool:
 	if candidate is Dictionary and candidate.get("candidate_version") == 3:
 		return StadiumLightingKitNightCandidate.candidate_shape(candidate)
@@ -97,6 +150,14 @@ static func candidate_shape(candidate: Variant) -> bool:
 		or not candidate.entry is Dictionary
 	):
 		return false
+	if SeasonOwnership._whole(
+		candidate.candidate_version, CURRENT_POLES_VERSION, CURRENT_POLES_VERSION
+	):
+		return (
+			candidate.family == CURRENT_POLES_FAMILY
+			and candidate.contract == current_poles_signature()
+			and _eligible_current_poles(candidate.entry)
+		)
 	if SeasonOwnership._whole(
 		candidate.candidate_version, FLOODLIGHT_CANDIDATE_VERSION, FLOODLIGHT_CANDIDATE_VERSION
 	):
@@ -135,14 +196,19 @@ static func _eligible(entry: Dictionary) -> bool:
 		or entry.boundary != StadiumBoundaryGraph.signature()
 	):
 		return false
-	var stock: StadiumStock = StadiumLayoutSnapshot.ownership(entry)
-	var checked: Dictionary = StadiumSurfaceLayout.validate(layout, stock, entry.tier)
-	if (
-		not checked.ok
-		or not StadiumSurfaceLayout.owned(layout, StadiumLayoutSnapshot.surface_access(entry))
-	):
+	return _complete_poles(
+		layout, entry.tier, StadiumLayoutSnapshot.ownership(entry),
+		StadiumLayoutSnapshot.surface_access(entry)
+	)
+
+
+static func _complete_poles(
+	layout: Dictionary, tier: String, stock: StadiumStock, access: Array[String]
+) -> bool:
+	var checked: Dictionary = StadiumSurfaceLayout.validate(layout, stock, tier)
+	if not checked.ok or not StadiumSurfaceLayout.owned(layout, access):
 		return false
-	var lights: Dictionary = StadiumYardLightSites.validate(layout.lights, stock, entry.tier)
+	var lights: Dictionary = StadiumYardLightSites.validate(layout.lights, stock, tier)
 	if not lights.ok or not lights.complete:
 		return false
 	for row: Dictionary in checked.placements:
