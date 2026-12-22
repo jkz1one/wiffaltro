@@ -1,12 +1,14 @@
 #ifndef WIFFALTRO_SUCCESSOR_CAREER_RECOVERY_LINUX_H
 #define WIFFALTRO_SUCCESSOR_CAREER_RECOVERY_LINUX_H
 
-/* Linux filesystem boundary only, not save verification. Compile with _GNU_SOURCE.
- * The future caller must bind the exact native career owner/lock and strictly
+/* Native filesystem boundary only, not save verification. The filename is kept
+ * for the existing Linux build. The caller must bind the exact owner/lock and strictly
  * verify the same committed primary before invoking quarantine. */
 #include <errno.h>
 #include <fcntl.h>
+#if defined(__linux__)
 #include <linux/fs.h>
+#endif
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -34,6 +36,34 @@ static const char *const wiff_recovery_members[WIFF_SLOTS] = {
     WIFF_RECOVERY_SAVE ".tmp", WIFF_RECOVERY_SAVE ".bak.tmp",
 };
 
+/* Map only the OS primitives. If the volume cannot perform these operations,
+   refuse rather than fall back to an overwrite or a split rename. */
+static inline int wiff_recovery_rename(int fd, const char *from, const char *to, bool exchange) {
+#if defined(__APPLE__)
+    return renameatx_np(fd, from, fd, to, exchange ? RENAME_SWAP : RENAME_EXCL);
+#elif defined(__linux__)
+    return renameat2(fd, from, fd, to, exchange ? RENAME_EXCHANGE : RENAME_NOREPLACE);
+#else
+#error Unsupported native recovery platform
+#endif
+}
+
+static inline struct timespec wiff_recovery_mtime(const struct stat *stamp) {
+#if defined(__APPLE__)
+    return stamp->st_mtimespec;
+#else
+    return stamp->st_mtim;
+#endif
+}
+
+static inline struct timespec wiff_recovery_ctime(const struct stat *stamp) {
+#if defined(__APPLE__)
+    return stamp->st_ctimespec;
+#else
+    return stamp->st_ctim;
+#endif
+}
+
 static inline bool wiff_time_same(struct timespec a, struct timespec b) {
     return a.tv_sec == b.tv_sec && a.tv_nsec == b.tv_nsec;
 }
@@ -42,12 +72,12 @@ static inline bool wiff_file_same(const struct stat *a, const struct stat *b) {
     return a->st_dev == b->st_dev && a->st_ino == b->st_ino &&
            a->st_mode == b->st_mode && a->st_nlink == b->st_nlink &&
            a->st_uid == b->st_uid && a->st_gid == b->st_gid && a->st_size == b->st_size &&
-           wiff_time_same(a->st_mtim, b->st_mtim);
+           wiff_time_same(wiff_recovery_mtime(a), wiff_recovery_mtime(b));
 }
 
 static inline bool wiff_member_same(const struct wiff_member *a, const struct wiff_member *b) {
     return a->present == b->present && (!a->present ||
-           (wiff_file_same(&a->stamp, &b->stamp) && wiff_time_same(a->stamp.st_ctim, b->stamp.st_ctim)));
+           (wiff_file_same(&a->stamp, &b->stamp) && wiff_time_same(wiff_recovery_ctime(&a->stamp), wiff_recovery_ctime(&b->stamp))));
 }
 
 static inline bool wiff_recovery_private_dir(int fd, struct stat *directory) {
@@ -121,7 +151,7 @@ static inline enum wiff_recovery_result wiff_recovery_quarantine_one(
     bool staged = fstat(source, &actual.stamp) == 0 && wiff_recovery_regular(&actual.stamp) &&
                   wiff_member_same(&actual, &expected->slots[slot]) && fsync(source) == 0;
     if (!staged || !wiff_recovery_pins(fd, expected) ||
-        renameat2(fd, wiff_recovery_members[slot], fd, destination, RENAME_NOREPLACE) != 0) {
+        wiff_recovery_rename(fd, wiff_recovery_members[slot], destination, false) != 0) {
         close(source);
         return WIFF_REFUSED;
     }
@@ -220,8 +250,7 @@ static inline enum wiff_restore_result wiff_restore_primary_copy(
         fstat(output, &staged) == 0 && wiff_recovery_regular(&staged) &&
         staged.st_size == input.stamp.st_size && fstatat(fd, stage, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
         wiff_file_same(&staged, &named) && wiff_recovery_backup_pins(fd, previous);
-    bool moved = copied && renameat2(fd, stage, fd, wiff_recovery_members[WIFF_PRIMARY],
-                                     keep_primary ? RENAME_EXCHANGE : RENAME_NOREPLACE) == 0;
+    bool moved = copied && wiff_recovery_rename(fd, stage, wiff_recovery_members[WIFF_PRIMARY], keep_primary) == 0;
     if (!moved) {
         /* Remove only the temporary inode that this call created. */
         if (fstat(output, &staged) == 0 && fstatat(fd, stage, &named, AT_SYMLINK_NOFOLLOW) == 0 &&
