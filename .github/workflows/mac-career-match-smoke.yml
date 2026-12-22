@@ -1,0 +1,124 @@
+name: Mac Career first paid round
+
+on:
+  push:
+    branches: [backup/recovered-r6-source-20261116]
+    paths:
+      - .github/workflows/mac-career-match-smoke.yml
+      - tools/qa/macos_career_match/driver.gd.txt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiffaltro-mac-career-match-smoke
+  cancel-in-progress: true
+
+jobs:
+  paid-round:
+    if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116'
+    runs-on: macos-15
+    timeout-minutes: 24
+    steps:
+      - name: Generate a separate Mac QA package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ "$(/usr/bin/stat -f %Su /dev/console)" != "$(id -un)" ]]; then
+            echo "MAC_QA_MATCH_SKIPPED_NO_GRAPHICAL_LOGIN"
+            exit 0
+          fi
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          git init -q "$w/source"
+          cd "$w/source"
+          git remote add origin https://github.com/jkz1one/wiffaltro.git
+          git fetch --no-tags --depth 2 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_macos.universal.zip -o "$w/godot.zip"
+          echo "30630f3e9b11e10b35c1f90ba8814185dcec43fae1a48345159be7552c64bfe8  $w/godot.zip" | shasum -a 256 -c -
+          ditto -x -k "$w/godot.zip" "$w"
+          godot="$w/Godot.app/Contents/MacOS/Godot"
+          curl --fail --silent --show-error --location --retry 2 --max-time 240 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_export_templates.tpz -o "$w/templates.tpz"
+          boot=tools/successor_career_mac_bootstrap.gd.txt
+          # Only the disposable package gets a test driver, after the real
+          # bootstrap admits the owner. Worker/refusal paths stay identical.
+          python3 -B - "$boot" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          boot = Path(sys.argv[1])
+          original = boot.read_bytes()
+          tail = b"\nfunc _launch() -> void:\n"
+          assert original.count(tail) == 1
+          driver = Path("tools/qa/macos_career_match/driver.gd.txt").read_bytes()
+          boot.write_bytes(original.split(tail)[0] + b"\n" + driver)
+          PYTHON
+          git add -- "$boot"
+          git -c user.name='Wiffaltro ephemeral QA' -c user.email='qa@example.invalid' commit -q -m 'Local unshipped Mac match smoke'
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = "$boot"
+          python3 -B tools/build_successor_engineering_macos.py --career-preflight \
+            --mac-editor-archive "$w/godot.zip" --templates "$w/templates.tpz" --output "$w/preflight" || {
+              if [[ -s "$w/preflight/pack-audit.log" ]]; then
+                grep -E 'MAC PACKAGE AUDIT:|SCRIPT ERROR:|Parse Error:|Compile Error:' "$w/preflight/pack-audit.log" | head -20 || true
+              fi
+              exit 1
+            }
+          python3 -B tools/stage_successor_career_macos.py --adhoc-local-qa --godot "$godot" \
+            --preflight "$w/preflight" --output "$w/staged"
+          app="$w/staged/WiffaltroMacCareerQualification.app"
+          exe_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          exe="$app/Contents/MacOS/$exe_name"
+          profile="$HOME/Library/Application Support/WiffaltroCareerMac-v1"
+          test ! -e "$profile" && test ! -L "$profile"
+          mkdir -m 700 "$profile"
+          printf 'disposable github mac runner\n' > "$profile/qa-mac-ephemeral-runner"
+          cc -std=c17 -Wall -Wextra -Werror -pedantic -Wconversion -O2 \
+            tools/qa/career_record_lease/macos_observe_owner.c -o "$w/owner"
+          stop_qa() {
+            local pid
+            if pid=$("$w/owner" "$profile" "$exe") && [[ "$pid" =~ ^[0-9]+$ ]]; then
+              kill -TERM "$pid" || true
+            fi
+            rm -rf "$w"
+          }
+          trap stop_qa EXIT
+          log="$profile/logs/godot.log"
+          launch_verify() {
+            local goal=$1 budget=$2
+            /usr/bin/open -n "$app" --args --verbose --resolution 960x540
+            local started=$SECONDS emitted=0
+            while (( SECONDS - started < budget )); do
+              if [[ -s "$log" ]]; then
+                local count
+                count=$(grep -cE '^MAC_QA_MATCH_' "$log" || true)
+                if (( count > emitted )); then
+                  grep -E '^MAC_QA_MATCH_' "$log" | tail -n "$((count - emitted))"
+                  emitted=$count
+                fi
+                if grep -q '^MAC_QA_MATCH_FAIL ' "$log"; then return 1; fi
+                if grep -q "^$goal " "$log" && ! "$w/owner" "$profile" "$exe" >/dev/null; then return 0; fi
+              fi
+              sleep 1
+            done
+            if [[ -s "$log" ]]; then
+              grep -E 'ERROR:|SCRIPT ERROR:|MAC_QA_MATCH_' "$log" | tail -25 || true
+            fi
+            return 1
+          }
+          snapshot() {
+            local slot="$profile/wiffaltro-installed-career-v1.json"
+            test -f "$slot" && test -f "$slot.bak"
+            shasum -a 256 "$slot" "$slot.bak"
+          }
+          launch_verify MAC_QA_MATCH_PAID_PASS 800
+          snapshot > "$w/paid.pins"
+          launch_verify MAC_QA_MATCH_REOPEN_PASS 140
+          snapshot > "$w/reopened.pins"
+          cmp -s "$w/paid.pins" "$w/reopened.pins"
+          echo "MAC_QA_MATCH_REAL_PAID_AND_COLD_REOPEN_PASS"

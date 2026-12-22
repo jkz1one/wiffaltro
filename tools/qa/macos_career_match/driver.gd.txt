@@ -1,0 +1,122 @@
+# Temporary QA-only bootstrap tail. This is never included in a delivered build.
+const MatchApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const MatchStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const MatchAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const MATCH_SEED:=841735
+const WITNESS:="user://qa-mac-generated-round.json"
+const ALLOW:="user://qa-mac-ephemeral-runner"
+
+func _check(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("MAC_QA_MATCH_FAIL ",label)
+		get_tree().quit(5)
+	return ok
+
+func _pair() -> Array[String]:
+	return [FileAccess.get_sha256(MatchStore.INSTALLED_PATH),FileAccess.get_sha256(MatchStore.INSTALLED_PATH+".bak")]
+
+func _button(root: Node, caption: String) -> Button:
+	if root is Button and root.text==caption and root.is_visible_in_tree() and not root.disabled:
+		return root
+	for child: Node in root.get_children():
+		var match_button:=_button(child,caption)
+		if match_button!=null: return match_button
+	return null
+
+func _scores(season: SeasonState) -> Array:
+	var rows: Array=[]
+	for row: Dictionary in season.results:
+		rows.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	return rows
+
+func _wait_idle(app: Variant, limit: int) -> bool:
+	var end:=Time.get_ticks_msec()+limit
+	while app._busy and Time.get_ticks_msec()<end:
+		await get_tree().process_frame
+	return not app._busy
+
+func _launch() -> void:
+	if not _check(OS.get_name()=="macOS" and Admission.mac_career_profile() and Admission.installed_career_owned() 		and FileAccess.get_file_as_string(ALLOW)=="disposable github mac runner\n" 		and not FileAccess.file_exists(MatchStore.PATH),"isolated native writer"): return
+	var app: Variant=MatchApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var before:=_pair()
+	if FileAccess.file_exists(WITNESS):
+		var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(WITNESS))
+		if not _check(expected is Dictionary and before==expected.get("pair",[]) and not before.has(""),"exact generated slot pair"): return
+		var resume:=_button(app,"CONTINUE SAVED CAREER")
+		if not _check(resume!=null,"cold visible Continue button"): return
+		var started:=Time.get_ticks_msec()
+		resume.pressed.emit()
+		while app.career_owner==null and Time.get_ticks_msec()-started<120000:
+			await get_tree().process_frame
+		if not _check(app._owned() and app.season.season_seed==MATCH_SEED and app.season.picks.size()==4 			and app.season.round_index==1 and app.season.physical.pending.is_empty() and _pair()==before 			and app.season.cash()==int(expected.cash) and ClubCareer.same(_scores(app.season),expected.scores), 			"fresh Continue restored identical paid round without writes"): return
+		print("MAC_QA_MATCH_REOPEN_PASS ",JSON.stringify({"elapsed_ms":Time.get_ticks_msec()-started,"cash":app.season.cash(),"scores":_scores(app.season)}))
+		get_tree().quit()
+		return
+	if not _check(not MatchStore.occupied(),"empty synthetic profile only"): return
+	app.select_league("standard")
+	app.create_fresh(MATCH_SEED)
+	if not _check(app.season!=null and app.season.picks.is_empty(),"normal new Career writer"): return
+	for index: int in range(4):
+		var choices: Array[String]=app.season.offers()
+		if not _check(not choices.is_empty(),"real draft offer"): return
+		app.draft(choices[0])
+	var draft:=_pair()
+	if not _check(app._owned() and app.season.picks.size()==4 and not draft.has("") and app.season.cash()==0,"native saved draft"): return
+	app.play_next()
+	var lab: PitchBatLab=app.lab
+	if not _check(is_instance_valid(lab) and lab._match_state!=null,"managed game launched"): return
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if not _check(not lab._match_presentation_director.blocks_gameplay(),"intro handed back controls"): return
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=MatchAdapter.fixtures("ordinary").seed_for(app.season,app.season.pending_fixture())
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	print("MAC_QA_MATCH_PHYSICS_STARTED")
+	var finished:=false
+	for frame: int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			finished=true
+			break
+		if frame%6000==0: print("MAC_QA_MATCH_HEARTBEAT frames=",frame," plates=",lab._match_state.plate_appearance_number)
+	if not _check(finished,"real managed game reached result"): return
+	await get_tree().process_frame
+	var human: Array=MatchAdapter.human_capture("ordinary").capture(app)
+	var save:=_button(app,"SAVE COMPLETED GAME")
+	if not _check(human.size()==13 and save!=null,"authored result and visible Save button"): return
+	save.pressed.emit()
+	var held:=_pair()
+	if not _check(app._owned() and held[1]==draft[0] and held[0]!=draft[0] and app.season.cash()==0 		and ClubCareer.same(app.season.physical.pending.human,human),"Mac writer retained completed managed score unpaid"): return
+	print("MAC_QA_MATCH_HELD_PASS ",JSON.stringify({"away":human[1],"home":human[2]}))
+	for fixture: int in range(1,3):
+		var go:=_button(app,"RESUME SAVED ROUND")
+		if not _check(go!=null,"visible Resume Saved Round for CPU fixture"): return
+		var previous:=_pair()
+		go.pressed.emit()
+		if not _check(app._busy and await _wait_idle(app,240000),"normal CPU fixture finished within QA budget"): return
+		if not _check(app._owned() and app.season.cash()==0 and app.season.physical.pending.reports.size()==fixture 			and _pair()[1]==previous[0] and _pair()[0]!=previous[0],"single CPU report persisted without payment"): return
+		print("MAC_QA_MATCH_CPU_HELD ",fixture)
+	var settle:=_button(app,"RESUME SAVED ROUND")
+	if not _check(settle!=null,"visible settlement control"): return
+	var unpaid:=_pair()
+	settle.pressed.emit()
+	var paid:=_pair()
+	var season: SeasonState=app.season
+	var cash:=18 if (int(human[1])>int(human[2]))==(int(season.schedule[0].away)==0) else 12
+	var scores:=_scores(season)
+	if not _check(app._owned() and season.cash()==cash and season.round_index==1 and scores.size()==3 		and season.physical.pending.is_empty() and paid[0]!=unpaid[0] and paid[1]==unpaid[0],"one normal paid round"): return
+	app.resume_round()
+	if not _check(_pair()==paid and app.season.cash()==cash,"duplicate payout cannot write"): return
+	var witness:=FileAccess.open(WITNESS,FileAccess.WRITE)
+	if not _check(witness!=null,"fresh test evidence witness"): return
+	witness.store_string(JSON.stringify({"pair":paid,"cash":cash,"scores":scores}))
+	witness.close()
+	print("MAC_QA_MATCH_PAID_PASS ",JSON.stringify({"cash":cash,"scores":scores}))
+	get_tree().quit()
