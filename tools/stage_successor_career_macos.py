@@ -94,7 +94,16 @@ def build_bridge(repo, editor, work):
     return library
 
 
-def stage(repo, source, editor, output):
+def sign_local_test_copy(app, bridge):
+    # Sign nested code first. This is local ad-hoc QA only, not Developer ID,
+    # notarization, Gatekeeper configuration, or permission to distribute.
+    code = "/usr/bin/codesign"
+    for item in (bridge, app):
+        subprocess.run([code, "--force", "--sign", "-", str(item)], check=True, timeout=60)
+    subprocess.run([code, "--verify", "--deep", "--strict", str(app)], check=True, timeout=60)
+
+
+def stage(repo, source, editor, output, *, adhoc_local_qa=False):
     require(sys.platform == "darwin" and not sys.flags.optimize, "requires native macOS/Xcode")
     require(not output.exists() and not output.is_symlink(), "output must not already exist")
     output = output.resolve(strict=False)
@@ -114,8 +123,16 @@ def stage(repo, source, editor, output):
         dest = Path(shutil.copyfile(library, frameworks / CAREER_LIBRARY))
         library_slices(dest)
         require(digest(dest) == digest(library), "staged bridge differs from native build")
+        if adhoc_local_qa:
+            sign_local_test_copy(candidate, dest)
+            library_slices(dest)
+        require(digest(copied_pack) == meta["pck_sha256"], "Career pack changed after staging")
         result = {**meta, "bridge_sha256": digest(dest),
-                  "scope": "private Mac Career candidate; unsigned, unnotarized, not run"}
+                  "staged_executable_sha256": digest(copied_exe),
+                  "signing": "adhoc-local-qa" if adhoc_local_qa else "not-signed-by-staging-tool",
+                  "scope": ("private local Mac Career QA; ad-hoc, unnotarized, not run"
+                            if adhoc_local_qa else
+                            "private Mac Career candidate; unsigned, unnotarized, not run")}
         (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result))
 
@@ -125,12 +142,14 @@ def main():
     parser.add_argument("--godot", required=True, type=Path, help="absolute path to the native pinned editor")
     parser.add_argument("--preflight", required=True, type=Path, help="offline audited preflight directory")
     parser.add_argument("--output", required=True, type=Path, help="new output folder; preflight is not changed")
+    parser.add_argument("--adhoc-local-qa", action="store_true",
+                        help="locally sign the new disposable test app; not for distribution")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("native macOS with Xcode command line tools is required")
     os.umask(0o077)
     stage(Path(__file__).resolve().parents[1], args.preflight.resolve(strict=True),
-          args.godot.resolve(strict=True), args.output.absolute())
+          args.godot.resolve(strict=True), args.output.absolute(), adhoc_local_qa=args.adhoc_local_qa)
 
 
 if __name__ == "__main__":
