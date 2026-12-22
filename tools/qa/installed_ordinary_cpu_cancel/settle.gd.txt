@@ -1,0 +1,95 @@
+# Continue the generated 8-5 hold after the canceled/reissued first CPU job.
+const RoundApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const RoundStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const FIRST_CPU="b595896fc25b972f6eea9f0aedecaaab87d80713e4b5318225478511429f8d90"
+const HUMAN_HOLD="86f93155c102ccfb4a5ad24587b8cf3d88fb654642d129cbad3b63891b240f86"
+
+func _round_check(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("ORDINARY_RESUME_SETTLE_QA_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _round_pins() -> Array[String]:
+	return [FileAccess.get_sha256(RoundStore.INSTALLED_PATH),FileAccess.get_sha256(RoundStore.INSTALLED_PATH+".bak")]
+
+func _round_button(root: Node) -> Button:
+	if root is Button and root.text=="RESUME SAVED ROUND" and root.is_visible_in_tree() and not root.disabled: return root
+	for child: Node in root.get_children():
+		var found:=_round_button(child)
+		if found!=null: return found
+	return null
+
+func _round_evidence(s: SeasonState) -> Dictionary:
+	var out: Dictionary={}
+	for row: Dictionary in s.results:
+		out[str(int(row.id))]=[int(row.away_runs),int(row.home_runs)]
+	return out
+
+func _bank_count(s: SeasonState) -> int:
+	var n: int=s.build._bank.view().rewards.size()
+	for club: Dictionary in s.opponents.clubs.values():
+		n+=club.build._bank.view().rewards.size()
+	return n
+
+func _launch() -> void:
+	if not _round_check(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" \
+			and OS.get_user_data_dir().contains("/native-ordinary-cpu-settle/") and RoundStore.LeagueAdmission.starter_player() \
+			and not FileAccess.file_exists(RoundStore.PATH),"private installed generated profile"): return
+	var mode: String=OS.get_environment("WIFFALTRO_ORDINARY_SETTLE_QA")
+	var exact:=_round_pins()
+	var held_pin: String=OS.get_environment("WIFFALTRO_ORDINARY_HELD_PIN")
+	var paid_pin: String=OS.get_environment("WIFFALTRO_ORDINARY_PAID_PIN")
+	if not _round_check((mode=="cpu2" and exact==[FIRST_CPU,HUMAN_HOLD]) \
+			or (mode=="settle" and not held_pin.is_empty() and exact==[held_pin,FIRST_CPU]) \
+			or (mode=="cold" and not held_pin.is_empty() and not paid_pin.is_empty() and exact==[paid_pin,held_pin]),"exact verified prior revision"): return
+	var app: Variant=RoundApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	app.continue_saved_career()
+	var start:=Time.get_ticks_msec()
+	while app.career_owner==null and Time.get_ticks_msec()-start<65000:
+		await get_tree().process_frame
+	var season: SeasonState=app.season
+	if not _round_check(season!=null and app._owned() and season.season_seed==841735 and season.picks.size()==4 \
+			and _round_pins()==exact,"native Continue restored original roster without a write"): return
+	if mode=="cold":
+		if not _round_check(season.round_index==1 and season.results.size()==3 and season.physical.pending.is_empty() \
+				and _bank_count(season)==6 and season.cash() in [12,18] and _round_evidence(season).get("0")==[8,5] \
+				and _round_pins()==exact,"cold paid round keeps all three results and six rewards"): return
+		print("ORDINARY_RESUME_SETTLE_COLD_PASS ",JSON.stringify({"cash":season.cash(),"scores":_round_evidence(season),"awards":6}))
+		get_tree().quit()
+		return
+	var pending: Dictionary=season.physical.pending.duplicate(true)
+	var count: int=1 if mode=="cpu2" else 2
+	if not _round_check(season.cash()==0 and season.results.is_empty() and ClubCareer.same(pending.get("human",[]).slice(0,3),[0,8,5]) \
+			and pending.get("reports",[]).size()==count and pending.reports[0].fixture==1,"exact unpaid holder with the saved first CPU"): return
+	var resume:=_round_button(app.menu)
+	if not _round_check(resume!=null,"normal Resume Saved Round"): return
+	resume.pressed.emit()
+	if mode=="cpu2":
+		if not _round_check(app.ordinary_cpu_cancel_available() and app.projection.get("fixture",{}).get("id")==2,"only the second CPU fixture starts"): return
+		for index: int in range(150000):
+			if not app._busy: break
+			await get_tree().physics_frame
+			if index%12000==0: print("ORDINARY_CPU2_HEARTBEAT frames=",index)
+		season=app.season
+		var after: Dictionary=season.physical.pending
+		if not _round_check(not app._busy and app.retained==null and app.retained_report.is_empty() and season.cash()==0 \
+				and ClubCareer.same(after.human,pending.human) and after.reports.size()==2 and after.reports[1].fixture==2 \
+				and ClubCareer.same(after.reports[0],pending.reports[0]) and _round_pins()[1]==exact[0] and _round_pins()[0]!=exact[0], \
+				"second report exactly once; prior fixtures immutable and no payout"): return
+		print("ORDINARY_CPU2_HELD_PASS ",JSON.stringify({"reports":2,"cash":0,"head":_round_pins()[0]}))
+	else:
+		var user_won: bool=(int(pending.human[1])>int(pending.human[2]))==(int(season.pending_fixture().away)==0)
+		var amount: int=18 if user_won else 12
+		season=app.season
+		var settled:=_round_pins()
+		if not _round_check(not app._busy and app.retained==null and season.round_index==1 and season.results.size()==3 \
+				and season.cash()==amount and _bank_count(season)==6 and _round_evidence(season).get("0")==[8,5] \
+				and season.physical.pending.is_empty() and settled[1]==exact[0] and settled[0]!=exact[0], \
+				"one exact payout after all reports"): return
+		app.resume_round()
+		if not _round_check(_round_pins()==settled and app.season.cash()==amount,"repeated action cannot duplicate the payout"): return
+		print("ORDINARY_RESUME_SETTLE_PAID_PASS ",JSON.stringify({"cash":amount,"head":settled[0],"scores":_round_evidence(season),"awards":6}))
+	get_tree().quit()
