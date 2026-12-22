@@ -1,0 +1,100 @@
+extends Node
+
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const EarnedD1=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const DYNASTY_NPC: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
+const INTEGRATED: String="res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn"
+
+func _ready() -> void:
+	if scene_file_path==Admission.CAREER_MAIN:
+		if Admission.installed_career_owned():
+			call_deferred("_launch")
+			return
+		if Admission.installed_career_worker():
+			if OS.has_feature(Admission.CAREER_FORWARD_FEATURE):
+				var args: PackedStringArray=OS.get_cmdline_user_args()
+				# Legacy and ordinary career workers do not load the pilot script.
+				if args.size()==1 and args[0].begins_with("--earned-dynasty-npc-v1="):
+					var api: Script=load(DYNASTY_NPC)
+					var dynasty_job: Dictionary=api.parse(args) if api!=null else {}
+					if dynasty_job.is_empty():
+						_refuse()
+						return
+					var fast: Node=api.new()
+					add_child(fast)
+					fast.call_deferred("worker",dynasty_job)
+					return
+				var read_job:=EarnedD1.parse(OS.get_cmdline_user_args())
+				if not read_job.is_empty():
+					var reader: Node=EarnedD1.new()
+					add_child(reader)
+					reader.call_deferred("worker",read_job)
+					return
+			var job:=Npc.parse(OS.get_cmdline_user_args())
+			if not job.is_empty():
+				var worker: Node=Npc.new()
+				add_child(worker)
+				worker.call_deferred("worker",job)
+				return
+	_refuse()
+
+func _refuse() -> void:
+	push_error("Wiffaltro Career Qualification launch refused. Start the Wiffaltro launcher.")
+	get_tree().quit(3)
+
+const PAGE_ROOT="user://wiffaltro-installed-dugout-d1-pages-v1/"
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+
+
+func _check(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("SPONSOR_D4_RETRY_NATIVE_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _pin() -> Array[String]:
+	return [FileAccess.get_sha256(Store.INSTALLED_PATH),FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")]
+
+func _button(app: Variant, label: String) -> Button:
+	for node: Node in app.menu.find_children("*","Button",true,false):
+		if node is Button and node.text==label and not node.disabled and node.is_visible_in_tree(): return node
+	return null
+
+func _pages() -> Dictionary:
+	var result: Dictionary={}
+	for path: String in DirAccess.get_files_at(PAGE_ROOT):
+		result[path]=FileAccess.get_sha256(PAGE_ROOT+path)
+	return result
+
+func _launch() -> void:
+	var request: Variant=JSON.parse_string(FileAccess.get_file_as_string("user://d4-retry-paid-cold-qa.json"))
+	if not _check(OS.get_user_data_dir().contains("/sponsor-d4-retry-paid-cold.")
+			and request is Dictionary, "named isolated paid checkpoint only"): return
+	var before:=_pin()
+	var pages:=_pages()
+	if not _check(before==request.pins and pages.size()==10 and ClubCareer.same(pages,request.pages),
+			"exact paid slots and all ten predecessor pages"): return
+	var app:=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=_button(app,"CONTINUE SAVED CAREER")
+	if not _check(resume!=null,"normal installed Continue exists"): return
+	var started:=Time.get_ticks_msec()
+	resume.pressed.emit()
+	await get_tree().process_frame
+	while app.installed_dugout_d1_reading() or app.mixed_continue_running() or app._busy:
+		if not _check(Time.get_ticks_msec()-started<420000,"Continue deadline"): return
+		await get_tree().process_frame
+	var elapsed: int=Time.get_ticks_msec()-started
+	var owner: Variant=app.career_owner
+	if not _check(app._owned() and owner!=null and owner.current_ordinal()==13
+			and owner.lifecycle_status()=="active" and owner.common.aggregate.currency==1677
+			and app.season!=null and app.season.cash()==10 and app.season.round_index==1
+			and app.season.results.size()==3 and app.season.picks.size()==4
+			and _pin()==before and _pages()==pages and _button(app,"PLAY NEXT GAME")!=null,
+			"paid state reopened with no slot/archive mutation: "+app.notice): return
+	print("D4_RETRY_PAID_CONTINUE_PASS ",JSON.stringify({"time_ms":elapsed,"scores":3,
+		"season_cash":10,"club_credits":1677,"pages":pages.size(),"writes":false}))
+	get_tree().quit()
