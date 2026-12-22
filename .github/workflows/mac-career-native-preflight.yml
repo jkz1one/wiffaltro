@@ -17,7 +17,7 @@ jobs:
   filesystem:
     if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116'
     runs-on: macos-15
-    timeout-minutes: 10
+    timeout-minutes: 14
     steps:
       - name: Fetch exact public source
         shell: bash
@@ -79,3 +79,36 @@ jobs:
               library_slices(bridge)
               print("MAC_PRODUCTION_GODOT_BRIDGE_UNIVERSAL_PASS")
           PYTHON
+          curl --fail --silent --show-error --location --retry 2 --max-time 240 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_export_templates.tpz \
+            -o "$w/templates.tpz"
+          # The builder checks the pinned archive hash before extracting the native template.
+          python3 -B tools/build_successor_engineering_macos.py --career-preflight \
+            --mac-editor-archive "$w/godot.zip" --templates "$w/templates.tpz" --output "$w/preflight"
+          python3 -B tools/stage_successor_career_macos.py --adhoc-local-qa --godot "$godot" \
+            --preflight "$w/preflight" --output "$w/staged"
+          APP="$w/staged/WiffaltroMacCareerQualification.app"
+          exe_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          mkdir -m 700 "$w/isolated-run" "$w/isolated-run/home"
+          cat >"$w/isolated-run/probe.gd" <<'GDSCRIPT'
+          extends SceneTree
+
+          func _initialize() -> void:
+              var path := "res://career_mac_native/lease.gdextension.txt"
+              var admission = load("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+              if admission == null or not admission.mac_career_profile() \
+                      or GDExtensionManager.load_extension(path) != GDExtensionManager.LOAD_STATUS_OK \
+                      or not ClassDB.class_exists(&"WiffaltroMacCareerLease") \
+                      or admission.installed_career_owned() or admission.installed_career_worker():
+                  push_error("The staged bundle did not resolve its signed native worker bridge")
+                  quit(1)
+                  return
+              print("MAC_STAGED_CAREER_BRIDGE_LOAD_PASS")
+              quit()
+          GDSCRIPT
+          (
+            cd "$w/isolated-run"
+            export HOME="$w/isolated-run/home"
+            "$APP/Contents/MacOS/$exe_name" --headless --audio-driver Dummy \
+              --main-pack "$APP/Contents/Resources/$exe_name.pck" --script "$w/isolated-run/probe.gd"
+          )

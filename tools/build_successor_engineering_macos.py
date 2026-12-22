@@ -40,6 +40,7 @@ compatibility_minimum="4.6"
 [libraries]
 macos="./{CAREER_LIBRARY}"
 """
+MAC_EDITOR_ARCHIVE_SHA = '30630f3e9b11e10b35c1f90ba8814185dcec43fae1a48345159be7552c64bfe8'
 TEMPLATE = 'templates/macos.zip'
 TEMPLATE_RELEASE = 'macos_template.app/Contents/MacOS/godot_macos_release.universal'
 NATIVE_CPUS = {0x01000007, 0x0100000C}
@@ -101,9 +102,28 @@ def bundle_contents(app, bundle_id=BUNDLE_ID):
     return native, pack
 
 
-def build(repo, root, editor, templates, starter=False, forward_profile=False, career_preflight=False):
+
+def select_editor(root, host, editor, mac_archive, career_preflight):
+    if host.startswith('linux'):
+        require(editor is not None and mac_archive is None and digest(editor) == EDITOR_SHA,
+                'unexpected official Linux editor or mode')
+        return editor
+    require(host == 'darwin' and career_preflight and editor is None and mac_archive is not None,
+            'use the pinned Mac editor archive for the Career preflight')
+    require(digest(mac_archive) == MAC_EDITOR_ARCHIVE_SHA, 'unexpected official Mac editor archive')
+    out = root / 'editor'
+    subprocess.run(['/usr/bin/ditto', '-x', '-k', str(mac_archive), str(out)],
+                   check=True, timeout=120)
+    binary = out / 'Godot.app' / 'Contents' / 'MacOS' / 'Godot'
+    require(binary.is_file() and not binary.is_symlink() and binary.stat().st_mode & stat.S_IXUSR,
+            'verified Mac archive lacks its expected editor')
+    return binary
+
+
+def build(repo, root, editor, templates, starter=False, forward_profile=False, career_preflight=False,
+          mac_editor_archive=None):
     require(sum((starter, forward_profile, career_preflight)) <= 1, "choose one Mac export profile")
-    require(digest(editor) == EDITOR_SHA, 'unexpected official Linux editor SHA-256')
+    editor = select_editor(root, sys.platform, editor, mac_editor_archive, career_preflight)
     if starter or career_preflight:
         revision, tree, parent = clean_identity(repo)
     else:
@@ -146,7 +166,10 @@ def build(repo, root, editor, templates, starter=False, forward_profile=False, c
     pinned = root/'authored-project.godot'
     pinned.write_bytes(original)
     env = isolated(root/'build-home')
-    template = Path(env['XDG_DATA_HOME'])/'godot/export_templates/4.6.3.stable/macos.zip'
+
+    templates_root = (Path(env['HOME']) / 'Library/Application Support/Godot' if sys.platform == 'darwin'
+                      else Path(env['XDG_DATA_HOME']) / 'godot')
+    template = templates_root / 'export_templates/4.6.3.stable/macos.zip'
     template.parent.mkdir(parents=True)
     extract_template(templates, template)
     env['WIFFALTRO_PACK_PINNED_PROJECT'] = str(pinned)
@@ -276,7 +299,9 @@ notarization/notarization=0
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--godot',type=Path,required=True)
+    executable = parser.add_mutually_exclusive_group(required=True)
+    executable.add_argument('--godot', type=Path, help='Linux: exact pinned editor binary')
+    executable.add_argument('--mac-editor-archive', type=Path, help='Mac Career preflight: official pinned editor ZIP')
     parser.add_argument('--templates',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
     variant = parser.add_mutually_exclusive_group()
@@ -286,9 +311,13 @@ if __name__ == '__main__':
     variant.add_argument('--career-preflight', action='store_true',
                          help='Audit the Mac Career bundle before adding its native bridge; not playable')
     args = parser.parse_args()
-    if not sys.platform.startswith('linux') or sys.flags.optimize:
-        parser.error('use ordinary Python 3 on x86_64 Linux with the pinned editor')
+    if sys.flags.optimize or not (sys.platform.startswith('linux') or sys.platform == 'darwin'):
+        parser.error('use ordinary Python 3 on the pinned Linux or supported Mac build host')
+    if (sys.platform == 'darwin') != bool(args.mac_editor_archive) or (args.mac_editor_archive and not args.career_preflight):
+        parser.error('Mac requires --mac-editor-archive with --career-preflight; on Linux use --godot')
     output = args.output.resolve()
     output.mkdir()
-    build(Path(__file__).resolve().parents[1], output, args.godot.resolve(), args.templates.resolve(),
-          starter=args.starter_beta, forward_profile=args.forward_profile, career_preflight=args.career_preflight)
+    build(Path(__file__).resolve().parents[1], output, args.godot.resolve() if args.godot else None,
+          args.templates.resolve(), starter=args.starter_beta, forward_profile=args.forward_profile,
+          career_preflight=args.career_preflight,
+          mac_editor_archive=args.mac_editor_archive.resolve() if args.mac_editor_archive else None)
