@@ -18,11 +18,49 @@ const CAREER_USER_DIR: String="WiffaltroCareerQualification-v1"
 const CAREER_FORWARD_FEATURE: String="wiffaltro_catalog_forward_v1"
 const CAREER_FORWARD_USER_DIR: String="WiffaltroCareerForwardQualification-v1"
 
+const MAC_CAREER_FEATURE: String="wiffaltro_macos_career_qualification"
+const MAC_CAREER_MAIN: String="res://career_mac_bootstrap/entry.tscn"
+const MAC_CAREER_DIR: String="WiffaltroCareerMac-v1"
+const MAC_NATIVE_PATH: String="res://career_mac_native/lease.gdextension"
+const MAC_NATIVE_CLASS: StringName=&"WiffaltroMacCareerLease"
+
+static func mac_career_profile() -> bool:
+	return OS.get_name()=="macOS" and OS.has_feature(MAC_CAREER_FEATURE) and OS.has_feature(CAREER_FORWARD_FEATURE) \
+		and not OS.has_feature("editor") and not OS.has_feature(CAREER_FEATURE) and not OS.has_feature(STARTER_FEATURE) \
+		and not OS.has_feature(MIXED_APPEND_QA_FEATURE) and not OS.has_feature("wiffaltro_engineering_export") \
+		and not OS.has_feature("wiffaltro_base_archive_read_playtest") \
+		and ProjectSettings.get_setting("application/run/main_scene","")==MAC_CAREER_MAIN \
+		and ProjectSettings.get_setting("application/config/custom_user_dir_name","")==MAC_CAREER_DIR \
+		and ProjectSettings.get_setting("application/config/use_custom_user_dir",false)==true
+
+static func _mac_role(method: StringName) -> bool:
+	return ClassDB.class_exists(MAC_NATIVE_CLASS) \
+		and ClassDB.class_call_static(MAC_NATIVE_CLASS,method,OS.get_user_data_dir())==true
+
+static func begin_mac_career() -> bool:
+	if not mac_career_profile() or not OS.get_cmdline_args().is_empty(): return false
+	if not GDExtensionManager.is_extension_loaded(MAC_NATIVE_PATH):
+		if GDExtensionManager.load_extension(MAC_NATIVE_PATH)!=GDExtensionManager.LOAD_STATUS_OK: return false
+	if OS.get_cmdline_user_args().is_empty():
+		return DisplayServer.get_name()!="headless" and _mac_role(&"acquire")
+	return installed_career_worker()
+
+static func launch_installed_worker(argument: String,fixed_fps: bool=false) -> Dictionary:
+	var executable: String=OS.get_executable_path()
+	if mac_career_profile():
+		if not installed_career_owned(): return {}
+		var options: PackedStringArray=["--headless","--audio-driver","Dummy"]
+		if fixed_fps: options.append_array(["--fixed-fps","60"])
+		options.append_array(["--",argument])
+		return OS.execute_with_pipe(executable,options,false)
+	return OS.execute_with_pipe(executable.get_base_dir().path_join("Wiffaltro"),[argument],false)
+
 static func installed_career_directory() -> String:
+	if mac_career_profile(): return MAC_CAREER_DIR
 	return CAREER_FORWARD_USER_DIR if OS.has_feature(CAREER_FORWARD_FEATURE) else CAREER_USER_DIR
 
 static func installed_career_feature() -> bool:
-	return OS.has_feature(CAREER_FEATURE)
+	return OS.has_feature(CAREER_FEATURE) or mac_career_profile()
 
 static func _installed_career_profile() -> bool:
 	if not installed_career_feature() or OS.get_name()!="Linux" or OS.has_feature("editor") \
@@ -50,12 +88,18 @@ static func _installed_career_lock(pid: int, process_dir: String) -> bool:
 	return false
 
 static func installed_career_owned() -> bool:
+	if mac_career_profile():
+		return DisplayServer.get_name()!="headless" and OS.get_cmdline_args().is_empty() \
+			and OS.get_cmdline_user_args().is_empty() and _mac_role(&"owned")
 	return _installed_career_profile() and OS.get_cmdline_args().is_empty() and OS.get_cmdline_user_args().is_empty() \
 		and _installed_career_lock(OS.get_process_id(),"/proc/self")
 
 # Read-only installed CPU worker, never a lock holder or save owner.
 # The native shim closes its inherited copy before entering Godot.
 static func installed_career_worker() -> bool:
+	if mac_career_profile():
+		return DisplayServer.get_name()=="headless" and OS.get_cmdline_args().is_empty() \
+			and OS.get_cmdline_user_args().size()==1 and _mac_role(&"worker")
 	if not _installed_career_profile() or DisplayServer.get_name()!="headless" \
 		or not OS.get_cmdline_args().is_empty() or OS.get_cmdline_user_args().size()!=1: return false
 	var descriptors:=DirAccess.open("/proc/self/fd")
