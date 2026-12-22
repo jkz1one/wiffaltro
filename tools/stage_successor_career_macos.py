@@ -83,7 +83,8 @@ def build_bridge(repo, editor, work):
                         "-pedantic", "-Wall", "-Wextra", "-Werror",
                         "-Wl,-install_name,@rpath/" + CAREER_LIBRARY,
                         "-isystem", str(work), str(source / "record_lease.c"),
-                        str(source / "godot_lease.c"), str(source / "recovery_command.c"), "-o", str(dest)],
+                        str(source / "godot_lease.c"), str(source / "recovery_command.c"),
+                        str(source / "worker_lifetime.c"), "-o", str(dest)],
                        cwd=work, env=env, check=True, timeout=120)
         slices.append(str(dest))
     library = work / CAREER_LIBRARY

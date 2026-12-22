@@ -4,6 +4,7 @@
 #include "gdextension_interface.h"
 #include "record_lease.h"
 #include "recovery_command.h"
+#include "worker_lifetime.h"
 #include <fcntl.h>
 #include <stddef.h>
 #include <pwd.h>
@@ -37,7 +38,7 @@ static GDExtensionVariantFromTypeConstructorFunc bool_to_variant, string_to_vari
 static GDExtensionPtrDestructor free_name, free_string;
 static Storage class_name, parent, hint;
 static Storage names[4];
-static LeaseAction ops[] = {wiff_career_lease_acquire,wiff_career_lease_held,wiff_career_lease_parent_alive};
+static LeaseAction ops[] = {wiff_career_lease_acquire,wiff_career_lease_held,wiff_career_worker_watch};
 
 #if !defined(WIFF_CAREER_LEASE_FIXTURE)
 /* Only the new game's fixed profile can be touched, never a legacy slot.
@@ -246,6 +247,7 @@ static void start(void *data, GDExtensionInitializationLevel level) {
 static void stop(void *data, GDExtensionInitializationLevel level) {
     (void)data;
     if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
+    wiff_career_worker_unwatch();
     wiff_career_lease_release();
     unregister_class(library, &class_name);
     for (size_t i = 0; i < 4; i++) free_name(&names[i]);
