@@ -3,6 +3,7 @@
 #define _DARWIN_C_SOURCE
 #include "gdextension_interface.h"
 #include "record_lease.h"
+#include "recovery_command.h"
 #include <fcntl.h>
 #include <stddef.h>
 #include <pwd.h>
@@ -32,10 +33,10 @@ static GDExtensionInterfaceStringNewWithUtf8Chars string_new;
 static GDExtensionInterfaceVariantGetType variant_type;
 static GDExtensionInterfaceVariantDestroy destroy_variant;
 static GDExtensionTypeFromVariantConstructorFunc string_from_variant;
-static GDExtensionVariantFromTypeConstructorFunc bool_to_variant;
+static GDExtensionVariantFromTypeConstructorFunc bool_to_variant, string_to_variant;
 static GDExtensionPtrDestructor free_name, free_string;
 static Storage class_name, parent, hint;
-static Storage names[3];
+static Storage names[4];
 static LeaseAction ops[] = {wiff_career_lease_acquire,wiff_career_lease_held,wiff_career_lease_parent_alive};
 
 #if !defined(WIFF_CAREER_LEASE_FIXTURE)
@@ -86,19 +87,29 @@ static int open_mac_profile(const char *requested, int prepare) {
 }
 #endif
 
+static int text(GDExtensionConstStringPtr value, char *buffer, size_t size) {
+    GDExtensionInt length = utf8(value, NULL, 0);
+    if (length < 1 || (size_t)length >= size) return 0;
+    if (utf8(value, buffer, length) != length || memchr(buffer, 0, (size_t)length)) return 0;
+    buffer[length] = 0;
+    return 1;
+}
+
+static int open_selected_profile(const char *path, int prepare) {
+#if defined(WIFF_CAREER_LEASE_FIXTURE)
+    (void)prepare;
+    const char *leaf = strrchr(path, '/');
+    if (path[0] != '/' || !leaf || strcmp(leaf + 1, "CareerBridgeFixture")) return -1;
+    return open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+#else
+    return open_mac_profile(path, prepare);
+#endif
+}
+
 static GDExtensionBool perform(void *method, GDExtensionConstStringPtr value) {
     char path[4096];
-    GDExtensionInt length = utf8(value, NULL, 0);
-    if (length < 1 || length >= (GDExtensionInt)sizeof path) return 0;
-    if (utf8(value, path, length) != length || memchr(path, 0, (size_t)length)) return 0;
-    path[length] = 0;
-#if defined(WIFF_CAREER_LEASE_FIXTURE)
-    const char *leaf = strrchr(path, '/');
-    if (path[0] != '/' || !leaf || strcmp(leaf + 1, "CareerBridgeFixture")) return 0;
-    int root = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-#else
-    int root = open_mac_profile(path, method == &ops[0]);
-#endif
+    if (!text(value, path, sizeof path)) return 0;
+    int root = open_selected_profile(path, method == &ops[0]);
     if (root < 0) return 0;
     GDExtensionBool result = (GDExtensionBool)(*(LeaseAction *)method)(root);
     /* Match the installed Linux launcher. Godot writes subsequent Career
@@ -131,6 +142,58 @@ static void ptrcall(void *method, GDExtensionClassInstancePtr instance,
     (void)instance;
     *(GDExtensionBool *)result = perform(method, arg[0]);
 }
+static void recover_value(GDExtensionConstStringPtr path_value, GDExtensionConstStringPtr argument_value,
+                          GDExtensionUninitializedStringPtr value) {
+    char path[4096], argument[WIFF_RECOVERY_REPLY + 64], out[WIFF_RECOVERY_REPLY];
+    int status = 3;
+    if (text(path_value, path, sizeof path) && text(argument_value, argument, sizeof argument)) {
+        int root = open_selected_profile(path, 0);
+        if (root >= 0) {
+            status = wiff_career_recovery(root, argument, out);
+            close(root);
+        }
+    }
+    char reply[WIFF_RECOVERY_REPLY + 8];
+    snprintf(reply, sizeof reply, "%d\n%s", status, status == 0 ? out : "");
+    string_new(value, reply);
+}
+
+static void recover_call(void *data, GDExtensionClassInstancePtr instance,
+    const GDExtensionConstVariantPtr *args, GDExtensionInt count,
+    GDExtensionVariantPtr result, GDExtensionCallError *error) {
+    (void)data; (void)instance;
+    *error = (GDExtensionCallError){.error = GDEXTENSION_CALL_OK};
+    Storage value;
+    if (count < 2) error->error = GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS;
+    else if (count > 2) error->error = GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS;
+    else for (int i = 0; i < 2; ++i) {
+        if (variant_type(args[i]) != GDEXTENSION_VARIANT_TYPE_STRING) {
+            error->error = GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT;
+            error->argument = i;
+            error->expected = GDEXTENSION_VARIANT_TYPE_STRING;
+            break;
+        }
+    }
+    if (error->error == GDEXTENSION_CALL_OK) {
+        Storage path, argument;
+        string_from_variant(&path, (GDExtensionVariantPtr)args[0]);
+        string_from_variant(&argument, (GDExtensionVariantPtr)args[1]);
+        recover_value(&path, &argument, &value);
+        free_string(&argument);
+        free_string(&path);
+    } else string_new(&value, "3\n");
+    destroy_variant(result);
+    string_to_variant(result, &value);
+    free_string(&value);
+}
+
+static void recover_ptrcall(void *data, GDExtensionClassInstancePtr instance,
+    const GDExtensionConstTypePtr *args, GDExtensionTypePtr result) {
+    (void)data; (void)instance;
+    /* Godot passes initialized return storage to a typed call. */
+    free_string(result);
+    recover_value(args[0], args[1], result);
+}
 static void free_instance(void *data, GDExtensionClassInstancePtr instance) {
     (void)data; (void)instance;
 }
@@ -162,13 +225,30 @@ static void start(void *data, GDExtensionInitializationLevel level) {
         register_method(library, &class_name, &method);
         free_string(&empty_string);
     }
+    string_name(&names[3], "recover");
+    Storage empty_string;
+    string_new(&empty_string, "");
+    GDExtensionPropertyInfo typed_string = {.type=GDEXTENSION_VARIANT_TYPE_STRING,
+        .name=&hint,.class_name=&hint,.hint_string=&empty_string};
+    GDExtensionPropertyInfo inputs[] = {typed_string, typed_string};
+    GDExtensionClassMethodArgumentMetadata metas[] = {GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE,
+        GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE};
+    GDExtensionClassMethodInfo recovery = {
+        .name=&names[3], .call_func=recover_call, .ptrcall_func=recover_ptrcall,
+        .method_flags=GDEXTENSION_METHOD_FLAG_STATIC|GDEXTENSION_METHOD_FLAG_NORMAL,
+        .has_return_value=1,.return_value_info=&typed_string,.argument_count=2,
+        .arguments_info=inputs,.arguments_metadata=metas
+    };
+    register_method(library, &class_name, &recovery);
+    free_string(&empty_string);
+
 }
 static void stop(void *data, GDExtensionInitializationLevel level) {
     (void)data;
     if (level != GDEXTENSION_INITIALIZATION_SCENE) return;
     wiff_career_lease_release();
     unregister_class(library, &class_name);
-    for (size_t i = 0; i < 3; i++) free_name(&names[i]);
+    for (size_t i = 0; i < 4; i++) free_name(&names[i]);
     free_name(&hint); free_name(&class_name); free_name(&parent);
 }
 #define LOAD(v,T,n) T fn_##v = (T)(void (*)(void))get(n); if (!fn_##v) return 0; v = fn_##v
@@ -189,9 +269,10 @@ GDExtensionBool LEASE_ENTRY(GDExtensionInterfaceGetProcAddress get,
     if (!to || !from || !destructor) return 0;
     string_from_variant = to(GDEXTENSION_VARIANT_TYPE_STRING);
     bool_to_variant = from(GDEXTENSION_VARIANT_TYPE_BOOL);
+    string_to_variant = from(GDEXTENSION_VARIANT_TYPE_STRING);
     free_name = destructor(GDEXTENSION_VARIANT_TYPE_STRING_NAME);
     free_string = destructor(GDEXTENSION_VARIANT_TYPE_STRING);
-    if (!string_from_variant || !bool_to_variant || !free_name || !free_string) return 0;
+    if (!string_from_variant || !bool_to_variant || !string_to_variant || !free_name || !free_string) return 0;
     *init = (GDExtensionInitialization){.minimum_initialization_level=GDEXTENSION_INITIALIZATION_SCENE,
         .initialize=start,.deinitialize=stop};
     return 1;

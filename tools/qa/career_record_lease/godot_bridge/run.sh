@@ -17,5 +17,5 @@ test "$("$godot" --headless --audio-driver Dummy --version)" = '4.6.3.stable.off
 cp "$here/careerlease.gdextension" "$here/project.godot" "$here/probe.gd" "$here/entry.gd" .
 cc -shared -fPIC -std=c11 -pedantic -Wall -Wextra -Werror -O2 -DWIFF_CAREER_LEASE_FIXTURE -I "$out" \
   -I "$repo/tools/native/career" "$repo/tools/native/career/godot_lease.c" "$repo/tools/native/career/record_lease.c" \
-  -o libcareerlease.so
+  "$repo/tools/native/career/recovery_command.c" -o libcareerlease.so
 (umask 022; "$godot" --headless --audio-driver Dummy --path "$out" --script res://entry.gd)
