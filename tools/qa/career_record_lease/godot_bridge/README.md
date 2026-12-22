@@ -1,7 +1,7 @@
 # Godot Career lease bridge qualification (Linux only)
 
 Run `sh run.sh /absolute/path/to/the/pinned-godot-editor`. The runner compiles
-against the pinned editor's own GDExtension header. The test creates a new
+against the pinned editor's own GDExtension header, using the same native binding source as the Mac adapter. The test creates a new
 private scratch project and loads the bridge explicitly in the runtime. No
 native binary, generated interface, editor cache or save is checked in.
 
