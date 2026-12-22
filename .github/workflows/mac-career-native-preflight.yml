@@ -96,26 +96,52 @@ jobs:
             --preflight "$w/preflight" --output "$w/staged"
           APP="$w/staged/WiffaltroMacCareerQualification.app"
           exe_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")
+          # No --main-pack or --script: the production template deliberately
+          # rejects path overrides. Exercise its own packed main scene.
           mkdir -m 700 "$w/isolated-run" "$w/isolated-run/home"
-          cat >"$w/isolated-run/probe.gd" <<'GDSCRIPT'
-          extends SceneTree
-
-          func _initialize() -> void:
-              var path := "res://career_mac_native/lease.gdextension.txt"
-              var admission = load("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
-              if admission == null or not admission.mac_career_profile() \
-                      or GDExtensionManager.load_extension(path) != GDExtensionManager.LOAD_STATUS_OK \
-                      or not ClassDB.class_exists(&"WiffaltroMacCareerLease") \
-                      or admission.installed_career_owned() or admission.installed_career_worker():
-                  push_error("The staged bundle did not resolve its signed native worker bridge")
-                  quit(1)
-                  return
-              print("MAC_STAGED_CAREER_BRIDGE_LOAD_PASS")
-              quit()
-          GDSCRIPT
+          boot_status=0
           (
             cd "$w/isolated-run"
             export HOME="$w/isolated-run/home"
-            "$APP/Contents/MacOS/$exe_name" --headless --audio-driver Dummy \
-              --main-pack "$APP/Contents/Resources/$exe_name.pck" --script "$w/isolated-run/probe.gd"
-          )
+            "$APP/Contents/MacOS/$exe_name" --headless --audio-driver Dummy --verbose
+          ) >"$w/headless-boot.log" 2>&1 || boot_status=$?
+          if [[ "$boot_status" -ne 3 ]] || ! grep -qx WIFFALTRO_MAC_NATIVE_BRIDGE_READY "$w/headless-boot.log"; then
+            grep -E 'ERROR:|SCRIPT ERROR:|WIFFALTRO_MAC_' "$w/headless-boot.log" | head -20 || true
+            exit 1
+          fi
+          echo "MAC_STAGED_CAREER_BRIDGE_LOAD_PASS"
+
+          # A runner may have no graphical login. Do not simulate launch
+          # permissions or touch security settings to get past this boundary.
+          if [[ "$(/usr/bin/stat -f %Su /dev/console)" != "$(id -un)" ]]; then
+            echo "MAC_LAUNCHSERVICES_SMOKE_SKIPPED_NO_GRAPHICAL_LOGIN"
+            exit 0
+          fi
+          profile="$HOME/Library/Application Support/WiffaltroCareerMac-v1"
+          test ! -e "$profile" && test ! -L "$profile"
+          exe="$APP/Contents/MacOS/$exe_name"
+          cc -std=c17 -Wall -Wextra -Werror -pedantic -Wconversion -O2 \
+            tools/qa/career_record_lease/macos_observe_owner.c -o "$w/owner"
+          /usr/bin/open -n "$APP" --args --verbose
+          pid=''
+          for ((attempt=0; attempt<300; attempt++)); do
+            if pid=$("$w/owner" "$profile" "$exe") && [[ -s "$profile/logs/godot.log" ]] \
+              && grep -q WIFFALTRO_MAC_CAREER_SCENE_ADMITTED "$profile/logs/godot.log"; then break; fi
+            sleep .1
+          done
+          if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
+            if [[ -s "$profile/logs/godot.log" ]]; then
+              grep -E 'ERROR:|SCRIPT ERROR:|WIFFALTRO_MAC_' "$profile/logs/godot.log" | head -20 || true
+            fi
+            exit 1
+          fi
+          grep -q WIFFALTRO_MAC_CAREER_SCENE_ADMITTED "$profile/logs/godot.log"
+          test "$("$w/owner" "$profile" "$exe")" = "$pid"
+          kill -TERM "$pid"
+          for ((attempt=0; attempt<100; attempt++)); do
+            if ! "$w/owner" "$profile" "$exe" >/dev/null; then break; fi
+            sleep .1
+          done
+          ! "$w/owner" "$profile" "$exe" >/dev/null
+          test ! -e "$profile/wiffaltro-installed-career-v1.json"
+          echo "MAC_LAUNCHSERVICES_REAL_CAREER_OWNER_BOOT_PASS"
