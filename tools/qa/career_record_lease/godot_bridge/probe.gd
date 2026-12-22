@@ -16,6 +16,16 @@ func run(tree: SceneTree) -> void:
 		push_error("Owner/invalid-root check failed")
 		tree.quit(3)
 		return
+	var file := FileAccess.open(root.path_join("fixture-owner-write"),FileAccess.WRITE)
+	if file == null:
+		tree.quit(7)
+		return
+	file.store_string("isolated mode probe")
+	file.close()
+	if FileAccess.get_unix_permissions(root.path_join("fixture-owner-write"))!=384:
+		push_error("The normal Godot writer did not create a private file")
+		tree.quit(8)
+		return
 	var child := OS.execute_with_pipe(OS.get_executable_path(), ["--headless", "--audio-driver", "Dummy", "--path", ProjectSettings.globalize_path("res://"), "--script", "res://entry.gd", "--", "worker"], false)
 	if child.is_empty():
 		tree.quit(4)

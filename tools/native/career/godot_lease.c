@@ -101,6 +101,9 @@ static GDExtensionBool perform(void *method, GDExtensionConstStringPtr value) {
 #endif
     if (root < 0) return 0;
     GDExtensionBool result = (GDExtensionBool)(*(LeaseAction *)method)(root);
+    /* Match the installed Linux launcher. Godot writes subsequent Career
+       files in this process, and native recovery only accepts private slots. */
+    if (result && method == &ops[0]) umask(0077);
     close(root);
     return result;
 }
