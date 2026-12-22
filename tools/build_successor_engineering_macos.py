@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 import assemble_successor
 from build_successor_engineering_linux import (
     BOOTSTRAP, STARTER_BOOTSTRAP, EDITOR_SHA, PINNED_CONFIG_SHA, PROFILE_SHA,
-    FORWARD_PROFILE_SHA, clean_identity,
+    FORWARD_PROFILE_SHA, apply_forward_catalog, clean_identity,
     TEMPLATE_ARCHIVE_SHA, USER_DIR, VERSION, digest, prune_tests, run,
 )
 from test_successor_schedule_wiring import environment
@@ -27,6 +27,19 @@ STARTER_TITLE = 'Wiffaltro Starter Beta'
 STARTER_BUNDLE_ID = 'com.example.wiffaltro-starter-beta'
 STARTER_USER_DIR = 'WiffaltroStarterBeta-Mac-v1'
 STARTER_FEATURE = 'wiffaltro_starter_beta'
+CAREER_TITLE = 'Wiffaltro Mac Career Qualification'
+CAREER_BUNDLE_ID = 'com.example.wiffaltro-mac-career-qa'
+CAREER_USER_DIR = 'WiffaltroCareerMac-v1'
+CAREER_FEATURES = 'wiffaltro_macos_career_qualification,wiffaltro_catalog_forward_v1'
+CAREER_BOOTSTRAP = 'res://career_mac_bootstrap/entry.tscn'
+CAREER_MANIFEST_PATH = 'career_mac_native/lease.gdextension.txt'
+CAREER_LIBRARY = 'libwiffaltro_career_lease.dylib'
+CAREER_MANIFEST = f"""[configuration]
+entry_symbol="wiffaltro_mac_career_lease"
+compatibility_minimum="4.6"
+[libraries]
+macos="./{CAREER_LIBRARY}"
+"""
 TEMPLATE = 'templates/macos.zip'
 TEMPLATE_RELEASE = 'macos_template.app/Contents/MacOS/godot_macos_release.universal'
 NATIVE_CPUS = {0x01000007, 0x0100000C}
@@ -88,10 +101,10 @@ def bundle_contents(app, bundle_id=BUNDLE_ID):
     return native, pack
 
 
-def build(repo, root, editor, templates, starter=False, forward_profile=False):
-    require(not (starter and forward_profile), "forward profile is for the private engineering export")
+def build(repo, root, editor, templates, starter=False, forward_profile=False, career_preflight=False):
+    require(sum((starter, forward_profile, career_preflight)) <= 1, "choose one Mac export profile")
     require(digest(editor) == EDITOR_SHA, 'unexpected official Linux editor SHA-256')
-    if starter:
+    if starter or career_preflight:
         revision, tree, parent = clean_identity(repo)
     else:
         revision = subprocess.check_output(['git','rev-parse','HEAD'], cwd=repo, text=True).strip()
@@ -103,10 +116,16 @@ def build(repo, root, editor, templates, starter=False, forward_profile=False):
     folder = 'starter_bootstrap' if starter else 'engineering_bootstrap'
     node = 'StarterBootstrap' if starter else 'EngineeringBootstrap'
     features = f'custom_features="{STARTER_FEATURE}"\n' if starter else ''
+    if career_preflight:
+        title, bundle_id = CAREER_TITLE, CAREER_BUNDLE_ID
+        entry, user_dir = CAREER_BOOTSTRAP, CAREER_USER_DIR
+        folder, node = 'career_mac_bootstrap', 'MacCareerBootstrap'
+        features = f'custom_features="{CAREER_FEATURES}"\n'
+    include_native_manifest = ',career_mac_native/*' if career_preflight else ''
 
     def isolated(path, audit=False):
         env = environment(path)
-        if starter:
+        if starter or career_preflight:
             for name in list(env):
                 if name.startswith('WIFFALTRO_'):
                     env.pop(name)
@@ -119,6 +138,7 @@ def build(repo, root, editor, templates, starter=False, forward_profile=False):
     audit = root/'audit.gd'
     audit.write_bytes((repo/'tests/successor_reviewed_package_audit.gd.txt').read_bytes())
     assembled = assemble_successor.assemble(repo, project, dynasty_owner=True)
+    forward_inventory = apply_forward_catalog(repo, project, assembled) if career_preflight else {}
     config = project/'project.godot'
     original = (repo/'project.godot').read_bytes()
     require(hashlib.sha256(original).hexdigest() == PINNED_CONFIG_SHA, 'reviewed configuration changed')
@@ -141,7 +161,7 @@ def build(repo, root, editor, templates, starter=False, forward_profile=False):
     profile = json.loads(pins.read_bytes())
     reviewed = profile['reviewed']
     rows = ''.join(f'{p}:{reviewed[p]}\n' for p in sorted(reviewed)).encode()
-    expected_profile_sha = FORWARD_PROFILE_SHA if forward_profile else PROFILE_SHA
+    expected_profile_sha = FORWARD_PROFILE_SHA if (forward_profile or career_preflight) else PROFILE_SHA
     require(len(reviewed) == 1246 and hashlib.sha256(rows).hexdigest() == expected_profile_sha,
             'reviewed source profile changed')
     # Only the reviewed resource pin differs; bundle and runtime safeguards stay identical.
@@ -155,7 +175,12 @@ def build(repo, root, editor, templates, starter=False, forward_profile=False):
                                      'version="1"\nscript="plugin.gd"\n')
     boot = project/folder
     boot.mkdir()
-    (boot/'entry.gd').write_bytes((repo/'tools'/f'successor_{folder}.gd.txt').read_bytes())
+    boot_source = 'successor_career_mac_bootstrap.gd.txt' if career_preflight else f'successor_{folder}.gd.txt'
+    (boot/'entry.gd').write_bytes((repo/'tools'/boot_source).read_bytes())
+    if career_preflight:
+        manifest = project/CAREER_MANIFEST_PATH
+        manifest.parent.mkdir()
+        manifest.write_text(CAREER_MANIFEST)
     (boot/'entry.tscn').write_text('[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" '
                                   f'path="res://{folder}/entry.gd" id="1"]\n'
                                   f'[node name="{node}" type="Node"]\n'
@@ -180,7 +205,7 @@ name="{title}"
 platform="macOS"
 runnable=true
 {features}export_filter="all_resources"
-include_filter="src/*,{folder}/*"
+include_filter="src/*,{folder}/*{include_native_manifest}"
 exclude_filter="addons/wiffaltro_exact_export/*"
 export_path=""
 script_export_mode=0
@@ -202,18 +227,23 @@ notarization/notarization=0
         require(value == assembled['files'].get(name) or
                 (name.endswith('.gd.uid') and (project/name[:-4]).is_file()), 'source drift: '+name)
         inventory['res://'+name] = value
-    for p in (boot/'entry.gd', boot/'entry.tscn', *((boot/'entry.gd.uid',) if starter else ())):
+    for p in (boot/'entry.gd', boot/'entry.tscn', *((boot/'entry.gd.uid',) if (starter or career_preflight) else ())):
         inventory['res://'+p.relative_to(project).as_posix()] = digest(p)
     for name, sha in reviewed.items():
         require(sha == (PINNED_CONFIG_SHA if name == 'res://project.godot' else inventory.get(name)),
                 'reviewed path drift: '+name)
-    if starter:
+    if starter or career_preflight:
         inventory['res://project.godot'] = PINNED_CONFIG_SHA
+    if career_preflight:
+        require(all(inventory.get('res://'+path) == sha for path, sha in forward_inventory.items()),
+                'forward catalog overlay drift')
+        inventory['res://'+CAREER_MANIFEST_PATH] = digest(project/CAREER_MANIFEST_PATH)
     expected = root/'expected.json'
-    expected.write_text(json.dumps({'source':inventory,'starter':starter,'source_broad_sha256':profile['broad_sha256']},sort_keys=True))
+    expected.write_text(json.dumps({'source':inventory,'starter':starter,'career_preflight':career_preflight,'source_broad_sha256':profile['broad_sha256']},sort_keys=True))
     package = root/'package'
     package.mkdir()
-    app = package/('WiffaltroStarterBeta.app' if starter else 'WiffaltroEngineeringQA.app')
+    app = package/('WiffaltroMacCareerQualification.app' if career_preflight else
+                   ('WiffaltroStarterBeta.app' if starter else 'WiffaltroEngineeringQA.app'))
     run([*command,'--export-release',title,str(app)], empty, env, root/'export.log',
         'REVIEWED_RAW_CONFIG_ADDED')
     require(list(package.iterdir()) == [app], 'unexpected packaging output')
@@ -234,6 +264,12 @@ notarization/notarization=0
         metadata.update(tree=tree, parent=parent, feature=STARTER_FEATURE, main_scene=entry,
                         user_dir=user_dir, bundle_identifier=bundle_id, app=app.name,
                         scope='offline Mac Starter candidate; unsigned, unnotarized, no saves or macOS launch')
+    if career_preflight:
+        require(clean_identity(repo) == (revision, tree, parent), 'source changed during Career preflight')
+        metadata.update(tree=tree, parent=parent, features=CAREER_FEATURES,
+                        main_scene=entry, user_dir=user_dir, bundle_identifier=bundle_id, app=app.name,
+                        bridge_library=CAREER_LIBRARY,
+                        scope='offline Mac Career preflight; native bridge absent; not playable or signed')
     (root/'result.json').write_text(json.dumps(metadata,indent=2)+'\n')
     print(json.dumps(metadata))
 
@@ -247,10 +283,12 @@ if __name__ == '__main__':
     variant.add_argument('--starter-beta', action='store_true', help='Export the separate no-save Starter candidate')
     variant.add_argument('--forward-profile', action='store_true',
                          help='Use the exact reviewed forward profile for the private engineering export')
+    variant.add_argument('--career-preflight', action='store_true',
+                         help='Audit the Mac Career bundle before adding its native bridge; not playable')
     args = parser.parse_args()
     if not sys.platform.startswith('linux') or sys.flags.optimize:
         parser.error('use ordinary Python 3 on x86_64 Linux with the pinned editor')
     output = args.output.resolve()
     output.mkdir()
     build(Path(__file__).resolve().parents[1], output, args.godot.resolve(), args.templates.resolve(),
-          starter=args.starter_beta, forward_profile=args.forward_profile)
+          starter=args.starter_beta, forward_profile=args.forward_profile, career_preflight=args.career_preflight)
