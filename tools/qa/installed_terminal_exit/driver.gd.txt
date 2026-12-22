@@ -1,0 +1,95 @@
+# Generated current Standard attempt only, via the normal installed launcher.
+const ExitApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const ExitStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const ExitAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const PRIMARY="f80ba59ae35eba6a254c95a97bc2e74bfff6288a7dac8bfee444921870adb1d6"
+const PREVIOUS="5db3f675fab2abe5f2a6e72bdbc5513d2b2267d3582e0379ef8f12acb4e7a654"
+const REPORT="user://qa-terminal-actual-report.bin"
+
+func _terminal_check(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("INSTALLED_TERMINAL_EXIT_QA_FAIL ",label)
+		get_tree().quit(3)
+	return ok
+
+func _terminal_pins() -> Array[String]:
+	return [FileAccess.get_sha256(ExitStore.INSTALLED_PATH),FileAccess.get_sha256(ExitStore.INSTALLED_PATH+".bak")]
+
+func _read_terminal(app: Variant) -> bool:
+	app.continue_saved_career()
+	var start:=Time.get_ticks_msec()
+	while app.career_owner==null and Time.get_ticks_msec()-start<55000:
+		await get_tree().process_frame
+	return app.career_owner!=null and app._owned() and app.season!=null and app.career_owner.active=="ordinary" \
+		and app.season.season_seed==841735 and app.season.picks.size()==4 and app.season.cash()==0 \
+		and app.season.results.is_empty() and app.career_owner.common.aggregate.titles.is_empty()
+
+func _launch() -> void:
+	if not _terminal_check(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" \
+			and OS.get_user_data_dir().contains("/native-terminal-exit-qa/") and ExitStore.LeagueAdmission.starter_player() \
+			and not FileAccess.file_exists(ExitStore.PATH),"isolated native mode"): return
+	var mode: String=OS.get_environment("WIFFALTRO_TERMINAL_EXIT_QA")
+	var before:=_terminal_pins()
+	if not _terminal_check((mode=="guard" and before==[PRIMARY,PREVIOUS] and not FileAccess.file_exists(REPORT)) \
+			or (mode=="cold" and before[1]==PRIMARY and before[0]==OS.get_environment("WIFFALTRO_TERMINAL_HOLD_PIN") \
+				and FileAccess.file_exists(REPORT)),"exact authorized generated slot pair"): return
+	var app: Variant=ExitApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	if not _terminal_check(await _read_terminal(app),"native Continue and correct roster/balance"): return
+	if mode=="cold":
+		var report_file:=FileAccess.open(REPORT,FileAccess.READ)
+		var human: Variant=report_file.get_var(false) if report_file!=null else null
+		var restored: Dictionary=app.season.physical.pending
+		if not _terminal_check(human is Array and human.size()==13 and not restored.is_empty() \
+				and ClubCareer.same(restored.human,human) and restored.reports.is_empty() and _terminal_pins()==before, \
+				"fresh process preserved exact held report with no payment"): return
+		print("INSTALLED_TERMINAL_EXIT_COLD_PASS ",JSON.stringify({"away":human[1],"home":human[2],"cash":0}))
+		get_tree().quit()
+		return
+	if not _terminal_check(app.season.physical.pending.is_empty(),"managed opener not yet played"): return
+	app.play_next()
+	var lab: PitchBatLab=app.lab
+	if not _terminal_check(is_instance_valid(lab) and lab._match_state!=null,"normal Play launched"): return
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if not _terminal_check(not lab._match_presentation_director.blocks_gameplay(),"normal intro"): return
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=ExitAdapter.fixtures("ordinary").seed_for(app.season,app.season.pending_fixture())
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	print("INSTALLED_TERMINAL_EXIT_PHYSICS_STARTED")
+	var finished: bool=false
+	for frame: int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:
+			finished=true
+			break
+		if frame%6000==0: print("INSTALLED_TERMINAL_EXIT_HEARTBEAT frames=",frame," plates=",lab._match_state.plate_appearance_number)
+	if not _terminal_check(finished,"actual game reached result, not synthetic scores"): return
+	var human: Array=ExitAdapter.human_capture("ordinary").capture(app)
+	if not _terminal_check(human.size()==13 and ExitStore.Codec.primitive(human),"actual terminal report"): return
+	# Retain the exact generated witness before the UI test; never re-play a
+	# completed game just because the sale/exit guard or checkpoint fails.
+	var witness:=FileAccess.open(REPORT,FileAccess.WRITE)
+	if not _terminal_check(witness!=null,"new private QA report file"): return
+	witness.store_var(human,false)
+	witness.flush()
+	witness.close()
+	print("INSTALLED_TERMINAL_EXIT_RESULT_HELD ",JSON.stringify({"away":human[1],"home":human[2]}))
+	app.ask_leave_game()
+	if not _terminal_check(app.lab==lab and app._exit_mode.is_empty() and not app._exit_dialog.visible \
+			and _terminal_pins()==before and app.notice.contains("Save the completed game"),"Leave blocked without losing final score"): return
+	app._request_quit()
+	if not _terminal_check(app.lab==lab and app._exit_mode.is_empty() and _terminal_pins()==before,"Quit blocked at same result"): return
+	app.finish_game()
+	if not _terminal_check(not is_instance_valid(app.lab) and app.retained==null and app.season.cash()==0 \
+			and app.season.results.is_empty() and ClubCareer.same(app.season.physical.pending.human,human) \
+			and app.season.physical.pending.reports.is_empty() and _terminal_pins()[1]==before[0] \
+			and _terminal_pins()[0]!=before[0],"normal Save publishes only the managed held result"): return
+	print("INSTALLED_TERMINAL_EXIT_GUARD_PASS ",JSON.stringify({"away":human[1],"home":human[2],"cash":0,"pin":_terminal_pins()[0]}))
+	get_tree().quit()
