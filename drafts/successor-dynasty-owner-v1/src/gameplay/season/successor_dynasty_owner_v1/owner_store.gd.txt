@@ -1324,9 +1324,12 @@ static func prepare_shop_and_write(owner: RefCounted, expected: PackedByteArray,
 # Quote is only a detached preview. The writer authenticates the installed
 # owner again, then derives this exact receipt's refund from its journal.
 static func _dynasty_hub_sale_candidate(owner: RefCounted,receipt: String) -> Dictionary:
-	if owner==null or owner.get_script()!=Owner or owner.active!="dynasty" or not owner.playable() or not SeasonOwnership._text(receipt): return {}
-	var session: SeasonState=owner.session
-	if session==null or not Adapter.scope("dynasty",session) or session.physical==null or not session.physical.pending.is_empty() \
+	if owner==null or owner.get_script()!=Owner or owner.active!="dynasty" or not owner.playable(): return {}
+	return _dynasty_hub_sale_session_candidate(owner.session,receipt)
+
+static func _dynasty_hub_sale_session_candidate(session: SeasonState,receipt: String) -> Dictionary:
+	if not SeasonOwnership._text(receipt) or session==null or not Adapter.scope("dynasty",session) \
+			or session.physical==null or not session.physical.pending.is_empty() \
 			or session.phase not in [SeasonState.Phase.REGULAR,SeasonState.Phase.SEMIFINAL,SeasonState.Phase.FINAL] \
 			or session.picks.size()!=4 or session.player_results.is_empty() or session.build.pack_pending(): return {}
 	var fixture:=session.pending_fixture()
@@ -1339,7 +1342,7 @@ static func _dynasty_hub_sale_candidate(owner: RefCounted,receipt: String) -> Di
 	var next: SeasonBuild=session.build.candidate(command)
 	if next==null or next.revision()!=rev+1 or next.cash()<session.cash() \
 			or not SeasonOwnership._owned(next._bank.view(),receipt).is_empty(): return {}
-	return {"build":next,"quote":{"receipt":receipt,"item":owned.item,"kind":owned.kind,"revision":rev,
+	return {"build":next,"command":command,"quote":{"receipt":receipt,"item":owned.item,"kind":owned.kind,"revision":rev,
 		"cash_before":session.cash(),"cash_after":next.cash(),"refund":next.cash()-session.cash()}}
 
 static func dynasty_hub_sale_quote(owner: RefCounted,receipt: String) -> Dictionary:
@@ -29714,9 +29717,13 @@ static func _installed_earned_dynasty_shop_window(season: SeasonState) -> bool:
 	return (_earned_dynasty_regular_ready(season) or _earned_dynasty_playoff_ready(season)) and season.physical.pending.is_empty() \
 		and season.shop_available() and season.build._visit.number==season.round_index+int(season.phase==SeasonState.Phase.FINAL)
 
+# Inbox commands still use the established Shop replay. The separate
+# Equipped command only replays in a paid, closed-visit Dynasty window.
 static func _installed_earned_dynasty_shop_step(previous: SeasonState,command: Dictionary) -> SeasonState:
-	if not _installed_earned_dynasty_shop_window(previous) or not Codec.primitive(command) \
-			or not SeasonBuild.SHOP_OPS.has(str(command.get("op",""))): return null
+	if not _installed_earned_dynasty_shop_window(previous) or not Codec.primitive(command): return null
+	if command.get("op")=="dynasty_hub_sale_v1":
+		return _installed_earned_dynasty_hub_sale_step(previous,command)
+	if not SeasonBuild.SHOP_OPS.has(str(command.get("op",""))): return null
 	var op: String=command.op
 	var id: Variant=command.get("id")
 	if not id is String or id.is_empty() or previous.build._requests.has(id) \
@@ -29733,6 +29740,22 @@ static func _installed_earned_dynasty_shop_step(previous: SeasonState,command: D
 			or next.revision()!=before.size()+1 or next._events.size()!=before.size()+1 \
 			or not Codec.same(next._events.slice(0,-1),before) or not Codec.same(next._events.back(),command): return null
 	return candidate
+
+static func _installed_earned_dynasty_hub_sale_step(previous: SeasonState,command: Dictionary) -> SeasonState:
+	if previous.build._visit.open or not command.get("receipt") is String: return null
+	var proposal:=_dynasty_hub_sale_session_candidate(previous,command.receipt)
+	if proposal.is_empty() or not Codec.same(proposal.command,command): return null
+	var candidate: SeasonState=previous.fork_live()
+	if candidate==null: return null
+	candidate.adopt_build(proposal.build)
+	var next: SeasonBuild=candidate.build
+	var before: Array=previous.build._events
+	if next!=proposal.build or not _installed_earned_dynasty_shop_window(candidate) \
+			or not Codec.same(next._visit,previous.build._visit) \
+			or next.revision()!=before.size()+1 or next._events.size()!=before.size()+1 \
+			or not Codec.same(next._events.slice(0,-1),before) or not Codec.same(next._events.back(),command): return null
+	return candidate
+
 
 # Only the exact Shop ticket and live paid Season 3 visit can add a command.
 # Reuse the proven append/reducer check. Cold will still replay every row.
