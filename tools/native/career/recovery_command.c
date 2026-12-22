@@ -4,6 +4,7 @@
 #include "record_lease.h"
 #include "../../successor_career_recovery_linux.h"
 #include <inttypes.h>
+#include <stdlib.h>
 
 static const char archive[] = "--career-recovery-archive-v1=";
 static const char missing[] = "--career-restore-missing-v1=";
@@ -33,7 +34,11 @@ static bool pin(const struct wiff_recovery_set *set, char out[WIFF_RECOVERY_REPL
 
 static bool unique_archive_suffix(char token[WIFF_RECOVERY_TOKEN_LEN + 1]) {
     unsigned char entropy[WIFF_RECOVERY_TOKEN_LEN / 2];
+#if defined(__APPLE__)
+    arc4random_buf(entropy, sizeof entropy);
+#else
     if (getentropy(entropy, sizeof entropy)) return false;
+#endif
     const char hex[] = "0123456789abcdef";
     for (size_t i = 0; i < sizeof entropy; ++i) {
         token[2 * i] = hex[entropy[i] >> 4];

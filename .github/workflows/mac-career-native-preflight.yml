@@ -17,7 +17,7 @@ jobs:
   filesystem:
     if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116'
     runs-on: macos-15
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
       - name: Fetch exact public source
         shell: bash
@@ -53,3 +53,29 @@ jobs:
           xcrun lipo -create "$w/arm64.dylib" "$w/x86_64.dylib" -output "$w/universal.dylib"
           xcrun lipo -verify_arch arm64 x86_64 "$w/universal.dylib"
           echo "MAC_NATIVE_CAREER_CORE_UNIVERSAL_PASS"
+      - name: Verify the native Godot bridge without a player profile
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_macos.universal.zip \
+            -o "$w/godot.zip"
+          echo "30630f3e9b11e10b35c1f90ba8814185dcec43fae1a48345159be7552c64bfe8  $w/godot.zip" | shasum -a 256 -c -
+          ditto -x -k "$w/godot.zip" "$w"
+          godot="$w/Godot.app/Contents/MacOS/Godot"
+          test -x "$godot"
+          sh tools/qa/career_record_lease/godot_bridge/run.sh "$godot"
+          python3 -B - "$godot" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          import tempfile
+          sys.path.insert(0, "tools")
+          from stage_successor_career_macos import build_bridge, library_slices
+          with tempfile.TemporaryDirectory(prefix="wiffaltro-mac-bridge-ci-") as scratch:
+              bridge = build_bridge(Path.cwd(), Path(sys.argv[1]), Path(scratch))
+              library_slices(bridge)
+              print("MAC_PRODUCTION_GODOT_BRIDGE_UNIVERSAL_PASS")
+          PYTHON
