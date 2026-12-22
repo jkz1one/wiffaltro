@@ -308,3 +308,101 @@ static func stored_copy_ledger(owner, extra: Dictionary, sign: Dictionary, saved
 		return null
 	var basis:=_basis(owner.workshop_close_history,ordinal)
 	return ClubAssetLedger.from_data(saved.ledger,owner.birth_seed,basis.credits,basis.progress,{})
+
+
+# Keep the current compact owner format independent from the full Workshop
+# journal. Replay native single-copy orders from their admitted earned prefix.
+# New orders do not rewrite any earlier flag, cone or sign receipt.
+const YARD_POLE_ITEM: String = "ST-037"
+
+
+static func yard_pole_quote(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
+		orders: Array) -> Dictionary:
+	if owner.active != "dynasty" or owner.status != "closed" \
+		or not C.whole(owner.ordinal, 1, int(owner.ledger.get("closed", 0))) \
+		or int(owner.ordinal) != int(owner.ledger.get("closed", 0)) or orders.size() >= ClubAssetLedger.MAX_EVENTS:
+		return {}
+	var state := _yard_pole_history(owner, extra, sign, flag, orders)
+	if state.is_empty():
+		return {}
+	var next := _yard_pole_step(owner, state.ledger, int(owner.ordinal))
+	if next.is_empty() or next.record.source != owner.last_close.get("session_sha256"):
+		return {}
+	return next.record
+
+
+static func issue_yard_pole(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
+		orders: Array, confirmed: Dictionary) -> Dictionary:
+	var expected := yard_pole_quote(owner, extra, sign, flag, orders)
+	return expected if not expected.is_empty() and C.same(expected, confirmed) else {}
+
+
+static func yard_pole_ledger(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
+		orders: Array) -> ClubAssetLedger:
+	if orders.is_empty():
+		return null
+	return _yard_pole_history(owner, extra, sign, flag, orders).get("ledger")
+
+
+static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
+		orders: Array) -> Dictionary:
+	if orders.size() > ClubAssetLedger.MAX_EVENTS:
+		return {}
+	var history: Script = preload("workshop_close_history.gd")
+	if not history.valid_history(owner.workshop_close_history, owner.ledger, Life.lineage(owner), {}):
+		return {}
+	var first: Variant = orders[0].get("ordinal") if not orders.is_empty() and orders[0] is Dictionary else owner.ordinal
+	if not C.whole(first, 1, int(owner.ledger.get("closed", 0))):
+		return {}
+	var basis := _basis(owner.workshop_close_history, int(first))
+	if basis.is_empty():
+		return {}
+	var ledger: ClubAssetLedger
+	if flag.is_empty():
+		var context := _stored_catalog_context(owner, extra, sign, YARD_POLE_ITEM, int(first))
+		ledger = context.get("ledger")
+	elif C.whole(flag.get("ordinal"), 1, int(first)):
+		ledger = stored_copy_ledger(owner, extra, sign, flag)
+	if ledger == null:
+		return {}
+	var previous: int = int(first)
+	for saved: Variant in orders:
+		if not saved is Dictionary or not C.whole(saved.get("ordinal"), previous, int(owner.ledger.get("closed", 0))):
+			return {}
+		previous = int(saved.ordinal)
+		var expected := _yard_pole_step(owner, ledger, previous)
+		if expected.is_empty() or not C.same(saved, expected.record):
+			return {}
+		ledger = expected.ledger
+	return {"ledger": ledger}
+
+
+static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int) -> Dictionary:
+	var basis := _basis(owner.workshop_close_history, ordinal)
+	if basis.is_empty() or basis.through <= 0:
+		return {}
+	var ledger := ClubAssetLedger.from_data(prior.to_data(), owner.birth_seed, basis.credits, basis.progress, {})
+	if ledger == null:
+		return {}
+	var rev := ledger.revision()
+	var id := "stadium-buy:%d" % rev
+	var copy := "purchase:%s:0" % id
+	var command := {"id": id, "rev": rev, "op": "stadium_buy", "item": YARD_POLE_ITEM, "quantity": 1,
+		"through": basis.through, "progress_through": basis.progress.size(),
+		"price_version": StadiumPurchases.LIGHT_VERSION}
+	var balance := ledger.balance()
+	var holdings := ledger.construction().copies.duplicate(true)
+	var quote := ledger.preview(command)
+	if not quote.get("ok", false) or quote.get("replayed", true):
+		return {}
+	var paid := ledger.commit(command)
+	var after := ledger.construction().copies.duplicate(true)
+	if not paid.get("ok", false) or paid.get("replayed", true) or ledger.balance() != balance - int(quote.price) \
+		or after.get(copy, {}).get("item") != YARD_POLE_ITEM:
+		return {}
+	after.erase(copy)
+	if not C.same(after, holdings):
+		return {}
+	return {"ledger": ledger, "record": {"version": 1, "lineage": Life.lineage(owner),
+		"ordinal": ordinal, "item": YARD_POLE_ITEM, "copy": copy, "price": int(quote.price),
+		"source": basis.source, "prefix_sha256": basis.sha256}}

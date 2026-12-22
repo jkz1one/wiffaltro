@@ -1,0 +1,107 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_applied: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=str(i).repeat(64)
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("CATALOG_PREVIEW_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+func run() -> void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-pole-inert/" in OS.get_user_data_dir(),"isolated proof only"): return
+	var proof := _proof()
+	var locked := _owner(proof, 2)
+	if not must(Purchase.yard_pole_quote(locked, {}, {}, {}, []).is_empty(), "no purchase before earned gate"): return
+	var owner := _owner(proof, 6)
+	owner.workshop_chair_purchase = Purchase.issue(owner)
+	var extra := Purchase.issue_extra(owner)
+	var sign := Purchase.issue_catalog_copy(owner, extra, Purchase.DISPLAY_ITEM)
+	var fq := Purchase.stored_catalog_preview(owner, extra, sign, "ST-043")
+	var flag := Purchase.issue_stored_copy(owner, extra, sign, {}, fq)
+	var base := Purchase.stored_copy_ledger(owner, extra, sign, flag)
+	if not must(base != null and base.balance() >= 560, "authored preceding assets and room for the poles"): return
+	var basis := owner.workshop_close_history.duplicate(true)
+	var orders: Array = []
+	var begin := base.balance()
+	for i: int in range(4):
+		var quote := Purchase.yard_pole_quote(owner, extra, sign, flag, orders)
+		var expected: int = 365 if i == 0 else 65
+		if not must(quote.get("price") == expected, "native pole price " + str(i)): return
+		var changed := quote.duplicate(true)
+		changed.price += 1
+		if not must(Purchase.issue_yard_pole(owner, extra, sign, flag, orders, changed).is_empty(), "refuse changed quote"): return
+		var record := Purchase.issue_yard_pole(owner, extra, sign, flag, orders, quote)
+		if not must(not record.is_empty(), "issue exact compact native receipt"): return
+		orders.append(record)
+		if not must(Purchase.issue_yard_pole(owner, extra, sign, flag, orders, quote).is_empty(), "duplicate confirmation refused"): return
+	var rebuilt := Purchase.yard_pole_ledger(owner, extra, sign, flag, orders)
+	if not must(rebuilt != null and rebuilt.balance() == begin - 560, "four copies, one blueprint, exact debit"): return
+	var copies := rebuilt.construction().copies
+	for item: Dictionary in orders:
+		if not must(copies.get(item.copy, {}).get("item") == "ST-037", "distinct owned copy"): return
+	for id: String in base.construction().copies:
+		if not must(ClubCareer.same(base.construction().copies[id], copies.get(id)), "prior assets preserved"): return
+	var later := _owner(proof, 7)
+	later.workshop_chair_purchase = owner.workshop_chair_purchase.duplicate(true)
+	later.status = "active"
+	var restored := Purchase.yard_pole_ledger(later, extra, sign, flag, orders)
+	if not must(restored != null and ClubCareer.same(restored.to_data(), rebuilt.to_data()), "later owner reconstructs the old agreed prices"): return
+	var invalid := orders.duplicate(true)
+	invalid[2].ordinal += 1
+	if not must(Purchase.yard_pole_ledger(later, extra, sign, flag, invalid) == null, "invalid chronology refused"): return
+	later.status = "closed"
+	var carried_orders: Array = orders.duplicate(true)
+	var spare := Purchase.yard_pole_quote(later, extra, sign, flag, carried_orders)
+	if not must(spare.get("ordinal") == 7 and spare.get("price") == 65, "next season reuses blueprint, even for one stored spare"): return
+	carried_orders.append(Purchase.issue_yard_pole(later, extra, sign, flag, carried_orders, spare))
+	var staged := Purchase.yard_pole_ledger(later, extra, sign, flag, carried_orders)
+	if not must(staged != null and staged.construction().copies.get(spare.copy, {}).get("item") == "ST-037"
+			and staged.balance() == rebuilt.balance() + int(later.ledger.currency) - int(owner.ledger.currency) - 65,
+			"mixed ordinal proof uses new earnings and charges only for the new spare"): return
+	if not must(ClubCareer.same(owner.workshop_close_history, basis), "earned close prefix stays unchanged"): return
+	print("WORKSHOP_COMPACT_YARD_POLE_CUSTODY_PASS ", JSON.stringify({"poles":4,"debit":560,"before":begin,"after":rebuilt.balance(),"save_write":false}))
+	get_tree().quit(0)
