@@ -103,6 +103,19 @@ def sign_local_test_copy(app, bridge):
     subprocess.run([code, "--verify", "--deep", "--strict", str(app)], check=True, timeout=60)
 
 
+def stage_bridge(app, library):
+    frameworks = app / "Contents" / "Frameworks"
+    # Godot's native Mac export may already have an empty Frameworks
+    # directory. Never follow an alias or overwrite another library.
+    require(not frameworks.is_symlink(), "unexpected link in Frameworks")
+    frameworks.mkdir(exist_ok=True)
+    require(frameworks.is_dir() and not any(frameworks.iterdir()), "unexpected Frameworks contents")
+    dest = frameworks / CAREER_LIBRARY
+    with library.open("rb") as source, dest.open("xb") as output:
+        shutil.copyfileobj(source, output)
+    return dest
+
+
 def stage(repo, source, editor, output, *, adhoc_local_qa=False):
     require(sys.platform == "darwin" and not sys.flags.optimize, "requires native macOS/Xcode")
     require(not output.exists() and not output.is_symlink(), "output must not already exist")
@@ -118,9 +131,7 @@ def stage(repo, source, editor, output, *, adhoc_local_qa=False):
         copied_exe, copied_pack = candidate / exe.relative_to(app), candidate / pack.relative_to(app)
         require(digest(copied_exe) == meta["native_sha256"] and digest(copied_pack) == meta["pck_sha256"],
                 "staged game changed during copy")
-        frameworks = candidate / "Contents" / "Frameworks"
-        frameworks.mkdir()
-        dest = Path(shutil.copyfile(library, frameworks / CAREER_LIBRARY))
+        dest = stage_bridge(candidate, library)
         library_slices(dest)
         require(digest(dest) == digest(library), "staged bridge differs from native build")
         if adhoc_local_qa:
