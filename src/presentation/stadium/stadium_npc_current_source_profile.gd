@@ -78,7 +78,7 @@ const REPLACEMENTS: Dictionary = {_DD+"tch_state.gd":"1648043d8343db8523d2cc2f0b
 ,_B+"ground_props_items.gd":"28b20dfd75a33ce941667c49d717ee8f364a32b3d6d2be442201da5da70e256a",_BT+
 "side_definition_v1.gd":"32a1e96093caed16589b3a51ff73b0bf65be827e36e3e012acca053e1b6715ac",_P+
 "snapshot.gd":"c8948503d2eb4f484a8912c522d923d42dcf927c62db6829cb369c52495f9387",_B+"surface_night"+
-"_layout.gd":"f9f1ec1db05e488510329add392309ad724b4a23c29c8c55942f7f5f9e89d175",_CQ+"napshot.gd":
+"_layout.gd":"91c7d89342d51209d1fac75b267e26754ad3376e60ee697938a9665ad25a2791",_CQ+"napshot.gd":
 "d0c5764193239541f01a681303c0f5d8cab3ebdb19aa94c8655a69ee05fbe8f0",_B+"surface_terrain.gd":"fbedaa"+
 "ea728e65a327589622dc27e24643227bada19659223421c7f078b91d90",_AE+"_lab.gd":"b49f6399c9141bbaeef88f"+
 "16f6effc911d00a47a1166c693d364d0927270a19c",_AE+"_lab_defense_support.gd":"19731e97f1937bed59ab2e"+
