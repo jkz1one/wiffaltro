@@ -87,11 +87,26 @@ func _launch() -> void:
 			break
 		if frame%6000==0: print("MAC_QA_MATCH_HEARTBEAT frames=",frame," plates=",lab._match_state.plate_appearance_number)
 	if not _check(finished,"real managed game reached result"): return
-	await get_tree().process_frame
-	var human: Array=MatchAdapter.human_capture("ordinary").capture(app)
-	var save:=_button(app,"SAVE COMPLETED GAME")
-	if not _check(human.size()==13 and save!=null,"authored result and visible Save button"): return
+	var displayed: Array[int]=[0,lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	print("MAC_QA_MATCH_FINAL_SCORE ",JSON.stringify(displayed))
+	# process_frame is emitted before _process, which publishes the Save
+	# control. Observe readiness rather than counting a single frame.
+	var save: Button=null
+	var wait_save:=Time.get_ticks_msec()+5000
+	while save==null and Time.get_ticks_msec()<wait_save:
+		await get_tree().process_frame
+		save=_button(app,"SAVE COMPLETED GAME")
+	if not _check(save!=null,"visible Save missing; busy=%s paused=%s control=%s mode=%s"%[
+		app._busy,get_tree().paused,app._continue.visible,lab._match_presentation_director.mode]): return
+	print("MAC_QA_MATCH_SAVE_VISIBLE")
+	# Let the production Save handler capture and validate the report once.
+	# The valid evidence schema varies with the authored season format.
 	save.pressed.emit()
+	if not _check(await _wait_idle(app,45000),"managed Save did not finish"): return
+	var human: Array=app.season.physical.pending.get("human",[])
+	if not _check(human.size()>=12 and ClubCareer.same(displayed,human.slice(0,3)),
+		"normal Save did not retain shown score; scope=%s field=%s format=%d notice=%s"%[
+			app._round_scope(),app._played_field_matches(),human.size(),app.notice]): return
 	var held:=_pair()
 	if not _check(app._owned() and held[1]==draft[0] and held[0]!=draft[0] and app.season.cash()==0 		and ClubCareer.same(app.season.physical.pending.human,human),"Mac writer retained completed managed score unpaid"): return
 	print("MAC_QA_MATCH_HELD_PASS ",JSON.stringify({"away":human[1],"home":human[2]}))
@@ -103,7 +118,8 @@ func _launch() -> void:
 		if not _check(app._busy and await _wait_idle(app,240000),"normal CPU fixture finished within QA budget"): return
 		if not _check(app._owned() and app.season.cash()==0 and app.season.physical.pending.reports.size()==fixture 			and _pair()[1]==previous[0] and _pair()[0]!=previous[0],"single CPU report persisted without payment"): return
 		print("MAC_QA_MATCH_CPU_HELD ",fixture)
-	var settle:=_button(app,"RESUME SAVED ROUND")
+	var settle:=_button(app,"SETTLE SAVED ROUND")
+	if settle==null: settle=_button(app,"RESUME SAVED ROUND")
 	if not _check(settle!=null,"visible settlement control"): return
 	var unpaid:=_pair()
 	settle.pressed.emit()
