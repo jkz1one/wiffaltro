@@ -1,0 +1,103 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Menu=preload("res://src/presentation/season/successor_dynasty_owner_v1/menu.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_applied: Dictionary={}
+	var workshop_draft: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=str(i).repeat(64)
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("CATALOG_PREVIEW_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+func run() -> void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1","isolated proof only"): return
+	App.new().free()
+	Menu.new().free()
+	if not must(not Store.DYNASTY_WORKSHOP_YARD_ENABLED
+			and Store.buy_installed_earned_dynasty_yard_pole(null, {"item":"ST-037"}).is_empty()
+			and Store.place_installed_earned_dynasty_yard(null, []).is_empty(),"public writers remain disabled in this checkpoint"): return
+	var owner := _owner(_proof(),6)
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	var extra:=Purchase.issue_extra(owner)
+	var sign:=Purchase.issue_catalog_copy(owner,extra,Purchase.DISPLAY_ITEM)
+	owner.workshop_draft=Apply.paid_display_draft(owner,extra,sign,true,true,Apply.EXTRA_CONE_SITE,true,Apply.SIGN_SITES[0])
+	var base:=Apply.issue(owner,extra,sign)
+	owner.workshop_applied=base
+	if not must(not base.is_empty(),"older foundation, no prior flag"): return
+	var orders: Array=[]
+	if not must(Purchase.yard_pole_quote(owner,extra,sign,{},orders,"ST-043").is_empty(),"legacy flag still available before modern orders"): return
+	var names: Array[String]=["ST-037","ST-043","ST-037","ST-037","ST-037"]
+	var prices: Array[int]=[365,245,65,65,65]
+	var rows: Array=[]
+	var sites: Array=StadiumYardLightModels.SITES.keys()
+	sites.sort()
+	for i: int in range(names.size()):
+		var quote:=Purchase.yard_pole_quote(owner,extra,sign,{},orders,names[i])
+		if not must(quote.get("price")==prices[i],"one shared balance and each authored quote"): return
+		var paid:=Purchase.issue_yard_pole(owner,extra,sign,{},orders,quote)
+		if not must(not paid.is_empty(),"native compact paid action"): return
+		orders.append(paid)
+		if names[i]=="ST-037":
+			rows.append({"copy":paid.copy,"site":sites[rows.size()]})
+	if not must(Store._earned_dynasty_workshop_yard_orders_shape(orders,6),"modern closed wire accepts both items"): return
+	if not must(Purchase.yard_pole_quote(owner,extra,sign,{},orders,"ST-043").is_empty(),"no duplicate flag"): return
+	var ledger:=Purchase.yard_pole_ledger(owner,extra,sign,{},orders)
+	if not must(ledger!=null and ledger.balance()==190,"single debit of four poles and one flag"): return
+	var placed:=Apply.yard_pole_placement(owner,extra,sign,{},{},base,orders,rows,"FLAG-GROUND-L")
+	if not must(not placed.is_empty(),"flag ordered after a light can still be selected"): return
+	var snap:=Apply.restore_yard_pole_placement(owner,extra,sign,{},{},base,orders,placed)
+	if not must(StadiumLayoutSnapshot.valid(snap) and Apply._yard_home_shape(snap) and ClubCareer.same(snap.layout.lights,rows)
+			and ClubCareer.same(snap.layout.flags,[{"copy":orders[1].copy,"site":"FLAG-GROUND-L"}]),
+			"same paid field carries the flag and all four poles"): return
+	if not must(ClubCareer.same(owner.workshop_applied,base)
+			and not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),
+			"no retroactive field change or installed write"): return
+	print("WORKSHOP_MIXED_YARD_ORDER_PASS")
+	get_tree().quit(0)

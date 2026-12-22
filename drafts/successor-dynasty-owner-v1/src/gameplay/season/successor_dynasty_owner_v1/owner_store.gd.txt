@@ -1,5 +1,8 @@
 extends RefCounted
 ## Atomic new-slot storage. CAS is concurrency consistency, not anti-cheat proof.
+# Staged daylight controls: enable only after the installed funded purchase
+# and archive/rollover qualification. Old Workshop controls are unchanged.
+const DYNASTY_WORKSHOP_YARD_ENABLED: bool=false
 const Codec = preload("codec.gd")
 const Owner = preload("owner.gd")
 const Adapter = preload("session_adapter.gd")
@@ -7514,6 +7517,8 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 	var inherited_sign: Dictionary={}
 	var inherited_stored: Dictionary={}
 	var inherited_flag_site: Dictionary={}
+	var inherited_yard_orders: Array=[]
+	var inherited_yard_placement: Dictionary={}
 	var inherited_layout: Dictionary={}
 	var inherited_application: Dictionary={}
 	var ordinal: int=0
@@ -7546,6 +7551,11 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 			if not archived_flag.is_empty():
 				if not inherited_stored.is_empty() or third.has("workshop_stored_copy"): return {}
 				inherited_stored=archived_flag
+			var yard: Array=_earned_dynasty_compact_wire(previous).get("workshop_yard_orders",[])
+			inherited_yard_orders=yard+inherited_yard_orders
+			if inherited_yard_orders.size()>ClubAssetLedger.MAX_EVENTS: return {}
+			if inherited_yard_placement.is_empty():
+				inherited_yard_placement=_earned_dynasty_compact_wire(previous).get("workshop_yard_placement",{})
 			var placement: Dictionary=_earned_dynasty_compact_wire(previous).get("workshop_flag_site",{})
 			if not placement.is_empty():
 				if not inherited_flag_site.is_empty() or third.has("workshop_flag_site"): return {}
@@ -7624,7 +7634,8 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 		"dynasty_inherited_chair":inherited_chair,"dynasty_inherited_layout":inherited_layout,
 		"dynasty_inherited_extra":inherited_extra,"dynasty_inherited_sign":inherited_sign,
 		"dynasty_inherited_stored":inherited_stored,"dynasty_inherited_flag_site":inherited_flag_site,
-		"dynasty_inherited_application":inherited_application}
+		"dynasty_inherited_application":inherited_application,"dynasty_inherited_yard_orders":inherited_yard_orders,
+		"dynasty_inherited_yard_placement":inherited_yard_placement}
 
 static func _dugout_d4_semifinal_packet(raw: PackedByteArray) -> Dictionary:
 	if raw.is_empty(): return {}
@@ -8377,6 +8388,12 @@ static func _earned_dynasty_third_head(value: Variant) -> Dictionary:
 	if third.has("workshop_flag_site"):
 		if value.version!=22 or not third.has("close") or not _earned_dynasty_workshop_flag_site_shape(third.workshop_flag_site,3): return {}
 		fields.append("workshop_flag_site")
+	if third.has("workshop_yard_orders"):
+		if value.version!=22 or not third.has("close") or not _earned_dynasty_workshop_yard_orders_shape(third.workshop_yard_orders,3): return {}
+		fields.append("workshop_yard_orders")
+	if third.has("workshop_yard_placement"):
+		if value.version!=22 or not third.has("close") or not _earned_dynasty_workshop_yard_placement_shape(third.workshop_yard_placement,3): return {}
+		fields.append("workshop_yard_placement")
 	if third.has("workshop_layout"):
 		if value.version!=22 or not _earned_dynasty_workshop_layout_shape(third.workshop_layout): return {}
 		fields.append("workshop_layout")
@@ -8488,6 +8505,12 @@ static func _earned_dynasty_later_head(value: Variant) -> Dictionary:
 	if wire.has("workshop_flag_site"):
 		if not wire.has("close") or not _earned_dynasty_workshop_flag_site_shape(wire.workshop_flag_site,ordinal): return {}
 		fields.append("workshop_flag_site")
+	if wire.has("workshop_yard_orders"):
+		if not wire.has("close") or not _earned_dynasty_workshop_yard_orders_shape(wire.workshop_yard_orders,ordinal): return {}
+		fields.append("workshop_yard_orders")
+	if wire.has("workshop_yard_placement"):
+		if not wire.has("close") or not _earned_dynasty_workshop_yard_placement_shape(wire.workshop_yard_placement,ordinal): return {}
+		fields.append("workshop_yard_placement")
 	if wire.has("workshop_layout"):
 		if not wire.has("close") or not _earned_dynasty_workshop_layout_shape(wire.workshop_layout): return {}
 		fields.append("workshop_layout")
@@ -8563,11 +8586,60 @@ static func _earned_dynasty_workshop_application(close: Dictionary,birth_seed: i
 	return Owner.WorkshopApply.issue(carrier,extra,sign)
 
 
+# A closed compact wire contains only orders issued for that ordinal.
+# This is structural validation, not proof that the club could pay.
+static func _earned_dynasty_workshop_yard_orders_shape(orders: Variant,ordinal: int) -> bool:
+	if not orders is Array or orders.is_empty() or orders.size()>ClubAssetLedger.MAX_EVENTS: return false
+	var copies: Dictionary={}
+	for order: Variant in orders:
+		if not Codec.keys(order,["version","lineage","ordinal","item","copy","price","source","prefix_sha256"]) \
+				or not Codec.whole(order.version,1,1) or not Codec.whole(order.ordinal,ordinal,ordinal) \
+				or not order.lineage is String or order.item not in [Owner.WorkshopPurchase.YARD_POLE_ITEM,Owner.WorkshopPurchase.STORED_COPY_ITEM] \
+				or not Codec.whole(order.price,1,100000) or not BaseArchive._digest(order.source) \
+				or not BaseArchive._digest(order.prefix_sha256) or not order.copy is String \
+				or not order.copy.begins_with("purchase:stadium-buy:") or copies.has(order.copy): return false
+		copies[order.copy]=true
+	return true
+
+
+static func _earned_dynasty_workshop_yard_placement_shape(value: Variant,ordinal: int) -> bool:
+	return Codec.keys(value,["count","placement"]) and Codec.whole(value.count,1,ClubAssetLedger.MAX_EVENTS) \
+		and value.placement is Dictionary and Codec.whole(value.placement.get("closed_ordinal"),ordinal,ordinal)
+
+
+static func _earned_dynasty_workshop_yard_ledger(close: Dictionary,seed: int,season: SeasonState,
+		chair: Dictionary,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array) -> ClubAssetLedger:
+	var carrier:=_earned_dynasty_workshop_owner(close,seed,season)
+	if carrier==null: return null
+	carrier.workshop_chair_purchase=chair
+	return Owner.WorkshopPurchase.yard_pole_ledger(carrier,extra,sign,flag,orders)
+
+
 static func _earned_dynasty_workshop_flag_site_shape(value: Variant,ordinal: int) -> bool:
 	return Codec.keys(value,["version","lineage","closed_ordinal","base","purchase","site"]) \
 		and Codec.whole(value.version,1,1) and Codec.whole(value.closed_ordinal,ordinal,ordinal) \
 		and value.lineage is String and BaseArchive._digest(value.base) and BaseArchive._digest(value.purchase) \
 		and value.site is String and StadiumFlagItems.SITES.has(value.site)
+
+
+# The record carries the count of the authenticated orders selected when
+# saving a field. Later purchases stay stored, not written into old venues.
+static func _earned_dynasty_workshop_yard_application(close: Dictionary,seed: int,season: SeasonState,
+		chair: Dictionary,extra: Dictionary,sign: Dictionary,flag: Dictionary,base: Dictionary,
+		legacy: Dictionary,orders: Array,record: Dictionary) -> Dictionary:
+	if record.is_empty(): return _earned_dynasty_workshop_flag_application(close,seed,season,chair,extra,sign,flag,base,legacy)
+	if not Codec.whole(record.get("count"),1,orders.size()): return {}
+	var carrier:=_earned_dynasty_workshop_owner(close,seed,season)
+	if carrier==null: return {}
+	carrier.workshop_chair_purchase=chair
+	carrier.workshop_applied=base
+	var checked:=Owner.WorkshopApply.restore_yard_pole_placement(carrier,extra,sign,flag,legacy,
+		base,orders.slice(0,int(record.count)),record.placement)
+	if checked.is_empty(): return {}
+	var result:=base.duplicate(true)
+	result.closed_ordinal=int(record.placement.closed_ordinal)
+	result.snapshot=checked
+	return result
 
 
 # Authorize the installed overlay only after the paid predecessor and its
@@ -8642,8 +8714,10 @@ static func _earned_dynasty_replay_predecessors(source: Dictionary,first: Season
 		var applied: Dictionary=wire.get("workshop_applied",plan.get("inherited_application",{}))
 		var paid: Dictionary=wire.get("workshop_stored_copy",plan.get("inherited_stored",{}))
 		var placement: Dictionary=wire.get("workshop_flag_site",plan.get("inherited_flag_site",{}))
-		var effective:=_earned_dynasty_workshop_flag_application(wire.close,plan.birth_seed,previous,bought,extra,sign,paid,applied,placement)
-		if not placement.is_empty() and effective.is_empty(): return {}
+		var yard: Array=plan.get("inherited_yard_orders",[])+wire.get("workshop_yard_orders",[])
+		var yard_place: Dictionary=wire.get("workshop_yard_placement",plan.get("inherited_yard_placement",{}))
+		var effective:=_earned_dynasty_workshop_yard_application(wire.close,plan.birth_seed,previous,bought,extra,sign,paid,applied,placement,yard,yard_place)
+		if (not placement.is_empty() or not yard_place.is_empty()) and effective.is_empty(): return {}
 		plan=_earned_dynasty_carried_plan(first,previous,wire.close,int(archived.current.ordinal)+1,effective)
 		if not plan.has("wire"): return {}
 		plan.inherited_chair=bought
@@ -8651,6 +8725,8 @@ static func _earned_dynasty_replay_predecessors(source: Dictionary,first: Season
 		plan.inherited_sign=sign
 		plan.inherited_stored=paid
 		plan.inherited_flag_site=placement
+		plan.inherited_yard_orders=yard
+		plan.inherited_yard_placement=yard_place
 		plan.inherited_layout=layout
 		plan.inherited_application=applied
 	return plan
@@ -8669,10 +8745,11 @@ static func _earned_dynasty_native_active_plan(source: Dictionary,first: SeasonS
 	if not _earned_dynasty_close_boundary(previous) or not Codec.same(Adapter.capture("dynasty",previous),wire.season): return {}
 	var applied: Dictionary=source.get("dynasty_inherited_application",{})
 	var placement: Dictionary=source.get("dynasty_inherited_flag_site",{})
-	var effective:=_earned_dynasty_workshop_flag_application(wire.close,int(first.career.start_basis.genesis.genesis.seed),previous,
+	var yard_place: Dictionary=source.get("dynasty_inherited_yard_placement",{})
+	var effective:=_earned_dynasty_workshop_yard_application(wire.close,int(first.career.start_basis.genesis.genesis.seed),previous,
 		source.get("dynasty_inherited_chair",{}),source.get("dynasty_inherited_extra",{}),source.get("dynasty_inherited_sign",{}),
-		source.get("dynasty_inherited_stored",{}),applied,placement)
-	if not placement.is_empty() and effective.is_empty(): return {}
+		source.get("dynasty_inherited_stored",{}),applied,placement,source.get("dynasty_inherited_yard_orders",[]),yard_place)
+	if (not placement.is_empty() or not yard_place.is_empty()) and effective.is_empty(): return {}
 	var plan:=_earned_dynasty_carried_plan(first,previous,wire.close,source.dynasty_compact_ordinal,effective)
 	if plan.has("wire"):
 		plan.inherited_chair=source.get("dynasty_inherited_chair",{})
@@ -8680,6 +8757,8 @@ static func _earned_dynasty_native_active_plan(source: Dictionary,first: SeasonS
 		plan.inherited_sign=source.get("dynasty_inherited_sign",{})
 		plan.inherited_stored=source.get("dynasty_inherited_stored",{})
 		plan.inherited_flag_site=placement
+		plan.inherited_yard_orders=source.get("dynasty_inherited_yard_orders",[])
+		plan.inherited_yard_placement=yard_place
 		plan.inherited_layout=source.get("dynasty_inherited_layout",{})
 		plan.inherited_application=applied
 	return plan
@@ -8790,13 +8869,24 @@ static func _earned_dynasty_third_current(plan: Dictionary, wire: Dictionary) ->
 				var saved_layout: Dictionary=wire.get("workshop_layout",plan.get("inherited_layout",{}))
 				var apply:=_earned_dynasty_workshop_application(close,plan.birth_seed,current,chair,saved_layout,extra,sign)
 				if apply.is_empty() or not Codec.same(apply,wire.workshop_applied): return null
+		var yard: Array=plan.get("inherited_yard_orders",[])+wire.get("workshop_yard_orders",[])
+		if not yard.is_empty():
+			var paid_flag: Dictionary=wire.get("workshop_stored_copy",plan.get("inherited_stored",{}))
+			if _earned_dynasty_workshop_yard_ledger(close,plan.birth_seed,current,chair,extra,sign,paid_flag,yard)==null:
+				return null
+		if wire.has("workshop_yard_placement"):
+			var foundation: Dictionary=wire.get("workshop_applied",plan.get("inherited_application",{}))
+			var original_flag: Dictionary=wire.get("workshop_flag_site",plan.get("inherited_flag_site",{}))
+			var paid_flag: Dictionary=wire.get("workshop_stored_copy",plan.get("inherited_stored",{}))
+			if _earned_dynasty_workshop_yard_application(close,plan.birth_seed,current,chair,extra,sign,
+					paid_flag,foundation,original_flag,yard,wire.workshop_yard_placement).is_empty(): return null
 		if wire.has("workshop_flag_site"):
 			if not plan.get("inherited_flag_site",{}).is_empty() \
 					or not _earned_dynasty_workshop_flag_site_shape(wire.workshop_flag_site,int(close.local.ordinal)): return null
 			var application: Dictionary=wire.get("workshop_applied",plan.get("inherited_application",{}))
 			var paid: Dictionary=wire.get("workshop_stored_copy",plan.get("inherited_stored",{}))
 			if _earned_dynasty_workshop_flag_application(close,plan.birth_seed,current,chair,extra,sign,paid,application,wire.workshop_flag_site).is_empty(): return null
-	elif wire.has("workshop_chair") or wire.has("workshop_layout") or wire.has("workshop_applied") or wire.has("workshop_extra") or wire.has("workshop_sign") or wire.has("workshop_stored_copy") or wire.has("workshop_flag_site"): return null
+	elif wire.has("workshop_chair") or wire.has("workshop_layout") or wire.has("workshop_applied") or wire.has("workshop_extra") or wire.has("workshop_sign") or wire.has("workshop_stored_copy") or wire.has("workshop_flag_site") or wire.has("workshop_yard_orders") or wire.has("workshop_yard_placement"): return null
 	return current
 
 
@@ -9296,6 +9386,15 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 		var sign: Dictionary=source.dynasty_third.get("workshop_sign",source.dynasty_inherited_sign)
 		var flag_receipt: Dictionary=source.dynasty_third.get("workshop_stored_copy",source.dynasty_inherited_stored)
 		var stored_spent: int=int(flag_receipt.get("price",0))
+		var yard_orders: Array=source.get("dynasty_inherited_yard_orders",[])+source.dynasty_third.get("workshop_yard_orders",[])
+		var yard_spent: int=0
+		var modern_flag: Dictionary={}
+		var pole_count: int=0
+		for order: Dictionary in yard_orders:
+			yard_spent+=int(order.price)
+			if order.item==Owner.WorkshopPurchase.STORED_COPY_ITEM: modern_flag=order
+			elif order.item==Owner.WorkshopPurchase.YARD_POLE_ITEM: pole_count+=1
+		var yard_open:=yard_orders.is_empty()
 		var sign_prices: Array=StadiumPurchases.DISPLAYS[Owner.WorkshopPurchase.DISPLAY_ITEM]
 		var sign_spent: int=0 if sign.is_empty() else int(sign_prices[0])+int(sign_prices[1])
 		var extra_price: int=Owner.WorkshopPurchase.extra_price()
@@ -9305,17 +9404,25 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 			var owner:=_earned_dynasty_workshop_owner(close,int(first.career.start_basis.genesis.genesis.seed),third)
 			if owner==null: return {}
 			owner.workshop_chair_purchase=chair
-			var balance: int=Owner.WorkshopPurchase.available_balance(owner)-extra_spent-sign_spent-stored_spent
+			var balance: int=Owner.WorkshopPurchase.available_balance(owner)-extra_spent-sign_spent-stored_spent-yard_spent
 			var drafted: bool=source.dynasty_third.has("workshop_layout") or not source.dynasty_inherited_layout.is_empty()
 			var applied: bool=source.dynasty_third.has("workshop_applied") or not source.dynasty_inherited_application.is_empty()
 			var plan_layout: Dictionary=source.dynasty_third.get("workshop_layout",source.dynasty_inherited_layout)
 			var sign_quote: Dictionary={} if not sign.is_empty() or extra.is_empty() or applied else \
 				Owner.WorkshopPurchase.catalog_quote(owner,extra,Owner.WorkshopPurchase.DISPLAY_ITEM)
 			var flag_quote: Dictionary={}
-			if flag_receipt.is_empty() and applied and not chair.is_empty() and not extra.is_empty() and not sign.is_empty():
+			if yard_open and flag_receipt.is_empty() and applied and not chair.is_empty() and not extra.is_empty() and not sign.is_empty():
 				flag_quote=Owner.WorkshopPurchase.stored_catalog_preview(owner,extra,sign,Owner.WorkshopPurchase.STORED_COPY_ITEM)
+			if not yard_open and flag_receipt.is_empty() and modern_flag.is_empty() and applied:
+				flag_quote=_installed_earned_dynasty_yard_quote(source,first,third,Owner.WorkshopPurchase.STORED_COPY_ITEM)
 			var placed_flag: Dictionary=source.dynasty_third.get("workshop_flag_site",source.get("dynasty_inherited_flag_site",{}))
-			workshop={"flag_owned":not flag_receipt.is_empty(),"flag_quote":flag_quote,"flag_site":placed_flag.get("site",""),
+			var yard_quote:=_installed_earned_dynasty_yard_quote(source,first,third) if applied and owner.ordinal<ClubCareer.MAX_RUNS else {}
+			var yard_plan: Dictionary=source.dynasty_third.get("workshop_yard_placement",source.dynasty_inherited_yard_placement)
+			var yard_layout: Dictionary=yard_plan.get("placement",{})
+			workshop={"yard_orders":yard_orders.duplicate(true),"yard_quote":yard_quote,"yard_poles":pole_count,
+				"yard_lights":yard_layout.get("lights",[]),"yard_flag_site":yard_layout.get("modern_flag_site",""),
+				"yard_editable":DYNASTY_WORKSHOP_YARD_ENABLED and applied and owner.ordinal<ClubCareer.MAX_RUNS,
+				"modern_flag":not modern_flag.is_empty(),"flag_owned":not flag_receipt.is_empty() or not modern_flag.is_empty(),"flag_quote":flag_quote,"flag_site":placed_flag.get("site",""),
 				"can_place_flag":not flag_receipt.is_empty() and applied and placed_flag.is_empty() and owner.ordinal<ClubCareer.MAX_RUNS,
 				"balance":balance,"owned":not chair.is_empty(),"price":Owner.WorkshopPurchase.PRICE,
 				"starter_cone":Owner.WorkshopApply.cone_layout(plan_layout.get("layout")),
@@ -9325,13 +9432,13 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 				"extra_owned":not extra.is_empty(),"extra_price":extra_price,
 				"sign_site":Owner.WorkshopApply.sign_site(plan_layout.get("layout")),
 				"sign_owned":not sign.is_empty(),"sign_price":int(sign_quote.get("price",0)),
-				"can_buy_sign":not sign_quote.is_empty(),
-				"can_buy_extra":not chair.is_empty() and extra.is_empty() and not drafted and not applied and balance>=extra_price and extra_price>0,
-				"can_buy":chair.is_empty() and balance>=Owner.WorkshopPurchase.PRICE,
+				"can_buy_sign":yard_open and not sign_quote.is_empty(),
+				"can_buy_extra":yard_open and not chair.is_empty() and extra.is_empty() and not drafted and not applied and balance>=extra_price and extra_price>0,
+				"can_buy":yard_open and chair.is_empty() and balance>=Owner.WorkshopPurchase.PRICE,
 				"drafted":drafted,"can_draft":not chair.is_empty() and not applied and source.dynasty_inherited_layout.is_empty(),"applied":applied,
 				"can_apply":drafted and not applied and owner.ordinal<ClubCareer.MAX_RUNS}
 		return {"bytes":expected.duplicate(),"state":state,"ordinal":source.dynasty_compact_ordinal,
-			"picks":third.picks.duplicate(),"credits":int(close.common.aggregate.currency)-(0 if chair.is_empty() else Owner.WorkshopPurchase.PRICE)-extra_spent-sign_spent-stored_spent,
+			"picks":third.picks.duplicate(),"credits":int(close.common.aggregate.currency)-(0 if chair.is_empty() else Owner.WorkshopPurchase.PRICE)-extra_spent-sign_spent-stored_spent-yard_spent,
 			"workshop":workshop,
 			"cash":third.cash(),"plaques":close.common.aggregate.plaques.size(),"round":maxi(1,played+int(waiting)),"postseason":post,
 			"score":pending.human.slice(1,3) if waiting else [],"reports":reports,"cpu_total":total,
@@ -22920,6 +23027,8 @@ static func buy_installed_earned_dynasty_workshop_chair(app: Variant) -> Diction
 			or not app.installed_dugout_d1_draft.get("dynasty_closed",false): return {}
 	var expected: PackedByteArray=app.saved_bytes
 	var source:=_bound_installed_dugout_d1(expected,true)
+	if not source.is_empty() and (not source.get("dynasty_inherited_yard_orders",[]).is_empty() \
+			or source.dynasty_third.has("workshop_yard_orders")): return {}
 	if source.is_empty() or not source.dynasty_third.has("close") \
 			or source.dynasty_third.has("workshop_chair") or not source.dynasty_inherited_chair.is_empty(): return {}
 	var prior: Dictionary=_installed_dugout_d1_bound.duplicate()
@@ -22955,6 +23064,8 @@ static func buy_installed_earned_dynasty_workshop_extra(app: Variant) -> Diction
 			or not app.installed_dugout_d1_draft.get("dynasty_closed",false): return {}
 	var expected: PackedByteArray=app.saved_bytes
 	var source:=_bound_installed_dugout_d1(expected,true)
+	if not source.is_empty() and (not source.get("dynasty_inherited_yard_orders",[]).is_empty() \
+			or source.dynasty_third.has("workshop_yard_orders")): return {}
 	if source.is_empty() or not source.dynasty_third.has("close") \
 			or source.dynasty_third.has("workshop_extra") or not source.dynasty_inherited_extra.is_empty() \
 			or source.dynasty_third.has("workshop_layout") or not source.dynasty_inherited_layout.is_empty() \
@@ -22994,6 +23105,8 @@ static func buy_installed_earned_dynasty_workshop_sign(app: Variant) -> Dictiona
 			or not app.installed_dugout_d1_draft.get("dynasty_closed",false): return {}
 	var expected: PackedByteArray=app.saved_bytes
 	var source:=_bound_installed_dugout_d1(expected,true)
+	if not source.is_empty() and (not source.get("dynasty_inherited_yard_orders",[]).is_empty() \
+			or source.dynasty_third.has("workshop_yard_orders")): return {}
 	if source.is_empty() or not source.dynasty_third.has("close") \
 			or source.dynasty_third.has("workshop_sign") or not source.dynasty_inherited_sign.is_empty() \
 			or source.dynasty_third.has("workshop_applied") or not source.dynasty_inherited_application.is_empty(): return {}
@@ -23036,6 +23149,10 @@ static func buy_installed_earned_dynasty_workshop_flag(app: Variant) -> Dictiona
 			or not app.installed_dugout_d1_draft.get("dynasty_closed",false): return {}
 	var expected: PackedByteArray=app.saved_bytes
 	var source:=_bound_installed_dugout_d1(expected,true)
+	if not source.is_empty() and (not source.get("dynasty_inherited_yard_orders",[]).is_empty() \
+			or source.dynasty_third.has("workshop_yard_orders")):
+		var offered: Dictionary=app.installed_dugout_d1_draft.get("workshop",{}).get("flag_quote",{})
+		return buy_installed_earned_dynasty_yard_pole(app,offered) if offered.get("item")==Owner.WorkshopPurchase.STORED_COPY_ITEM else {}
 	if source.is_empty() or not source.dynasty_third.has("close") \
 			or source.dynasty_third.has("workshop_stored_copy") or not source.dynasty_inherited_stored.is_empty() \
 			or (not source.dynasty_third.has("workshop_applied") and source.dynasty_inherited_application.is_empty()): return {}
@@ -23086,6 +23203,10 @@ static func place_installed_earned_dynasty_workshop_flag(app: Variant,site: Stri
 	var current: SeasonState=prior.dynasty_third
 	var seed: int=int(first.career.start_basis.genesis.genesis.seed)
 	var wire_before: Dictionary=source.dynasty_third
+	var yard: Dictionary=wire_before.get("workshop_yard_placement",source.dynasty_inherited_yard_placement)
+	if not yard.is_empty():
+		return place_installed_earned_dynasty_yard(app,yard.placement.lights,
+			yard.placement.get("modern_flag_site",""),site)
 	var owner:=_earned_dynasty_workshop_owner(wire_before.close,seed,current)
 	if owner==null or owner.ordinal>=ClubCareer.MAX_RUNS: return {}
 	owner.workshop_chair_purchase=wire_before.get("workshop_chair",source.dynasty_inherited_chair)
@@ -23300,17 +23421,130 @@ static func _earned_dynasty_later_source(app: Variant) -> Dictionary:
 	return source
 
 
+# Resolve the current offer from the exact installed save and its inherited
+# orders; there is no price or inventory authority in the menu payload.
+static func _installed_earned_dynasty_yard_quote(source: Dictionary,first: SeasonState,
+		current: SeasonState,item: String=Owner.WorkshopPurchase.YARD_POLE_ITEM) -> Dictionary:
+	if not DYNASTY_WORKSHOP_YARD_ENABLED or source.is_empty() or first==null or current==null: return {}
+	var wire: Dictionary=source.dynasty_third
+	if not wire.has("close") or (not wire.has("workshop_applied") and source.dynasty_inherited_application.is_empty()): return {}
+	var carrier:=_earned_dynasty_workshop_owner(wire.close,int(first.career.start_basis.genesis.genesis.seed),current)
+	if carrier==null: return {}
+	carrier.workshop_chair_purchase=wire.get("workshop_chair",source.dynasty_inherited_chair)
+	return Owner.WorkshopPurchase.yard_pole_quote(carrier,
+		wire.get("workshop_extra",source.dynasty_inherited_extra),
+		wire.get("workshop_sign",source.dynasty_inherited_sign),
+		wire.get("workshop_stored_copy",source.dynasty_inherited_stored),
+		source.get("dynasty_inherited_yard_orders",[])+wire.get("workshop_yard_orders",[]),item)
+
+
+static func buy_installed_earned_dynasty_yard_pole(app: Variant,confirmed: Dictionary) -> Dictionary:
+	if not DYNASTY_WORKSHOP_YARD_ENABLED or saving or confirmed.is_empty(): return {}
+	var source:=_earned_dynasty_later_source(app)
+	if source.is_empty(): return {}
+	var expected: PackedByteArray=app.saved_bytes
+	var prior: Dictionary=_installed_dugout_d1_bound.duplicate()
+	var first: SeasonState=prior.dynasty
+	var current: SeasonState=prior.dynasty_third
+	var item: Variant=confirmed.get("item")
+	if not item is String: return {}
+	var quote:=_installed_earned_dynasty_yard_quote(source,first,current,item)
+	if quote.is_empty() or not Codec.same(quote,confirmed): return {}
+	var value:=_earned_dynasty_compact_head(Owner._bytes_value(expected))
+	if value.is_empty(): return {}
+	var wire:=_earned_dynasty_compact_wire(value)
+	if not Codec.same(wire,source.dynasty_third): return {}
+	var orders: Array=wire.get("workshop_yard_orders",[]).duplicate(true)
+	orders.append(quote)
+	wire.workshop_yard_orders=orders
+	var staged:=_native_materialize(value)
+	if staged.is_empty() or _earned_dynasty_compact_head(staged.value).is_empty(): return {}
+	var unchanged:=_earned_dynasty_compact_wire(staged.value).duplicate()
+	if not Codec.same(unchanged.get("workshop_yard_orders"),orders): return {}
+	unchanged.erase("workshop_yard_orders")
+	var before: Dictionary=source.dynasty_third.duplicate()
+	before.erase("workshop_yard_orders")
+	if not Codec.same(unchanged,before): return {}
+	var again:=_earned_dynasty_later_source(app)
+	if again.is_empty() or again.pages!=source.pages or again.pin!=source.pin \
+			or not Codec.same(again.dynasty_compact_history,source.dynasty_compact_history) \
+			or not Codec.same(again.dynasty_inherited_yard_orders,source.dynasty_inherited_yard_orders): return {}
+	saving=true
+	var saved: bool=_write_exact_bytes(staged.bytes,expected)
+	saving=false
+	return _bind_installed_earned_dynasty_third(staged.bytes,prior,current) if saved else {}
+
+
+# Placement is a single exact revision update, not a purchase. Only the
+# current owned/stored copies are visible to the native reducer.
+static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_flag_site: String="",legacy_site: String="") -> Dictionary:
+	if not DYNASTY_WORKSHOP_YARD_ENABLED or saving: return {}
+	var source:=_earned_dynasty_later_source(app)
+	if source.is_empty(): return {}
+	var expected: PackedByteArray=app.saved_bytes
+	var prior: Dictionary=_installed_dugout_d1_bound.duplicate()
+	var first: SeasonState=prior.dynasty
+	var current: SeasonState=prior.dynasty_third
+	var original: Dictionary=source.dynasty_third
+	var carrier:=_earned_dynasty_workshop_owner(original.close,int(first.career.start_basis.genesis.genesis.seed),current)
+	if carrier==null: return {}
+	carrier.workshop_chair_purchase=original.get("workshop_chair",source.dynasty_inherited_chair)
+	carrier.workshop_applied=original.get("workshop_applied",source.dynasty_inherited_application)
+	var extra: Dictionary=original.get("workshop_extra",source.dynasty_inherited_extra)
+	var sign: Dictionary=original.get("workshop_sign",source.dynasty_inherited_sign)
+	var flag: Dictionary=original.get("workshop_stored_copy",source.dynasty_inherited_stored)
+	var legacy: Dictionary=original.get("workshop_flag_site",source.dynasty_inherited_flag_site)
+	if not legacy_site.is_empty():
+		if not legacy.is_empty() or flag.is_empty(): return {}
+		legacy=Owner.WorkshopApply.stored_flag_placement(carrier,extra,sign,flag,carrier.workshop_applied,legacy_site)
+		if legacy.is_empty(): return {}
+	var orders: Array=source.dynasty_inherited_yard_orders+original.get("workshop_yard_orders",[])
+	if orders.is_empty(): return {}
+	var before: Dictionary=original.get("workshop_yard_placement",source.dynasty_inherited_yard_placement)
+	if not before.is_empty() and Codec.same(rows,before.placement.lights) \
+			and modern_flag_site==before.placement.get("modern_flag_site","") and legacy_site.is_empty(): return {}
+	var place:=Owner.WorkshopApply.yard_pole_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,modern_flag_site)
+	if place.is_empty(): return {}
+	var record: Dictionary={"count":orders.size(),"placement":place}
+	var decoded:=_earned_dynasty_compact_head(Owner._bytes_value(expected))
+	if decoded.is_empty(): return {}
+	var wire:=_earned_dynasty_compact_wire(decoded)
+	if not Codec.same(wire,original): return {}
+	wire.workshop_yard_placement=record
+	if not legacy_site.is_empty(): wire.workshop_flag_site=legacy
+	var staged:=_native_materialize(decoded)
+	if staged.is_empty() or _earned_dynasty_compact_head(staged.value).is_empty(): return {}
+	var unchanged:=_earned_dynasty_compact_wire(staged.value).duplicate()
+	if not Codec.same(unchanged.get("workshop_yard_placement"),record): return {}
+	unchanged.erase("workshop_yard_placement")
+	if not legacy_site.is_empty():
+		if not Codec.same(unchanged.get("workshop_flag_site"),legacy): return {}
+		unchanged.erase("workshop_flag_site")
+	var old: Dictionary=original.duplicate()
+	old.erase("workshop_yard_placement")
+	if not Codec.same(unchanged,old): return {}
+	var again:=_earned_dynasty_later_source(app)
+	if again.is_empty() or again.pages!=source.pages or again.pin!=source.pin \
+			or not Codec.same(again.dynasty_compact_history,source.dynasty_compact_history): return {}
+	saving=true
+	var saved: bool=_write_exact_bytes(staged.bytes,expected)
+	saving=false
+	return _bind_installed_earned_dynasty_third(staged.bytes,prior,current) if saved else {}
+
+
 static func _installed_earned_dynasty_later_plan(source: Dictionary) -> Dictionary:
 	var previous: SeasonState=_installed_dugout_d1_bound.dynasty_third
 	var wire: Dictionary=source.dynasty_third
 	var applied: Dictionary=wire.get("workshop_applied",source.dynasty_inherited_application)
 	var placement: Dictionary=wire.get("workshop_flag_site",source.get("dynasty_inherited_flag_site",{}))
 	var first: SeasonState=_installed_dugout_d1_bound.dynasty
-	var effective:=_earned_dynasty_workshop_flag_application(wire.close,int(first.career.start_basis.genesis.genesis.seed),previous,
+	var yard_place: Dictionary=wire.get("workshop_yard_placement",source.dynasty_inherited_yard_placement)
+	var yard: Array=source.dynasty_inherited_yard_orders+wire.get("workshop_yard_orders",[])
+	var effective:=_earned_dynasty_workshop_yard_application(wire.close,int(first.career.start_basis.genesis.genesis.seed),previous,
 		wire.get("workshop_chair",source.dynasty_inherited_chair),wire.get("workshop_extra",source.dynasty_inherited_extra),
 		wire.get("workshop_sign",source.dynasty_inherited_sign),wire.get("workshop_stored_copy",source.dynasty_inherited_stored),
-		applied,placement)
-	if not placement.is_empty() and effective.is_empty(): return {}
+		applied,placement,yard,yard_place)
+	if (not placement.is_empty() or not yard_place.is_empty()) and effective.is_empty(): return {}
 	return _earned_dynasty_carried_plan(first,previous,wire.close,int(source.dynasty_compact_ordinal)+1,effective)
 
 

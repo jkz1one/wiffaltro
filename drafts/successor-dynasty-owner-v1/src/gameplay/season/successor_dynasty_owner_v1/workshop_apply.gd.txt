@@ -200,6 +200,8 @@ static func native_season_valid(season: SeasonState) -> bool:
 	if basis.get("kind")!="dynasty-carried-start-v2" or not SeasonOwnership._whole(basis.get("birth_seed"),0,2147483647) \
 		or not SeasonOwnership._whole(start.get("season_ordinal"),2,ClubCareer.MAX_RUNS): return false
 	var layout: Variant=season.home_property.get("layout")
+	if StadiumSalvageCarItems.is_family(layout):
+		return _yard_home_shape(season.home_property)
 	if StadiumFlagItems.is_family(layout):
 		var flags: Variant=layout.get("flags")
 		if not flags is Array or flags.size()!=1 or not SeasonOwnership._keys(flags[0],["copy","site"]) \
@@ -236,6 +238,35 @@ static func native_season_valid(season: SeasonState) -> bool:
 		EXTRA_CONE_SITE if placed_site.is_empty() else placed_site,lawn_layout(layout)) if layout is Dictionary and layout.get("receiver")==Purchase.COPY \
 		else snapshot(int(basis.birth_seed))
 	return not expected.is_empty() and ClubCareer.same(season.home_property,expected)
+
+# Runtime admission recognizes only the actual starter-field composition
+# plus named lights and an optional flag. Full paid authority is verified
+# independently by the compact Store when it recreates the carried start.
+static func _yard_home_shape(snapshot: Dictionary) -> bool:
+	if not StadiumLayoutSnapshot.valid(snapshot) or snapshot.tier!="backyard": return false
+	var layout: Dictionary=snapshot.layout
+	var stock:=StadiumLayoutSnapshot.ownership(snapshot)
+	if stock==null or not layout.get("flags") is Array or layout.flags.size()>1 \
+			or not StadiumYardLightSites.validate(layout.get("lights"),stock,snapshot.tier).ok: return false
+	var count: int=0
+	for copy: String in stock.copies:
+		if not copy.begins_with("purchase:"): continue
+		var row: Dictionary=stock.copies[copy]
+		if row.item not in [Purchase.ITEM,Purchase.EXTRA_ITEM,Purchase.DISPLAY_ITEM,Purchase.STORED_COPY_ITEM,Purchase.YARD_POLE_ITEM]:
+			return false
+		if row.item==Purchase.YARD_POLE_ITEM: count+=1
+	if count<1: return false
+	var place:=extra_site(layout)
+	var display:=sign_site(layout)
+	var root:=_layout(Purchase.COPY,cone_layout(layout),not place.is_empty(), \
+		EXTRA_CONE_SITE if place.is_empty() else place,lawn_layout(layout))
+	if not display.is_empty(): root=_display_layout(root,display)
+	var expected:=StadiumSalvageCarItems.upgrade(root,StadiumLayoutSnapshot.surface_access(snapshot))
+	if not StadiumSalvageCarItems.is_family(expected): return false
+	expected.lights=layout.lights.duplicate(true)
+	expected.flags=layout.flags.duplicate(true)
+	return ClubCareer.same(expected,layout)
+
 
 static func fixture(season: SeasonState, row: Dictionary) -> Dictionary:
 	if season.home_property.is_empty() or row.get("home",-1)!=0 or row.get("neutral",false): return {}
@@ -302,22 +333,29 @@ static func restore_stored_flag_placement(owner, extra: Dictionary, sign: Dictio
 # Exact overlay for a future field only. The installed Store must still bind
 # the authenticated base application and the paid order prefix before saving.
 static func yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
-		flag_placement: Dictionary, applied: Dictionary, orders: Array, rows: Array) -> Dictionary:
+		flag_placement: Dictionary, applied: Dictionary, orders: Array, rows: Array,
+		modern_flag_site: String="") -> Dictionary:
 	if owner == null or owner.active != "dynasty" or owner.status != "closed" \
 		or not SeasonOwnership._whole(owner.ordinal, 1, ClubCareer.MAX_RUNS - 1):
 		return {}
 	var record := {"version": 1, "lineage": Life.lineage(owner), "closed_ordinal": int(owner.ordinal),
 		"base": Life.digest(applied), "flag": Life.digest(flag_placement), "orders": Life.digest(orders),
 		"lights": rows.duplicate(true)}
+	if not modern_flag_site.is_empty():
+		record.version=2
+		record.modern_flag_site=modern_flag_site
 	return record if not restore_yard_pole_placement(owner, extra, sign, flag, flag_placement,
 		applied, orders, record).is_empty() else {}
 
 
 static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
 		flag_placement: Dictionary, applied: Dictionary, orders: Array, record: Dictionary) -> Dictionary:
+	var fields: Array=["version","lineage","closed_ordinal","base","flag","orders","lights"]
+	var modern: bool=SeasonOwnership._whole(record.get("version"),2,2)
+	if modern: fields.append("modern_flag_site")
 	if owner == null or owner.active != "dynasty" or not ClubCareer.same(owner.workshop_applied, applied) \
-		or not SeasonOwnership._keys(record, ["version", "lineage", "closed_ordinal", "base", "flag", "orders", "lights"]) \
-		or not SeasonOwnership._whole(record.version, 1, 1) or record.lineage != Life.lineage(owner) \
+		or not SeasonOwnership._keys(record,fields) \
+		or not SeasonOwnership._whole(record.version,1,2) or record.lineage != Life.lineage(owner) \
 		or not SeasonOwnership._whole(record.closed_ordinal, 1, mini(ClubCareer.MAX_RUNS - 1, int(owner.ledger.get("closed", 0)))) \
 		or not SeasonOwnership._whole(applied.get("closed_ordinal"), 1, int(record.closed_ordinal)) \
 		or not Life.digest_matches(record.base, applied) or not Life.digest_matches(record.flag, flag_placement) \
@@ -347,4 +385,15 @@ static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictiona
 	if not StadiumYardLightSites.validate(record.lights, ledger.construction(), base.tier).ok:
 		return {}
 	layout.lights = record.lights.duplicate(true)
+	if modern:
+		if not record.modern_flag_site is String or not StadiumFlagItems.SITES.has(record.modern_flag_site) \
+				or not flag.is_empty() or not flag_placement.is_empty() or not layout.flags.is_empty():
+			return {}
+		var modern_copy: String=""
+		for purchase: Dictionary in orders:
+			if purchase.item==Purchase.STORED_COPY_ITEM:
+				if not modern_copy.is_empty(): return {}
+				modern_copy=purchase.copy
+		if modern_copy.is_empty(): return {}
+		layout.flags=[{"copy":modern_copy,"site":record.modern_flag_site}]
 	return _freeze_layout(ledger, layout)

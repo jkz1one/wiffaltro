@@ -317,7 +317,9 @@ const YARD_POLE_ITEM: String = "ST-037"
 
 
 static func yard_pole_quote(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
-		orders: Array) -> Dictionary:
+		orders: Array, item: String = YARD_POLE_ITEM) -> Dictionary:
+	if item not in [YARD_POLE_ITEM, STORED_COPY_ITEM] or (item == STORED_COPY_ITEM and orders.is_empty()):
+		return {}
 	if owner.active != "dynasty" or owner.status != "closed" \
 		or not C.whole(owner.ordinal, 1, int(owner.ledger.get("closed", 0))) \
 		or int(owner.ordinal) != int(owner.ledger.get("closed", 0)) or orders.size() >= ClubAssetLedger.MAX_EVENTS:
@@ -325,7 +327,7 @@ static func yard_pole_quote(owner, extra: Dictionary, sign: Dictionary, flag: Di
 	var state := _yard_pole_history(owner, extra, sign, flag, orders)
 	if state.is_empty():
 		return {}
-	var next := _yard_pole_step(owner, state.ledger, int(owner.ordinal))
+	var next := _yard_pole_step(owner, state.ledger, int(owner.ordinal), item)
 	if next.is_empty() or next.record.source != owner.last_close.get("session_sha256"):
 		return {}
 	return next.record
@@ -333,7 +335,9 @@ static func yard_pole_quote(owner, extra: Dictionary, sign: Dictionary, flag: Di
 
 static func issue_yard_pole(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
 		orders: Array, confirmed: Dictionary) -> Dictionary:
-	var expected := yard_pole_quote(owner, extra, sign, flag, orders)
+	var item: Variant = confirmed.get("item")
+	if not item is String: return {}
+	var expected := yard_pole_quote(owner, extra, sign, flag, orders, item)
 	return expected if not expected.is_empty() and C.same(expected, confirmed) else {}
 
 
@@ -366,18 +370,30 @@ static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag:
 	if ledger == null:
 		return {}
 	var previous: int = int(first)
+	var seen_pole := false
 	for saved: Variant in orders:
 		if not saved is Dictionary or not C.whole(saved.get("ordinal"), previous, int(owner.ledger.get("closed", 0))):
 			return {}
 		previous = int(saved.ordinal)
-		var expected := _yard_pole_step(owner, ledger, previous)
+		var item: Variant = saved.get("item")
+		if not item is String or (item == STORED_COPY_ITEM and not seen_pole):
+			return {}
+		var expected := _yard_pole_step(owner, ledger, previous, item)
+		seen_pole = seen_pole or item == YARD_POLE_ITEM
 		if expected.is_empty() or not C.same(saved, expected.record):
 			return {}
 		ledger = expected.ledger
 	return {"ledger": ledger}
 
 
-static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int) -> Dictionary:
+static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int, item: String) -> Dictionary:
+	if item not in [YARD_POLE_ITEM, STORED_COPY_ITEM]:
+		return {}
+	if item == STORED_COPY_ITEM and prior.construction().copies.values().any(
+			func(copy: Dictionary) -> bool: return copy.item == STORED_COPY_ITEM):
+		return {}
+	var catalog := ClubConstruction.copy_catalog(item)
+	if not catalog.known or not catalog.progress: return {}
 	var basis := _basis(owner.workshop_close_history, ordinal)
 	if basis.is_empty() or basis.through <= 0:
 		return {}
@@ -387,9 +403,9 @@ static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int) -> Dict
 	var rev := ledger.revision()
 	var id := "stadium-buy:%d" % rev
 	var copy := "purchase:%s:0" % id
-	var command := {"id": id, "rev": rev, "op": "stadium_buy", "item": YARD_POLE_ITEM, "quantity": 1,
+	var command := {"id": id, "rev": rev, "op": "stadium_buy", "item": item, "quantity": 1,
 		"through": basis.through, "progress_through": basis.progress.size(),
-		"price_version": StadiumPurchases.LIGHT_VERSION}
+		"price_version": catalog.price_version}
 	var balance := ledger.balance()
 	var holdings := ledger.construction().copies.duplicate(true)
 	var quote := ledger.preview(command)
@@ -398,11 +414,11 @@ static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int) -> Dict
 	var paid := ledger.commit(command)
 	var after := ledger.construction().copies.duplicate(true)
 	if not paid.get("ok", false) or paid.get("replayed", true) or ledger.balance() != balance - int(quote.price) \
-		or after.get(copy, {}).get("item") != YARD_POLE_ITEM:
+		or after.get(copy, {}).get("item") != item:
 		return {}
 	after.erase(copy)
 	if not C.same(after, holdings):
 		return {}
 	return {"ledger": ledger, "record": {"version": 1, "lineage": Life.lineage(owner),
-		"ordinal": ordinal, "item": YARD_POLE_ITEM, "copy": copy, "price": int(quote.price),
+		"ordinal": ordinal, "item": item, "copy": copy, "price": int(quote.price),
 		"source": basis.source, "prefix_sha256": basis.sha256}}
