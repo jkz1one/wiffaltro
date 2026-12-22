@@ -297,3 +297,54 @@ static func restore_stored_flag_placement(owner, extra: Dictionary, sign: Dictio
 	if result.is_empty(): return {}
 	result.flags=[{"copy":purchase.copy,"site":record.site}]
 	return _freeze_layout(ledger,result)
+
+
+# Exact overlay for a future field only. The installed Store must still bind
+# the authenticated base application and the paid order prefix before saving.
+static func yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
+		flag_placement: Dictionary, applied: Dictionary, orders: Array, rows: Array) -> Dictionary:
+	if owner == null or owner.active != "dynasty" or owner.status != "closed" \
+		or not SeasonOwnership._whole(owner.ordinal, 1, ClubCareer.MAX_RUNS - 1):
+		return {}
+	var record := {"version": 1, "lineage": Life.lineage(owner), "closed_ordinal": int(owner.ordinal),
+		"base": Life.digest(applied), "flag": Life.digest(flag_placement), "orders": Life.digest(orders),
+		"lights": rows.duplicate(true)}
+	return record if not restore_yard_pole_placement(owner, extra, sign, flag, flag_placement,
+		applied, orders, record).is_empty() else {}
+
+
+static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
+		flag_placement: Dictionary, applied: Dictionary, orders: Array, record: Dictionary) -> Dictionary:
+	if owner == null or owner.active != "dynasty" or not ClubCareer.same(owner.workshop_applied, applied) \
+		or not SeasonOwnership._keys(record, ["version", "lineage", "closed_ordinal", "base", "flag", "orders", "lights"]) \
+		or not SeasonOwnership._whole(record.version, 1, 1) or record.lineage != Life.lineage(owner) \
+		or not SeasonOwnership._whole(record.closed_ordinal, 1, mini(ClubCareer.MAX_RUNS - 1, int(owner.ledger.get("closed", 0)))) \
+		or not SeasonOwnership._whole(applied.get("closed_ordinal"), 1, int(record.closed_ordinal)) \
+		or not Life.digest_matches(record.base, applied) or not Life.digest_matches(record.flag, flag_placement) \
+		or not Life.digest_matches(record.orders, orders) or not record.lights is Array:
+		return {}
+	# Application records bind a fixed prefix. Subsequent buys stay in storage
+	# until a new admission explicitly chooses to place them.
+	for purchase: Variant in orders:
+		if not purchase is Dictionary or not SeasonOwnership._whole(purchase.get("ordinal"), 1, int(record.closed_ordinal)):
+			return {}
+	if not flag_placement.is_empty() \
+		and not SeasonOwnership._whole(flag_placement.get("closed_ordinal"), 1, int(record.closed_ordinal)):
+		return {}
+	var base: Dictionary = applied.get("snapshot", {})
+	if not flag_placement.is_empty():
+		base = restore_stored_flag_placement(owner, extra, sign, flag, applied, flag_placement)
+	if not StadiumLayoutSnapshot.valid(base) or base.tier != "backyard":
+		return {}
+	var ledger := Purchase.yard_pole_ledger(owner, extra, sign, flag, orders)
+	if ledger == null:
+		return {}
+	# The native layout upgrader keeps the original receiver, ground,
+	# decorations and exact flag. Unplaced purchased copies stay in inventory.
+	var layout := StadiumSalvageCarItems.upgrade(base.layout, ledger.surface_owned())
+	if not StadiumSalvageCarItems.is_family(layout) or not layout.lights.is_empty():
+		return {}
+	if not StadiumYardLightSites.validate(record.lights, ledger.construction(), base.tier).ok:
+		return {}
+	layout.lights = record.lights.duplicate(true)
+	return _freeze_layout(ledger, layout)
