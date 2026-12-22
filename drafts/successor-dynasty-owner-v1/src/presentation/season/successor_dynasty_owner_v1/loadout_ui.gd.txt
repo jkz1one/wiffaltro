@@ -6,6 +6,9 @@ var _bytes: PackedByteArray
 var _state: MatchState
 var _fixture: int = -1
 var _pause_token: RefCounted
+var _hub_sale_dialog: ConfirmationDialog
+var _hub_sale_token: RefCounted
+var _hub_sale_quote: Dictionary = {}
 
 func _ready() -> void:
 	super._ready()
@@ -71,6 +74,7 @@ func close(restore_focus: bool = true) -> void:
 	var focus_owned: bool = bound
 	if is_instance_valid(_paused_lab) and _paused_lab.get_meta("dynasty_loadout_pause", null) != _pause_token: focus_owned = false
 	var resume: bool = focus_owned and is_instance_valid(_paused_lab) and not _was_paused
+	_cancel_hub_sale()
 	sale.hide()
 	shade.hide()
 	if bound and is_instance_valid(_paused_lab) and _paused_lab.is_inside_tree() \
@@ -112,7 +116,18 @@ func inventory_sales_enabled() -> bool:
 	return false
 
 func _sale_action(parent: Node, row: Dictionary) -> void:
-	if shop == null or not shop.call("_origin_matches") or app.lab != null or _tab not in ["gear", "sponsors"]: return
+	if _tab not in ["gear", "sponsors"]: return
+	if shop==null:
+		var receipt: String=str(row.get("receipt",""))
+		if receipt.is_empty() or not _binding() or not app.call("dynasty_hub_sale_available",self): return
+		var review:=Button.new()
+		review.text="REVIEW SALE"
+		review.custom_minimum_size=Vector2(160,44)
+		review.pressed.connect(_review_hub_sale.bind(receipt,str(row.name)))
+		parent.add_child(review)
+		_sale_buttons.append(review)
+		return
+	if not shop.call("_origin_matches") or app.lab!=null: return
 	if not _binding() or not app.season.shop_available() or not app.season.build._visit.open or app.season.build.pack_pending(): return
 	var receipt: String = row.get("receipt", "")
 	if receipt.is_empty(): return
@@ -133,6 +148,52 @@ func _review_shop_sale(receipt: String, item_name: String, category: String) -> 
 	# through App.commit_shop; no sale or persistent mutation occurs here.
 	target._preview(command, "Review selling %s. Your other owned copies stay unchanged." % item_name)
 
+
+func _review_hub_sale(receipt: String,item_name: String) -> void:
+	if not _binding() or shop!=null or is_instance_valid(_hub_sale_dialog): return
+	var quote: Dictionary=app.call("dynasty_hub_sale_quote",self,receipt)
+	if quote.is_empty():
+		context.text="This item cannot be sold from Equipped right now."
+		return
+	_hub_sale_quote=quote
+	_hub_sale_token=RefCounted.new()
+	_hub_sale_dialog=ConfirmationDialog.new()
+	_hub_sale_dialog.title="Sell %s?"%item_name
+	ClubhouseTheme.confirmation(_hub_sale_dialog)
+	_hub_sale_dialog.dialog_text="Sell this copy for %d Cash?\nCash: %d → %d\nThis does not open Shop."%[quote.refund,quote.cash_before,quote.cash_after]
+	_hub_sale_dialog.get_ok_button().text="SELL"
+	var token: RefCounted=_hub_sale_token
+	_hub_sale_dialog.confirmed.connect(_confirm_hub_sale.bind(token),CONNECT_ONE_SHOT)
+	_hub_sale_dialog.canceled.connect(_dismiss_hub_sale,CONNECT_ONE_SHOT)
+	add_child(_hub_sale_dialog)
+	_hub_sale_dialog.popup_centered(Vector2i(440,200))
+	_hub_sale_dialog.get_cancel_button().grab_focus()
+
+func _cancel_hub_sale() -> void:
+	_hub_sale_token=null
+	_hub_sale_quote={}
+	if is_instance_valid(_hub_sale_dialog):
+		_hub_sale_dialog.hide()
+		_hub_sale_dialog.queue_free()
+	_hub_sale_dialog=null
+
+func _dismiss_hub_sale() -> void:
+	_cancel_hub_sale()
+	if shade.visible: close_button.grab_focus()
+
+func _confirm_hub_sale(token: RefCounted) -> void:
+	if not is_instance_valid(_hub_sale_dialog) or token!=_hub_sale_token: return
+	_hub_sale_dialog.hide()
+	app.call("confirm_dynasty_hub_sale",self,token)
+	# A failed app-side gate must not leave a stale confirmation armed.
+	if _hub_sale_token==token: _cancel_hub_sale()
+
+func _take_hub_sale_confirmation(token: RefCounted) -> Dictionary:
+	if token==null or token!=_hub_sale_token or not _binding() or _hub_sale_quote.is_empty() \
+			or not is_instance_valid(_hub_sale_dialog) or _hub_sale_dialog.visible: return {}
+	var action: Dictionary={"bytes":_bytes.duplicate(),"quote":_hub_sale_quote.duplicate(true)}
+	_cancel_hub_sale()
+	return action
 
 func _select(key: String) -> void:
 	if not shade.visible or not _binding(): return

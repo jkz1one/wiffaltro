@@ -6228,6 +6228,38 @@ func commit_inventory(_command: Dictionary) -> bool:
 	# Full menu/paused resale remains planned; never dispatch legacy persistence.
 	return false
 
+# Keep the native writer inaccessible to Equipped until the positive
+# paid-save confirm/reopen path has passed with the same checked package.
+const DYNASTY_HUB_SALE_ENABLED: bool = false
+
+func dynasty_hub_sale_available(ui: SeasonLoadoutUI) -> bool:
+	return DYNASTY_HUB_SALE_ENABLED and is_instance_valid(ui) and ui.get_script()==Loadout \
+		and _loadout_modal==ui and ui.shop==null and not is_instance_valid(lab) \
+		and career_owner!=null and career_owner.active=="dynasty" and career_owner.session==season \
+		and loadout_allowed(ui)
+
+func dynasty_hub_sale_quote(ui: SeasonLoadoutUI,receipt: String) -> Dictionary:
+	if not dynasty_hub_sale_available(ui) or not _owned(): return {}
+	return Store.dynasty_hub_sale_quote(career_owner,receipt)
+
+func confirm_dynasty_hub_sale(ui: SeasonLoadoutUI,confirmation: RefCounted) -> void:
+	if not dynasty_hub_sale_available(ui): return
+	var action: Dictionary=ui.call("_take_hub_sale_confirmation",confirmation)
+	if action.is_empty() or action.bytes!=saved_bytes: return
+	ui.close(false)
+	var ticket: RefCounted=Store.prepare_dynasty_hub_sale(self,action.bytes,action.quote)
+	if ticket==null:
+		notice=Store.last_error if not Store.last_error.is_empty() else "Sale not saved. Your item and Cash are unchanged."
+		show_season()
+		return
+	var envelope: RefCounted=Store.prepared_candidate(ticket)
+	if envelope==null: return
+	var sold: SeasonState=envelope.session
+	_retain_prepared(ticket,envelope,action.bytes)
+	if retained==null and season==sold:
+		notice="Sale saved. %d Cash."%int(action.quote.cash_after)
+		show_season()
+
 func loadout_allowed(ui: SeasonLoadoutUI) -> bool:
 	if base_archive_qualification_view() or not _scope(): return false
 	if ui == null or _busy or Store.saving or retained != null or is_instance_valid(ai_runner): return false
