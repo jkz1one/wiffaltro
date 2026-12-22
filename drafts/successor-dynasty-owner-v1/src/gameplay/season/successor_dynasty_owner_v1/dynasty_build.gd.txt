@@ -119,7 +119,39 @@ func _fork() -> SeasonBuild:
 
 
 
+# Hub resale is not the live inventory dialect or an implicit Shop opening.
+# Retain the ordinary paid-receipt sale terms for gear and sponsors only.
+# The installed owner must independently authorize any write.
+const HUB_SALE_OP: String = "dynasty_hub_sale_v1"
+
+func _hub_sale(command: Dictionary) -> String:
+	if not LeagueRules.dynasty(_league_rules) or _market!=0 or not _keys(command,["receipt"]) \
+			or command.id!="dynasty-hub-sale:%d"%revision() or not command.receipt is String:
+		return "Review the exact owned copy between games."
+	var view: Dictionary=_bank.view()
+	if view.rewards.is_empty() or pack_pending() or not _match_inventory.is_empty():
+		return "Review the sale after the current game is settled."
+	for game: Variant in _pregames:
+		if not view.rewards.has(str(int(game))):
+			return "A started game still owns this loadout."
+	var owned: Dictionary=SeasonOwnership._owned(view,command.receipt)
+	match owned.get("kind",""):
+		"gear":
+			var sale: Dictionary=_bank.commit({"id":"dynasty-hub-gear-sale:%d"%revision(),
+				"rev":_bank.revision(),"op":"sell","receipt":command.receipt,"discard":[]})
+			if not sale.ok: return sale.error
+			if _visit.get("open",false): SeasonReclamation.sold(self,owned)
+			else: _used_gear.erase(command.receipt)
+			return ""
+		"sponsor":
+			var translated: Dictionary=command.duplicate(true)
+			translated.op="sponsor_sell"
+			return SeasonSponsorPurchase.commit(self,translated)
+	return "Choose eligible owned Gear or a sponsor."
+
 func _apply(command: Dictionary) -> String:
+	if str(command.get("op","")) == HUB_SALE_OP:
+		return _hub_sale(command)
 	if str(command.get("op","")) == "exotic_admit":
 		if pack_pending(): return "Choose or skip the open pack before leaving or doing other shopping."
 		return preload("exotic_access.gd").settle(self,command)
