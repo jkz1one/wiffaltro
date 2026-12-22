@@ -1,20 +1,26 @@
 #define _GNU_SOURCE
+#define _DARWIN_C_SOURCE
 #include <assert.h>
 #include <string.h>
 #include <sys/file.h>
+#include <unistd.h>
+
+/* Test-only failure injection, no platform-specific linker wrapping. */
+static int test_fsync(int fd);
+#define fsync test_fsync
 #include "../../successor_career_recovery_linux.h"
+#undef fsync
 
 static const char token[] = "00112233445566778899aabbccddeeff";
 static const char qhead[] = "wiffaltro-recovery-00112233445566778899aabbccddeeff-primary.stage";
 static bool fail_directory_sync;
-int __real_fsync(int fd);
-int __wrap_fsync(int fd) {
+static int test_fsync(int fd) {
     struct stat st;
     if (fail_directory_sync && fstat(fd, &st) == 0 && S_ISDIR(st.st_mode)) {
         errno = EIO;
         return -1;
     }
-    return __real_fsync(fd);
+    return fsync(fd);
 }
 
 static const char qback[] = "wiffaltro-recovery-00112233445566778899aabbccddeeff-backup.stage";

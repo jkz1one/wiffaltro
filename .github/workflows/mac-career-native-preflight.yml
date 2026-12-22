@@ -1,0 +1,55 @@
+name: Mac Career native filesystem preflight
+
+on:
+  push:
+    branches: [backup/recovered-r6-source-20261116]
+    paths: [.github/workflows/mac-career-native-preflight.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiffaltro-mac-career-native-preflight
+  cancel-in-progress: true
+
+jobs:
+  filesystem:
+    if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116'
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - name: Fetch exact public source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q
+          git remote add origin https://github.com/jkz1one/wiffaltro.git
+          git fetch --no-tags --depth 1 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Native lease and recovery with disposable empty test data
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          mkdir -m 700 "$w/fixture"
+          cc -std=c17 -Wall -Wextra -Werror -Wconversion -pedantic -O2             tools/qa/career_record_lease/probe.c tools/native/career/record_lease.c -o "$w/lease"
+          "$w/lease"
+          cc -std=c17 -Wall -Wextra -Werror -Wconversion -pedantic -O2             tools/qa/interrupted_career_save/quarantine_test.c -o "$w/recovery"
+          "$w/recovery" "$w/fixture"
+      - name: Compile both Mac architecture slices of the native Career core
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          for arch in arm64 x86_64; do
+            xcrun --sdk macosx clang -arch "$arch" -mmacosx-version-min=11.0               -dynamiclib -std=c17 -Wall -Wextra -Werror -Wconversion -pedantic -O2               tools/native/career/{record_lease,recovery_command,worker_lifetime}.c               -o "$w/$arch.dylib"
+          done
+          xcrun lipo -create "$w/arm64.dylib" "$w/x86_64.dylib" -output "$w/universal.dylib"
+          xcrun lipo -verify_arch arm64 x86_64 "$w/universal.dylib"
+          echo "MAC_NATIVE_CAREER_CORE_UNIVERSAL_PASS"

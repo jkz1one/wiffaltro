@@ -40,7 +40,7 @@ From the repository root, pass a new disposable fixture directory of mode
 work=$(mktemp -d)
 mkdir -m 700 "$work/fixture"
 cc -std=c17 -Wall -Wextra -Werror -Wconversion -pedantic -O2 \
-  tools/qa/interrupted_career_save/quarantine_test.c -Wl,--wrap=fsync \
+  tools/qa/interrupted_career_save/quarantine_test.c \
   -o "$work/check"
 "$work/check" "$work/fixture"
 ```
