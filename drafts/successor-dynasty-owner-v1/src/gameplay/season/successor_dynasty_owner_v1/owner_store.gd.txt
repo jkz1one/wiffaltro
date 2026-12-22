@@ -29792,7 +29792,37 @@ static func _write_installed_earned_dynasty_third_shop(source: Dictionary,expect
 	if not view.is_empty(): _refresh_dynasty_checkpoint_after_commit(staged.bytes)
 	return view
 
+# A hub quote is derived against an already verified live paid save, never by
+# opening Shop. The token can only be consumed by the App that confirmed it.
+static func _installed_earned_dynasty_sale_source(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or _ticket!=null or expected.is_empty() \
+			or app.saved_bytes!=expected or app.installed_dugout_d1_draft.get("bytes")!=expected \
+			or app.installed_dugout_d1_draft.get("state") not in ["dynasty_paid","dynasty_postseason_ready"] \
+			or app.season!=null or app.retained!=null or is_instance_valid(app._installed_dugout_d1_shop) \
+			or is_instance_valid(app._loadout_modal) or not app._exit_mode.is_empty() \
+			or app.menu==null or not app.menu.visible or app.menu.page!="home": return {}
+	var market:=_installed_dugout_d1_shop_source(expected)
+	if not market.get("dynasty",false) or market.session.build._visit.open: return {}
+	return market
+
+static func commit_installed_earned_dynasty_hub_sale(app: Variant,expected: PackedByteArray,token: RefCounted) -> Dictionary:
+	if token==null or not _installed_dugout_d1_entry_app(app) or not app.has_method("_take_installed_dynasty_sale"): return {}
+	var quote: Dictionary=app.call("_take_installed_dynasty_sale",expected,token)
+	if quote.is_empty() or not Codec.primitive(quote) or not quote.get("receipt") is String: return {}
+	var market:=_installed_earned_dynasty_sale_source(app,expected)
+	if market.is_empty(): return {}
+	var proposal:=_dynasty_hub_sale_session_candidate(market.session,quote.receipt)
+	if proposal.is_empty() or not Codec.same(proposal.quote,quote): return {}
+	return _write_installed_earned_dynasty_shop(market,expected,proposal.command).get("view",{})
+
+static func _installed_earned_dynasty_transaction_view(view: Dictionary,hub: bool) -> Dictionary:
+	# A successful sale stays outside Shop. Do not ask the Shop-only reply
+	# to materialize it: that helper requires an opened visit.
+	return ({} if view.is_empty() else {"view":view}) if hub else _installed_dugout_d1_shop_view(view)
+
+
 static func _write_installed_earned_dynasty_shop(shop_source: Dictionary,expected: PackedByteArray,command: Dictionary) -> Dictionary:
+	var hub: bool=command.get("op")=="dynasty_hub_sale_v1"
 	var source: Dictionary=shop_source.source
 	var carried: bool=shop_source.get("carried",false)
 	var third: bool=shop_source.get("third",false)
@@ -29812,20 +29842,20 @@ static func _write_installed_earned_dynasty_shop(shop_source: Dictionary,expecte
 			var bracket: Array=source.dynasty_third.get("playoffs",[]).duplicate(true)
 			if bracket.size()!=1 or bracket.back().shop.size()>=128: return {}
 			bracket.back().shop.append(command.duplicate(true))
-			return _installed_dugout_d1_shop_view(_write_installed_earned_dynasty_third_regular(source,expected,image,source.dynasty_third.regular,bracket))
-		return _installed_dugout_d1_shop_view(_write_installed_earned_dynasty_third_shop(source,expected,image,command))
+			return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_third_regular(source,expected,image,source.dynasty_third.regular,bracket),hub)
+		return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_third_shop(source,expected,image,command),hub)
 	if carried:
 		if candidate.phase==SeasonState.Phase.FINAL:
 			var playoffs: Array=source.dynasty_next.get("playoffs",[]).duplicate(true)
 			if playoffs.size()!=1 or playoffs.back().shop.size()>=128: return {}
 			playoffs.back().shop.append(command.duplicate(true))
-			return _installed_dugout_d1_shop_view(_write_installed_earned_dynasty_second_playoffs(source,expected,image,playoffs))
+			return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_second_playoffs(source,expected,image,playoffs),hub)
 		if candidate.phase not in [SeasonState.Phase.REGULAR,SeasonState.Phase.SEMIFINAL]: return {}
 		if candidate.round_index>1:
 			var regular: Array=source.dynasty_next.get("regular",[]).duplicate(true)
 			if regular.size()!=candidate.round_index-1 or regular.back().shop.size()>=128: return {}
 			regular.back().shop.append(command.duplicate(true))
-			return _installed_dugout_d1_shop_view(_write_installed_earned_dynasty_second_regular(source,expected,image,regular,command))
+			return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_second_regular(source,expected,image,regular,command),hub)
 		var value: Dictionary=Owner._bytes_value(expected)
 		if not Codec.whole(value.get("version"),16,17): return {}
 		var history: Array=first_shop.duplicate(true)
@@ -29833,20 +29863,20 @@ static func _write_installed_earned_dynasty_shop(shop_source: Dictionary,expecte
 		value.version=17
 		value.current.dynasty_next.season=image
 		value.current.dynasty_next.shop=history
-		return _installed_dugout_d1_shop_view(_commit_installed_earned_dynasty_second(source,expected,value,command))
+		return _installed_earned_dynasty_transaction_view(_commit_installed_earned_dynasty_second(source,expected,value,command),hub)
 	if candidate.phase==SeasonState.Phase.FINAL:
 		var bracket: Array=source.dynasty_playoffs.duplicate(true)
 		if bracket.size()!=1 or bracket.back().shop.size()>=128: return {}
 		bracket.back().shop.append(command.duplicate(true))
-		return _installed_dugout_d1_shop_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,13,source.dynasty_shop,source.dynasty_regular,bracket))
+		return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,13,source.dynasty_shop,source.dynasty_regular,bracket),hub)
 	if candidate.round_index>1:
 		var rounds: Array=source.dynasty_regular.duplicate(true)
 		if rounds.size()!=candidate.round_index-1 or rounds.back().shop.size()>=128: return {}
 		rounds.back().shop.append(command.duplicate(true))
-		return _installed_dugout_d1_shop_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,12,source.dynasty_shop,rounds))
+		return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,12,source.dynasty_shop,rounds),hub)
 	var history: Array=source.dynasty_shop.duplicate(true)
 	history.append(command.duplicate(true))
-	return _installed_dugout_d1_shop_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,10,history))
+	return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,10,history),hub)
 
 static func _write_installed_earned_dynasty_progress(source: Dictionary,expected: PackedByteArray,
 		candidate: SeasonState,image: Dictionary,version: int,history: Array,regular: Array=[],playoffs: Array=[]) -> Dictionary:
