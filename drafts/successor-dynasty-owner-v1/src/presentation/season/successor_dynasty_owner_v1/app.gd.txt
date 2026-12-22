@@ -4560,6 +4560,51 @@ const INSTALLED_SHOP_PAID: Array[String]=["paid","dugout_d4_retry_next_opening_p
 	"equipment_paid","earnings_paid","equipment_d1_paid","equipment_d4_opening_paid","equipment_d4_second_paid","equipment_d4_regular_paid","equipment_d3_opening_paid","equipment_d3_game_two_paid","equipment_d3_later_paid","equipment_d2_opening_paid","equipment_d2_game_two_paid","equipment_d2_later_ready","scramble_paid","doubleheader_paid","scramble_next_opening_paid","scramble_next_round_two_paid","scramble_next_regular_paid",
 	"standard_d1_round_three_paid","standard_d1_regular_shop","standard_d1_regular_paid","standard_d2_round_two_paid","standard_d2_regular_paid","standard_d3_paged_regular_paid"]
 
+# The earned hub has no live app.season outside Shop. Keep its
+# separate confirmation disabled until a paid installed round trip passes.
+const INSTALLED_DYNASTY_EQUIPPED_ENABLED: bool=false
+var _installed_dynasty_sale_quote: Dictionary={}
+var _installed_dynasty_sale_ticket: RefCounted
+
+func installed_dynasty_equipped_enabled() -> bool:
+	return INSTALLED_DYNASTY_EQUIPPED_ENABLED
+
+func installed_dynasty_sale_rows(expected: PackedByteArray) -> Array[Dictionary]:
+	var rows: Array[Dictionary]=[]
+	if not INSTALLED_DYNASTY_EQUIPPED_ENABLED or _busy or installed_dugout_d1_reading() \
+			or not _lifecycle_action.is_empty(): return rows
+	var market:=Store._installed_earned_dynasty_sale_source(self,expected)
+	if market.is_empty(): return rows
+	var session: SeasonState=market.session
+	var owned: Dictionary=session.build._bank.view()
+	for item: Dictionary in owned.gear.values()+owned.sponsors:
+		var receipt: String=str(item.get("id",""))
+		var proposal:=Store._dynasty_hub_sale_session_candidate(session,receipt)
+		if not proposal.is_empty(): rows.append(proposal.quote)
+	return rows
+
+func request_installed_dynasty_sale(expected: PackedByteArray,receipt: String) -> void:
+	if not is_instance_valid(_lifecycle_dialog) or _lifecycle_dialog.visible: return
+	for quote: Dictionary in installed_dynasty_sale_rows(expected):
+		if quote.receipt!=receipt: continue
+		_installed_dynasty_sale_quote=quote.duplicate(true)
+		_lifecycle_bytes=expected.duplicate()
+		_lifecycle_action="installed_dynasty_equipped_sale"
+		_lifecycle_dialog.title="Sell this equipped copy?"
+		_lifecycle_dialog.dialog_text="Refund %d Season Cash (%d → %d). This does not open Shop."%[quote.refund,quote.cash_before,quote.cash_after]
+		_installed_workshop_ok_text=_lifecycle_dialog.get_ok_button().text
+		_lifecycle_dialog.get_ok_button().text="Sell copy"
+		_lifecycle_dialog.popup_centered(Vector2i(560,220))
+		_lifecycle_dialog.get_cancel_button().grab_focus()
+		return
+
+func _take_installed_dynasty_sale(expected: PackedByteArray,token: RefCounted) -> Dictionary:
+	if not INSTALLED_DYNASTY_EQUIPPED_ENABLED or token==null or token!=_installed_dynasty_sale_ticket: return {}
+	_installed_dynasty_sale_ticket=null
+	var quote: Dictionary=_installed_dynasty_sale_quote.duplicate(true)
+	_installed_dynasty_sale_quote={}
+	return quote if expected==saved_bytes and _lifecycle_action.is_empty() else {}
+
 func installed_dugout_d1_shop_window(window: Node) -> bool:
 	return is_instance_valid(window) and window==_installed_dugout_d1_shop and window.get_parent()==menu \
 		and installed_dugout_d1_draft.get("state") in INSTALLED_SHOP_PAID and career_owner==null and season!=null
@@ -5701,7 +5746,9 @@ func request_lifecycle(action: String) -> void:
 		_lifecycle_dialog.dialog_text="Close this completed season and bank its verified career contribution once? The saved season remains available for review or Return. No next season or Dynasty decay occurs."
 	_lifecycle_dialog.popup_centered(Vector2i(640,240));_lifecycle_dialog.get_cancel_button().grab_focus()
 func _cancel_lifecycle() -> void:
-	var chair: bool=_lifecycle_action in ["installed_workshop_chair","installed_workshop_extra","installed_workshop_sign","installed_workshop_flag","installed_workshop_flag_place","installed_workshop_yard_pole"]
+	_installed_dynasty_sale_quote={}
+	_installed_dynasty_sale_ticket=null
+	var chair: bool=_lifecycle_action in ["installed_workshop_chair","installed_workshop_extra","installed_workshop_sign","installed_workshop_flag","installed_workshop_flag_place","installed_workshop_yard_pole","installed_dynasty_equipped_sale"]
 	_lifecycle_action="";_lifecycle_owner=null;_lifecycle_season=null;_lifecycle_bytes=PackedByteArray()
 	_lifecycle_scout=""
 	_installed_flag_site=""
@@ -5711,6 +5758,25 @@ func _cancel_lifecycle() -> void:
 		if chair: _lifecycle_dialog.get_ok_button().text=_installed_workshop_ok_text
 func _confirm_lifecycle() -> void:
 	var action: String=_lifecycle_action
+	if action=="installed_dynasty_equipped_sale":
+		var expected:=_lifecycle_bytes.duplicate()
+		var quote:=_installed_dynasty_sale_quote.duplicate(true)
+		_cancel_lifecycle()
+		if not INSTALLED_DYNASTY_EQUIPPED_ENABLED or quote.is_empty() or expected!=saved_bytes: return
+		var ticket:=RefCounted.new()
+		_installed_dynasty_sale_ticket=ticket
+		_installed_dynasty_sale_quote=quote
+		_busy=true
+		var view:=Store.commit_installed_earned_dynasty_hub_sale(self,expected,ticket)
+		_busy=false
+		_installed_dynasty_sale_ticket=null
+		_installed_dynasty_sale_quote={}
+		if view.is_empty(): notice="Sale not confirmed. Use Continue to check your saved career."
+		else:
+			_open_installed_dugout_d1(view)
+			notice="Sale saved. %d Season Cash."%int(view.cash)
+		show_season()
+		return
 	if action=="copy_legacy_standard":
 		var offer:=_standard_legacy_selected
 		_cancel_lifecycle()
