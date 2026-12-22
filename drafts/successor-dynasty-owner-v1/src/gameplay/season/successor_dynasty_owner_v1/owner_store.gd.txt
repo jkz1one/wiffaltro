@@ -592,7 +592,19 @@ static func _read_common_slot(flat: bool, recovery_expected: PackedByteArray=Pac
 		if bytes.is_empty():
 			last_error="This file is not a verified installed career. No files were changed."
 			return null
-	var season: RefCounted=_checked_common_candidate(flat,bytes,recovery_expected)
+	var d4_candidate: Dictionary={}
+	var d4_pins:=PackedStringArray()
+	if not flat and recovery_expected.is_empty() and _installed_dugout_d1_lane():
+		var parsed: Variant=Owner._bytes_value(bytes)
+		if _sponsor_d4_retry_paid_shape(parsed):
+			d4_candidate=parsed
+			d4_pins=_standard_scramble_snapshot_inventory()
+	var season: RefCounted=null
+	if not d4_pins.is_empty():
+		season=_sponsor_d4_retry_paid_checkpoint(bytes,d4_candidate,d4_pins)
+	var strict_read: bool=season==null
+	if strict_read:
+		season=_checked_common_candidate(flat,bytes,recovery_expected)
 	if season==null: return null
 	var snapshot: Dictionary = RawGuard.capture(season)
 	if snapshot.is_empty() or raw() != bytes:
@@ -608,7 +620,60 @@ static func _read_common_slot(flat: bool, recovery_expected: PackedByteArray=Pac
 		# including its archive. The Linux child can be stopped on a large
 		# closed save; its serial fallback can establish the same proof.
 		_remember_strict_sponsorship_d1_close(season,bytes)
+		if strict_read and not d4_pins.is_empty():
+			_remember_sponsor_d4_retry_paid_checkpoint(season,bytes,d4_pins)
 	return season
+
+# Exact revision only. These files are disposable proof, never save data.
+const SPONSOR_D4_RETRY_PAID_MARKER: String="sponsor-d4-retry-paid-proof-v1"
+const SPONSOR_D4_RETRY_PAID_DOMAIN: String="wiffaltro:sponsor-d4-retry-paid-checkpoint:v1"
+
+
+static func _sponsor_d4_retry_paid_shape(value: Variant) -> bool:
+	if not value is Dictionary or value.get("active")!="ordinary" \
+			or not value.get("ordinary_state") is Dictionary or not value.get("ordinary") is Dictionary:
+		return false
+	var state: Dictionary=value.ordinary_state
+	var transition: Variant=state.get("last_transition")
+	if state.get("status")!="active" or not transition is Dictionary \
+			or transition.get("kind")!=Owner.Common.SPONSOR_D4_RETRY_TRANSITION \
+			or not Owner.Common.sponsorship_d4_archive_envelope(state.get("archive"),transition):
+		return false
+	var ordinary: Dictionary=value.ordinary
+	return _earned_paid_marker_shape(ordinary,1) \
+		and ordinary.state.get("phase")==SeasonState.Phase.REGULAR \
+		and ordinary.state.get("round_index")==1 \
+		and Codec.same(ordinary.state.get("league_rules"),LeagueRules.capture_tier("sponsorship",4))
+
+
+static func _sponsor_d4_retry_paid_checkpoint(
+		expected: PackedByteArray,value: Dictionary,pages: PackedStringArray) -> RefCounted:
+	if not _installed_dugout_d1_lane() or not _sponsor_d4_retry_paid_shape(value): return null
+	var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,
+		SPONSOR_D4_RETRY_PAID_DOMAIN,128,expected,pages)
+	if marker!=SPONSOR_D4_RETRY_PAID_MARKER.to_utf8_buffer(): return null
+	var native:=Owner._restore_canonical(value)
+	if native==null or not Owner.Common.sponsorship_d4_regular_scope(native.owner) \
+			or not _starter_owner_allowed(native.owner) or not _matches(expected) \
+			or _standard_scramble_snapshot_inventory()!=pages: return null
+	return native.owner
+
+
+static func _remember_sponsor_d4_retry_paid_checkpoint(
+		owner: RefCounted,expected: PackedByteArray,pages: PackedStringArray) -> void:
+	# The caller inventoried the page directory before strict restore. Include
+	# every digest in the same inventory after it, not only the newest page.
+	# Extra unrelated pages may cause a conservative miss, never a relaxed read.
+	var still_current := func() -> bool:
+		return _installed_dugout_d1_lane() and _owner==owner and _owner_session==owner.session \
+			and expected==_owner_bytes and _matches(expected) \
+			and _standard_scramble_snapshot_inventory()==pages
+	if pages.is_empty() or not Owner.Common.sponsorship_d4_regular_scope(owner) \
+			or not still_current.call(): return
+	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,
+		SPONSOR_D4_RETRY_PAID_DOMAIN,128,expected,pages,SPONSOR_D4_RETRY_PAID_MARKER.to_utf8_buffer(),
+		still_current)
+
 
 # Diagnostic only: the ordinary reader must already have refused a checked
 # installed envelope. No previous catalog is accepted and no save is changed.
