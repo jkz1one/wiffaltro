@@ -152,6 +152,7 @@ static var _installed_dugout_d1_bound: Dictionary={}
 static var _academy_d1_bound: Dictionary={}
 static var _academy_d1_match: Dictionary={}
 static var _academy_d1_cpu: Dictionary={}
+static var _academy_d2_paid_read: Dictionary={}
 static var _academy_d2_match: Dictionary={}
 static var _academy_d2_cpu: Dictionary={}
 static var _dugout_d4_verified_carried_basis: Dictionary={}
@@ -1119,6 +1120,7 @@ static func _write_revision_matches(bytes: PackedByteArray,bounded: bool) -> boo
 	return same
 
 static func _invalidate() -> void:
+	_academy_d2_paid_read={}
 	_academy_d2_match={}
 	_academy_d1_bound={}
 	_academy_d1_match={}
@@ -3847,6 +3849,61 @@ static func _replay_academy_d2_regular(frame: Dictionary) -> Dictionary:
 		if not _academy_d2_replay_shop_at(frame,session): return {}
 	return {"session":session,"paid":true,"settle_ready":false,"next_cpu":{}}
 
+# Process-local acceleration for an already verified paid regular date.
+# Archive bytes still pass the normal immutable-member checks; no witness
+# can substitute for a first strict read or authenticate new history.
+static func _academy_d2_paid_archive_pins(frame: Dictionary) -> PackedStringArray:
+	var archive: Dictionary=frame.archive
+	var pins:=PackedStringArray()
+	for depth: int in range(ClubCareer.MAX_RUNS):
+		if not _academy_d2_repeat_archive(archive): break
+		var pin: String=archive.source.source_sha256
+		if pins.has(pin): return PackedStringArray()
+		var older: Variant=Owner._bytes_value(_read_academy_d2_repeat_page(archive))
+		if not _academy_d2_closed_shape(older): return PackedStringArray()
+		pins.append(pin)
+		archive=older.archive
+	if not Owner.Common.academy_d1_archive_reference(archive): return PackedStringArray()
+	var pin: String=archive.source.source_sha256
+	if pins.has(pin): return PackedStringArray()
+	pins.append(pin)
+	var older: Variant=Owner._bytes_value(_read_installed_academy_d1_source(archive))
+	if not _academy_d1_frame_shape(older): return PackedStringArray()
+	var history:=_academy_d1_history(older)
+	if history.is_empty() or not _academy_d1_predecessor_pages_present(history.older): return PackedStringArray()
+	for predecessor_pin: String in history.pins:
+		if pins.has(predecessor_pin): return PackedStringArray()
+		pins.append(predecessor_pin)
+	return pins
+
+static func _academy_d2_paid_copy(progress: Dictionary) -> Dictionary:
+	if not progress.get("paid",false) or progress.has("close") or progress.get("post_managed",false) \
+			or progress.get("cpu_post",false) or not progress.get("next_cpu",{}).is_empty() \
+			or not progress.get("session") is SeasonState: return {}
+	var current: SeasonState=progress.session
+	if current.phase!=SeasonState.Phase.REGULAR or current.round_index not in range(1,10) \
+			or current.career==null or _academy_forward_tier(current.career.start_basis)<2 \
+			or current.physical==null or current.physical.projecting or not current.physical.pending.is_empty(): return {}
+	var detached: SeasonState=current._fork_materialized_live(Adapter.Ordinary)
+	if detached==null: return {}
+	var result:=progress.duplicate(true)
+	result.session=detached
+	return result
+
+static func _remember_academy_d2_paid_read(progress: Dictionary) -> void:
+	# Called only with the strict reader's result or the saved write's
+	# already detached and checked candidate, after the slot readback.
+	_academy_d2_paid_read=_academy_d2_paid_copy(progress)
+
+static func _reuse_academy_d2_paid_read(expected: PackedByteArray,frame: Dictionary) -> Dictionary:
+	if _academy_d2_paid_read.get("bytes")!=expected: return {}
+	var pins:=_academy_d2_paid_archive_pins(frame)
+	if pins.is_empty() or pins!=_academy_d2_paid_read.get("pins") or not _matches(expected):
+		_academy_d2_paid_read={}
+		return {}
+	return _academy_d2_paid_copy(_academy_d2_paid_read)
+
+
 # Open only the exact installed bytes and independently reconstructed
 # archived Academy D1 title. A v2 held frame never displays provisional Cash.
 static func read_installed_academy_d2_opening_progress(expected: PackedByteArray) -> Dictionary:
@@ -3854,6 +3911,8 @@ static func read_installed_academy_d2_opening_progress(expected: PackedByteArray
 			or expected.size()>ACADEMY_D2_REGULAR_LIMIT or not _matches(expected): return {}
 	var frame: Variant=Owner._bytes_value(expected)
 	if not _academy_d2_progress_shape(frame): return {}
+	var retained:=_reuse_academy_d2_paid_read(expected,frame)
+	if not retained.is_empty(): return retained
 	var earned:=_academy_d2_archive_authority(frame)
 	if earned.is_empty() or not Codec.same(earned.basis,frame.basis) or not _matches(expected): return {}
 	var result:=_replay_academy_d2_progress(frame,earned.aggregate)
@@ -3861,6 +3920,7 @@ static func read_installed_academy_d2_opening_progress(expected: PackedByteArray
 	result.bytes=expected.duplicate()
 	result.credits=int(result.get("closed_credits",earned.aggregate.currency))
 	result.pins=earned.pins
+	_remember_academy_d2_paid_read(result)
 	return result
 
 # Advance only one native opening state. A managed result establishes the
@@ -4067,6 +4127,7 @@ static func _commit_academy_d2_verified_progress(expected: PackedByteArray,bytes
 	view.bytes=bytes
 	view.credits=credits
 	view.pins=pins
+	_remember_academy_d2_paid_read(view)
 	return {"outcome":"saved","view":view}
 
 # Use the existing integrated App identity check. Bind the exact authored
