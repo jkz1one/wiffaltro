@@ -88,3 +88,14 @@ and absence of a second action once placed. Its success marker is
 `WORKSHOP_FLAG_MENU_REFUSAL_PASS fabricated view only`.
 A genuinely eligible native purchase, placement, fresh restart and
 first home match are not established by this test.
+
+## Carried flag in a native match field
+
+The same synthetic probe now installs the exact restored paid flag in an
+isolated native match field at each authored site. It checks that each
+field gets one exact owned copy with the decorative-after-terminal
+collider, the existing chair and sign still mount, and the flag's shader
+state moves between plays but not during a pitch or live ball. The overlay
+is still refused for non-home and neutral fixtures. Success also prints
+WORKSHOP_FLAG_CARRIED_MATCH_FIELD_PASS. Headless scene validation is not
+a rendered check, an installed Career purchase, or a played rollover.
