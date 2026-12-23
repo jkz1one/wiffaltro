@@ -77,3 +77,16 @@ checks the awarded amount and title/D1 availability against the actual result,
 and verifies a repeat close is inert. It pauses at base-closed for an exact
 private backup. A loss cannot create a title or open D1. This is a QA-only
 compiled checkpoint; actual close must be verified during play.
+
+For a verified lost first Base season, use `retry-base` from the exact
+`base-closed` witness and acknowledgement. The actual normal Continue,
+next-season proposal, cancellation/confirmation, archived new draft, and
+four real offered picks are checked separately. Draft selection prefers
+control/velocity/break/stamina for slot 0 (starter), fielding for slot 1,
+and contact/power for the other slots. The actual offered players and
+ordinary seed are used; no ratings, seed, result, or title is injected.
+Pause at retry-proposal, retry-birth, retry-draft and later held/paid dates,
+including any exact required immutable archive member in the private
+backup. Do not include local cache keys or caches. Subsequent stages use
+the retry-prefixed witness labels and verified ordinal/seed. This is a
+compiled QA path, not proof of a retry title or D1 entry.
