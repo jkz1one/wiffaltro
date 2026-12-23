@@ -95,14 +95,22 @@ func _launch() -> void:
 	var wait_save:=Time.get_ticks_msec()+5000
 	while save==null and Time.get_ticks_msec()<wait_save:
 		await get_tree().process_frame
-		save=_button(app,"SAVE COMPLETED GAME")
-	if not _check(save!=null,"visible Save missing; busy=%s paused=%s control=%s mode=%s"%[
-		app._busy,get_tree().paused,app._continue.visible,lab._match_presentation_director.mode]): return
-	print("MAC_QA_MATCH_SAVE_VISIBLE")
+		var control: Button=app._continue
+		if is_instance_valid(control) and control.is_visible_in_tree() and not control.disabled:
+			save=control
+	# The inherited match opener uses CONTINUE; the Career-specific opener
+	# uses SAVE COMPLETED GAME. Target the exact result control, not another
+	# button with a matching caption.
+	if not _check(save!=null and save.text in ["CONTINUE","SAVE COMPLETED GAME"] and save.pressed.is_connected(Callable(app,"finish_game")),
+		"visible linked Save missing; busy=%s paused=%s control=%s caption=%s mode=%s"%[
+		app._busy,get_tree().paused,app._continue.visible,app._continue.text,lab._match_presentation_director.mode]): return
+	print("MAC_QA_MATCH_SAVE_VISIBLE ",save.text)
 	# Let the production Save handler capture and validate the report once.
-	# The valid evidence schema varies with the authored season format.
+	# Start the clock before the signal; synchronous work runs inside emit().
+	var save_started:=Time.get_ticks_msec()
 	save.pressed.emit()
 	if not _check(await _wait_idle(app,45000),"managed Save did not finish"): return
+	print("MAC_QA_MATCH_SAVE_MS ",Time.get_ticks_msec()-save_started)
 	var human: Array=app.season.physical.pending.get("human",[])
 	if not _check(human.size()>=12 and ClubCareer.same(displayed,human.slice(0,3)),
 		"normal Save did not retain shown score; scope=%s field=%s format=%d notice=%s"%[
