@@ -114,12 +114,53 @@ static func dynasty_draft_from_common_bytes(source: PackedByteArray,picks: Array
 	result["ordinary"]=carrier.session
 	return result
 
+# Compact Equipment has its own authenticated native close, not a Common-v4
+# image. Derive a typed origin projection from that exact verified fold.
+# This pure candidate is not an installed writer or proof of archive custody.
+static func dynasty_draft_from_equipment_verified(value: Dictionary,ordinary: SeasonState,before: Dictionary,picks: Array) -> Dictionary:
+	if ordinary==null or before.is_empty() or picks.size()>4: return {}
+	var api:=Archive._owner()
+	var named: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/earned_named_base.gd")
+	if value.get("kind")!=named.EQUIPMENT_D3_DRAFT or not value.get("managed_close") is Dictionary \
+			or ordinary.phase!=SeasonState.Phase.COMPLETE or ordinary.champion!=0 or ordinary.results.size()!=33 \
+			or not named.verified_equipment_d3_managed_close(value,ordinary,before): return {}
+	var close: Dictionary=value.managed_close
+	var parent: Dictionary=value.descriptor.basis
+	var count: int=int(parent.ordinal)
+	if count<4 or count>ClubCareer.MAX_RUNS or close.aggregate.closed!=count \
+			or close.award.get("finish")!="champion" or close.aggregate.titles.get("equipment:3")!=true \
+			or not preload("res://src/gameplay/season/league_unlocks.gd").from_titles(close.aggregate.titles).has("dynasty"): return {}
+	var id: String=close.id
+	var seed_value: int=("dynasty:first:"+id).hash() & 0x7fffffff
+	var starts: Script=api.Adapter.OrdinaryRuntime.CommonStart
+	var projection: Dictionary=api.Common.projection_from(close.aggregate,parent)
+	var rights: Dictionary=starts.make(seed_value,parent.lineage,1,count,Life.digest(close.aggregate),projection)
+	var basis: Dictionary=api.Codec.CommonBirth.make(seed_value,rights)
+	var result:=_dynasty_draft_from_basis(basis,id,picks)
+	if result.is_empty(): return {}
+	var image: Dictionary=api.Adapter.Ordinary.capture(ordinary)
+	if image.is_empty(): return {}
+	# Native compact receipt's terminal digest is retained as its source;
+	# do not pretend the compact record was a Common owner save.
+	var common: Dictionary={"version":1,"baseline":{"dynasty_closed":0,"ledger_sha256":Life.digest({})},
+		"sequence":count,"cursors":{"ordinary":count,"dynasty":0},"aggregate":close.aggregate.duplicate(true),
+		"last_fold":{"id":id,"side":"ordinary","ordinal":count,"sequence":count,"source":close.terminal_sha256,
+			"aggregate_sha256":Life.digest(close.aggregate),"receipt":close.award.duplicate(true)}}
+	result["origin"]={"kind":"dynasty-equipment-origin-projection-v1","ordinary":image,"common":common,
+		"ordinary_state":{"ordinal":count,"last_close":{"id":id}},"compact_sha256":Life.digest(value)}
+	result["ordinary"]=ordinary
+	return result
+
 static func _dynasty_draft_from_carrier(carrier: RefCounted,picks: Array) -> Dictionary:
 	var api:=Archive._owner()
 	var id: String=carrier.ordinary_state.last_close.id
 	var seed_value: int=("dynasty:first:"+id).hash() & 0x7fffffff
 	var basis: Dictionary=api.Common.dynasty_birth_basis(carrier,seed_value)
-	if basis.is_empty(): return {}
+	return _dynasty_draft_from_basis(basis,id,picks)
+
+static func _dynasty_draft_from_basis(basis: Dictionary,id: String,picks: Array) -> Dictionary:
+	var api:=Archive._owner()
+	if basis.is_empty() or picks.size()>4: return {}
 	var dynasty: SeasonState=api.Session.create_common_birth(basis)
 	if dynasty==null or dynasty.phase!=SeasonState.Phase.DRAFT or not dynasty.picks.is_empty() \
 			or not dynasty.results.is_empty() or not api.Codec.same(dynasty.career.start_basis,basis): return {}

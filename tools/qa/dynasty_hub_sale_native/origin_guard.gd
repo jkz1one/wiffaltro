@@ -42,4 +42,8 @@ func _ready() -> void:
 		get_tree().quit(5)
 		return
 	print("DYNASTY_COMMON_WRITER_CLOSED_GATE_PASS")
+	if not Birth.dynasty_draft_from_equipment_verified(loaded,null,{},[]).is_empty() or FileAccess.get_sha256(Store.PATH)!=hash:
+		get_tree().quit(5)
+		return
+	print("DYNASTY_EQUIPMENT_ORIGIN_UNPROVEN_REFUSAL_PASS")
 	get_tree().quit()
