@@ -21,3 +21,10 @@ submission, and verifies the exact one-time refund without a Shop open.
 The `cold` argument verifies the resulting pair, money and absence of the
 sold receipt in a fresh process. None of these private development tests
 grant earned installed admission or justify enabling production gates alone.
+
+For the separate common-owner origin candidate, copy `origin_guard.gd` and
+`origin_guard.tscn` into the same disposable project under `qa_hub/`. Launch the
+scene against the exact previously generated private Dynasty profile. It
+checks malformed or non-ordinary sources cannot issue a new birth and leaves
+the existing bytes untouched. This is negative qualification only; the
+installed origin routing and a genuine closed tier-3 title remain required.

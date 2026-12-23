@@ -85,6 +85,36 @@ static func dynasty_draft_from_verified(current: Dictionary, head: Dictionary, o
 	carrier.session=ordinary
 	carrier.ordinary_state=current.ordinary_state.duplicate(true)
 	carrier.common=current.common.duplicate(true)
+	var result:=_dynasty_draft_from_carrier(carrier,picks)
+	if result.is_empty(): return {}
+	result["source_head_sha256"]=Archive._hash(Archive._wire(head))
+	return result
+
+# Common v4 origins use the existing strict native archive replay instead of
+# inventing a Dugout journal. This derives a candidate, not writer authority.
+# The installed writer must independently pin these exact bytes and history.
+static func dynasty_draft_from_common_bytes(source: PackedByteArray,picks: Array) -> Dictionary:
+	var api:=Archive._owner()
+	if source.is_empty() or source.size()>64*1024*1024 or picks.size()>4: return {}
+	var value: Variant=api._bytes_value(source)
+	if not value is Dictionary or value.get("format")!=api.FORMAT or value.get("version")!=4 \
+			or value.get("active")!="ordinary" or value.get("dynasty")!={} \
+			or not value.get("ordinary_state") is Dictionary or value.ordinary_state.get("status")!="closed": return {}
+	var carrier: RefCounted=api.restore(value)
+	if carrier==null or carrier.session==null or carrier.active!="ordinary" \
+			or not carrier.paused.is_empty() or not api._missing_dynasty(carrier) \
+			or carrier.ordinary_state.get("status")!="closed" or carrier.ordinary_state.get("proposal")!={} \
+			or carrier.ordinary_state.get("last_close",{}).get("reason")!="complete" \
+			or carrier.session.phase!=SeasonState.Phase.COMPLETE \
+			or carrier.common.cursors.dynasty!=0 or not api.Common.valid(carrier) \
+			or not preload("res://src/gameplay/season/league_unlocks.gd").from_titles(carrier.common.aggregate.titles).has("dynasty"): return {}
+	var result:=_dynasty_draft_from_carrier(carrier,picks)
+	if result.is_empty(): return {}
+	result["source_body_sha256"]=Archive._hash(source)
+	return result
+
+static func _dynasty_draft_from_carrier(carrier: RefCounted,picks: Array) -> Dictionary:
+	var api:=Archive._owner()
 	var id: String=carrier.ordinary_state.last_close.id
 	var seed_value: int=("dynasty:first:"+id).hash() & 0x7fffffff
 	var basis: Dictionary=api.Common.dynasty_birth_basis(carrier,seed_value)
@@ -100,7 +130,7 @@ static func dynasty_draft_from_verified(current: Dictionary, head: Dictionary, o
 	if dynasty.phase!=phase or not api.Codec.same(dynasty.picks,picks) or not dynasty.results.is_empty(): return {}
 	var image: Dictionary=api.Adapter.capture("dynasty",dynasty)
 	if image.is_empty(): return {}
-	return {"source_close":id,"source_head_sha256":Archive._hash(Archive._wire(head)),"basis":basis,"ledger":ledger,"dynasty":image,"season":dynasty}
+	return {"source_close":id,"basis":basis,"ledger":ledger,"dynasty":image,"season":dynasty}
 
 static func _prepare_next_checked(image: Dictionary, head: Dictionary, proven: SeasonState, tier: int) -> Dictionary:
 	if tier not in [2,3,4] or head.ordinal<tier or head.ordinal>=ClubCareer.MAX_RUNS \
