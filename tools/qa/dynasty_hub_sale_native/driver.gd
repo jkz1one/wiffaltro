@@ -140,6 +140,7 @@ func sale_stage(app: Variant) -> void:
 	var review:=button(app.loadout,"REVIEW SALE")
 	if not check(app.loadout.shade.visible and review!=null,"actual between-game sale action"): return
 	review.pressed.emit()
+	await get_tree().process_frame
 	var dialog: ConfirmationDialog=app.loadout._hub_sale_dialog
 	if not check(is_instance_valid(dialog) and dialog.visible and app.loadout._hub_sale_quote.receipt==receipt.id and int(app.loadout._hub_sale_quote.refund)==refund,"exact shown refund review"): return
 	dialog.canceled.emit()
@@ -148,6 +149,7 @@ func sale_stage(app: Variant) -> void:
 	review=button(app.loadout,"REVIEW SALE")
 	if not check(review!=null,"sale action remains after cancel"): return
 	review.pressed.emit()
+	await get_tree().process_frame
 	dialog=app.loadout._hub_sale_dialog
 	if not check(is_instance_valid(dialog) and dialog.visible,"fresh sale confirmation"): return
 	var token: RefCounted=app.loadout._hub_sale_token
