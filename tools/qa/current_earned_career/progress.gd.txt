@@ -1,0 +1,161 @@
+extends Node
+# Disposable installed current-rule QA, no draft or title injection.
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Adapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const MARKER="user://qa-current-earned-synthetic-only"
+const SEED=841736
+
+func check(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("CURRENT_EARNED_QA_FAIL ",label)
+		get_tree().quit(5)
+	return ok
+
+func pair() -> Array[String]:
+	return [FileAccess.get_sha256(Store.INSTALLED_PATH),FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")]
+
+func scores(s: SeasonState) -> Array:
+	var result: Array=[]
+	for row: Dictionary in s.results: result.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	return result
+
+func idle(app: Variant) -> bool:
+	var deadline:=Time.get_ticks_msec()+300000
+	while app._busy and Time.get_ticks_msec()<deadline:
+		await get_tree().process_frame
+	return not app._busy
+
+func button(root: Node,caption: String) -> Button:
+	if root is Button and root.text==caption and root.is_visible_in_tree() and not root.disabled: return root
+	for child: Node in root.get_children():
+		var found:=button(child,caption)
+		if found!=null:return found
+	return null
+
+func managed_held_once(app: Variant,index: int) -> bool:
+	if not check(app._owned() and app.season.round_index==index and app.season.physical.pending.is_empty(),"paid opening boundary"): return false
+	var cash_before: int=app.season.cash()
+	var play:=button(app,"PLAY NEXT GAME")
+	if not check(play!=null,"actual Play Next Game action"): return false
+	play.pressed.emit()
+	await get_tree().process_frame
+	var lab: PitchBatLab=app.lab
+	if not check(is_instance_valid(lab) and lab._match_state!=null,"managed current Dugout game opened"): return false
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay(): break
+		await get_tree().physics_frame
+	if not check(not lab._match_presentation_director.blocks_gameplay(),"intro handed back control"): return false
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=Adapter.fixtures("ordinary").seed_for(app.season,app.season.pending_fixture())
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	print("CURRENT_EARNED_QA_ROUND_STARTED ",index)
+	for frame: int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD: break
+	if not check(lab._match_state.phase==MatchState.Phase.GAME_END,"actual managed final"): return false
+	var display: Array[int]=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	var control: Button=app._continue
+	for frame: int in range(300):
+		if control.is_visible_in_tree() and not control.disabled: break
+		await get_tree().process_frame
+	if not check(control.is_visible_in_tree() and not control.disabled and control.pressed.is_connected(Callable(app,"finish_game")),"actual linked result action"): return false
+	control.pressed.emit()
+	if not check(await idle(app),"managed result save completed"): return false
+	var human: Array=app.season.physical.pending.get("human",[])
+	if not check(human.size()>=12 and ClubCareer.same(display,human.slice(1,3)) and app.season.cash()==cash_before,"held score unpaid"): return false
+	print("CURRENT_EARNED_QA_HELD ",index," ",JSON.stringify(display))
+	return true
+
+func play_date(app: Variant) -> bool:
+	var prior:=scores(app.season)
+	var cash: int=app.season.cash()
+	var index: int=app.season.round_index
+	var fixture: Dictionary=app.season.pending_fixture().duplicate(true)
+	if not check(not fixture.is_empty() and (int(fixture.away)==0 or int(fixture.home)==0),"actual managed fixture"):return false
+	if not await managed_held_once(app,index):return false
+	var human: Array=app.season.physical.pending.human.duplicate(true)
+	for step: int in range(7):
+		if app.season.physical.pending.is_empty():break
+		var old:=pair()
+		var old_reports: Array=app.season.physical.pending.reports.duplicate(true)
+		var action:=button(app,"SETTLE SAVED ROUND")
+		if action==null:action=button(app,"RESUME SAVED ROUND")
+		if not check(action!=null,"actual saved round action"):return false
+		action.pressed.emit()
+		if app._busy and is_instance_valid(app.ai_runner):
+			if not check(app.starter_npc_running() and app.ai_runner._pid>0,"native CPU child"):return false
+		if not check(await idle(app) and app._owned() and pair()[1]==old[0] and pair()[0]!=old[0],"one committed round revision"):return false
+		if not app.season.physical.pending.is_empty():
+			if not check(app.season.cash()==cash and ClubCareer.same(app.season.physical.pending.human,human)
+					and app.season.physical.pending.reports.size()==old_reports.size()+1
+					and ClubCareer.same(app.season.physical.pending.reports.slice(0,old_reports.size()),old_reports),"single CPU report, unpaid"):return false
+	var actual := scores(app.season)
+	var won: bool = (int(human[1])>int(human[2]))==(int(fixture.away)==0)
+	var earned: int=18 if won else 12
+	var matched: bool=false
+	var seen: Dictionary={}
+	for row: Array in actual:
+		if seen.has(int(row[0])):return check(false,"duplicate fixture score")
+		seen[int(row[0])]=true
+		if int(row[0])==int(fixture.id):matched=ClubCareer.same(row.slice(1,3),human.slice(1,3))
+	if not check(app.season.physical.pending.is_empty() and app.season.cash()==cash+earned and matched
+			and ClubCareer.same(actual.slice(0,prior.size()),prior) and app.season.round_index==mini(index+1,10),
+			"exact managed result, prior scores and single payout"):return false
+	var paid:=pair()
+	app.resume_round()
+	return check(pair()==paid,"duplicate payout inert")
+
+func backup_pause(app: Variant,label: String) -> bool:
+	var path="user://qa-current-earned-%s.json"%label
+	var ack="user://qa-current-earned-%s.backed"%label
+	if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack),"new witness only"):return false
+	var frozen:=pair()
+	var w:=FileAccess.open(path,FileAccess.WRITE)
+	if not check(w!=null and not frozen.has(""),"exact generated pair witness"):return false
+	w.store_string(JSON.stringify({"pair":frozen,"scores":scores(app.season),"cash":app.season.cash(),"round":app.season.round_index,
+		"phase":app.season.phase,"champion":app.season.champion,"picks":app.season.picks,"seed":app.season.season_seed}))
+	w.close()
+	var digest:=FileAccess.get_sha256(path)
+	print("CURRENT_EARNED_QA_AWAIT_BACKUP ",label," ",digest)
+	var limit:=Time.get_ticks_msec()+1200000
+	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<limit:
+		OS.delay_msec(100)
+		await get_tree().process_frame
+	return check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==frozen,"exact independently backed acknowledgement")
+
+func _ready() -> void:call_deferred("run")
+
+func run() -> void:
+	if not check(OS.get_name()=="Linux" and OS.has_feature(Admission.CAREER_FORWARD_FEATURE) and Admission.installed_career_owned()
+		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(MARKER)=="generated disposable current earned QA\n"
+		and not FileAccess.file_exists(Store.PATH),"isolated real native owner"):return
+	var label:=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME")
+	if not check(label in ["round-1","round-2","round-3","round-4","round-5","round-6","round-7","round-8","round-9","round-10","semifinal","final"],"explicit backed checkpoint label"):return
+	var path="user://qa-current-earned-%s.json"%label
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(expected is Dictionary and expected.get("pair",[])==pair() and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact backed current-rule pair"):return
+	var app: Variant=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=button(app,"CONTINUE SAVED CAREER")
+	if not check(resume!=null,"real Continue action"):return
+	resume.pressed.emit()
+	if not check(await idle(app) and app._owned() and app.season!=null and pair()==expected.pair and app.season.season_seed==SEED
+		and app.season.league_rules.get("league")=="dugout" and int(app.season.league_rules.get("tier",-1))==0
+		and app.season.picks.size()==4 and app.season.physical.pending.is_empty() and app.season.round_index==int(expected.get("round",1))
+		and ClubCareer.same(scores(app.season),expected.scores) and app.season.cash()==int(expected.cash),"same paid checkpoint without write"):return
+	while app.season.phase!=SeasonState.Phase.COMPLETE:
+		var index: int=app.season.round_index
+		var phase: int=app.season.phase
+		var next_label: String="round-%d"%(index+1) if index<10 else ("semifinal" if phase==SeasonState.Phase.SEMIFINAL else "final")
+		if not await play_date(app):return
+		if not await backup_pause(app,next_label):return
+	if not check(app.season.results.size()==33 and app.season.physical.pending.is_empty(),"complete actual paid season"):return
+	print("CURRENT_EARNED_QA_BASE_COMPLETE ",JSON.stringify({"cash":app.season.cash(),"champion":app.season.champion,"scores":scores(app.season)}))
+	get_tree().quit()

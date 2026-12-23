@@ -1,0 +1,41 @@
+# Current-rule installed Dugout Career qualification
+
+These QA-only templates exercise the normal Linux Career Forward owner and worker
+using actual game controls and MatchAutomation. They do not grant a title or
+edit an installed save. They do not belong in a distributable build. The first
+stage creates a new **generated** Dugout Base career; never stage a real player
+profile or rewrite a legacy rules signature. If a qualifying current-rule
+checkpoint already exists, prefer that verified checkpoint to extra play.
+
+Use a disposable reviewed forward assembly and the exact native launcher and
+release template. Keep all runtime source and rules unchanged. Use the documented
+Godot package-local override.cfg only for headless display / dummy audio if
+needed; this is not visual or Mac acceptance.
+
+- Append opener.gd.txt to the QA copy of the career Linux bootstrap. Only in its
+  normal admitted writer _launch, dispatch _qa_launch() when
+  WIFFALTRO_CURRENT_EARNED_QA=1, the data directory starts with
+  /tmp/wiffaltro-current-earned-qa., and the exact private marker
+  qa-current-earned-synthetic-only contains "generated disposable current earned QA" plus newline.
+  The native launcher still receives no arguments and must hold its real lease.
+  Opener creates seed 841736 and the four real draft picks, plays the managed
+  fixture and both separate CPU workers, verifies once-only settlement, and
+  writes qa-current-earned-round-1.json. A second process on the exact saved
+  pair checks the ordinary Continue path.
+- Add progress.gd.txt as career_linux_bootstrap/progress.gd to a second,
+  disposable package, and in the same admitted and guarded _launch dispatch
+  its node only when WIFFALTRO_CURRENT_EARNED_RESUME is an explicit witness
+  label. It consumes the exact prior witness and acknowledgement, checks
+  a normal paid Continue without a write, and uses the real play and round
+  controls through completion. It pauses after each actionable paid date.
+  The observer must independently verify each private synthetic backup
+  before writing the matching qa-current-earned-<label>.backed witness SHA.
+  Never acknowledge an unverified upload or proceed past a failure.
+- Preserve both slots, the marker, the witness and any required immutable
+  history pages at each verified boundary. Exclude cache, original saves,
+  unrelated files and raw evidence from Git. A completed season alone does
+  not imply a championship. The earned title and later tier/Dynasty entry need
+  actual normal Career progression.
+
+These templates are compiled independently; successful compilation is not
+an actual gameplay, acquired-title or release claim.
