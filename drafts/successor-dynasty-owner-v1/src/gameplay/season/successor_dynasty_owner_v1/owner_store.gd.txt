@@ -23911,6 +23911,56 @@ static func write_installed_dugout_d2_birth(app: Variant) -> Dictionary:
 	_installed_dugout_d1_bound={"bytes":body,"page":parts.pin,"draft":staged.season}
 	return installed_dugout_d1_view(body)
 
+# Common owner lane: this is the same linked Dynasty journal with a typed,
+# immutable source page. It never promotes a detached or unbanked title.
+static func installed_common_dynasty_available(owner: RefCounted) -> bool:
+	if not _installed_dugout_d1_lane() or owner==null or owner.active!="ordinary" \
+			or owner.session==null or not installed_owner_shape(owner) or not Owner._missing_dynasty(owner) \
+			or owner.lifecycle_status()!="closed" or owner.lifecycle_reason()!="complete" \
+			or owner.session.phase!=SeasonState.Phase.COMPLETE or owner.session.champion!=0 \
+			or not owner.ordinary_state.get("proposal",{}).is_empty(): return false
+	var close: Dictionary=owner.ordinary_state.last_close
+	return close.get("tier")==3 and close.get("receipt",{}).get("finish")=="champion" \
+		and preload("res://src/gameplay/season/league_unlocks.gd").from_titles(owner.common.aggregate.titles).has("dynasty")
+
+static func write_installed_common_dynasty_birth(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
+			or not app.INSTALLED_COMMON_DYNASTY_ENABLED or saving or _ticket!=null \
+			or not app._busy or app.saved_bytes!=expected or app.career_owner==null or app.season!=app.career_owner.session \
+			or not app._lifecycle_action.is_empty() or not app._exit_mode.is_empty() or app.retained!=null \
+			or is_instance_valid(app.lab) or is_instance_valid(app.ai_runner) or is_instance_valid(app._loadout_modal) \
+			or app.menu==null or not app.menu.visible or app.menu.page!="home": return {}
+	var owner: RefCounted=app.career_owner
+	if not installed_common_dynasty_available(owner) or not match_owner(owner,expected): return {}
+	var current: Variant=Owner._bytes_value(expected)
+	if not current is Dictionary: return {}
+	var pin: String=BaseArchive._hash(expected)
+	var head: Dictionary={"kind":DYNASTY_COMMON_ORIGIN_KIND,"version":1,"league":owner.ordinary_state.last_close.league,\
+		"ordinal":owner.current_ordinal(),"pages":[pin],"bytes":expected.size()}
+	var origin:=_dynasty_common_origin_parts(head,current)
+	if origin.is_empty() or not Codec.same(Adapter.Ordinary.capture(owner.session),current.ordinary): return {}
+	origin.pages=[expected]
+	var birth:=_dynasty_common_origin_replay(origin,[])
+	if birth.is_empty() or not Codec.same(Adapter.Ordinary.capture(birth.ordinary),current.ordinary): return {}
+	var data: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":7,"head":head,\
+		"current":{"active":"dynasty","ordinary_origin":current,"dynasty":birth.dynasty}}
+	var body:=_native_encoded(data)
+	var parts:=_installed_dugout_d1_parts(Owner._bytes_value(body))
+	if body.is_empty() or parts.is_empty() or parts.pin!=pin or not Codec.same(parts.dynasty,birth.dynasty) \
+			or not match_owner(owner,expected): return {}
+	saving=true
+	var kept:=_keep_installed_dugout_d1_page(expected)
+	var page:=_base_archive_member(_installed_dugout_d1_page_path(pin)) if kept else {}
+	var outcome: String="not_renamed"
+	if kept and page.get("bytes",PackedByteArray())==expected and _matches(expected):
+		outcome=_write_exact_result(body,expected,false)
+	saving=false
+	if outcome!="not_renamed": _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	_installed_dugout_d1_bound={"bytes":body,"page":pin,"draft":birth.ordinary,"dynasty":birth.season}
+	var view:=installed_dugout_d1_view(body)
+	return {"outcome":"renamed_unverified"} if view.is_empty() else {"outcome":"saved","view":view}
+
 # The installed D3 journal alone can issue the first Dynasty save. The
 # prior 33 results, closed receipt, common account and pages are not rewritten.
 static func write_installed_earned_dynasty_birth(app: Variant) -> Dictionary:

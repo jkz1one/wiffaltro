@@ -2,6 +2,7 @@ extends Node
 const Birth=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_dugout_d2.gd")
 const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
 const Reader=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 func _ready() -> void:
 	if OS.get_environment("WIFFALTRO_DYNASTY_ENGINEERING")!="1" or OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" or Store.LeagueAdmission.starter_feature() or FileAccess.file_exists(Store.INSTALLED_PATH) or FileAccess.get_file_as_string("user://qa-dynasty-hub-synthetic-only")!="generated disposable hub QA\n":
 		get_tree().quit(5)
@@ -37,4 +38,8 @@ func _ready() -> void:
 		get_tree().quit(5)
 		return
 	print("DYNASTY_TYPED_ORIGIN_NONORDINARY_REFUSAL_PASS")
+	if App.INSTALLED_COMMON_DYNASTY_ENABLED or Store.installed_common_dynasty_available(null) or not Store.write_installed_common_dynasty_birth(null,original).is_empty() or FileAccess.get_sha256(Store.PATH)!=hash:
+		get_tree().quit(5)
+		return
+	print("DYNASTY_COMMON_WRITER_CLOSED_GATE_PASS")
 	get_tree().quit()
