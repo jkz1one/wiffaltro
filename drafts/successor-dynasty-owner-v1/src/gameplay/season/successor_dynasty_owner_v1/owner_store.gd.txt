@@ -21716,6 +21716,28 @@ static func complete_installed_equipment_d3_managed(app: Variant) -> Dictionary:
 	return {} if next.is_empty() else _write_installed_equipment_d3(source,expected,next,source.draft)
 
 
+# Equipment has an already-verified compact terminal journal, so its actual
+# bound prior aggregate and native close are the authority, not a UI flag.
+static func write_installed_equipment_dynasty_birth(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or not app.INSTALLED_EQUIPMENT_DYNASTY_ENABLED \
+			or app.season!=null or _ticket!=null or not app._busy or app.saved_bytes!=expected \
+			or not app._lifecycle_action.is_empty() or not app._exit_mode.is_empty() \
+			or app.installed_dugout_d1_draft.get("state")!="equipment_d3_closed" \
+			or app.menu==null or not app.menu.visible or app.menu.page!="home": return {}
+	var source:=_bound_installed_equipment_d3(expected)
+	if source.is_empty() or not source.equipment_d3.has("managed_close"): return {}
+	var before:=_equipment_d3_verified_start_projection(source)
+	if before.is_empty(): return {}
+	var birth: Dictionary=preload("earned_dugout_d2.gd").dynasty_draft_from_equipment_verified(source.equipment_d3,source.draft,before,[])
+	if birth.is_empty(): return {}
+	var pins: Array=source.equipment_d3.descriptor.head.pages.duplicate()
+	pins.append(BaseArchive._hash(expected))
+	var head: Dictionary={"kind":DYNASTY_EQUIPMENT_ORIGIN_KIND,"version":1,"league":"equipment",\
+		"ordinal":source.equipment_d3.descriptor.basis.ordinal,"pages":pins,"bytes":expected.size()}
+	var again:=_bound_installed_equipment_d3(expected)
+	if again.is_empty() or not Codec.same(again.equipment_d3,source.equipment_d3) or again.pages!=source.pages: return {}
+	return _write_typed_dynasty_birth(head,birth.origin,birth,expected)
+
 static func start_installed_equipment_d3_rollover(app: Variant,expected: PackedByteArray) -> Dictionary:
 	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or saving or app.saved_bytes!=expected \
 			or app.installed_dugout_d1_draft.get("state")!="equipment_d3_closed" \
@@ -23995,13 +24017,21 @@ static func write_installed_common_dynasty_birth(app: Variant,expected: PackedBy
 	if origin.is_empty() or not Codec.same(Adapter.Ordinary.capture(owner.session),current.ordinary): return {}
 	origin.pages=[expected]
 	var birth:=_dynasty_common_origin_replay(origin,[])
-	if birth.is_empty() or not Codec.same(Adapter.Ordinary.capture(birth.ordinary),current.ordinary): return {}
+	if birth.is_empty() or not Codec.same(Adapter.Ordinary.capture(birth.ordinary),current.ordinary) \
+			or not match_owner(owner,expected): return {}
+	return _write_typed_dynasty_birth(head,current,birth,expected)
+
+# The caller has already proven its exact bound title. Both typed origins
+# publish the same immutable source page and atomic linked save transaction.
+static func _write_typed_dynasty_birth(head: Dictionary,current: Dictionary,birth: Dictionary,expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or not _installed_dugout_d1_lane() or expected.is_empty() \
+			or not _dynasty_typed_origin_head(head) or not _matches(expected): return {}
+	var pin:=BaseArchive._hash(expected)
 	var data: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":7,"head":head,\
 		"current":{"active":"dynasty","ordinary_origin":current,"dynasty":birth.dynasty}}
 	var body:=_native_encoded(data)
 	var parts:=_installed_dugout_d1_parts(Owner._bytes_value(body))
-	if body.is_empty() or parts.is_empty() or parts.pin!=pin or not Codec.same(parts.dynasty,birth.dynasty) \
-			or not match_owner(owner,expected): return {}
+	if body.is_empty() or parts.is_empty() or parts.pin!=pin or not Codec.same(parts.dynasty,birth.dynasty): return {}
 	saving=true
 	var kept:=_keep_installed_dugout_d1_page(expected)
 	var page:=_base_archive_member(_installed_dugout_d1_page_path(pin)) if kept else {}

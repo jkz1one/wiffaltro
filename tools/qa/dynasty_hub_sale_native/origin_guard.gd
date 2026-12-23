@@ -58,4 +58,8 @@ func _ready() -> void:
 		get_tree().quit(5)
 		return
 	print("DYNASTY_EQUIPMENT_TYPED_ORIGIN_REFUSAL_PASS")
+	if App.INSTALLED_EQUIPMENT_DYNASTY_ENABLED or not Store.write_installed_equipment_dynasty_birth(null,original).is_empty() or FileAccess.get_sha256(Store.PATH)!=hash:
+		get_tree().quit(5)
+		return
+	print("DYNASTY_EQUIPMENT_WRITER_CLOSED_GATE_PASS")
 	get_tree().quit()
