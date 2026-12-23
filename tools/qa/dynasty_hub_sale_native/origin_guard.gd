@@ -10,5 +10,17 @@ func _ready() -> void:
 	if original.is_empty() or not Birth.dynasty_draft_from_common_bytes(PackedByteArray(),[]).is_empty() or not Birth.dynasty_draft_from_common_bytes("{}".to_utf8_buffer(),[]).is_empty() or not Birth.dynasty_draft_from_common_bytes(original,[]).is_empty() or FileAccess.get_sha256(Store.PATH)!=hash:
 		get_tree().quit(5)
 		return
+	# Cursor math only: these vectors do not supply a title, receipt or save.
+	for ordinary: int in [4,5,8,ClubCareer.MAX_RUNS]:
+		for dynasty: int in [0,1,2,3,ClubCareer.MAX_RUNS]:
+			var account: Dictionary={"cursors":{"ordinary":ordinary,"dynasty":dynasty},"sequence":ordinary+dynasty}
+			var hydrated: Variant=JSON.parse_string(JSON.stringify(account))
+			if not Store._earned_dynasty_common_cursor(account,ordinary,dynasty) or not Store._earned_dynasty_common_cursor(hydrated,float(ordinary),dynasty) or Store._earned_dynasty_common_cursor(account,ordinary+1,dynasty) or Store._earned_dynasty_common_cursor(account,ordinary,dynasty+1):
+				get_tree().quit(5)
+				return
+	if Store._earned_dynasty_common_cursor({"cursors":{"ordinary":3,"dynasty":0},"sequence":3},3,0) or Store._earned_dynasty_common_cursor({"cursors":{"ordinary":5,"dynasty":1},"sequence":99},5,1) or Store._earned_dynasty_common_cursor(null,5,1):
+		get_tree().quit(5)
+		return
 	print("DYNASTY_COMMON_ORIGIN_REJECT_NONORDINARY_PASS")
+	print("DYNASTY_COMMON_CURSOR_RETRY_PARITY_PASS")
 	get_tree().quit()
