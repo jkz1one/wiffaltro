@@ -6,6 +6,8 @@ const Adapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/sess
 const SEED:=219734
 const MARKER:="user://qa-dynasty-hub-synthetic-only"
 const WITNESS:="user://qa-hub-purchase.json"
+const NEXT:="user://qa-hub-second-paid.json"
+const SOLD:="user://qa-hub-sold.json"
 
 func check(ok: bool, label: String) -> bool:
 	if not ok:
@@ -82,6 +84,94 @@ func gear_receipt(s: SeasonState) -> Dictionary:
 		if not receipt.is_empty(): return receipt
 	return {}
 
+func button(root: Node, caption: String) -> Button:
+	if root is Button and root.text==caption and root.is_visible_in_tree() and not root.disabled: return root
+	for child: Node in root.get_children():
+		var found:=button(child,caption)
+		if found!=null: return found
+	return null
+
+func restore_checkpoint(app: Variant, expected: Dictionary, round_index: int) -> bool:
+	if not check(expected.get("pair",[])==pair() and not pair().has(""),"exact saved checkpoint"): return false
+	var resume:=button(app,"CONTINUE SAVED CAREER")
+	if not check(resume!=null,"normal private Continue control"): return false
+	resume.pressed.emit()
+	if not check(await idle(app) and app._owned() and app.career_owner.active=="dynasty" and app.season.season_seed==SEED and app.season.picks.size()==4 and app.season.round_index==round_index and app.season.physical.pending.is_empty(),"cold Dynasty restored"): return false
+	return check(pair()==expected.pair and ClubCareer.same(scores(app.season),expected.scores) and app.season.cash()==int(expected.cash),"no restore write; exact scores and Cash")
+
+func second_stage(app: Variant) -> void:
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(WITNESS))
+	if not check(expected is Dictionary,"purchase witness exists"): return
+	if not await restore_checkpoint(app,expected,1): return
+	var receipt: Dictionary=gear_receipt(app.season)
+	if not check(ClubCareer.same(receipt,expected.receipt),"purchased exact receipt restored"): return
+	if not await round_once(app,1): return
+	if not check(not app.season.build._visit.open and not SeasonOwnership._owned(app.season.build._bank.view(),receipt.id).is_empty(),"natural next visit closed; same receipt owned"): return
+	var witness:=FileAccess.open(NEXT,FileAccess.WRITE)
+	if not check(witness!=null,"second paid witness"): return
+	witness.store_string(JSON.stringify({"pair":pair(),"receipt":receipt,"scores":scores(app.season),"cash":app.season.cash()}))
+	witness.close()
+	print("DYNASTY_HUB_NATIVE_SECOND_PAID_PASS ",JSON.stringify({"cash":app.season.cash(),"scores":scores(app.season)}))
+	get_tree().quit()
+
+func sale_stage(app: Variant) -> void:
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(NEXT))
+	if not check(expected is Dictionary,"second paid witness exists"): return
+	if not await restore_checkpoint(app,expected,2): return
+	var receipt: Dictionary=gear_receipt(app.season)
+	if not check(ClubCareer.same(receipt,expected.receipt) and not app.season.build._visit.open,"exact purchased receipt; next visit not opened"): return
+	var before:=pair()
+	var cash: int=app.season.cash()
+	var prior:=scores(app.season)
+	var refund:=floori(float(receipt.paid)/2.0)
+	var entry: Button=app.loadout.entry
+	await get_tree().process_frame
+	if not check(entry.is_visible_in_tree() and not entry.disabled,"normal Equipped entry"): return
+	entry.pressed.emit()
+	await get_tree().process_frame
+	var tile: Button=null
+	for found: Node in app.loadout.find_children("*","Button",true,false):
+		if found is Button and found.is_visible_in_tree() and found.has_meta("loadout_row") and found.get_meta("loadout_row").get("receipt")==receipt.id:
+			tile=found
+			break
+	if not check(tile!=null,"actual owned gear tile"): return
+	tile.pressed.emit()
+	await get_tree().process_frame
+	var review:=button(app.loadout,"REVIEW SALE")
+	if not check(app.loadout.shade.visible and review!=null,"actual between-game sale action"): return
+	review.pressed.emit()
+	var dialog: ConfirmationDialog=app.loadout._hub_sale_dialog
+	if not check(is_instance_valid(dialog) and dialog.visible and app.loadout._hub_sale_quote.receipt==receipt.id and int(app.loadout._hub_sale_quote.refund)==refund,"exact shown refund review"): return
+	dialog.canceled.emit()
+	await get_tree().process_frame
+	if not check(pair()==before and app.season.cash()==cash and app.loadout._hub_sale_token==null,"cancel left receipt and slots unchanged"): return
+	review=button(app.loadout,"REVIEW SALE")
+	if not check(review!=null,"sale action remains after cancel"): return
+	review.pressed.emit()
+	dialog=app.loadout._hub_sale_dialog
+	if not check(is_instance_valid(dialog) and dialog.visible,"fresh sale confirmation"): return
+	var token: RefCounted=app.loadout._hub_sale_token
+	dialog.confirmed.emit()
+	if not check(await idle(app) and app._owned() and app.season.cash()==cash+refund and not app.season.build._visit.open and SeasonOwnership._owned(app.season.build._bank.view(),receipt.id).is_empty() and ClubCareer.same(scores(app.season),prior),"one real closed-visit refund; no Shop open"): return
+	var after:=pair()
+	if not check(after[0]!=before[0] and after[1]==before[0],"sole sale write rotated backup"): return
+	app.confirm_dynasty_hub_sale(app.loadout,token)
+	if not check(pair()==after and app.season.cash()==cash+refund,"duplicate confirmation inert"): return
+	var witness:=FileAccess.open(SOLD,FileAccess.WRITE)
+	if not check(witness!=null,"sale witness"): return
+	witness.store_string(JSON.stringify({"pair":after,"receipt":receipt,"refund":refund,"scores":prior,"cash":app.season.cash()}))
+	witness.close()
+	print("DYNASTY_HUB_NATIVE_SALE_PASS ",JSON.stringify({"item":receipt.item,"refund":refund,"cash":app.season.cash(),"scores":prior}))
+	get_tree().quit()
+
+func cold_stage(app: Variant) -> void:
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(SOLD))
+	if not check(expected is Dictionary,"sale witness exists"): return
+	if not await restore_checkpoint(app,expected,2): return
+	if not check(not app.season.build._visit.open and SeasonOwnership._owned(app.season.build._bank.view(),expected.receipt.id).is_empty(),"sold receipt absent after cold restore"): return
+	print("DYNASTY_HUB_NATIVE_COLD_PASS ",JSON.stringify({"cash":app.season.cash(),"scores":scores(app.season)}))
+	get_tree().quit()
+
 func _ready() -> void:
 	call_deferred("run")
 
@@ -90,7 +180,18 @@ func run() -> void:
 	var app: Variant=App.new()
 	add_child(app)
 	await get_tree().process_frame
-	if not check(app.DYNASTY_HUB_SALE_ENABLED and not Store.occupied(),"fresh candidate, hub test enabled only in isolated source"): return
+	if not check(app.DYNASTY_HUB_SALE_ENABLED,"candidate enabled only in isolated source"): return
+	var mode: PackedStringArray=OS.get_cmdline_user_args()
+	if mode==PackedStringArray(["second"]):
+		await second_stage(app)
+		return
+	if mode==PackedStringArray(["sale"]):
+		await sale_stage(app)
+		return
+	if mode==PackedStringArray(["cold"]):
+		await cold_stage(app)
+		return
+	if not check(mode.is_empty() and not Store.occupied(),"fresh candidate"): return
 	app.select_league("dynasty")
 	app.create_fresh(SEED)
 	if not check(app.season!=null and app.career_owner.active=="dynasty" and app.season.picks.is_empty(),"legal development Dynasty start"): return

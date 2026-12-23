@@ -11,3 +11,13 @@ Never supply title history, funds, receipts, or raw player saves.
 The first stage completes a real round and buys an affordable authored gear
 offer. The exact generated save and receipt must be preserved before the
 next stage. A purchase pass does not prove sale, earned Dynasty or Mac.
+
+After verifying a private generated backup of the purchase, run the same
+isolated profile with user argument `second`. It reopens the exact receipt
+and scores, plays the next real round and records the naturally unopened
+next visit. Verify a second paid checkpoint before `sale`, which uses the
+real Equipped tile and confirmation, tests cancellation and duplicate
+submission, and verifies the exact one-time refund without a Shop open.
+The `cold` argument verifies the resulting pair, money and absence of the
+sold receipt in a fresh process. None of these private development tests
+grant earned installed admission or justify enabling production gates alone.
