@@ -28,3 +28,11 @@ scene against the exact previously generated private Dynasty profile. It
 checks malformed or non-ordinary sources cannot issue a new birth and leaves
 the existing bytes untouched. This is negative qualification only; the
 installed origin routing and a genuine closed tier-3 title remain required.
+
+The `progress` mode resumes only the verified sold checkpoint and plays new
+regular dates three through nine in one development process. After each
+paid date it stops before the next game. Independently verify the permitted
+private generated archive of both current slots and the exact paid witness
+before placing that witness SHA-256 in its `qa-hub-round-N.backed` file.
+Never acknowledge an unverified or denied transfer. This is a new current
+development campaign toward postseason, not an installed earned title test.

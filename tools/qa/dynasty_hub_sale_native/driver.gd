@@ -174,6 +174,34 @@ func cold_stage(app: Variant) -> void:
 	print("DYNASTY_HUB_NATIVE_COLD_PASS ",JSON.stringify({"cash":app.season.cash(),"scores":scores(app.season)}))
 	get_tree().quit()
 
+# Continue only the previously verified generated sold checkpoint. Each
+# paid date pauses with an exact witness until the operator confirms its
+# independently verified private backup. No repeated cold load or replay.
+func progress_stage(app: Variant) -> void:
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(SOLD))
+	if not check(expected is Dictionary,"sold witness exists"): return
+	if not await restore_checkpoint(app,expected,2): return
+	if not check(SeasonOwnership._owned(app.season.build._bank.view(),expected.receipt.id).is_empty(),"sold gear stays absent"): return
+	for index: int in range(2,9):
+		if not await round_once(app,index): return
+		var path: String="user://qa-hub-round-%d.json"%(index+1)
+		var ack: String="user://qa-hub-round-%d.backed"%(index+1)
+		if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack),"new progress checkpoint"): return
+		var witness:=FileAccess.open(path,FileAccess.WRITE)
+		if not check(witness!=null,"paid round witness"):return
+		var frozen:=pair()
+		witness.store_string(JSON.stringify({"pair":frozen,"scores":scores(app.season),"cash":app.season.cash(),"round":index+1,"receipt":expected.receipt}))
+		witness.close()
+		var digest:=FileAccess.get_sha256(path)
+		print("DYNASTY_HUB_NATIVE_AWAIT_BACKUP ",index+1," ",digest)
+		var deadline:=Time.get_ticks_msec()+1200000
+		while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
+			OS.delay_msec(100)
+			await get_tree().process_frame
+		if not check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==frozen,"exact backup acknowledgement"):return
+	print("DYNASTY_HUB_NATIVE_NINE_PAID_PASS ",JSON.stringify({"cash":app.season.cash(),"scores":scores(app.season)}))
+	get_tree().quit()
+
 func _ready() -> void:
 	call_deferred("run")
 
@@ -192,6 +220,9 @@ func run() -> void:
 		return
 	if mode==PackedStringArray(["cold"]):
 		await cold_stage(app)
+		return
+	if mode==PackedStringArray(["progress"]):
+		await progress_stage(app)
 		return
 	if not check(mode.is_empty() and not Store.occupied(),"fresh candidate"): return
 	app.select_league("dynasty")
