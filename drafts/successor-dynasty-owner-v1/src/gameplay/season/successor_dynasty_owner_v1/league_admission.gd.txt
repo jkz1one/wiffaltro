@@ -33,12 +33,31 @@ static func mac_career_profile() -> bool:
 		and ProjectSettings.get_setting("application/config/custom_user_dir_name","")==MAC_CAREER_DIR \
 		and ProjectSettings.get_setting("application/config/use_custom_user_dir",false)==true
 
+# The audited Linux template stores the PCK beside its executable. The
+# audited macOS template stores it inside Contents/Resources instead.
+# This is package presence only; the caller must still prove its writer
+# or read-only worker role and authenticate the exact save revision.
+static func installed_pack_present() -> bool:
+	var executable:=OS.get_executable_path()
+	if not executable.is_absolute_path(): return false
+	if not mac_career_profile():
+		return FileAccess.file_exists(executable.get_basename()+".pck")
+	var bin:=executable.get_base_dir()
+	var contents:=bin.get_base_dir()
+	if bin.get_file()!="MacOS" or contents.get_file()!="Contents" \
+			or not contents.get_base_dir().get_file().ends_with(".app"): return false
+	var folder:=DirAccess.open(contents)
+	if folder==null or folder.is_link("Resources") or not folder.dir_exists("Resources"): return false
+	var resources:=DirAccess.open(contents.path_join("Resources"))
+	var name:=executable.get_file()+".pck"
+	return resources!=null and not resources.is_link(name) and resources.file_exists(name)
+
 static func _mac_role(method: StringName) -> bool:
 	return ClassDB.class_exists(MAC_NATIVE_CLASS) \
 		and ClassDB.class_call_static(MAC_NATIVE_CLASS,method,OS.get_user_data_dir())==true
 
 static func begin_mac_career() -> bool:
-	if not mac_career_profile() or not OS.get_cmdline_args().is_empty(): return false
+	if not mac_career_profile() or not OS.get_cmdline_args().is_empty() or not installed_pack_present(): return false
 	if not GDExtensionManager.is_extension_loaded(MAC_NATIVE_PATH):
 		if GDExtensionManager.load_extension(MAC_NATIVE_PATH)!=GDExtensionManager.LOAD_STATUS_OK: return false
 	if not ClassDB.class_exists(MAC_NATIVE_CLASS): return false
