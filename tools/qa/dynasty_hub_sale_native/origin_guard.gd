@@ -1,6 +1,7 @@
 extends Node
 const Birth=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_dugout_d2.gd")
 const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Reader=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
 func _ready() -> void:
 	if OS.get_environment("WIFFALTRO_DYNASTY_ENGINEERING")!="1" or OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" or Store.LeagueAdmission.starter_feature() or FileAccess.file_exists(Store.INSTALLED_PATH) or FileAccess.get_file_as_string("user://qa-dynasty-hub-synthetic-only")!="generated disposable hub QA\n":
 		get_tree().quit(5)
@@ -23,4 +24,17 @@ func _ready() -> void:
 		return
 	print("DYNASTY_COMMON_ORIGIN_REJECT_NONORDINARY_PASS")
 	print("DYNASTY_COMMON_CURSOR_RETRY_PARITY_PASS")
+	# Structural descriptor only, deliberately points at a real development
+	# Dynasty save, which is NOT a qualified ordinary source.
+	var head: Dictionary={"kind":Store.DYNASTY_COMMON_ORIGIN_KIND,"version":1,"league":"sponsorship","ordinal":4,"pages":[hash],"bytes":original.size()}
+	var loaded: Variant=JSON.parse_string(original.get_string_from_utf8())
+	if not Store._dynasty_common_origin_head(head) or not Store._dynasty_common_origin_parts(head,loaded).is_empty() or not Store._dynasty_common_origin_replay({"head":head,"current":loaded,"pages":[original]},[]).is_empty():
+		get_tree().quit(5)
+		return
+	var broken:=head.duplicate()
+	broken.pages=[]
+	if Store._dynasty_common_origin_head(broken) or Reader._split_shape({"head":head}):
+		get_tree().quit(5)
+		return
+	print("DYNASTY_TYPED_ORIGIN_NONORDINARY_REFUSAL_PASS")
 	get_tree().quit()
