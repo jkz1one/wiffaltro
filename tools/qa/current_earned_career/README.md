@@ -39,3 +39,23 @@ needed; this is not visual or Mac acceptance.
 
 These templates are compiled independently; successful compilation is not
 an actual gameplay, acquired-title or release claim.
+
+## Optional fixed-frame qualification clock
+
+To reduce wall time in nonvisual managed simulation only, apply
+fixed_frame_launcher.patch to a disposable copy of the exact native launcher
+source (never the production launcher). Build with the same reviewed
+`-std=c11 -O2 -Wall -Wextra -Werror -DWIFFALTRO_FORWARD_CATALOG` flags and
+headers. The patch retains all lock, parent and worker checks and requires
+the extra private generated-profile marker before the writer starts. Its
+only engine option differences are headless display, Dummy audio and the
+documented fixed frame rate at 60, matching the existing native CPU worker.
+Use the same exact PCK and release ELF as the reviewed QA package. Never use
+this for player-facing load/FPS measurements or visual acceptance. Do not
+stop an active fixture or change its clock; transition only after an exact
+verified checkpoint in a later qualification process.
+
+The isolated compile, missing-authorization refusal and real native owner
+with invalid witness label (no write) passed. Actual fixed-frame managed
+gameplay remains unverified. See official Godot 4 command-line documentation:
+https://docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html
