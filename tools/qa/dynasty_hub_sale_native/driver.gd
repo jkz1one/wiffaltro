@@ -276,6 +276,147 @@ func finish_stage(app: Variant,label: String) -> void:
 	print("DYNASTY_HUB_NATIVE_TERMINAL_PAID_PASS ",JSON.stringify({"cash":app.season.cash(),"scores":scores(app.season),"champion":app.season.champion}))
 	get_tree().quit()
 
+# Actual player-facing lifecycle boundaries on the generated campaign.
+# Each durable operation is privately verified before taking the next one.
+func lifecycle_witness(app: Variant,label: String) -> bool:
+	var path: String="user://qa-hub-%s.json"%label
+	var ack: String="user://qa-hub-%s.backed"%label
+	if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack),"new lifecycle checkpoint"): return false
+	var witness:=FileAccess.open(path,FileAccess.WRITE)
+	if not check(witness!=null,"lifecycle witness"): return false
+	var owner: RefCounted=app.career_owner
+	var frozen:=pair()
+	var roster: Array=[]
+	for team: Dictionary in app.season.teams: roster.append(Array(team.roster))
+	witness.store_string(JSON.stringify({"pair":frozen,"scores":scores(app.season),"cash":app.season.cash(),"round":app.season.round_index,
+		"phase":app.season.phase,"ordinal":owner.ordinal,"status":owner.status,"credits":owner.common.aggregate.currency,
+		"balance":Store.Owner.WorkshopPurchase.available_balance(owner) if owner.status=="closed" else -1,"picks":app.season.picks,"rosters":roster,
+		"chair":owner.workshop_chair_purchase,"layout":owner.workshop_draft,"applied":owner.workshop_applied}))
+	witness.close()
+	var digest:=FileAccess.get_sha256(path)
+	print("DYNASTY_HUB_NATIVE_LIFECYCLE_AWAIT_BACKUP ",label," ",digest)
+	var deadline:=Time.get_ticks_msec()+1200000
+	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
+		OS.delay_msec(100)
+		await get_tree().process_frame
+	return check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==frozen,"exact lifecycle backup acknowledgement")
+
+func advance_stage(app: Variant,label: String) -> void:
+	if not check(label in ["final-regular","semifinal","final","closed","chair","layout","applied","proposal","next"],"known backed lifecycle checkpoint"): return
+	var path: String="user://qa-hub-%s.json"%label
+	var ack: String="user://qa-hub-%s.backed"%label
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(expected is Dictionary and FileAccess.get_file_as_string(ack).strip_edges()==FileAccess.get_sha256(path),"backed lifecycle witness"):return
+	if label=="next":
+		if not check(expected.get("pair",[])==pair(),"exact carried pair"):return
+		var continue_button:=button(app,"CONTINUE SAVED CAREER")
+		if not check(continue_button!=null,"normal cold carried Continue"):return
+		continue_button.pressed.emit()
+		if not check(await idle(app) and app._owned() and pair()==expected.pair and app.career_owner.active=="dynasty" and app.career_owner.ordinal==2 and app.career_owner.status=="active" and app.season.round_index==0 and app.season.cash()==0 and app.season.results.is_empty() and ClubCareer.same(app.season.picks,expected.picks) and ClubCareer.same(app.career_owner.workshop_applied,expected.applied),"exact carried cold state"):return
+		var cold_rosters: Array=[]
+		for team: Dictionary in app.season.teams: cold_rosters.append(Array(team.roster))
+		if not check(ClubCareer.same(cold_rosters,expected.rosters) and ClubCareer.same(app.season.home_property,expected.applied.snapshot),"cold carried rosters and actual home property"):return
+		print("DYNASTY_HUB_NATIVE_CARRY_COLD_PASS")
+		get_tree().quit()
+		return
+	if not await restore_checkpoint(app,expected,10):return
+	if not check(app.season.phase==SeasonState.Phase.COMPLETE and app.season.results.size()==33,"paid complete campaign"):return
+	var history:=scores(app.season)
+	if app.career_owner.status=="active":
+		var old_credits: int=app.career_owner.common.aggregate.currency
+		var old_pair:=pair()
+		var close_button:=button(app,"CLOSE COMPLETED SEASON")
+		if not check(close_button!=null,"actual close completed season button"):return
+		close_button.pressed.emit()
+		await get_tree().process_frame
+		if not check(app._lifecycle_dialog.visible,"actual close confirmation"):return
+		app._lifecycle_dialog.canceled.emit()
+		await get_tree().process_frame
+		if not check(pair()==old_pair and app.career_owner.status=="active","cancel close unchanged"):return
+		close_button=button(app,"CLOSE COMPLETED SEASON")
+		if not check(close_button!=null,"second close review"):return
+		close_button.pressed.emit()
+		await get_tree().process_frame
+		if not check(app._lifecycle_dialog.visible,"second close confirmation"):return
+		app._lifecycle_dialog.confirmed.emit()
+		if not check(await idle(app) and app._owned() and app.career_owner.status=="closed" and app.career_owner.ledger.closed==1 and ClubCareer.same(scores(app.season),history),"actual closed first season"):return
+		var award: int=int(app.career_owner.last_close.receipt.total)
+		if not check(award>0 and app.career_owner.common.aggregate.currency==old_credits+award and app.career_owner.ledger.currency==award,"exact once-only career award"):return
+		var closed_pair:=pair()
+		app.close_current("complete")
+		if not check(pair()==closed_pair,"repeat close inert"):return
+		if not await lifecycle_witness(app,"closed"):return
+	var owner: RefCounted=app.career_owner
+	if not check(owner.status=="closed","verified closed owner"):return
+	if owner.workshop_chair_purchase.is_empty():
+		var price: int=Store.Owner.WorkshopPurchase.PRICE
+		var balance: int=Store.Owner.WorkshopPurchase.available_balance(owner)
+		var saved:=pair()
+		var buy:=button(app,"BUY EXTRA BACKSTOP CHAIR · %d CLUB BUCKS"%price)
+		if not check(balance>=price and buy!=null,"earned funded chair visible"):return
+		buy.pressed.emit()
+		await get_tree().process_frame
+		if not check(is_instance_valid(app._chair_dialog) and app._chair_dialog.visible,"chair confirmation"):return
+		app._chair_dialog.canceled.emit()
+		await get_tree().process_frame
+		if not check(pair()==saved and owner.workshop_chair_purchase.is_empty(),"chair cancel unchanged"):return
+		buy=button(app,"BUY EXTRA BACKSTOP CHAIR · %d CLUB BUCKS"%price)
+		if not check(buy!=null,"second chair review"):return
+		buy.pressed.emit()
+		await get_tree().process_frame
+		if not check(app._chair_dialog.visible,"second chair confirmation"):return
+		app._chair_dialog.confirmed.emit()
+		if not check(await idle(app) and app._owned() and not app.career_owner.workshop_chair_purchase.is_empty() and Store.Owner.WorkshopPurchase.available_balance(app.career_owner)==balance-price and ClubCareer.same(scores(app.season),history),"one funded chair purchase"):return
+		var purchased:=pair()
+		app.buy_workshop_chair()
+		if not check(pair()==purchased,"repeat chair purchase inert"):return
+		if not await lifecycle_witness(app,"chair"):return
+	if app.career_owner.workshop_draft.get("version")!=2:
+		var layout_button:=button(app,"SAVE PURCHASED CHAIR DRAFT")
+		if not check(layout_button!=null,"actual purchased layout button"):return
+		layout_button.pressed.emit()
+		if not check(await idle(app) and app._owned() and app.career_owner.workshop_draft.get("version")==2 and ClubCareer.same(scores(app.season),history),"paid chair layout saved"):return
+		if not await lifecycle_witness(app,"layout"):return
+	if app.career_owner.workshop_applied.is_empty():
+		var apply_button:=button(app,"APPLY PURCHASED CHAIR FOR NEXT SEASON")
+		if not check(apply_button!=null,"actual apply layout button"):return
+		apply_button.pressed.emit()
+		if not check(await idle(app) and app._owned() and not app.career_owner.workshop_applied.is_empty() and ClubCareer.same(scores(app.season),history),"actual layout applied without changing past scores"):return
+		if not await lifecycle_witness(app,"applied"):return
+	if app.career_owner.proposal.is_empty():
+		var prepare:=button(app,"PREPARE NEXT SEASON")
+		if not check(prepare!=null,"actual next-season preview button"):return
+		prepare.pressed.emit()
+		if not check(await idle(app) and app._owned() and app.career_owner.next_preview().size()==6,"six carried rosters previewed"):return
+		if not await lifecycle_witness(app,"proposal"):return
+	var prior_rosters: Array=[]
+	for team: Dictionary in app.season.teams: prior_rosters.append(Array(team.roster))
+	var prior_picks: Array=app.season.picks.duplicate()
+	var prior_credits: int=app.career_owner.common.aggregate.currency
+	var prior_applied: Dictionary=app.career_owner.workshop_applied.duplicate(true)
+	var next_button:=button(app,"START NEXT SEASON…")
+	if not check(next_button!=null,"actual Start Next Season button"):return
+	next_button.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible,"rollover confirmation"):return
+	var pending_pair:=pair()
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not check(pair()==pending_pair and app.career_owner.ordinal==1,"cancel next unchanged"):return
+	next_button=button(app,"START NEXT SEASON…")
+	if not check(next_button!=null,"second next review"):return
+	next_button.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible,"second next confirmation"):return
+	app._lifecycle_dialog.confirmed.emit()
+	if not check(await idle(app) and app._owned() and app.career_owner.ordinal==2 and app.career_owner.status=="active" and app.season.round_index==0 and app.season.cash()==0 and app.season.results.is_empty() and ClubCareer.same(app.season.picks,prior_picks) and app.career_owner.common.aggregate.currency==prior_credits and ClubCareer.same(app.career_owner.workshop_applied,prior_applied),"next season carried earned rights and zero seasonal cash"):return
+	var next_rosters: Array=[]
+	for team: Dictionary in app.season.teams: next_rosters.append(Array(team.roster))
+	if not check(ClubCareer.same(prior_rosters,next_rosters) and ClubCareer.same(app.season.home_property,prior_applied.snapshot),"all six rosters and applied home property carried"):return
+	if not await lifecycle_witness(app,"next"):return
+	print("DYNASTY_HUB_NATIVE_CARRY_PASS")
+	get_tree().quit()
+
 func _ready() -> void:
 	call_deferred("run")
 
@@ -300,6 +441,9 @@ func run() -> void:
 		return
 	if mode.size()==2 and mode[0]=="finish":
 		await finish_stage(app,mode[1])
+		return
+	if mode.size()==2 and mode[0]=="advance":
+		await advance_stage(app,mode[1])
 		return
 	if not check(mode.is_empty() and not Store.occupied(),"fresh candidate"): return
 	app.select_league("dynasty")

@@ -45,3 +45,13 @@ acknowledgement. It can resume from a separately backed terminal label
 without replaying completed games. It verifies the exact managed score,
 prior scores, one settlement, payout idempotence and all 33 scores on
 completion. Season Close and carry remain distinct next checks.
+
+After the backed complete terminal label, `advance <label>` uses the actual
+close, Workshop and next-season controls. It verifies canceled confirmations,
+one banked season award, one funded chair charge and layout application,
+six-roster carry, zero new Season Cash and unchanged earned Club Credits.
+Each operation pauses for exact private backup; resume a backed stage
+without replay. `advance next` cold-verifies the carried save without writes.
+These are current development-mode tests, not evidence of an installed
+earned title. If funding/preview is legitimately unavailable, stop without
+inventing receipts or choosing unapproved production rules.
