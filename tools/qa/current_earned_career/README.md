@@ -69,3 +69,11 @@ replaying the fixture, and resumes only its pending settlement. New dates
 pause at the held result and at payment, each requiring the independent
 verified backup acknowledgement. No rule, result or career entitlement is
 changed by this QA correction.
+
+After an independently backed COMPLETE terminal date (all 33 scores), use
+WIFFALTRO_CURRENT_EARNED_RESUME=close-<terminal-label>. This restores the exact
+completed season, tests cancellation and the normal Season Close control,
+checks the awarded amount and title/D1 availability against the actual result,
+and verifies a repeat close is inert. It pauses at base-closed for an exact
+private backup. A loss cannot create a title or open D1. This is a QA-only
+compiled checkpoint; actual close must be verified during play.

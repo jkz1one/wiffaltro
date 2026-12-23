@@ -128,7 +128,7 @@ func backup_pause(app: Variant,label: String) -> bool:
 	var w:=FileAccess.open(path,FileAccess.WRITE)
 	if not check(w!=null and not frozen.has(""),"exact generated pair witness"):return false
 	w.store_string(JSON.stringify({"pair":frozen,"scores":scores(app.season),"cash":app.season.cash(),"round":app.season.round_index,
-		"phase":app.season.phase,"champion":app.season.champion,"picks":app.season.picks,"seed":app.season.season_seed,"pending_human":app.season.physical.pending.get("human",[]).slice(0,3),"pending_cpu":app.season.physical.pending.get("reports",[]).size()}))
+		"phase":app.season.phase,"champion":app.season.champion,"picks":app.season.picks,"seed":app.season.season_seed,"pending_human":app.season.physical.pending.get("human",[]).slice(0,3),"pending_cpu":app.season.physical.pending.get("reports",[]).size(),"ordinal":app.career_owner.current_ordinal(),"status":app.career_owner.lifecycle_status(),"credits":app.career_owner.common.aggregate.currency,"dugout_title":app.career_owner.common.aggregate.titles.get("dugout:0",false),"d1_available":app.installed_dugout_d1_available()}))
 	w.close()
 	var digest:=FileAccess.get_sha256(path)
 	print("CURRENT_EARNED_QA_AWAIT_BACKUP ",label," ",digest)
@@ -145,6 +145,8 @@ func run() -> void:
 		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(MARKER)=="generated disposable current earned QA\n"
 		and not FileAccess.file_exists(Store.PATH),"isolated real native owner"):return
 	var label:=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME")
+	var close_requested:=label.begins_with("close-")
+	label=label.trim_prefix("close-")
 	var held: bool=label.ends_with("-held")
 	var base_label: String=label.trim_suffix("-held")
 	if not check(base_label in ["round-1","round-2","round-3","round-4","round-5","round-6","round-7","round-8","round-9","round-10","semifinal","final"]
@@ -173,6 +175,9 @@ func run() -> void:
 		print("CURRENT_EARNED_QA_HELD_REOPEN_PASS ",label)
 		if not await settle_date(app,app.season.round_index,scores(app.season),app.season.cash(),fixture,human):return
 		if not await backup_pause(app,base_label):return
+	if close_requested:
+		await close_base(app)
+		return
 	while app.season.phase!=SeasonState.Phase.COMPLETE:
 		var index: int=app.season.round_index
 		var phase: int=app.season.phase
@@ -181,4 +186,44 @@ func run() -> void:
 		if not await backup_pause(app,next_label):return
 	if not check(app.season.results.size()==33 and app.season.physical.pending.is_empty(),"complete actual paid season"):return
 	print("CURRENT_EARNED_QA_BASE_COMPLETE ",JSON.stringify({"cash":app.season.cash(),"champion":app.season.champion,"scores":scores(app.season)}))
+	get_tree().quit()
+
+func close_base(app: Variant) -> void:
+	if not check(app._owned() and app.career_owner.lifecycle_status()=="active" and app.season.phase==SeasonState.Phase.COMPLETE
+		and app.season.results.size()==33 and app.season.physical.pending.is_empty(),"actual completed paid Base only"):return
+	var old:=pair()
+	var history:=scores(app.season)
+	var cash: int=app.season.cash()
+	var credits: int=app.career_owner.common.aggregate.currency
+	var closed: int=app.career_owner.common.aggregate.closed
+	var champion: bool=app.season.champion==0
+	var action:=button(app,"CLOSE COMPLETED SEASON")
+	if action==null:action=button(app,"CLOSE COMPLETED SEASON…")
+	if not check(action!=null,"actual Season Close control"):return
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible,"actual close confirmation"):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not check(pair()==old and app.career_owner.lifecycle_status()=="active","cancel left completed season untouched"):return
+	action=button(app,"CLOSE COMPLETED SEASON")
+	if action==null:action=button(app,"CLOSE COMPLETED SEASON…")
+	if not check(action!=null,"second actual close control"):return
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible,"actual close confirmation after cancel"):return
+	app._lifecycle_dialog.confirmed.emit()
+	if not check(await idle(app) and app._owned() and app.career_owner.lifecycle_status()=="closed"
+		and app.career_owner.lifecycle_reason()=="complete" and pair()[0]!=old[0] and pair()[1]==old[0]
+		and ClubCareer.same(scores(app.season),history) and app.season.cash()==cash,"one completed banked career revision"):return
+	var owner: RefCounted=app.career_owner
+	var award: int=int(owner.ordinary_state.last_close.receipt.total)
+	if not check(award>=0 and owner.common.aggregate.currency==credits+award and owner.common.aggregate.closed==closed+1
+		and owner.common.aggregate.titles.get("dugout:0",false)==champion and app.installed_dugout_d1_available()==champion,
+		"real result determines award and D1 eligibility"):return
+	var paid:=pair()
+	app.close_current("complete")
+	if not check(pair()==paid,"repeat close inert"):return
+	if not await backup_pause(app,"base-closed"):return
+	print("CURRENT_EARNED_QA_BASE_CLOSE_PASS ",JSON.stringify({"champion":champion,"award":award,"credits":owner.common.aggregate.currency,"d1_available":app.installed_dugout_d1_available()}))
 	get_tree().quit()
