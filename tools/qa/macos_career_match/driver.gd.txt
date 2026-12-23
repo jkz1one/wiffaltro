@@ -2,7 +2,8 @@
 const MatchApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 const MatchStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
 const MatchAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
-const MATCH_SEED:=841735
+const MATCH_SEED:=841736
+const MATCH_LEAGUE:="dugout"
 const WITNESS:="user://qa-mac-generated-round.json"
 const ALLOW:="user://qa-mac-ephemeral-runner"
 
@@ -50,14 +51,14 @@ func _launch() -> void:
 		resume.pressed.emit()
 		while app.career_owner==null and Time.get_ticks_msec()-started<120000:
 			await get_tree().process_frame
-		if not _check(app._owned() and app.season.season_seed==MATCH_SEED and app.season.picks.size()==4 			and app.season.round_index==1 and app.season.physical.pending.is_empty() and _pair()==before 			and app.season.cash()==int(expected.cash) and ClubCareer.same(_scores(app.season),expected.scores), 			"fresh Continue restored identical paid round without writes"): return
+		if not _check(app._owned() and app.season.season_seed==MATCH_SEED and app.season.picks.size()==4 and ClubCareer.same(app.season.league_rules,LeagueRules.capture(MATCH_LEAGUE,0)) 			and app.season.round_index==1 and app.season.physical.pending.is_empty() and _pair()==before 			and app.season.cash()==int(expected.cash) and ClubCareer.same(_scores(app.season),expected.scores), 			"fresh Continue restored identical paid round without writes"): return
 		print("MAC_QA_MATCH_REOPEN_PASS ",JSON.stringify({"elapsed_ms":Time.get_ticks_msec()-started,"cash":app.season.cash(),"scores":_scores(app.season)}))
 		get_tree().quit()
 		return
 	if not _check(not MatchStore.occupied(),"empty synthetic profile only"): return
-	app.select_league("standard")
+	app.select_league(MATCH_LEAGUE)
 	app.create_fresh(MATCH_SEED)
-	if not _check(app.season!=null and app.season.picks.is_empty(),"normal new Career writer"): return
+	if not _check(app.season!=null and app.season.picks.is_empty() and app.season.league_live and ClubCareer.same(app.season.league_rules,LeagueRules.capture(MATCH_LEAGUE,0)),"normal new named Base Career writer"): return
 	for index: int in range(4):
 		var choices: Array[String]=app.season.offers()
 		if not _check(not choices.is_empty(),"real draft offer"): return
@@ -122,8 +123,13 @@ func _launch() -> void:
 		var go:=_button(app,"RESUME SAVED ROUND")
 		if not _check(go!=null,"visible Resume Saved Round for CPU fixture"): return
 		var previous:=_pair()
+		var cpu_started:=Time.get_ticks_msec()
 		go.pressed.emit()
-		if not _check(app._busy and await _wait_idle(app,240000),"normal CPU fixture finished within QA budget"): return
+		if not _check(app._busy and app.starter_npc_running() and app.ai_runner._pid>0,
+			"Dugout opening must launch a real installed CPU child"): return
+		print("MAC_QA_MATCH_WORKER_STARTED ",fixture)
+		if not _check(await _wait_idle(app,240000),"normal CPU fixture finished within QA budget"): return
+		print("MAC_QA_MATCH_WORKER_MS ",fixture," ",Time.get_ticks_msec()-cpu_started)
 		if not _check(app._owned() and app.season.cash()==0 and app.season.physical.pending.reports.size()==fixture 			and _pair()[1]==previous[0] and _pair()[0]!=previous[0],"single CPU report persisted without payment"): return
 		print("MAC_QA_MATCH_CPU_HELD ",fixture)
 	var settle:=_button(app,"SETTLE SAVED ROUND")
