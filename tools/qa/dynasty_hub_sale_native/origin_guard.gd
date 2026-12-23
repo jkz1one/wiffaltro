@@ -46,4 +46,16 @@ func _ready() -> void:
 		get_tree().quit(5)
 		return
 	print("DYNASTY_EQUIPMENT_ORIGIN_UNPROVEN_REFUSAL_PASS")
+	# Digest-list shape only: no title claims are supplied.
+	var pins: Array=[]
+	for i: int in 7: pins.append(("qa-digest:%d"%i).sha256_text())
+	var equipment_head: Dictionary={"kind":Store.DYNASTY_EQUIPMENT_ORIGIN_KIND,"version":1,"league":"equipment","ordinal":7,"pages":pins,"bytes":original.size()}
+	if not Store._dynasty_equipment_origin_head(equipment_head) or not Store._dynasty_equipment_origin_parts(equipment_head,loaded).is_empty() or not Store._dynasty_equipment_origin_replay({"head":equipment_head,"current":loaded,"pages":[original]},[]).is_empty():
+		get_tree().quit(5)
+		return
+	equipment_head.pages[1]=equipment_head.pages[0]
+	if Store._dynasty_equipment_origin_head(equipment_head):
+		get_tree().quit(5)
+		return
+	print("DYNASTY_EQUIPMENT_TYPED_ORIGIN_REFUSAL_PASS")
 	get_tree().quit()
