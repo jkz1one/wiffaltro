@@ -80,6 +80,11 @@ func play_date(app: Variant) -> bool:
 	if not check(not fixture.is_empty() and (int(fixture.away)==0 or int(fixture.home)==0),"actual managed fixture"):return false
 	if not await managed_held_once(app,index):return false
 	var human: Array=app.season.physical.pending.human.duplicate(true)
+	var label: String="round-%d-held"%(index+1) if index<10 else ("semifinal-held" if app.season.phase==SeasonState.Phase.SEMIFINAL else "final-held")
+	if not await backup_pause(app,label):return false
+	return await settle_date(app,index,prior,cash,fixture,human)
+
+func settle_date(app: Variant,index: int,prior: Array,cash: int,fixture: Dictionary,human: Array) -> bool:
 	for step: int in range(7):
 		if app.season.physical.pending.is_empty():break
 		var old:=pair()
@@ -89,7 +94,11 @@ func play_date(app: Variant) -> bool:
 		if not check(action!=null,"actual saved round action"):return false
 		action.pressed.emit()
 		if app._busy and is_instance_valid(app.ai_runner):
-			if not check(app.starter_npc_running() and app.ai_runner._pid>0,"native CPU child"):return false
+			# The qualified separate child is deliberately opening-only.
+			if index==0:
+				if not check(app.starter_npc_running() and app.ai_runner._pid>0,"opening native CPU child"):return false
+			else:
+				if not check(app.ai_runner.get_script()==Adapter.runner("ordinary"),"normal later ordinary CPU runner"):return false
 		if not check(await idle(app) and app._owned() and pair()[1]==old[0] and pair()[0]!=old[0],"one committed round revision"):return false
 		if not app.season.physical.pending.is_empty():
 			if not check(app.season.cash()==cash and ClubCareer.same(app.season.physical.pending.human,human)
@@ -119,7 +128,7 @@ func backup_pause(app: Variant,label: String) -> bool:
 	var w:=FileAccess.open(path,FileAccess.WRITE)
 	if not check(w!=null and not frozen.has(""),"exact generated pair witness"):return false
 	w.store_string(JSON.stringify({"pair":frozen,"scores":scores(app.season),"cash":app.season.cash(),"round":app.season.round_index,
-		"phase":app.season.phase,"champion":app.season.champion,"picks":app.season.picks,"seed":app.season.season_seed}))
+		"phase":app.season.phase,"champion":app.season.champion,"picks":app.season.picks,"seed":app.season.season_seed,"pending_human":app.season.physical.pending.get("human",[]).slice(0,3),"pending_cpu":app.season.physical.pending.get("reports",[]).size()}))
 	w.close()
 	var digest:=FileAccess.get_sha256(path)
 	print("CURRENT_EARNED_QA_AWAIT_BACKUP ",label," ",digest)
@@ -136,7 +145,10 @@ func run() -> void:
 		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(MARKER)=="generated disposable current earned QA\n"
 		and not FileAccess.file_exists(Store.PATH),"isolated real native owner"):return
 	var label:=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME")
-	if not check(label in ["round-1","round-2","round-3","round-4","round-5","round-6","round-7","round-8","round-9","round-10","semifinal","final"],"explicit backed checkpoint label"):return
+	var held: bool=label.ends_with("-held")
+	var base_label: String=label.trim_suffix("-held")
+	if not check(base_label in ["round-1","round-2","round-3","round-4","round-5","round-6","round-7","round-8","round-9","round-10","semifinal","final"]
+		and (not held or base_label!="round-1"),"explicit backed checkpoint label"):return
 	var path="user://qa-current-earned-%s.json"%label
 	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not check(expected is Dictionary and expected.get("pair",[])==pair() and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact backed current-rule pair"):return
@@ -148,8 +160,19 @@ func run() -> void:
 	resume.pressed.emit()
 	if not check(await idle(app) and app._owned() and app.season!=null and pair()==expected.pair and app.season.season_seed==SEED
 		and app.season.league_rules.get("league")=="dugout" and int(app.season.league_rules.get("tier",-1))==0
-		and app.season.picks.size()==4 and app.season.physical.pending.is_empty() and app.season.round_index==int(expected.get("round",1))
-		and ClubCareer.same(scores(app.season),expected.scores) and app.season.cash()==int(expected.cash),"same paid checkpoint without write"):return
+		and app.season.picks.size()==4 and app.season.physical.pending.is_empty()!=held and app.season.round_index==int(expected.get("round",1))
+		and ClubCareer.same(scores(app.season),expected.scores) and app.season.cash()==int(expected.cash),"same exact checkpoint without write"):return
+	if held:
+		var human: Array=app.season.physical.pending.get("human",[]).duplicate(true)
+		if not check(human.size()>=12 and ClubCareer.same(human.slice(0,3),expected.pending_human)
+			and app.season.physical.pending.reports.size()==int(expected.pending_cpu),"same exact held managed result and CPU count"):return
+		var fixture: Dictionary={}
+		for f: Dictionary in app.season.schedule+app.season.semifinals+[app.season.final_fixture]:
+			if int(f.get("id",-1))==int(human[0]):fixture=f;break
+		if not check(not fixture.is_empty() and (int(fixture.away)==0 or int(fixture.home)==0),"held managed fixture from actual schedule"):return
+		print("CURRENT_EARNED_QA_HELD_REOPEN_PASS ",label)
+		if not await settle_date(app,app.season.round_index,scores(app.season),app.season.cash(),fixture,human):return
+		if not await backup_pause(app,base_label):return
 	while app.season.phase!=SeasonState.Phase.COMPLETE:
 		var index: int=app.season.round_index
 		var phase: int=app.season.phase

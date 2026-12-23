@@ -59,3 +59,13 @@ The isolated compile, missing-authorization refusal and real native owner
 with invalid witness label (no write) passed. Actual fixed-frame managed
 gameplay remains unverified. See official Godot 4 command-line documentation:
 https://docs.godotengine.org/en/stable/tutorials/editor/command_line_tutorial.html
+
+Later Dugout rounds intentionally use the ordinary in-process CPU runner;
+the separate accelerated child is only required for opening round zero.
+The progress driver now also accepts an exact backed `round-N-held`,
+`semifinal-held` or `final-held` checkpoint (except the opener, which has
+its own path), checks the existing managed score and CPU count without
+replaying the fixture, and resumes only its pending settlement. New dates
+pause at the held result and at payment, each requiring the independent
+verified backup acknowledgement. No rule, result or career entitlement is
+changed by this QA correction.
