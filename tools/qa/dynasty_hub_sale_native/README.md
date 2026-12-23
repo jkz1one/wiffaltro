@@ -36,3 +36,12 @@ private generated archive of both current slots and the exact paid witness
 before placing that witness SHA-256 in its `qa-hub-round-N.backed` file.
 Never acknowledge an unverified or denied transfer. This is a new current
 development campaign toward postseason, not an installed earned title test.
+
+After nine independently backed dates, `finish round-9` plays only the final
+regular game and any actual managed playoff games. It follows native CPU
+settlement until the paid frontier, then pauses at each new terminal witness
+(`final-regular`, `semifinal`, `final`) for the same exact private backup
+acknowledgement. It can resume from a separately backed terminal label
+without replaying completed games. It verifies the exact managed score,
+prior scores, one settlement, payout idempotence and all 33 scores on
+completion. Season Close and carry remain distinct next checks.

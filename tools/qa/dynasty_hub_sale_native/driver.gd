@@ -29,9 +29,8 @@ func idle(app: Variant) -> bool:
 		await get_tree().process_frame
 	return not app._busy
 
-func round_once(app: Variant, index: int) -> bool:
+func managed_held_once(app: Variant,index: int) -> bool:
 	if not check(app._owned() and app.season.round_index==index and app.season.physical.pending.is_empty(),"paid opening boundary"): return false
-	var prior:=scores(app.season)
 	var cash_before: int=app.season.cash()
 	app.play_next()
 	var lab: PitchBatLab=app.lab
@@ -59,9 +58,16 @@ func round_once(app: Variant, index: int) -> bool:
 		await get_tree().process_frame
 	if not check(control.is_visible_in_tree() and not control.disabled and control.pressed.is_connected(Callable(app,"finish_game")),"actual linked result action"): return false
 	control.pressed.emit()
+	if not check(await idle(app),"managed result save completed"): return false
 	var human: Array=app.season.physical.pending.get("human",[])
-	if not check(await idle(app) and human.size()>=12 and ClubCareer.same(display,human.slice(1,3)) and app.season.cash()==cash_before,"held score unpaid"): return false
+	if not check(human.size()>=12 and ClubCareer.same(display,human.slice(1,3)) and app.season.cash()==cash_before,"held score unpaid"): return false
 	print("DYNASTY_HUB_NATIVE_HELD ",index," ",JSON.stringify(display))
+	return true
+
+func round_once(app: Variant,index: int) -> bool:
+	var prior:=scores(app.season)
+	var cash_before: int=app.season.cash()
+	if not await managed_held_once(app,index): return false
 	for i: int in range(1,3):
 		app.resume_round()
 		if not check(await idle(app) and app.season.physical.pending.reports.size()==i and app.season.cash()==cash_before,"CPU result held"): return false
@@ -202,6 +208,74 @@ func progress_stage(app: Variant) -> void:
 	print("DYNASTY_HUB_NATIVE_NINE_PAID_PASS ",JSON.stringify({"cash":app.season.cash(),"scores":scores(app.season)}))
 	get_tree().quit()
 
+# After nine separately backed dates, finish only the remaining managed
+# game(s). The native projector decides whether two or additional CPU
+# matches remain and whether the club reached a semifinal/final.
+func terminal_date(app: Variant,label: String) -> bool:
+	var prior:=scores(app.season)
+	var prior_managed: int=app.season.player_results.size()
+	var cash_before: int=app.season.cash()
+	var index: int=app.season.round_index
+	if not await managed_held_once(app,index): return false
+	var human: Array=app.season.physical.pending.human.duplicate(true)
+	var fixture_id: int=int(human[0])
+	for i: int in range(7):
+		if app.season.physical.pending.is_empty(): break
+		var before_count: int=app.season.physical.pending.reports.size()
+		app.resume_round()
+		if not check(await idle(app),"native postseason resume completed"): return false
+		if not app.season.physical.pending.is_empty():
+			if not check(app.season.physical.pending.reports.size()==before_count+1 and app.season.cash()==cash_before,"single CPU result, payout still held"): return false
+			print("DYNASTY_HUB_NATIVE_TERMINAL_CPU ",label," ",before_count+1)
+	if not check(app._owned() and app.season.physical.pending.is_empty() and app.season.round_index==10 and app.season.cash()>cash_before and app.season.player_results.size()==prior_managed+1 and ClubCareer.same(scores(app.season).slice(0,prior.size()),prior),"single terminal-date settlement and preserved earlier results"): return false
+	var matched: bool=false
+	for row: Array in scores(app.season):
+		if int(row[0])==fixture_id: matched=ClubCareer.same(row.slice(1,3),human.slice(1,3))
+	if not check(matched,"exact managed postseason score settled"): return false
+	var phase: int=app.season.phase
+	if not check(phase in [SeasonState.Phase.SEMIFINAL,SeasonState.Phase.FINAL,SeasonState.Phase.COMPLETE] and (phase!=SeasonState.Phase.COMPLETE or app.season.results.size()==33),"actual postseason destination"): return false
+	var paid:=pair()
+	app.resume_round()
+	return check(pair()==paid,"repeat terminal payout inert")
+
+func terminal_backup_pause(app: Variant,label: String) -> bool:
+	var path: String="user://qa-hub-%s.json"%label
+	var ack: String="user://qa-hub-%s.backed"%label
+	if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack),"new terminal checkpoint"): return false
+	var witness:=FileAccess.open(path,FileAccess.WRITE)
+	if not check(witness!=null,"terminal witness"): return false
+	var frozen:=pair()
+	witness.store_string(JSON.stringify({"pair":frozen,"scores":scores(app.season),"cash":app.season.cash(),"round":app.season.round_index,"phase":app.season.phase,"champion":app.season.champion}))
+	witness.close()
+	var digest:=FileAccess.get_sha256(path)
+	print("DYNASTY_HUB_NATIVE_TERMINAL_AWAIT_BACKUP ",label," ",digest)
+	var deadline:=Time.get_ticks_msec()+1200000
+	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
+		OS.delay_msec(100)
+		await get_tree().process_frame
+	return check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==frozen,"exact terminal backup acknowledgement")
+
+func finish_stage(app: Variant,label: String) -> void:
+	if not check(label in ["round-9","final-regular","semifinal","final"],"only explicit backed campaign checkpoints"): return
+	var path: String="user://qa-hub-%s.json"%label
+	var ack: String="user://qa-hub-%s.backed"%label
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(expected is Dictionary and FileAccess.get_file_as_string(ack).strip_edges()==FileAccess.get_sha256(path),"exact backed terminal source witness"): return
+	if not await restore_checkpoint(app,expected,9 if label=="round-9" else 10): return
+	if label=="round-9":
+		if not await terminal_date(app,"final-regular"): return
+		if not await terminal_backup_pause(app,"final-regular"): return
+	elif not check(app.season.phase==int(expected.phase),"same persisted postseason phase"): return
+	if app.season.phase==SeasonState.Phase.SEMIFINAL:
+		if not await terminal_date(app,"semifinal"): return
+		if not await terminal_backup_pause(app,"semifinal"): return
+	if app.season.phase==SeasonState.Phase.FINAL:
+		if not await terminal_date(app,"final"): return
+		if not await terminal_backup_pause(app,"final"): return
+	if not check(app.season.phase==SeasonState.Phase.COMPLETE and app.season.results.size()==33,"all regular and postseason results paid"): return
+	print("DYNASTY_HUB_NATIVE_TERMINAL_PAID_PASS ",JSON.stringify({"cash":app.season.cash(),"scores":scores(app.season),"champion":app.season.champion}))
+	get_tree().quit()
+
 func _ready() -> void:
 	call_deferred("run")
 
@@ -223,6 +297,9 @@ func run() -> void:
 		return
 	if mode==PackedStringArray(["progress"]):
 		await progress_stage(app)
+		return
+	if mode.size()==2 and mode[0]=="finish":
+		await finish_stage(app,mode[1])
 		return
 	if not check(mode.is_empty() and not Store.occupied(),"fresh candidate"): return
 	app.select_league("dynasty")
