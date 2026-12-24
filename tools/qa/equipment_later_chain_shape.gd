@@ -61,8 +61,8 @@ func _ready() -> void:
 	ok=ok and Equipment._draft_shape(wrong)
 	wrong=base.duplicate(true);wrong.opening_shop=[{}]
 	ok=ok and not Equipment._draft_shape(wrong)
-	# Public control remains off; a null app and empty source cannot write.
-	ok=ok and not App.INSTALLED_EQUIPMENT_BASE_RETRY_ENABLED and Store.start_installed_equipment_base_retry(null,PackedByteArray()).is_empty()
+	# The qualified Base retry is now enabled; a null app and empty source still cannot write.
+	ok=ok and App.INSTALLED_EQUIPMENT_BASE_RETRY_ENABLED and Store.start_installed_equipment_base_retry(null,PackedByteArray()).is_empty()
 	# Loss wire classifications do not create a terminal or a title.
 	ok=ok and Named.equipment_d1_loss_receipt("missed",0)=="missed"
 	ok=ok and Named.equipment_d1_loss_receipt("semifinal_exit",1)=="semifinal"
