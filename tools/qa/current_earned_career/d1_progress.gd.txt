@@ -93,6 +93,9 @@ func run() -> void:
 		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(MARKER)=="generated disposable current earned QA\n" \
 		and not FileAccess.file_exists(Store.PATH),"isolated native generated Career"):return
 	var label:=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME")
+	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_POSTSEASON")=="1":
+		await post_resume(label)
+		return
 	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_CAMPAIGN")=="1":
 		await regular_resume(label)
 		return
@@ -386,3 +389,228 @@ func regular_settle(app: Variant,index: int,prior: Array,cash: int,managed: Arra
 	if not check(pair()==paid and regular_exact(app,index+1,exact,cash+earned,"paid",0),"repeat payout inert"):return false
 	print("CURRENT_D1_REGULAR_SETTLE_MS ",index," ",Time.get_ticks_msec()-start," cash=",cash+earned," scores=",JSON.stringify(exact))
 	return await regular_pause(app,"d1-regular-r%d-paid"%(index+1),managed)
+
+# Round 10 and the genuine bracket are distinct from the ordinary two-CPU
+# route. Follow the live menu and authoritative fixture count; no title,
+# score, seed or bracket is synthesized. Close only an actual completed season.
+func post_history(app: Variant) -> bool:
+	var source:=Store._installed_dugout_d1_source()
+	if source.is_empty() or source.bytes!=app.saved_bytes or source.tier!=1 \
+		or PackedStringArray(source.head.pages)!=pins or source.pages.size()!=pins.size():return false
+	for i: int in pins.size():
+		if Store.Owner._hash(source.pages[i])!=pins[i]:return false
+	return true
+func post_exact(app: Variant,prior: Array,cash: int,credits: int) -> bool:
+	var s: SeasonState=Store._installed_dugout_d1_bound.get("draft")
+	var v: Dictionary=app.installed_dugout_d1_draft
+	return s!=null and s.cash()==cash and v.get("cash")==cash and v.get("credits")==credits and v.get("tier")==1 \
+		and Store.Codec.same(s.picks,roster) and Store.Codec.same(s.league_rules,LeagueRules.capture_tier("dugout",1)) \
+		and Store.Codec.same(regular_scores(s),prior) and Store.Owner.Common._starter_dugout_rewards_match(s) \
+		and post_history(app)
+func post_pause(app: Variant,label: String,managed: Array=[]) -> bool:
+	var s: SeasonState=Store._installed_dugout_d1_bound.draft
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var old:=pair()
+	var path: String="user://qa-current-earned-%s.json"%label
+	var ack: String="user://qa-current-earned-%s.backed"%label
+	if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack) and post_history(app),"new exact bracket checkpoint"):return false
+	var f:=FileAccess.open(path,FileAccess.WRITE)
+	if not check(f!=null,"bracket witness writable"):return false
+	f.store_string(JSON.stringify({"pair":old,"state":v.state,"picks":roster,"credits":v.credits,"cash":v.cash,"tier":v.tier,"round_index":s.round_index,"reports":v.get("cpu_reports",0),"scores":regular_scores(s),"managed":managed,"history":Array(pins),"finish":v.get("finish",""),"champion":s.champion,"phase":s.phase,"closed":v.closed,"completion":v.get("completion",{}),"d2_available":v.get("start_d2_available",false),"doubleheader_available":v.get("start_doubleheader_available",false),"seeds":s.playoff_seeds,"club_fixture":s.pending_fixture().get("id",-1)}))
+	f.close()
+	var digest:=FileAccess.get_sha256(path)
+	print("CURRENT_D1_POST_AWAIT_BACKUP ",label," ",digest)
+	var deadline:=Time.get_ticks_msec()+1200000
+	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
+		OS.delay_msec(100)
+		await get_tree().process_frame
+	return check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==old and post_history(app),"exact backed bracket checkpoint")
+func post_resume(label: String) -> void:
+	var valid:=label in ["d1-regular-r9-paid","d1-post-closed"]
+	for stage: String in ["r10","semi","final"]:
+		if label in ["d1-post-%s-held"%stage,"d1-post-%s-paid"%stage]:valid=true
+		for n: int in range(1,6):
+			if label=="d1-post-%s-cpu%d"%[stage,n]:valid=true
+	if not check(valid,"explicit backed bracket checkpoint"):return
+	var path: String="user://qa-current-earned-%s.json"%label
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(expected is Dictionary and Store.Codec.same(expected.pair,pair()) and \
+		FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact backed bracket witness"):return
+	var app: Variant=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=button(app,"CONTINUE SAVED CAREER")
+	if not check(resume!=null,"normal bracket Continue"):return
+	var old:=pair()
+	var clock:=Time.get_ticks_msec()
+	resume.pressed.emit()
+	var strict: bool=app.installed_dugout_d1_reading()
+	if not check(await idle(app,900000) and pair()==old,"exact native bracket reopen"):return
+	var source:=Store._installed_dugout_d1_source()
+	pins=PackedStringArray(expected.history)
+	roster=expected.picks
+	if not check(pins.size()==2 and post_exact(app,expected.scores,int(expected.cash),int(expected.credits)) \
+		and app.installed_dugout_d1_draft.state==expected.state and int(app.installed_dugout_d1_draft.cpu_reports)==int(expected.reports),"exact prior bracket reopened"):return
+	print("CURRENT_D1_POST_CONTINUE_MS ",Time.get_ticks_msec()-clock," strict=",strict)
+	if label=="d1-post-closed":
+		if not check(app.installed_dugout_d1_draft.closed and app.installed_dugout_d1_draft.finish==expected.finish and Store.Codec.same(app.installed_dugout_d1_draft.completion,expected.completion) \
+			and app.installed_dugout_d1_draft.start_d2_available==expected.d2_available and app.installed_dugout_d1_draft.start_doubleheader_available==expected.doubleheader_available,"same exact closed title/lock"):return
+		print("CURRENT_D1_POST_COLD_CLOSED_PASS ",expected.finish," credits=",expected.credits)
+		get_tree().quit();return
+	if expected.state in ["unpaid","semifinal_unpaid","final_unpaid"]:
+		var stage: String="r10" if expected.state=="unpaid" else ("semi" if expected.state=="semifinal_unpaid" else "final")
+		if not await post_settle(app,stage,expected.scores,int(expected.cash),expected.managed):return
+	while not app.installed_dugout_d1_draft.get("close_available",false):
+		var s: SeasonState=Store._installed_dugout_d1_bound.draft
+		var v: Dictionary=app.installed_dugout_d1_draft
+		var finish: String=v.get("finish","")
+		var stage: String=""
+		var caption: String=""
+		if s.round_index==9 and s.phase==SeasonState.Phase.REGULAR:stage="r10";caption="PLAY NEXT GAME"
+		elif finish=="semifinal":stage="semi";caption="PLAY SEMIFINAL"
+		elif finish=="final_ready":stage="final";caption="PLAY FINAL"
+		if not check(not stage.is_empty() and v.state=="paid","actual bracket next action"):return
+		var prior:=regular_scores(s);var cash:=s.cash()
+		var managed:=await post_play(app,caption,stage,prior,cash)
+		if managed.is_empty():return
+		if not await post_pause(app,"d1-post-%s-held"%stage,managed):return
+		if not await post_settle(app,stage,prior,cash,managed):return
+	await post_close(app)
+
+func post_play(app: Variant,caption: String,stage: String,prior: Array,cash: int) -> Array:
+	var action:=button(app,caption)
+	var bound: SeasonState=Store._installed_dugout_d1_bound.draft
+	var fixture:=bound.pending_fixture()
+	var id: int=int(fixture.get("id",-1))
+	var old:=pair()
+	if not check(action!=null and (id==27 if stage=="r10" else (id in [30,31] if stage=="semi" else id==32)) \
+		and (fixture.away==0 or fixture.home==0) and post_exact(app,prior,cash,283),"actual managed bracket fixture"):return []
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(await idle(app),"native bracket launch"):return []
+	var lab: PitchBatLab=app.lab
+	var s: SeasonState=app.season
+	if not check(s!=null and is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and app._fixture_id==id and pair()==old,"exact native bracket game"):return []
+	var team: TeamMatchState=lab._match_state.home_team if fixture.home==0 else lab._match_state.away_team
+	var actual: Array=[]
+	for player: Variant in team.roster:actual.append(String(player.definition.id))
+	if not check(Store.Codec.same(actual,roster) and Store.Codec.same(s.picks,roster),"actual roster"):return []
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay():break
+		await get_tree().physics_frame
+	if not check(not lab._match_presentation_director.blocks_gameplay(),"actual intro"):return []
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=Adapter.fixtures("ordinary").seed_for(s,fixture)
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	var start:=Time.get_ticks_msec()
+	for frame: int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:break
+		if frame>0 and frame%18000==0:print("CURRENT_D1_POST_FRAME ",stage," ",frame," plate=",lab._match_state.plate_appearance_number)
+	for frame: int in range(300):
+		if app._continue.visible and not app._continue.disabled:break
+		await get_tree().process_frame
+	if not check(lab._match_state.phase==MatchState.Phase.GAME_END and app._continue.visible and not app._continue.disabled,"actual bracket result action"):return []
+	var managed: Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	print("CURRENT_D1_POST_MANAGED_MS ",stage," ",Time.get_ticks_msec()-start)
+	start=Time.get_ticks_msec()
+	app._continue.pressed.emit()
+	if not check(await idle(app) and committed(old) and post_exact(app,prior,cash,283),"managed bracket result saved without payout"):return []
+	var after: SeasonState=Store._installed_dugout_d1_bound.draft
+	if not check(Store.Codec.same(after.physical.pending.human.slice(0,3),[id,managed[0],managed[1]]) and after.physical.pending.reports.is_empty(),"exact held bracket managed score"):return []
+	print("CURRENT_D1_POST_HELD_MS ",stage," ",Time.get_ticks_msec()-start," score=",managed)
+	return managed
+
+func post_settle(app: Variant,stage: String,prior: Array,cash: int,managed: Array) -> bool:
+	var s: SeasonState=Store._installed_dugout_d1_bound.draft
+	var fixture:=s.pending_fixture()
+	var id: int=int(fixture.get("id",-1))
+	var human: Array=s.physical.pending.get("human",[]).duplicate(true)
+	var state: String="unpaid" if stage=="r10" else ("semifinal_unpaid" if stage=="semi" else "final_unpaid")
+	if not check(managed.size()==2 and app.installed_dugout_d1_draft.state==state and post_exact(app,prior,cash,283) \
+		and Store.Codec.same(human.slice(0,3),[id,managed[0],managed[1]]),"exact held bracket result"):return false
+	while int(app.installed_dugout_d1_draft.cpu_reports)<int(app.installed_dugout_d1_draft.cpu_total):
+		var v: Dictionary=app.installed_dugout_d1_draft
+		var count: int=v.cpu_reports
+		if not check(count<5,"bounded actual bracket jobs"):return false
+		var action:=button(app,"PLAY CPU GAME %d OF %d"%[count+1,int(v.cpu_total)])
+		if not check(action!=null,"actual bracket CPU control"):return false
+		var old:=pair()
+		var prior_reports: Array=Store._installed_dugout_d1_bound.draft.physical.pending.reports.duplicate(true)
+		var start:=Time.get_ticks_msec()
+		action.pressed.emit()
+		await get_tree().process_frame
+		if not check(await idle(app,720000) and committed(old) and post_exact(app,prior,cash,283) \
+			and app.installed_dugout_d1_draft.state==state and int(app.installed_dugout_d1_draft.cpu_reports)==count+1,"actual bracket CPU saved unpaid"):return false
+		s=Store._installed_dugout_d1_bound.draft
+		if not check(Store.Codec.same(s.physical.pending.human,human) and Store.Codec.same(s.physical.pending.reports.slice(0,count),prior_reports) \
+			and s.physical.pending.reports.size()==count+1,"same actual bracket report prefix"):return false
+		print("CURRENT_D1_POST_CPU_MS ",stage," ",count+1," ",Time.get_ticks_msec()-start)
+		if not await post_pause(app,"d1-post-%s-cpu%d"%[stage,count+1],managed):return false
+	s=Store._installed_dugout_d1_bound.draft
+	var additions: Array=[[id,managed[0],managed[1]]]
+	var seen: Dictionary={}
+	seen[id]=true
+	for report: Dictionary in s.physical.pending.reports:
+		var i: int=int(report.fixture)
+		if not check(not seen.has(i) and report.get("report",{}).has("physical"),"unique actual bracket report"):return false
+		seen[i]=true
+		additions.append([i,report.report.physical.away_runs,report.report.physical.home_runs])
+	var won: bool=(managed[0]>managed[1])==(fixture.away==0)
+	var earned: int=18 if won else 12
+	var caption: String="SETTLE ROUND" if stage=="r10" else ("SETTLE PLAYOFFS" if stage=="semi" else "SETTLE FINAL")
+	var action:=button(app,caption)
+	if not check(action!=null,"actual bracket payout control"):return false
+	var old:=pair()
+	var start:=Time.get_ticks_msec()
+	action.pressed.emit()
+	if not check(await idle(app,300000) and committed(old),"one actual bracket paid revision"):return false
+	s=Store._installed_dugout_d1_bound.draft
+	var actual:=regular_scores(s)
+	if not check(actual.size()==prior.size()+additions.size() and Store.Codec.same(actual.slice(0,prior.size()),prior),"exact prior bracket scores"):return false
+	for row: Array in additions:
+		if not check(actual.slice(prior.size()).any(func(item: Array)->bool:return Store.Codec.same(item,row)),"same actual settled score"):return false
+	if not check(post_exact(app,actual,cash+earned,283) and s.physical.pending.is_empty() and app.installed_dugout_d1_draft.state=="paid","one actual bracket payout, complete club rewards"):return false
+	var paid:=pair()
+	app.settle_installed_dugout_d1(app.saved_bytes.duplicate())
+	await get_tree().process_frame
+	if not check(pair()==paid and post_exact(app,actual,cash+earned,283),"duplicate bracket payout inert"):return false
+	print("CURRENT_D1_POST_SETTLED ",stage," ms=",Time.get_ticks_msec()-start," finish=",app.installed_dugout_d1_draft.finish," cash=",s.cash()," scores=",JSON.stringify(actual))
+	return await post_pause(app,"d1-post-%s-paid"%stage,managed)
+
+func post_close(app: Variant) -> void:
+	var s: SeasonState=Store._installed_dugout_d1_bound.draft
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var finish: String=v.finish
+	var prior:=regular_scores(s);var cash:=s.cash();var champion:=s.champion
+	var action:=button(app,"CLOSE SEASON")
+	var old:=pair()
+	if not check(action!=null and prior.size()==33 and s.phase==SeasonState.Phase.COMPLETE and post_exact(app,prior,cash,283),"actual completed bracket close"):return
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible,"actual Close confirmation"):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not check(pair()==old and post_exact(app,prior,cash,283),"cancel preserves completed season"):return
+	action=button(app,"CLOSE SEASON")
+	if not check(action!=null,"actual Close after cancel"):return
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible,"actual Close second confirmation"):return
+	app._lifecycle_dialog.confirmed.emit()
+	if not check(await idle(app,900000) and committed(old),"actual season close writer"):return
+	v=app.installed_dugout_d1_draft
+	var credits: int=int(v.credits)
+	if not check(v.closed and v.finish==finish and credits==283+int(v.completion.total) and post_exact(app,prior,cash,credits) \
+		and v.start_d2_available==(champion==0) and v.start_doubleheader_available==(champion==0),"close awards once, no unearned unlock"):return
+	var closed:=pair()
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not check(pair()==closed and post_exact(app,prior,cash,credits),"duplicate close inert"):return
+	print("CURRENT_D1_POST_CLOSE ",finish," champion=",champion," credits=",credits," D2=",v.start_d2_available," Doubleheader=",v.start_doubleheader_available)
+	if not await post_pause(app,"d1-post-closed"):return
+	get_tree().quit()

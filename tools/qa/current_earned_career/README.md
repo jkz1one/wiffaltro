@@ -228,3 +228,13 @@ QA package in a fresh isolated profile with the generated QA marker but
 no Career slots or backed checkpoint witness. The driver must cleanly
 refuse the missing backed checkpoint with exit code 5, with no script
 parse/compile errors and no Career slot produced.
+
+Use `WIFFALTRO_CURRENT_EARNED_POSTSEASON=1` with the same driver and
+the exact independently backed `d1-regular-r9-paid` receipt for Round 10.
+The actual menu determines the remaining CPU jobs, managed semifinal and
+neutral final; no result or championship is injected. The separate native
+Close confirmation must preserve every score and award, cancel safely,
+bank exactly once and expose only actually earned D2/Doubleheader entry.
+Pause at every real held/CPU/paid/closed checkpoint. Resume the latest
+backed `d1-post-r10-*`, `d1-post-semi-*`, `d1-post-final-*` or
+`d1-post-closed`; closed mode is a read-only full process reopen.
