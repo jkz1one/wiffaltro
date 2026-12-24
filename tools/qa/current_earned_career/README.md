@@ -177,3 +177,13 @@ bounded output sizes/line counts, completion status and equality of the
 child fingerprint to the independently derived parent candidate; it also
 checks the staged native parts and local draft. No returned diagnosis
 authorizes any slot change.
+
+The real read-only worker diagnostic verified a correctly authenticated
+child frame (no stderr), and the parent parts/local draft were valid, but
+the exact byte fingerprints differed. Both worker and parent now use the
+existing lifecycle exact-integer canonicalization for the new retry D1
+candidate, followed by the same native JSON roundtrip and exact byte hash
+comparison. Only finite integral float/int equivalents are normalized;
+fractional values, existing slots, archive pages and all semantic checks
+remain unchanged. The read-only comparison must demonstrate semantic
+and canonical-byte equality before real confirmation is retried.
