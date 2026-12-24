@@ -1,6 +1,7 @@
 # Wiffaltro beta acceptance: current evidence and remaining gates
 
-Updated 2026-12-24, recovery code `2c78f82`. Main is not a release branch for
+Updated 2026-12-24, recovery code `934a4e4`. Latest player-facing
+source `6f71bb9`; the subsequent change adds Mac QA only. Main is not a release branch for
 this work. This checklist is deliberately narrower than the chronological
 development log. No title, save or new entitlement is embedded here.
 
@@ -57,6 +58,35 @@ proof and its actual current two-season integration above.
   purchase and sale are proven in the installed Shop. Outside-Shop equipped
   review/sale is an additional guarded UI route, not proof that Shop sale is
   missing; qualify it separately if exposed.
+
+## Current UI and Mac qualification
+
+Installed Linux control checks on existing genuine saved careers passed without
+replaying already-paid matches or mutating saved progress:
+
+- Scramble scorecard and paid training-pack Shop (`7d4d6e4`): held versus
+  settled Cash, fixed paid choices, actual recipient review and Cancel.
+- Clubhouse home and Doubleheader pair card (`1aa07f5`): Continue is the
+  primary action, nine authored league requirements are optionally disclosed,
+  and exact four-pitcher carried workload plus next action match the paid
+  fixture evidence. Directory focus was restored on collapse.
+- Season Close (`1d23ee6`): genuine Sponsorship D3 championship, all 33
+  score rows, +239 banked award, 1,589 Club Credits, 162 Season Cash, and
+  earned Doubleheader, Scramble and Dynasty choices. All ten archived
+  payloads remained unchanged. The earlier controlled pending/abandoned
+  cases forbid displaying an uncommitted award.
+
+These are actual installed UI control and data checks, not rendered visual
+approval. The Mac package's reviewed source gate initially refused two
+changed UI resources. A narrow explicit review (`6f71bb9`) preserves the
+other 1,244 pins, passes all 1,246 exact resource checks and still rejects a
+deliberately changed staged Theme. The native stock Mac package run
+51687169304 and distinct real Dugout paid-round/rendered-input run
+51688136035 are queued as of this checkpoint. The latter is QA-only
+(`934a4e4`) and does not alter the stock build. Rendered focus at both
+target sizes, real visual review, native higher-league paid round/reopen,
+private delivery of a verified distributable, and signing/notarization
+(where required) remain separate gates.
 
 ## Release work order
 
