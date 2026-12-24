@@ -60,9 +60,9 @@ func run() -> void:
 	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1","isolated proof only"): return
 	App.new().free()
 	Menu.new().free()
-	if not must(not Store.DYNASTY_WORKSHOP_YARD_ENABLED
+	if not must(Store.DYNASTY_WORKSHOP_YARD_ENABLED
 			and Store.buy_installed_earned_dynasty_yard_pole(null, {"item":"ST-037"}).is_empty()
-			and Store.place_installed_earned_dynasty_yard(null, []).is_empty(),"public writers remain disabled in this checkpoint"): return
+			and Store.place_installed_earned_dynasty_yard(null, []).is_empty(),"candidate wired, unbound writers still refused"): return
 	var owner := _owner(_proof(),6)
 	owner.workshop_chair_purchase=Purchase.issue(owner)
 	var extra:=Purchase.issue_extra(owner)
@@ -83,11 +83,21 @@ func run() -> void:
 		if not must(quote.get("price")==prices[i],"one shared balance and each authored quote"): return
 		var paid:=Purchase.issue_yard_pole(owner,extra,sign,{},orders,quote)
 		if not must(not paid.is_empty(),"native compact paid action"): return
+		var altered:=quote.duplicate(true)
+		altered.price+=1
+		if not must(Purchase.issue_yard_pole(owner,extra,sign,{},orders,altered).is_empty(),"altered quote refused"): return
 		orders.append(paid)
+		if not must(Purchase.issue_yard_pole(owner,extra,sign,{},orders,quote).is_empty(),"stale exact quote cannot debit twice"): return
 		if names[i]=="ST-037":
 			rows.append({"copy":paid.copy,"site":sites[rows.size()]})
 	if not must(Store._earned_dynasty_workshop_yard_orders_shape(orders,6),"modern closed wire accepts both items"): return
-	if not must(Purchase.yard_pole_quote(owner,extra,sign,{},orders,"ST-043").is_empty(),"no duplicate flag"): return
+	if not must(Purchase.yard_pole_quote(owner,extra,sign,{},orders,"ST-043").is_empty()
+			and Purchase.yard_pole_quote(owner,extra,sign,{},orders,"ST-037").get("price")==65,"no duplicate flag; extra pole copy can remain stored"): return
+	var duplicate:=orders.duplicate(true);duplicate.append(orders[0].duplicate(true))
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape(duplicate,6)
+			and Purchase.yard_pole_ledger(owner,extra,sign,{},duplicate)==null,"duplicate receipt refused"): return
+	var changed:=orders.duplicate(true);changed[0].price+=1
+	if not must(Purchase.yard_pole_ledger(owner,extra,sign,{},changed)==null,"altered historic purchase refused"): return
 	var ledger:=Purchase.yard_pole_ledger(owner,extra,sign,{},orders)
 	if not must(ledger!=null and ledger.balance()==190,"single debit of four poles and one flag"): return
 	var placed:=Apply.yard_pole_placement(owner,extra,sign,{},{},base,orders,rows,"FLAG-GROUND-L")
@@ -96,6 +106,29 @@ func run() -> void:
 	if not must(StadiumLayoutSnapshot.valid(snap) and Apply._yard_home_shape(snap) and ClubCareer.same(snap.layout.lights,rows)
 			and ClubCareer.same(snap.layout.flags,[{"copy":orders[1].copy,"site":"FLAG-GROUND-L"}]),
 			"same paid field carries the flag and all four poles"): return
+	var stored_rows:=rows.duplicate(true);stored_rows.pop_back()
+	var stored:=Apply.yard_pole_placement(owner,extra,sign,{},{},base,orders,stored_rows)
+	var stored_snapshot:=Apply.restore_yard_pole_placement(owner,extra,sign,{},{},base,orders,stored)
+	if not must(StadiumLayoutSnapshot.valid(stored_snapshot) and ClubCareer.same(stored_snapshot.layout.lights,stored_rows)
+			and stored_snapshot.layout.flags.is_empty(),"store one pole and flag without changing bought copies"): return
+	var duplicate_site:=rows.duplicate(true);duplicate_site[1].site=duplicate_site[0].site
+	if not must(Apply.yard_pole_placement(owner,extra,sign,{},{},base,orders,duplicate_site,"FLAG-GROUND-L").is_empty(),"duplicate pole site refused"): return
+	var unowned:=rows.duplicate(true);unowned[0].copy="missing-copy"
+	if not must(Apply.yard_pole_placement(owner,extra,sign,{},{},base,orders,unowned).is_empty(),"unowned pole refused"): return
+	var later:=_owner(_proof(),7);later.workshop_chair_purchase=owner.workshop_chair_purchase.duplicate(true);later.workshop_applied=base.duplicate(true)
+	var carried_ledger:=Purchase.yard_pole_ledger(later,extra,sign,{},orders)
+	var carried_snap:=Apply.restore_yard_pole_placement(later,extra,sign,{},{},base,orders,placed)
+	if not must(carried_ledger!=null and carried_ledger.balance()==190
+			and ClubCareer.same(carried_snap,snap),"historical order prefix restores exact last-purchase ledger and field"): return
+	var next_award: int=int(ClubSeasonRecord.receipt(_proof(),false).total)
+	var spare_quote:=Purchase.yard_pole_quote(later,extra,sign,{},orders,"ST-037")
+	var spare:=Purchase.issue_yard_pole(later,extra,sign,{},orders,spare_quote)
+	if not must(spare.get("price")==65 and spare.get("ordinal")==7,"later spare pays copy price without blueprint twice"): return
+	var later_orders:=orders.duplicate(true);later_orders.append(spare)
+	var later_ledger:=Purchase.yard_pole_ledger(later,extra,sign,{},later_orders)
+	if not must(later_ledger!=null and later_ledger.balance()==carried_ledger.balance()+next_award-65
+			and ClubCareer.same(Apply.restore_yard_pole_placement(later,extra,sign,{},{},base,later_orders.slice(0,orders.size()),placed),snap),
+			"later stored spare does not alter the prior exact applied layout"): return
 	if not must(ClubCareer.same(owner.workshop_applied,base)
 			and not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),
 			"no retroactive field change or installed write"): return

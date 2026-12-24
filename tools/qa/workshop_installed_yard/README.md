@@ -1,9 +1,9 @@
 # Staged Dynasty Workshop controls
 
-The ordinary recovery build intentionally keeps the new yard controls
-disabled. Existing layouts and Workshop transactions stay usable.
-The buy/place paths require a funded exact-revision installed test,
-a separate cold reopen and an admitted next home fixture before activation.
+The ordinary recovery branch now wires the existing daylight yard controls
+as a candidate, keeping the exact bound closed-season writer and original
+layout controls. Positive native funded buy/place, a separate cold reopen
+and an admitted next home fixture still require qualification before beta.
 Night rendering and ball visibility are a separate check.
 
 The detached test uses the normal Godot 4.6.3 Career Forward dependencies,
