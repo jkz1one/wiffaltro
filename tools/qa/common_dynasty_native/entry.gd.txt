@@ -83,7 +83,7 @@ func _qa_launch() -> void:
 		_qa_named_lineage_shapes()
 		return
 	var rq: Variant=JSON.parse_string(FileAccess.get_file_as_string("user://qa-common-dynasty-native.json"))
-	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","rollover-close","rollover-resume","rollover-cold"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
+	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
 	var before:=_qa_pair()
 	var pages:=_qa_pages()
 	if rq.mode=="cache-negative":
@@ -114,6 +114,9 @@ func _qa_launch() -> void:
 		if not _qa_check(Time.get_ticks_msec()<started+900000,"Continue bounded"): return
 		await get_tree().process_frame
 	print("COMMON_DYNASTY_NATIVE_CONTINUE_MS ",Time.get_ticks_msec()-started)
+	if rq.mode in ["first-workshop","first-workshop-cold"]:
+		await _qa_first_workshop(app,rq,before,pages)
+		return
 	if rq.mode in ["rollover-close","rollover-resume","rollover-cold"]:
 		await _qa_rollover(app,rq,before,pages)
 		return
@@ -872,11 +875,12 @@ func _qa_rosters(s: SeasonState) -> Array:
 	for team: Dictionary in s.teams:rows.append(Array(team.roster))
 	return rows
 
-func _qa_rollover_checkpoint(app: Variant,label: String,pages: Dictionary,prior: Array,rosters: Array,receipt: Dictionary) -> bool:
+func _qa_rollover_checkpoint(app: Variant,label: String,pages: Dictionary,prior: Array,rosters: Array,receipt: Dictionary,extra: Dictionary={}) -> bool:
 	var v: Dictionary=app.installed_dugout_d1_draft
 	var first: SeasonState=_qa_live()
 	if not _qa_check(first!=null and _qa_pages()==pages and QAStore.Codec.same(_qa_score_rows(first),prior) and QAStore.Codec.same(_qa_rosters(first),rosters),"exact Season 1 kept"):return false
 	var witness: Dictionary={"mode":label,"ordinal":11,"credits":v.credits,"cash":v.cash,"state":v.state,"pair":_qa_pair(),"pages":pages,"picks":v.picks,"scores":prior,"rosters":rosters,"receipt":receipt,"workshop":v.get("workshop",{})}
+	witness.merge(extra)
 	var file_path: String="user://qa-common-dynasty-"+label+".json"
 	if not _qa_check(not FileAccess.file_exists(file_path),"new rollover witness"):return false
 	var f:=FileAccess.open(file_path,FileAccess.WRITE)
@@ -965,4 +969,96 @@ func _qa_rollover_after_close(app: Variant,rq: Dictionary,closed: Array[String],
 	print("COMMON_DYNASTY_ROLLOVER_MS ",Time.get_ticks_msec()-started)
 	if not await _qa_rollover_checkpoint(app,"rollover-born",pages,rq.scores,rosters,receipt):return
 	print("COMMON_DYNASTY_ROLLOVER_PASS")
+	get_tree().quit()
+
+# Separate disposable branch of the exact already banked first season;
+# do not overwrite the previously qualified bare Season 2 or replay a game.
+func _qa_first_workshop(app: Variant,rq: Dictionary,before: Array[String],pages: Dictionary) -> void:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var first: SeasonState=_qa_live()
+	if not _qa_check(first!=null and first.phase==SeasonState.Phase.COMPLETE and first.results.size()==33 and first.cash()==156 and QAStore.Codec.same(_qa_score_rows(first),rq.scores) and _qa_pair()==before and _qa_pages()==pages,"exact funded earned closed season"):return
+	var rosters:=_qa_rosters(first)
+	if not _qa_check(QAStore.Codec.same(rosters,rq.rosters),"all six closed rosters intact"):return
+	if rq.mode=="first-workshop-cold":
+		var carried: SeasonState=QAStore._installed_dugout_d1_bound.get("dynasty_next")
+		if not _qa_check(v.state=="dynasty_second_ready" and v.credits==1628 and v.cash==0 and carried!=null and QAStore.Codec.same(carried.home_property,rq.snapshot) and QAStore.Codec.same(_qa_rosters(carried),rosters) and carried.results.is_empty(),"cold exact funded carry and home property"):return
+		print("COMMON_DYNASTY_FIRST_WORKSHOP_COLD_PASS")
+		get_tree().quit();return
+	var receipt: Dictionary=v.get("completion",{})
+	if not _qa_check(v.state=="dynasty_regular_done" and v.dynasty_closed and v.credits==1663 and QAStore.Codec.same(receipt,rq.receipt) and v.workshop.can_buy and v.workshop.balance==74 and v.workshop.price==35,"actual funded first Workshop quote"):return
+	var buy:=_qa_button(app,"BUY BACKSTOP CHAIR · 35 CLUB CREDITS")
+	if not _qa_check(buy!=null,"visible actual funded backstop chair control"):return
+	buy.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible and _qa_pair()==before,"purchase quote leaves exact source"):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==before and app.installed_dugout_d1_draft.credits==1663,"purchase cancel inert"):return
+	buy.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible,"actual quote reopened"):return
+	var start:=Time.get_ticks_msec()
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual chair transaction finished"):return
+	var bought:=_qa_pair()
+	v=app.installed_dugout_d1_draft
+	if not _qa_check(bought[1]==before[0] and bought[0]!=before[0] and v.credits==1628 and v.cash==156 and v.workshop.balance==39 and v.workshop.owned and not v.workshop.can_buy and not v.workshop.applied,"actual one paid chair: "+app.notice):return
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==bought and app.installed_dugout_d1_draft.credits==1628,"duplicate chair debit inert"):return
+	print("COMMON_DYNASTY_FIRST_WORKSHOP_BUY_MS ",Time.get_ticks_msec()-start)
+	if not await _qa_rollover_checkpoint(app,"first-workshop-bought",pages,rq.scores,rosters,receipt):return
+	var draft:=_qa_button(app,"SAVE CHAIR + FREE CONE DRAFT")
+	if not _qa_check(draft!=null,"actual owned chair layout control"):return
+	draft.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual free layout saved"):return
+	v=app.installed_dugout_d1_draft
+	var drafted:=_qa_pair()
+	if not _qa_check(drafted[1]==bought[0] and drafted[0]!=bought[0] and v.credits==1628 and v.cash==156 and v.workshop.drafted and v.workshop.starter_cone and v.workshop.can_apply and not v.workshop.applied,"exact new free layout: "+app.notice):return
+	if not await _qa_rollover_checkpoint(app,"first-workshop-drafted",pages,rq.scores,rosters,receipt):return
+	var apply:=_qa_button(app,"APPLY BACKSTOP FOR NEXT SEASON")
+	if not _qa_check(apply!=null,"actual apply layout control"):return
+	apply.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible and _qa_pair()==drafted,"apply quote read-only"):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==drafted,"apply cancel inert"):return
+	apply.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible,"apply quote reopened"):return
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual apply committed"):return
+	v=app.installed_dugout_d1_draft
+	var applied:=_qa_pair()
+	var source:=QAStore._installed_dugout_d1_source()
+	var snapshot: Dictionary=source.get("dynasty_first_workshop",{}).get("workshop_applied",{}).get("snapshot",{})
+	if not _qa_check(applied[1]==drafted[0] and applied[0]!=drafted[0] and v.credits==1628 and v.cash==156 and v.workshop.applied and not v.workshop.can_apply and not snapshot.is_empty(),"exact frozen purchased layout: "+app.notice):return
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==applied,"duplicate Apply inert"):return
+	if not await _qa_rollover_checkpoint(app,"first-workshop-applied",pages,rq.scores,rosters,receipt,{"snapshot":snapshot}):return
+	var next:=_qa_button(app,"PREVIEW SEASON 2")
+	if not _qa_check(next!=null,"funded Season 2 preview available"):return
+	next.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible and _qa_pair()==applied,"actual paid-layout preview: "+app.notice):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==applied,"paid-layout carry cancel inert"):return
+	next.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible,"actual preview reopened"):return
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual funded carry written"):return
+	v=app.installed_dugout_d1_draft
+	var born:=_qa_pair()
+	var second: SeasonState=QAStore._installed_dugout_d1_bound.get("dynasty_next")
+	if not _qa_check(born[1]==applied[0] and born[0]!=applied[0] and v.state=="dynasty_second_ready" and v.credits==1628 and v.cash==0 and second!=null and QAStore.Codec.same(second.home_property,snapshot) and QAStore.Codec.same(_qa_rosters(second),rosters) and second.results.is_empty(),"actual funded home property and six rosters carried: "+app.notice):return
+	if not await _qa_rollover_checkpoint(app,"first-workshop-born",pages,rq.scores,rosters,receipt,{"snapshot":snapshot}):return
+	print("COMMON_DYNASTY_FIRST_WORKSHOP_PASS")
 	get_tree().quit()

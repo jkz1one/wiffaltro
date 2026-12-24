@@ -181,3 +181,21 @@ existing verified Close. Repeated detached proof passed structural
 parts, exact event and Close comparison, and re-derived next season.
 Actual native resume from the existing banked close is underway; no
 repeat Close, fabricated credit or installed carry claim.
+
+The corrected shared-award event passed actual first-to-second native
+rollover, followed by a fresh-process exact restore (all six rosters,
+33 prior scores, 1,663 Credits, zero new Season Cash). The fresh carried
+restore took 480.380 seconds, a distinct still-open performance blocker.
+
+The first closed installed Workshop now uses optional canonical
+first_workshop records and the established earned chair/placement
+reducers. Old no-workshop saves retain their original shape; original
+first-season Close and all title history remain immutable. A separate
+exact verified first-closed profile passed the real 35-Credit purchase,
+quote cancellation and duplicate refusal (1,663 to 1,628 aggregate
+display, 74 to 39 earned Workshop balance), free chair-plus-cone draft,
+and actual Apply/cancel/duplicate. Each generated revision was privately
+verified before continuing. All 33 prior scores and 156 Season Cash
+were unchanged. The applied snapshot identifies the purchased receiver
+and original free cone. Actual funded Season 2 carry and cold proof are
+pending. Existing wider later Workshop catalog is not replaced.
