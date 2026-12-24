@@ -447,3 +447,15 @@ Equipment-to-Earnings earned prefix once at the first Earnings close,
 then advances the ordered native close chain. Later retry and D1 pin
 shapes reject duplicates. Isolated regression passed; actual later
 Earnings gameplay/promotion still awaits native qualification.
+
+The actual later-title Equipment Base candidate now opened from a genuine
+second-season Dugout championship; the four drafted players, three paid
+opening scores, 18 Season Cash and 283 carried Club Credits survived an
+independent fresh-process Continue. Each generated checkpoint was privately
+backed before advancing. Initial strict verification of the paid Equipment
+save took 228.520 seconds. The QA idle helper must wait for the installed
+asynchronous reader and mixed Continue, not just the writer/CPU jobs; an
+early empty view while the career is still being verified is not a failed
+save. Ordinary repeat Continue, Shop and onward release gating still need
+their separate acceptance checks. The production later-title gate remains
+disabled.
