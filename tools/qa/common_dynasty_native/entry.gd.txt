@@ -83,7 +83,7 @@ func _qa_launch() -> void:
 		_qa_named_lineage_shapes()
 		return
 	var rq: Variant=JSON.parse_string(FileAccess.get_file_as_string("user://qa-common-dynasty-native.json"))
-	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign"] and rq.credits==1589 and rq.ordinal==11,"verified title fixture request"): return
+	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","rollover-close","rollover-cold"] and (rq.credits==1589 or (rq.mode=="rollover-cold" and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
 	var before:=_qa_pair()
 	var pages:=_qa_pages()
 	if rq.mode=="cache-negative":
@@ -114,6 +114,9 @@ func _qa_launch() -> void:
 		if not _qa_check(Time.get_ticks_msec()<started+900000,"Continue bounded"): return
 		await get_tree().process_frame
 	print("COMMON_DYNASTY_NATIVE_CONTINUE_MS ",Time.get_ticks_msec()-started)
+	if rq.mode in ["rollover-close","rollover-cold"]:
+		await _qa_rollover(app,rq,before,pages)
+		return
 	if rq.mode=="campaign":
 		await _qa_campaign(app,rq,before,pages)
 		return
@@ -863,3 +866,94 @@ func _qa_campaign_settle(app: Variant,prior: Array,cash: int,managed: Array,fixt
 	if not _qa_check(_qa_pair()==paid and QAStore.Codec.same(_qa_score_rows(_qa_live()),scores),"duplicate payout inert"):return false
 	print("COMMON_DYNASTY_CAMPAIGN_SETTLE_MS ",id," ",Time.get_ticks_msec()-started," cash=",v.cash)
 	return await _qa_checkpoint(app,"campaign-f%d-paid"%id,managed,{"fixture":id})
+
+func _qa_rosters(s: SeasonState) -> Array:
+	var rows: Array=[]
+	for team: Dictionary in s.teams:rows.append(Array(team.roster))
+	return rows
+
+func _qa_rollover_checkpoint(app: Variant,label: String,pages: Dictionary,prior: Array,rosters: Array,receipt: Dictionary) -> bool:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var first: SeasonState=_qa_live()
+	if not _qa_check(first!=null and _qa_pages()==pages and QAStore.Codec.same(_qa_score_rows(first),prior) and QAStore.Codec.same(_qa_rosters(first),rosters),"exact Season 1 kept"):return false
+	var witness: Dictionary={"mode":label,"ordinal":11,"credits":v.credits,"cash":v.cash,"state":v.state,"pair":_qa_pair(),"pages":pages,"picks":v.picks,"scores":prior,"rosters":rosters,"receipt":receipt,"workshop":v.get("workshop",{})}
+	var file_path: String="user://qa-common-dynasty-"+label+".json"
+	if not _qa_check(not FileAccess.file_exists(file_path),"new rollover witness"):return false
+	var f:=FileAccess.open(file_path,FileAccess.WRITE)
+	if not _qa_check(f!=null,"rollover witness write"):return false
+	f.store_string(JSON.stringify(witness));f.close()
+	var pin:=FileAccess.get_sha256(file_path)
+	print("COMMON_DYNASTY_AWAIT_BACKUP ",label," ",pin)
+	var until:=Time.get_ticks_msec()+900000
+	while Time.get_ticks_msec()<until:
+		if FileAccess.get_file_as_string("user://qa-common-dynasty-"+label+".backed").strip_edges()==pin:return true
+		await get_tree().process_frame
+	return _qa_check(false,"independently verified rollover backup required")
+
+func _qa_rollover(app: Variant,rq: Dictionary,before: Array[String],pages: Dictionary) -> void:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var first: SeasonState=_qa_live()
+	if not _qa_check(first!=null and first.phase==SeasonState.Phase.COMPLETE and first.results.size()==33 and first.cash()==156 and QAStore.Codec.same(_qa_score_rows(first),rq.scores) and _qa_pair()==before and _qa_pages()==pages,"exact actual completed first earned season"):return
+	var rosters:=_qa_rosters(first)
+	if not _qa_check(rosters.size()==6 and first.picks.size()==4,"all six real franchise rosters"):return
+	if rq.mode=="rollover-cold":
+		var second: SeasonState=QAStore._installed_dugout_d1_bound.get("dynasty_next")
+		if not _qa_check(v.state=="dynasty_second_ready" and v.credits==rq.credits and v.cash==0 and v.ordinal==2 and second!=null and second.round_index==0 and second.results.is_empty() and second.cash()==0 and QAStore.Codec.same(rosters,rq.rosters) and QAStore.Codec.same(_qa_rosters(second),rosters) and second.picks==first.picks and _qa_button(app,"PLAY SEASON 2 OPENING DAY")!=null,"actual cold second-season carry"):return
+		print("COMMON_DYNASTY_ROLLOVER_COLD_PASS")
+		get_tree().quit();return
+	if not _qa_check(v.state=="dynasty_regular_done" and v.close_available and not v.dynasty_closed and v.credits==1589,"real Season Close is available"):return
+	var control:=_qa_button(app,"CLOSE DYNASTY SEASON")
+	if not _qa_check(control!=null,"visible Season Close"):return
+	control.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible and _qa_pair()==before,"close quote read-only"):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==before and app.installed_dugout_d1_draft.credits==1589,"close cancellation inert"):return
+	control.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible,"close quote reopened"):return
+	var started:=Time.get_ticks_msec()
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"Season Close completed"):return
+	v=app.installed_dugout_d1_draft
+	var closed:=_qa_pair()
+	var receipt: Dictionary=v.get("completion",{})
+	if not _qa_check(closed[1]==before[0] and closed[0]!=before[0] and v.state=="dynasty_regular_done" and v.dynasty_closed and not v.close_available and int(receipt.get("total",0))>0 and v.credits==1589+int(receipt.total) and v.cash==156 and QAStore.Codec.same(_qa_score_rows(_qa_live()),rq.scores) and _qa_pages()==pages,"actual banked Close: "+app.notice):return
+	var credits: int=int(v.credits)
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==closed and app.installed_dugout_d1_draft.credits==credits and _qa_button(app,"CLOSE DYNASTY SEASON")==null,"duplicate Close inert"):return
+	print("COMMON_DYNASTY_SEASON_CLOSE_MS ",Time.get_ticks_msec()-started," receipt=",JSON.stringify(receipt)," balance=",credits)
+	if not await _qa_rollover_checkpoint(app,"rollover-closed",pages,rq.scores,rosters,receipt):return
+	# Do not claim a purchase unless the actual menu exposes a funded quote.
+	# The first native installed wire's missing Workshop view is tracked
+	# separately; retain the exact closed checkpoint before advancing.
+	if v.get("workshop",{}).is_empty():
+		print("COMMON_DYNASTY_FIRST_WORKSHOP_NOT_OFFERED")
+	else:
+		print("COMMON_DYNASTY_FIRST_WORKSHOP_VIEW ",JSON.stringify(v.workshop))
+	var next:=_qa_button(app,"PREVIEW SEASON 2")
+	if not _qa_check(next!=null,"visible Season 2 preview"):return
+	started=Time.get_ticks_msec()
+	next.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible and _qa_pair()==closed,"actual next-season preview read-only: "+app.notice):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==closed and app.installed_dugout_d1_draft.credits==credits,"carry preview cancellation inert"):return
+	next.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible,"actual Season 2 preview reopened"):return
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual Season 2 saved"):return
+	var born:=_qa_pair()
+	v=app.installed_dugout_d1_draft
+	var carried: SeasonState=QAStore._installed_dugout_d1_bound.get("dynasty_next")
+	if not _qa_check(born[1]==closed[0] and born[0]!=closed[0] and v.state=="dynasty_second_ready" and v.ordinal==2 and v.credits==credits and v.cash==0 and carried!=null and carried.round_index==0 and carried.results.is_empty() and carried.cash()==0 and carried.picks==first.picks and QAStore.Codec.same(_qa_rosters(carried),rosters) and QAStore.Codec.same(_qa_score_rows(_qa_live()),rq.scores) and _qa_pages()==pages and _qa_button(app,"PLAY SEASON 2 OPENING DAY")!=null,"actual earned carried season: "+app.notice):return
+	print("COMMON_DYNASTY_ROLLOVER_MS ",Time.get_ticks_msec()-started)
+	if not await _qa_rollover_checkpoint(app,"rollover-born",pages,rq.scores,rosters,receipt):return
+	print("COMMON_DYNASTY_ROLLOVER_PASS")
+	get_tree().quit()

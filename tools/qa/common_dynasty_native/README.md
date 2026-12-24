@@ -158,3 +158,12 @@ no previous game is replayed. First actual Round 3 managed game (fixture
 6, 10–4) was held with 18 Cash and all six prior paid scores unchanged;
 verified private backup retained before advancing. Full postseason,
 season close and rollover are still pending.
+
+The actual earned first-season campaign completed all 33 games with 156
+Season Cash. Native Season Close then passed: 74 Club Credits banked once,
+1,663 total, exact prior scores/rosters/pages retained. The first closed
+menu did not expose Workshop. The normal Season 2 preview then refused
+with the shared-rights reconciliation notice, leaving the backed closed
+save byte-identical. No purchase or Season 2 success is claimed. The
+rollover-cold mode is present but remains unexecuted until the actual
+earned handoff succeeds.
