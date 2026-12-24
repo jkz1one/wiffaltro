@@ -36,6 +36,80 @@ func _wait_idle(app: Variant, limit: int) -> bool:
 		await get_tree().process_frame
 	return not app._busy
 
+# Real native frame readback, not headless layout measurements. Only
+# disposable test frames are recorded; no player profile is captured.
+func _render_frame(label: String) -> Image:
+	await RenderingServer.frame_post_draw
+	var img: Image=get_viewport().get_texture().get_image()
+	if not _check(DisplayServer.get_name()!="headless" and img!=null and not img.is_empty(),"rendered native frame "+label): return null
+	var colors: Dictionary={}
+	for y: int in range(0,img.get_height(),maxi(1,img.get_height()/18)):
+		for x: int in range(0,img.get_width(),maxi(1,img.get_width()/32)):
+			colors[img.get_pixel(x,y).to_rgba32()]=true
+	if not _check(colors.size()>12,"nonblank native frame "+label):return null
+	var png: PackedByteArray=img.save_png_to_buffer()
+	if not _check(not png.is_empty(),"encoded rendered frame "+label):return null
+	var hash:=HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256);hash.update(png)
+	print("MAC_QA_RENDER_FRAME ",label," ",img.get_width(),"x",img.get_height()," sampled_colors=",colors.size()," sha256=",hash.finish().hex_encode())
+	return img
+
+func _focus_action(action: StringName) -> void:
+	var event:=InputEventAction.new()
+	event.action=action;event.pressed=true;event.strength=1.0
+	Input.parse_input_event(event)
+	await get_tree().process_frame
+	var up:=InputEventAction.new()
+	up.action=action;up.pressed=false
+	Input.parse_input_event(up)
+	await get_tree().process_frame
+
+func _button_frame(image: Image,button: Button) -> Image:
+	var visible: Rect2=get_viewport().get_visible_rect()
+	var scale:=Vector2(image.get_size())/visible.size
+	var transform: Transform2D=button.get_global_transform_with_canvas()
+	var a: Vector2=transform*Vector2.ZERO
+	var b: Vector2=transform*button.size
+	var rect:=Rect2i(Vector2i(a*scale),Vector2i((b-a)*scale))
+	if rect.size.x<6 or rect.size.y<6 or not Rect2i(Vector2i.ZERO,image.get_size()).encloses(rect):return null
+	return image.get_region(rect)
+
+func _visual_continue(app: Variant,button: Button,before: Array[String]) -> bool:
+	# Use an occupied generated profile from this very run. Do not reopen it
+	# merely for the screenshots; the next action is the existing cold test.
+	var root: Window=get_tree().root
+	var initial_size: Vector2i=root.size
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested
+		await get_tree().process_frame
+		await get_tree().process_frame
+		if not _check(root.size==requested,"native target window size"):return false
+		root.warp_mouse(Vector2(8,8))
+		button.grab_focus()
+		var focused:=await _render_frame("clubhouse-focus-%dx%d"%[requested.x,requested.y])
+		if focused==null:return false
+		var on:=_button_frame(focused,button)
+		if not _check(on!=null and button.has_focus(),"visible focused Continue region"):return false
+		await _focus_action(&"ui_focus_next")
+		if not _check(not button.has_focus() and get_viewport().gui_get_focus_owner()!=null,"keyboard moved focus"):return false
+		var unfocused:=await _render_frame("clubhouse-unfocused-%dx%d"%[requested.x,requested.y])
+		if unfocused==null:return false
+		var off:=_button_frame(unfocused,button)
+		if not _check(off!=null and off.get_size()==on.get_size(),"same rendered Continue bounds"):return false
+		var changed:=0
+		for x: int in range(on.get_width()):
+			for y: int in [1,2,on.get_height()-3,on.get_height()-2]:
+				var focused_pixel: Color=on.get_pixel(x,y)
+				var unfocused_pixel: Color=off.get_pixel(x,y)
+				if absf(focused_pixel.get_luminance()-unfocused_pixel.get_luminance())>0.2:changed+=1
+		if not _check(changed>8,"rendered primary focus boundary changes visibly"):return false
+		await _focus_action(&"ui_focus_prev")
+		if not _check(button.has_focus() and _pair()==before,"keyboard focus restored, save unchanged"):return false
+		print("MAC_QA_RENDER_FOCUS_PASS ",requested.x,"x",requested.y," changed_edge_pixels=",changed)
+	root.size=initial_size
+	await get_tree().process_frame
+	return _pair()==before
+
 func _launch() -> void:
 	if not _check(OS.get_name()=="macOS" and Admission.mac_career_profile() and Admission.installed_career_owned() 		and FileAccess.get_file_as_string(ALLOW)=="disposable github mac runner\n" 		and not FileAccess.file_exists(MatchStore.PATH),"isolated native writer"): return
 	var app: Variant=MatchApp.new()
@@ -47,6 +121,7 @@ func _launch() -> void:
 		if not _check(expected is Dictionary and before==expected.get("pair",[]) and not before.has(""),"exact generated slot pair"): return
 		var resume:=_button(app,"CONTINUE SAVED CAREER")
 		if not _check(resume!=null,"cold visible Continue button"): return
+		if not await _visual_continue(app,resume,before):return
 		var started:=Time.get_ticks_msec()
 		resume.pressed.emit()
 		while app.career_owner==null and Time.get_ticks_msec()-started<120000:
@@ -72,6 +147,7 @@ func _launch() -> void:
 		if not lab._match_presentation_director.blocks_gameplay(): break
 		await get_tree().physics_frame
 	if not _check(not lab._match_presentation_director.blocks_gameplay(),"intro handed back controls"): return
+	if await _render_frame("dugout-live-field")==null:return
 	lab._automation=MatchAutomation.new()
 	lab._automation.seed=MatchAdapter.fixtures("ordinary").seed_for(app.season,app.season.pending_fixture())
 	lab._automation.presentation_enabled=true
@@ -106,6 +182,7 @@ func _launch() -> void:
 		"visible linked Save missing; busy=%s paused=%s control=%s caption=%s mode=%s"%[
 		app._busy,get_tree().paused,app._continue.visible,app._continue.text,lab._match_presentation_director.mode]): return
 	print("MAC_QA_MATCH_SAVE_VISIBLE ",save.text)
+	if await _render_frame("dugout-match-result")==null:return
 	# Let the production Save handler capture and validate the report once.
 	# Start the clock before the signal; synchronous work runs inside emit().
 	var save_started:=Time.get_ticks_msec()
