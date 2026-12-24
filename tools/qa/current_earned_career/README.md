@@ -272,3 +272,21 @@ fabricated score/title. Continue the same process through distinct final
 date/bracket/close rather than restarting the current earned season; if
 interrupted resume the latest exact independently backed stage. The
 default first D1 route and its historic receipts are unchanged.
+
+### One distinct earned postseason Shop strategy
+
+An explicit `WIFFALTRO_CURRENT_EARNED_ALT_POST=1` with the existing current
+retry2/Postseason QA flags uses a separate generated exact backed R10 paid
+profile. It retains the original semifinal-loss save; the alternate branch
+starts with the actual 30 settled results, 156 Season Cash, 325 Club Credits,
+three archived predecessors and the already-bought pitching development.
+It opens the real pre-semifinal Shop and allows one eligible real development
+purchase, preferring batting contact/power (then pitching/fielding), verifying
+quote, cancel, charge and rating with full score history intact. If no normal
+Shop or eligible purchase exists it exits without replaying the semifinal.
+Only a genuine purchase permits this distinct actual game path; natural
+fixture seed and real game inputs are unchanged. New alternate stage labels
+never overwrite the original test outcome. The actual late Shop opened
+successfully and its exact held revision was independently backed without
+spending or changing the prior 30 results. Purchase and subsequent earned
+promotion remain separate, unclaimed at this checkpoint.
