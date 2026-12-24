@@ -481,3 +481,15 @@ backed before advancing. Fresh same-build Continue after purchase was
 2.406 seconds and the exact equipped receipt, balance, next-round control,
 slots and all three history files survived. This proves the Shop write and
 ordinary post-write reopen, not gear-effect balance or championship progression.
+
+The actual earned Equipment campaign then continued from the exact paid Shop
+save through the remaining regular fixtures, rather than replaying Opening Day.
+Every held, CPU and paid revision was privately backed and independently
+verified before continuing. The club finished 7–3, qualified for the
+semifinal and won 6–0, then lost the genuine final 6–11. Final runner-up
+with all 33 results, 180 Season Cash, 283 carried Club Credits and the
+original roster and purchased bat intact is verified; no championship or
+higher-tier entitlement is claimed. The actual qualifying A02 ledger was
+empty at purchase and contains eleven subsequent completed game uses by
+the final (nine regular, semifinal and final). The loss-and-redraft and
+successor tally carry must be tested separately from permanent collection.
