@@ -9101,7 +9101,9 @@ static func _first_dynasty_workshop_action(source: Dictionary,expected: PackedBy
 	if not saved:return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":staged.bytes,"page":source.pin,"draft":prior.draft,"dynasty":first}
-	return installed_dugout_d1_view(staged.bytes)
+	var result_view:=installed_dugout_d1_view(staged.bytes)
+	if not result_view.is_empty() and _dynasty_common_origin_head(source.head): result_view["common_dynasty_refresh_after_menu"]=true
+	return result_view
 
 
 static func _earned_dynasty_workshop_owner(close: Dictionary,birth_seed: int,season: SeasonState) -> RefCounted:
@@ -9492,7 +9494,11 @@ static func _commit_installed_earned_dynasty_second(source: Dictionary,expected:
 	if not saved: return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":first,"dynasty_next":second}
-	return installed_dugout_d1_view(body)
+	var view:=installed_dugout_d1_view(body)
+	if not view.is_empty() and _dynasty_common_origin_head(source.head):
+		if shop_op.is_empty(): view["common_dynasty_refresh_after_menu"]=true
+		else: _refresh_common_dynasty_checkpoint_after_commit(body)
+	return view
 
 
 # Each settled row keeps the original human proof and just a count of the
@@ -22435,7 +22441,10 @@ const DYNASTY_CHECKPOINT_RAW_LIMIT: int=64*1024*1024
 const COMMON_DYNASTY_CHECKPOINT_DOMAIN: String="wiffaltro:common-dynasty-local-checkpoint:v1"
 
 static func _common_dynasty_checkpoint_pins(source: Dictionary) -> PackedStringArray:
-	if OS.get_name()!="Linux" or not _dynasty_common_origin_head(source.get("head")) 			or not source.get("dynasty_next",{}).is_empty() or not source.get("dynasty_third",{}).is_empty() 			or source.get("dynasty",{}).is_empty() or source.dynasty.get("session",{}).get("ordinal")!=1:
+	if OS.get_name()!="Linux" or not _dynasty_common_origin_head(source.get("head")) 			or not source.get("dynasty_third",{}).is_empty() 			or source.get("dynasty",{}).is_empty() or source.dynasty.get("session",{}).get("ordinal")!=1:
+		return PackedStringArray()
+	var carried: Dictionary=source.get("dynasty_next",{})
+	if not carried.is_empty() and (not carried.get("season") is Dictionary or carried.season.get("session",{}).get("ordinal")!=2):
 		return PackedStringArray()
 	var pins:=_standard_scramble_snapshot_inventory()
 	return pins if pins.has(source.head.pages[0]+".json") else PackedStringArray()
@@ -22460,7 +22469,14 @@ static func _remember_common_dynasty_checkpoint(source: Dictionary) -> void:
 	var ordinary_image:=CareerCheckpointCodec.capture_checkpoint_image(ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
 	var dynasty_image:=Adapter.Dynasty.capture_checkpoint_state(active)
 	if ordinary_image.is_empty() or dynasty_image.is_empty() 			or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(dynasty_image),source.dynasty): return
-	var raw:=var_to_bytes({"ordinary":ordinary_image,"dynasty":dynasty_image})
+	var images: Dictionary={"ordinary":ordinary_image,"dynasty":dynasty_image}
+	if not source.get("dynasty_next",{}).is_empty():
+		var carried: SeasonState=_installed_dugout_d1_bound.get("dynasty_next")
+		if carried==null: return
+		var carried_image:=Adapter.Dynasty.capture_checkpoint_state(carried)
+		if carried_image.is_empty() or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(carried_image),source.dynasty_next.season): return
+		images.carried=carried_image
+	var raw:=var_to_bytes(images)
 	if raw.is_empty() or raw.size()>DYNASTY_CHECKPOINT_RAW_LIMIT: return
 	var compressed:=raw.compress(FileAccess.COMPRESSION_ZSTD)
 	if compressed.is_empty(): return
@@ -22486,14 +22502,23 @@ static func _open_common_dynasty_checkpoint(expected: PackedByteArray,source: Di
 	var raw:=frame.slice(4).decompress(length,FileAccess.COMPRESSION_ZSTD)
 	if raw.size()!=length: return {}
 	var image: Variant=bytes_to_var(raw)
-	if not Codec.keys(image,["ordinary","dynasty"]) or not image.ordinary is PackedByteArray or not image.dynasty is Dictionary: return {}
+	var has_carried: bool=not source.get("dynasty_next",{}).is_empty()
+	var fields: Array=["ordinary","dynasty"]
+	if has_carried: fields.append("carried")
+	if not Codec.keys(image,fields) or not image.ordinary is PackedByteArray or not image.dynasty is Dictionary: return {}
+	if has_carried and not image.carried is Dictionary: return {}
 	var ordinary:=CareerCheckpointCodec.hydrate_checkpoint_image(image.ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
 	var active:=Adapter.Dynasty.hydrate_checkpoint_state(image.dynasty)
 	if ordinary==null or active==null or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(image.dynasty),source.dynasty) 			or not _matches(expected): return {}
+	var carried: SeasonState
+	if has_carried:
+		carried=Adapter.Dynasty.hydrate_checkpoint_state(image.carried)
+		if carried==null or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(image.carried),source.dynasty_next.season): return {}
 	var current:=_installed_dugout_d1_source()
 	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _common_dynasty_checkpoint_pins(current)!=pins: return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":expected.duplicate(),"page":source.pin,"draft":ordinary,"dynasty":active}
+	if has_carried: _installed_dugout_d1_bound.dynasty_next=carried
 	var view:=_installed_dugout_proven_view(expected,current)
 	if view.is_empty(): _invalidate()
 	return view
@@ -22614,7 +22639,10 @@ static func _remember_dynasty_checkpoint(source: Dictionary) -> void:
 # Optional checkpoint failure never rolls back a successful save.
 static func _refresh_dynasty_checkpoint_after_commit(expected: PackedByteArray) -> void:
 	var durable:=_installed_dugout_d1_source()
-	if durable.get("bytes")==expected: _remember_dynasty_checkpoint(durable)
+	if durable.get("bytes")!=expected: return
+	if _dynasty_common_origin_head(durable.get("head")) and durable.get("dynasty_third",{}).is_empty():
+		_remember_common_dynasty_checkpoint(durable)
+	else: _remember_dynasty_checkpoint(durable)
 
 static func _open_dynasty_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
 	var pins:=_dynasty_checkpoint_pins(source)
@@ -22958,7 +22986,7 @@ static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dicti
 		return _open_earned_external_checkpoint(expected,source)
 	if not source.has("equipment_d2") and not source.has("equipment_d3"):
 		if source.get("tier")==1: return _open_dugout_d1_regular_checkpoint(expected,source)
-		if _dynasty_common_origin_head(source.get("head")) and source.get("dynasty_next",{}).is_empty():
+		if _dynasty_common_origin_head(source.get("head")) and source.get("dynasty_third",{}).is_empty():
 			return _open_common_dynasty_checkpoint(expected,source)
 		return _open_dynasty_checkpoint(expected,source)
 	var draft:=_read_equipment_checkpoint(source)
@@ -23547,7 +23575,9 @@ static func complete_installed_earned_dynasty(app: Variant) -> Dictionary:
 	if not saved: return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":dynasty}
-	return installed_dugout_d1_view(body)
+	var view:=installed_dugout_d1_view(body)
+	if not view.is_empty() and _dynasty_common_origin_head(source.head): view["common_dynasty_refresh_after_menu"]=true
+	return view
 
 # An exact warm terminal binding may append only its own Close. The native
 # cold reader will replay the season and independently regenerate the receipt.
@@ -23936,7 +23966,9 @@ static func start_installed_earned_dynasty_second(app: Variant) -> Dictionary:
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":first,
 		"dynasty_next":plan.season}
-	return installed_dugout_d1_view(body)
+	var view:=installed_dugout_d1_view(body)
+	if not view.is_empty() and _dynasty_common_origin_head(source.head): view["common_dynasty_refresh_after_menu"]=true
+	return view
 
 static func _earned_dynasty_third_source(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_entry_app(app) or app.season!=null \

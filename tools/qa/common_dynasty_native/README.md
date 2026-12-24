@@ -199,3 +199,19 @@ verified before continuing. All 33 prior scores and 156 Season Cash
 were unchanged. The applied snapshot identifies the purchased receiver
 and original free cone. Actual funded Season 2 carry and cold proof are
 pending. Existing wider later Workshop catalog is not replaced.
+
+### Carried Common checkpoint (December 24)
+
+The real funded first-season Workshop-to-Season-2 generated save was opened
+in a fresh native Linux process against the reviewed Forward export. Strict
+first verification took 548.385 s and minted the local authenticated typed
+checkpoint. The next normal fresh-process Continue took 18.047 s, retaining
+all 33 prior scores, all six rosters, 1,628 Club Credits, zero current Season
+Cash and the exact bought chair/free cone home property. The same candidate
+refused both a missing and a changed required title page with both slots
+unchanged; restoring the exact nine-page inventory admitted the same save in
+23.087 s. No cache, key or save bytes are included here. The exact portable
+wire, current package identity and original strict fallback are retained.
+These are Linux timings for one generated carried save, not Mac or warm
+settlement timings; first verification and warm settlement remain separate
+performance work. No additional Season 2 gameplay is claimed by this test.
