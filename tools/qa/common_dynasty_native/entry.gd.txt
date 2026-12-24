@@ -83,7 +83,7 @@ func _qa_launch() -> void:
 		_qa_named_lineage_shapes()
 		return
 	var rq: Variant=JSON.parse_string(FileAccess.get_file_as_string("user://qa-common-dynasty-native.json"))
-	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold","cache-negative"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
+	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","late-settle-parity","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold","cache-negative"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
 	var before:=_qa_pair()
 	var pages:=_qa_pages()
 	if rq.mode=="cache-negative":
@@ -119,6 +119,9 @@ func _qa_launch() -> void:
 		return
 	if rq.mode in ["rollover-close","rollover-resume","rollover-cold"]:
 		await _qa_rollover(app,rq,before,pages)
+		return
+	if rq.mode=="late-settle-parity":
+		await _qa_late_settle_parity(app,rq,before,pages)
 		return
 	if rq.mode=="campaign":
 		await _qa_campaign(app,rq,before,pages)
@@ -314,6 +317,29 @@ func _qa_round(app: Variant,rq: Dictionary,before: Array[String],pages: Dictiona
 	print("COMMON_DYNASTY_NATIVE_PAID_PASS ",JSON.stringify({"cash":v.cash,"credits":v.credits,"scores":scores,"picks":roster}))
 	get_tree().quit()
 
+
+# Use an exact backed late unpaid round and compare the full already-backed
+# paid envelope. No new game is launched and no new result is invented.
+func _qa_late_settle_parity(app: Variant,rq: Dictionary,before: Array[String],pages: Dictionary) -> void:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var s: SeasonState=_qa_live()
+	if not _qa_check(s!=null and v.state=="dynasty_pending" and v.credits==1589 and v.cash==rq.cash and v.reports==2 and s.pending_fixture().id==rq.fixture and QAStore.Codec.same(v.score,rq.managed) and QAStore.Codec.same(_qa_score_rows(s),rq.scores) and _qa_pair()==before and _qa_pages()==pages,"exact backed unpaid late income fixture"):return
+	var action:=_qa_button(app,"SETTLE DYNASTY ROUND")
+	if not _qa_check(action!=null,"actual late settlement control"):return
+	var started:=Time.get_ticks_msec()
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual late settlement finished"):return
+	var elapsed:=Time.get_ticks_msec()-started
+	v=app.installed_dugout_d1_draft
+	s=_qa_live()
+	print("COMMON_DYNASTY_LATE_SETTLE_MS ",elapsed," append=",QAStore.first_common_regular_append_hits)
+	if not _qa_check(QAStore.Codec.same(_qa_pair(),rq.paid_pair) and _qa_pages()==pages and s!=null and s.physical.pending.is_empty() and v.state=="dynasty_paid" and v.cash==rq.paid_cash and v.credits==1589 and QAStore.Codec.same(_qa_score_rows(s),rq.paid_scores),"byte-exact already-backed paid envelope and results: "+app.notice):return
+	app.settle_installed_dugout_d1(app.saved_bytes.duplicate())
+	await get_tree().process_frame
+	if not _qa_check(QAStore.Codec.same(_qa_pair(),rq.paid_pair) and _qa_pages()==pages and QAStore.Codec.same(_qa_score_rows(_qa_live()),rq.paid_scores),"duplicate late payout inert"):return
+	print("COMMON_DYNASTY_LATE_SETTLE_PARITY_PASS")
+	get_tree().quit()
 
 func _qa_settle_only(app: Variant,rq: Dictionary,before: Array[String],pages: Dictionary) -> void:
 	var v: Dictionary=app.installed_dugout_d1_draft

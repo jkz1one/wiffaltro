@@ -107,6 +107,7 @@ static var paired_candidate_ms: int = 0
 static var paired_admission_ms: int = 0
 static var paired_shop_candidate_ms: int = 0
 static var paired_shop_admission_ms: int = 0
+static var first_common_regular_append_hits: int=0
 # Process-private admission. Never serialized; no caller validation flag/payload.
 static var _owner_session: SeasonState
 static var _candidate_session: SeasonState
@@ -28505,7 +28506,7 @@ static func _settle_installed_earned_dynasty_regular(round_plan: Dictionary,expe
 	var journal: Array=source.dynasty_playoffs.duplicate(true) if post else source.dynasty_regular.duplicate(true)
 	journal.append(row)
 	return _write_installed_earned_dynasty_progress(source,expected,next,image,13 if post else 12,source.dynasty_shop,
-		source.dynasty_regular if post else journal,journal if post else [])
+		source.dynasty_regular if post else journal,journal if post else [],next if not post else null)
 
 
 static func _settle_installed_club_semifinals(expected: PackedByteArray) -> Dictionary:
@@ -30547,8 +30548,32 @@ static func _write_installed_earned_dynasty_shop(shop_source: Dictionary,expecte
 	history.append(command.duplicate(true))
 	return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,10,history),hub)
 
+# Reuse only a newly projected regular payment on the exact Common origin.
+# All other transitions, playoff/rollover, legacy and unexpected shapes still
+# run the original whole-prefix replay. Strict cold admission is unchanged.
+static func _verified_first_common_regular_append(source: Dictionary,after: Dictionary,paid: SeasonState) -> SeasonState:
+	if paid==null or not _dynasty_common_origin_head(source.head) or not source.dynasty_next.is_empty() \
+			or not source.dynasty_close.is_empty() or source.dynasty_postseason or not source.dynasty_repeatable \
+			or not _earned_dynasty_regular_ready(paid): return null
+	var round: int=paid.round_index-1
+	if round<1 or round>8 or source.dynasty_regular.size()!=round-1 or after.dynasty_regular.size()!=round \
+			or not Codec.same(after.dynasty_regular.slice(0,-1),source.dynasty_regular): return null
+	for field: String in ["head","current","pin","pages","dynasty_round_one","dynasty_shop","dynasty_playoffs","dynasty_next","dynasty_close","dynasty_first_workshop"]:
+		if not Codec.same(after.get(field),source.get(field)): return null
+	var before: Dictionary=source.dynasty
+	var witness: Dictionary=before.physical.pending
+	var row: Dictionary=after.dynasty_regular.back()
+	if not _earned_dynasty_regular_pending(witness,round) or witness.reports.size()!=2 \
+			or not Codec.keys(row,["human","cpu","shop"]) or not Codec.same(row.human,witness.human) \
+			or not Codec.whole(row.cpu,2,2) or not row.shop is Array or not row.shop.is_empty(): return null
+	var image: Dictionary=after.dynasty
+	if not paid.physical.pending.is_empty() or not image.physical.pending.is_empty() \
+			or not Codec.whole(before.state.round_index,round,round) or before.physical.reports.size()!=round*2 \
+			or not Codec.same(image.physical.reports,before.physical.reports+witness.reports): return null
+	return paid if Codec.same(Adapter.capture("dynasty",paid),image) else null
+
 static func _write_installed_earned_dynasty_progress(source: Dictionary,expected: PackedByteArray,
-		candidate: SeasonState,image: Dictionary,version: int,history: Array,regular: Array=[],playoffs: Array=[]) -> Dictionary:
+		candidate: SeasonState,image: Dictionary,version: int,history: Array,regular: Array=[],playoffs: Array=[],verified_paid: SeasonState=null) -> Dictionary:
 	var value: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":version,"head":source.head,
 		"current":{"ordinary_origin":source.current,"dynasty":image,"active":"dynasty","round_one":source.dynasty_round_one,"shop":history}}
 	if version>=12: value.current.regular=regular
@@ -30566,10 +30591,12 @@ static func _write_installed_earned_dynasty_progress(source: Dictionary,expected
 				or not source.get("pages") is Array or source.pages.size()!=source.head.pages.size(): return {}
 		proposed.pages=source.pages.duplicate()
 	var ordinary: SeasonState=_installed_dugout_d1_bound.draft
-	var reconstructed:=_installed_earned_dynasty_draft(proposed,ordinary)
+	var reconstructed:=_verified_first_common_regular_append(source,proposed,verified_paid) if version==12 else null
+	if reconstructed==null: reconstructed=_installed_earned_dynasty_draft(proposed,ordinary)
+	elif verified_paid!=null: first_common_regular_append_hits+=1
 	if reconstructed==null: return {}
 	var again:=_bound_installed_dugout_d1(expected)
-	if again.is_empty() or again.pages!=source.pages: return {}
+	if again.is_empty() or again.pages!=source.pages or not Codec.same(again.dynasty,source.dynasty): return {}
 	saving=true
 	var saved: bool=_write_exact_bytes(body,expected)
 	saving=false

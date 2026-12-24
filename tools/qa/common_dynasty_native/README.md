@@ -215,3 +215,20 @@ wire, current package identity and original strict fallback are retained.
 These are Linux timings for one generated carried save, not Mac or warm
 settlement timings; first verification and warm settlement remain separate
 performance work. No additional Season 2 gameplay is claimed by this test.
+
+### Late Common regular settlement (December 24)
+
+A disposable copy of an exact previously backed unpaid late regular round
+(24 prior results, both actual CPU reports, 114 Cash, 1,589 Club Credits) was
+opened normally and settled from its actual menu control, without replaying
+any fixture. The complete paid slot pair matched the already verified result
+byte for byte: all 27 results, 132 Cash and the same 1,589 Credits, with the
+nine immutable archive pages intact. A duplicate settlement was inert. The
+incremental writer append fired once, reusing the independently derived paid
+candidate only after exact source/history/pending-report checks and canonical
+recapture. The measured settlement was 124.825 s vs the prior 152.025 s.
+This remains too slow; the full source replay is still used before settlement.
+An attempted direct pending-image projection did not qualify (zero hits) and
+was removed rather than shipped. The original full verification and strict
+cold reader remain in place; this is a narrow verified writer improvement,
+not a claim that all rounds, modes or load performance are optimized.
