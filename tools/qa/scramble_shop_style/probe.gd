@@ -24,7 +24,40 @@ func _button(root: Node,prefix: String) -> Button:
 		if node is Button and node.text.begins_with(prefix) and not node.disabled: return node
 	return null
 
+# Headless controls can prove bounds and focus ownership, not native pixels.
+func _compact_review(window: SeasonShopWindow,phase: String) -> void:
+	var dialog:=window._confirm
+	# Godot reports a zero-sized desktop under the headless driver and
+	# popup_centered clamps there to its 200 px fallback. Test the actual
+	# controls at the requested client size; native popup bounds remain open.
+	if DisplayServer.screen_get_size()==Vector2i.ZERO:
+		var requested:=Vector2i(window.size.x-32,window.size.y-48)
+		dialog.size=requested
+		await _frames()
+		dialog.size=requested
+		await _frames()
+	var receipt:=window._review_summary
+	var ok:=dialog.get_ok_button()
+	var cancel:=dialog.get_cancel_button()
+	var bounds:=Rect2(Vector2.ZERO,Vector2(dialog.size))
+	need(window.size==Vector2i(700,400) and dialog.size.x<=window.size.x and dialog.size.y<=window.size.y,phase+" compact modal fits shop")
+	var fixed: Array[Control]=[receipt,ok,cancel]
+	for control: Control in fixed:
+		need(control.is_visible_in_tree() and control.size.x>0 and control.size.y>0 and bounds.encloses(control.get_global_rect()),phase+" fixed control inside modal")
+	need(not receipt.get_global_rect().intersects(ok.get_global_rect()) and not receipt.get_global_rect().intersects(cancel.get_global_rect()) and not ok.get_global_rect().intersects(cancel.get_global_rect()),phase+" receipt and actions separate")
+	need(dialog.gui_get_focus_owner()==cancel,phase+" Cancel owns default focus")
+	var before: Array[Rect2]=[receipt.get_global_rect(),ok.get_global_rect(),cancel.get_global_rect()]
+	var bar:=window._review_scroll.get_v_scroll_bar()
+	window._review_scroll.scroll_vertical=int(maxf(0.0,bar.max_value-bar.page))
+	await _frames()
+	for i: int in range(fixed.size()):
+		need(fixed[i].get_global_rect()==before[i] and fixed[i].is_visible_in_tree(),phase+" fixed controls remain during scroll")
+	print("SCRAMBLE_SHOP_COMPACT ",phase," dialog=",dialog.size," visible_receipt=",receipt.get_global_rect()," actions=",ok.get_global_rect(),"/",cancel.get_global_rect()," scroll=",window._review_scroll.scroll_vertical)
+
 func exercise() -> void:
+	get_tree().root.size=Vector2i(1280,720)
+	await _frames()
+	print("SCRAMBLE_SHOP_PROBE_VIEWPORT root=",get_tree().root.size," screen=",DisplayServer.screen_get_size())
 	var rules:=LeagueRules.capture("scramble",0,443)
 	var app:=SeasonApp.new()
 	app.season=SeasonState.create_closed_league(443,rules,true)
@@ -39,6 +72,7 @@ func exercise() -> void:
 	app.season.build=build
 	var window:=SeasonShopWindow.new();window.app=app;add_child(window);window.popup_centered()
 	await _frames()
+	window.size=Vector2i(700,400);await _frames()
 	var snapshot:=build.to_data()
 	var pack_button:=_button(window._body,"Open fixed development pack")
 	if pack_button==null:
@@ -52,6 +86,7 @@ func exercise() -> void:
 	need(window._confirm.visible and window._pending==command and window._review_summary.visible and not window._review_scroll.is_ancestor_of(window._review_summary),"fixed cash quote outside scroll")
 	need(window._review_summary.text.contains("18 → %d"%expected_after) and window._review_summary.text.contains("COST %d"%build.pack_price()),"summary exactly matches verified quote")
 	need(window._confirm.get_ok_button().visible and window._confirm.get_cancel_button().visible,"review controls visible")
+	await _compact_review(window,"sealed")
 	window._confirm.canceled.emit();window._confirm.hide();await _frames()
 	need(window._pending.is_empty() and build.to_data()==snapshot,"cancel preserves exact ledger")
 	# A real model commit in this disposable, synthetic build is used only to
@@ -71,6 +106,7 @@ func exercise() -> void:
 		need(card_id in reveal and button!=null and button.get_meta("shop_quote_group")==card,"exact choice/action group")
 	window.size=Vector2i(1000,650);window._layout_pack_grid();await _frames()
 	need(window._pack_grid.columns==3,"normal window shows three fixed-choice columns")
+	window.size=Vector2i(700,400);window._layout_pack_grid();await _frames()
 	var selected: Button=null
 	for card: Node in window._pack_grid.get_children():
 		for node: Node in card.find_children("*","Button",true,false):
@@ -90,6 +126,7 @@ func exercise() -> void:
 		else:
 			target.pressed.emit();await _frames()
 			need(window._confirm.visible and window._review_summary.text.contains("NO EXTRA CASH") and window._review_summary.text.contains("%d → %d"%[expected_after,expected_after]),"paid pack recipient review has zero additional cost")
+			await _compact_review(window,"paid recipient")
 			window._confirm.canceled.emit();window._confirm.hide();await _frames()
 			need(window._pending.is_empty() and build.to_data()==opened,"cancel recipient review is inert")
 		var cancel:=_button(window._body,"CANCEL TARGETING")
