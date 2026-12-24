@@ -1,0 +1,218 @@
+extends Node
+# Current generated installed Career earned after the actual second Base season.
+# This QA overlay never changes a draft, score, payout or history directly.
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Adapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const MARKER="user://qa-current-earned-synthetic-only"
+var pins: PackedStringArray
+var roster: Array=[]
+
+func _ready() -> void: call_deferred("run")
+func check(ok: bool, why: String) -> bool:
+	if not ok:
+		printerr("CURRENT_D1_OPENER_FAIL ",why)
+		get_tree().quit(5)
+	return ok
+func pair() -> Array[String]:
+	return [FileAccess.get_sha256(Store.INSTALLED_PATH),FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")]
+func button(root: Node,caption: String) -> Button:
+	if root is Button and root.is_visible_in_tree() and not root.disabled and root.text==caption:return root
+	for child: Node in root.get_children():
+		var found:=button(child,caption)
+		if found!=null:return found
+	return null
+func history(app: Variant) -> bool:
+	var source:=Store._installed_dugout_d1_source()
+	return not source.is_empty() and source.bytes==app.saved_bytes and Store._dugout_d1_pregame_pages(source,app.saved_bytes)==pins
+func view(app: Variant,state: String,reports: int) -> bool:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	return v.get("state")==state and v.get("credits")==283 and v.get("tier")==1 and not v.get("closed",true) \
+		and Store.Codec.same(v.get("picks"),roster) and (state in ["draft","ready"] or int(v.get("cpu_reports",-1))==reports) \
+		and (state=="paid" or v.get("cash")==0) and history(app)
+func committed(prior: Array[String]) -> bool:
+	var now:=pair()
+	return now[0].length()==64 and now[0]!=prior[0] and now[1]==prior[0] and not FileAccess.file_exists(Store.INSTALLED_PATH+".tmp")
+func idle(app: Variant,limit_ms: int=300000) -> bool:
+	var start:=Time.get_ticks_msec()
+	var next:=start+30000
+	while (app._busy or app.installed_dugout_d1_reading()) and Time.get_ticks_msec()-start<limit_ms:
+		if Time.get_ticks_msec()>=next:
+			print("CURRENT_D1_OPENER_PROGRESS wall_ms=",Time.get_ticks_msec()-start)
+			next+=30000
+		await get_tree().process_frame
+	return not app._busy and not app.installed_dugout_d1_reading()
+func rating(d: PlayerDefinition,index: int) -> int:
+	if index==0:return 4*d.control+2*d.velocity+2*d.break_rating+2*d.stamina+d.contact+d.power
+	if index==1:return 4*d.fielding+2*d.contact+2*d.power+d.control
+	return 3*d.contact+3*d.power+d.fielding+d.stamina
+func checkpoint(app: Variant,label: String,managed: Array=[]) -> bool:
+	var old:=pair()
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var path: String="user://qa-current-earned-%s.json"%label
+	var ack: String="user://qa-current-earned-%s.backed"%label
+	if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack) and history(app),"new exact checkpoint"):return false
+	var f:=FileAccess.open(path,FileAccess.WRITE)
+	if not check(f!=null,"native witness writable"):return false
+	f.store_string(JSON.stringify({"pair":old,"state":v.state,"picks":roster,"credits":v.credits,"cash":v.cash,"tier":v.tier,"offers":v.get("offers",[]),"reports":v.get("cpu_reports",0),"scores":v.get("scores",[]),"managed":managed,"history":Array(pins)}))
+	f.close()
+	var digest:=FileAccess.get_sha256(path)
+	print("CURRENT_D1_OPENER_AWAIT_BACKUP ",label," ",digest)
+	var deadline:=Time.get_ticks_msec()+1200000
+	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
+		OS.delay_msec(100)
+		await get_tree().process_frame
+	return check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==old and history(app),"exact private backup acknowledged")
+
+func live_state(state: String,managed: Array,reports: int) -> bool:
+	var s: SeasonState=Store._installed_dugout_d1_bound.get("draft")
+	if s==null or managed.size()!=2 or s.phase!=SeasonState.Phase.REGULAR:return false
+	if state=="unpaid":
+		var p:=s.physical.pending
+		return s.round_index==0 and s.results.is_empty() and s.player_results.is_empty() and s.physical.reports.is_empty() \
+			and s.cash()==0 and s.build._bank.view().rewards.is_empty() and not p.is_empty() \
+			and Store.Codec.same(p.human.slice(0,3),[0,managed[0],managed[1]]) and p.reports.size()==reports
+	if state=="paid":
+		if s.round_index!=1 or not s.physical.pending.is_empty() or s.results.size()!=3 or s.player_results.size()!=1 \
+			or s.physical.reports.size()!=2 or not Store.Codec.same(s.player_results[0],s.results[0]) \
+			or not Store.Codec.same(managed,[s.results[0].away_runs,s.results[0].home_runs]):return false
+		var found: Array=[{},{},{},{},{},{}]
+		for i: int in range(3):
+			var row: Dictionary=s.results[i]
+			if int(row.id)!=i or int(row.away_runs)==int(row.home_runs):return false
+			found[int(row.away)][str(i)]=row.away_runs>row.home_runs
+			found[int(row.home)][str(i)]=row.home_runs>row.away_runs
+		for i: int in range(1,6):
+			if not Store.Codec.same(s.opponents.clubs[str(i)].build._bank.view().rewards,found[i]):return false
+		return Store.Codec.same(s.build._bank.view().rewards,found[0]) and s.cash()==(18 if found[0].get("0",false) else 12)
+	return false
+
+func run() -> void:
+	if not check(OS.get_name()=="Linux" and OS.has_feature(Admission.CAREER_FORWARD_FEATURE) and Admission.installed_career_owned() \
+		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(MARKER)=="generated disposable current earned QA\n" \
+		and not FileAccess.file_exists(Store.PATH),"isolated native generated Career"):return
+	var label:=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME")
+	if not check(label in ["d1-retry-birth","d1-retry-ready","d1-retry-held","d1-retry-cpu1","d1-retry-cpu2","d1-retry-paid"],"explicit native checkpoint"):return
+	var path: String="user://qa-current-earned-%s.json"%label
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(expected is Dictionary and Store.Codec.same(expected.pair,pair()) and expected.credits==283 \
+		and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact private checkpoint"):return
+	var app: Variant=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=button(app,"CONTINUE SAVED CAREER")
+	if not check(resume!=null,"actual menu Continue"):return
+	var clock:=Time.get_ticks_msec()
+	var frozen:=pair()
+	resume.pressed.emit()
+	var strict: bool=app.installed_dugout_d1_reading()
+	if not check(await idle(app,740000) and pair()==frozen,"exact read-only native Continue"):return
+	var source:=Store._installed_dugout_d1_source()
+	pins=Store._dugout_d1_pregame_pages(source,app.saved_bytes)
+	if not check(pins.size()==2 and pins==PackedStringArray(source.head.pages) and (label=="d1-retry-birth" or pins==PackedStringArray(expected.history)),"exact two verified predecessor pages"):return
+	print("CURRENT_D1_OPENER_CONTINUE_MS ",Time.get_ticks_msec()-clock," strict=",strict)
+	var managed: Array=[]
+	if label=="d1-retry-birth":
+		if not check(view(app,"draft",0) and Store.Codec.same(app.installed_dugout_d1_draft.offers,expected.draft.offers),"exact genuine earned D1 draft"):return
+		for index: int in range(4):
+			var chosen: String=""
+			var best: int=-1
+			for id: String in app.installed_dugout_d1_draft.offers:
+				var d: PlayerDefinition=ContentDB.get_player(StringName(id))
+				if d==null:continue
+				var v:=rating(d,index)
+				if v>best:best=v;chosen=id
+			if not check(not chosen.is_empty(),"actual available candidate"):return
+			var d: PlayerDefinition=ContentDB.get_player(StringName(chosen))
+			var pick:=button(app,d.display_name)
+			if not check(pick!=null,"actual candidate button"):return
+			var prior:=pair()
+			pick.pressed.emit()
+			roster.append(chosen)
+			if not check(await idle(app) and committed(prior) and view(app,"ready" if index==3 else "draft",0),"exact normal draft pick committed"):return
+			print("CURRENT_D1_OPENER_PICK ",index," ",chosen)
+		if not await checkpoint(app,"d1-retry-ready"):return
+	else:
+		roster=expected.picks
+		managed=expected.managed
+		if not check(view(app,expected.state,int(expected.reports)) and (expected.state=="ready" or live_state(expected.state,managed,int(expected.reports))),"exact earned checkpoint reopened"):return
+		if label=="d1-retry-paid":
+			print("CURRENT_D1_OPENER_COLD_PAID_PASS ",JSON.stringify(app.installed_dugout_d1_draft.scores))
+			get_tree().quit();return
+	if label in ["d1-retry-birth","d1-retry-ready"]:
+		managed=await play(app)
+		if managed.is_empty():return
+		if not await checkpoint(app,"d1-retry-held",managed):return
+	await settle(app,managed)
+
+func play(app: Variant) -> Array:
+	var action:=button(app,"PLAY OPENING GAME")
+	if not check(action!=null and view(app,"ready",0),"actual D1 Opening Day ready"):return []
+	action.pressed.emit()
+	await get_tree().process_frame
+	var lab: PitchBatLab=app.lab
+	var s: SeasonState=app.season
+	if not check(s!=null and is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and app._fixture_id==0,"actual native D1 fixture"):return []
+	var fixture:=s.pending_fixture()
+	var team: TeamMatchState=lab._match_state.home_team if fixture.home==0 else lab._match_state.away_team
+	var actual: Array=[]
+	for player: Variant in team.roster: actual.append(String(player.definition.id))
+	if not check(Store.Codec.same(actual,roster) and Store.Codec.same(s.picks,roster) and s.league_rules.get("league")=="dugout" and s.league_rules.get("tier")==1,"actual earned tier and roster"):return []
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay():break
+		await get_tree().physics_frame
+	if not check(not lab._match_presentation_director.blocks_gameplay(),"intro handed back control"):return []
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=Adapter.fixtures("ordinary").seed_for(s,fixture)
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	var start:=Time.get_ticks_msec()
+	for frame: int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:break
+		if frame>0 and frame%18000==0:print("CURRENT_D1_OPENER_FRAME ",frame," plate=",lab._match_state.plate_appearance_number)
+	for frame: int in range(300):
+		if app._continue.visible and not app._continue.disabled:break
+		await get_tree().process_frame
+	if not check(lab._match_state.phase==MatchState.Phase.GAME_END and app._continue.visible and not app._continue.disabled,"actual end screen linked action"):return []
+	var managed: Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	var prior:=pair()
+	print("CURRENT_D1_OPENER_MANAGED_MS ",Time.get_ticks_msec()-start)
+	start=Time.get_ticks_msec()
+	app._continue.pressed.emit()
+	if not check(await idle(app) and committed(prior) and view(app,"unpaid",0) and live_state("unpaid",managed,0),"actual result held unpaid"):return []
+	print("CURRENT_D1_OPENER_HELD_MS ",Time.get_ticks_msec()-start," score=",managed)
+	return managed
+
+func settle(app: Variant,managed: Array) -> void:
+	var start_count: int=app.installed_dugout_d1_draft.cpu_reports
+	for i: int in range(start_count,2):
+		var action:=button(app,"PLAY CPU GAME %d OF 2"%(i+1))
+		if not check(action!=null,"actual CPU action"):return
+		var prior:=pair()
+		var start:=Time.get_ticks_msec()
+		action.pressed.emit()
+		await get_tree().process_frame
+		if not check(await idle(app,720000) and committed(prior) and view(app,"unpaid",i+1) and live_state("unpaid",managed,i+1),"actual CPU result held unpaid"):return
+		var report: Dictionary=Store._installed_dugout_d1_bound.draft.physical.pending.reports[i]
+		if not check(int(report.fixture)==i+1 and report.get("report",{}).has("physical"),"actual CPU report"):return
+		print("CURRENT_D1_OPENER_CPU_MS ",i+1," ",Time.get_ticks_msec()-start)
+		if not await checkpoint(app,"d1-retry-cpu%d"%(i+1),managed):return
+	var action:=button(app,"SETTLE ROUND")
+	if not check(action!=null,"actual settle action"):return
+	var prior:=pair()
+	var start:=Time.get_ticks_msec()
+	action.pressed.emit()
+	if not check(await idle(app) and committed(prior) and view(app,"paid",0) and live_state("paid",managed,0),"actual all three scores and six clubs' payouts"):return
+	var paid:=pair()
+	app.settle_installed_dugout_d1(app.saved_bytes.duplicate())
+	await get_tree().process_frame
+	if not check(pair()==paid and live_state("paid",managed,0),"duplicate payout inert"):return
+	print("CURRENT_D1_OPENER_SETTLE_MS ",Time.get_ticks_msec()-start," scores=",app.installed_dugout_d1_draft.scores," cash=",app.installed_dugout_d1_draft.cash)
+	if not await checkpoint(app,"d1-retry-paid",managed):return
+	print("CURRENT_D1_OPENER_PAID_PASS")
+	get_tree().quit()

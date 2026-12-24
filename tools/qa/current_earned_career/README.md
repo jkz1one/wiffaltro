@@ -196,3 +196,18 @@ state validators. For the backed two-season D1 draft, compare a first
 strict Continue with a repeated unchanged Continue. Check that omitted
 and altered page bytes are refused on copied source dictionaries; the
 real page and slots are never modified by the probe.
+
+For the next actual earned Retry D1 opening round, overlay
+`d1_progress.gd.txt` as the isolated `career_linux_bootstrap/progress.gd`
+driver (never ship the QA overlay). Use the existing native entry and
+worker lease, with `WIFFALTRO_CURRENT_EARNED_QA=1` and
+`WIFFALTRO_CURRENT_EARNED_RESUME=d1-retry-birth`. It consumes the
+exact independently backed two-season D1 draft witness (283 credits);
+selects four genuinely offered players; plays the actual Opening Day
+fixture via normal match inputs; holds both CPU scores and settles once.
+Each completed stage pauses for exact private backup acknowledgement.
+Resume the latest backed `d1-retry-ready`, `d1-retry-held`,
+`d1-retry-cpu1`, or `d1-retry-cpu2` without replay. `d1-retry-paid`
+is a read-only cold process check of the actual paid round. All steps
+require the same two immutable history pages; no source, score, reward,
+or archive is supplied or edited by the driver. No Mac or visual claim.
