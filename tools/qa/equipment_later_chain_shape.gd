@@ -81,6 +81,28 @@ func _ready() -> void:
 	ok=ok and Store.complete_installed_equipment_d1_missed(null).is_empty()
 	ok=ok and Store.start_installed_equipment_d1_retry(null,PackedByteArray()).is_empty()
 	ok=ok and Named.seal_equipment_d1_missed({},null).is_empty()
+	# Recovery UI selector only: a controlled projection can describe the
+	# expected button shape, but it is never a valid title archive/writer.
+	ok=ok and App.INSTALLED_EQUIPMENT_DYNASTY_ENABLED
+	var title_view: Dictionary={"state":"equipment_d3_closed","equipment_d3_rollover_available":true,
+		"season_close":{"award":{"finish":"champion"},"aggregate":{"titles":{"equipment:3":true}}}}
+	ok=ok and App._equipment_dynasty_title_view(title_view)
+	for finish: String in ["missed","semifinal","runner_up","unfinished"]:
+		var bad:=title_view.duplicate(true);bad.season_close.award.finish=finish
+		ok=ok and not App._equipment_dynasty_title_view(bad)
+	var wrong_title:=title_view.duplicate(true);wrong_title.season_close.aggregate.titles={"sponsorship:3":true}
+	ok=ok and not App._equipment_dynasty_title_view(wrong_title)
+	var wrong_state:=title_view.duplicate(true);wrong_state.state="equipment_d3_final_paid"
+	ok=ok and not App._equipment_dynasty_title_view(wrong_state)
+	var closed_gate:=title_view.duplicate(true);closed_gate.equipment_d3_rollover_available=false
+	ok=ok and not App._equipment_dynasty_title_view(closed_gate) and not App._equipment_dynasty_title_view({})
+	ok=ok and Store.write_installed_equipment_dynasty_birth(null,PackedByteArray()).is_empty()
+	var typed: Dictionary={"kind":Store.DYNASTY_EQUIPMENT_ORIGIN_KIND,"version":1,"league":"equipment",
+		"ordinal":5,"pages":pins.slice(0,5),"bytes":1}
+	ok=ok and Store._dynasty_equipment_origin_head(typed) and Store._dynasty_equipment_origin_parts(typed,{}).is_empty()
+	ok=ok and Store._dynasty_equipment_origin_replay({"head":typed,"current":{},"pages":[]},[]).is_empty()
+	typed.pages[1]=typed.pages[0]
+	ok=ok and not Store._dynasty_equipment_origin_head(typed)
 	# A later legitimate Equipment title may place the first Earnings
 	# close beyond page 3. Subsequent Earnings routes retain all pins.
 	for route: String in [Named.EARNINGS_BASE_RETRY,Named.EARNINGS_TO_D1]:

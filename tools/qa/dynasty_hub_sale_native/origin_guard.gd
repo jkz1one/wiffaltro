@@ -38,10 +38,10 @@ func _ready() -> void:
 		get_tree().quit(5)
 		return
 	print("DYNASTY_TYPED_ORIGIN_NONORDINARY_REFUSAL_PASS")
-	if App.INSTALLED_COMMON_DYNASTY_ENABLED or Store.installed_common_dynasty_available(null) or not Store.write_installed_common_dynasty_birth(null,original).is_empty() or FileAccess.get_sha256(Store.PATH)!=hash:
+	if not App.INSTALLED_COMMON_DYNASTY_ENABLED or Store.installed_common_dynasty_available(null) or not Store.write_installed_common_dynasty_birth(null,original).is_empty() or FileAccess.get_sha256(Store.PATH)!=hash:
 		get_tree().quit(5)
 		return
-	print("DYNASTY_COMMON_WRITER_CLOSED_GATE_PASS")
+	print("DYNASTY_COMMON_ENABLED_WRITER_UNBOUND_REFUSAL_PASS")
 	if not Birth.dynasty_draft_from_equipment_verified(loaded,null,{},[]).is_empty() or FileAccess.get_sha256(Store.PATH)!=hash:
 		get_tree().quit(5)
 		return
@@ -58,8 +58,8 @@ func _ready() -> void:
 		get_tree().quit(5)
 		return
 	print("DYNASTY_EQUIPMENT_TYPED_ORIGIN_REFUSAL_PASS")
-	if App.INSTALLED_EQUIPMENT_DYNASTY_ENABLED or not Store.write_installed_equipment_dynasty_birth(null,original).is_empty() or FileAccess.get_sha256(Store.PATH)!=hash:
+	if not App.INSTALLED_EQUIPMENT_DYNASTY_ENABLED or not Store.write_installed_equipment_dynasty_birth(null,original).is_empty() or FileAccess.get_sha256(Store.PATH)!=hash:
 		get_tree().quit(5)
 		return
-	print("DYNASTY_EQUIPMENT_WRITER_CLOSED_GATE_PASS")
+	print("DYNASTY_EQUIPMENT_CANDIDATE_WRITER_UNBOUND_REFUSAL_PASS")
 	get_tree().quit()
