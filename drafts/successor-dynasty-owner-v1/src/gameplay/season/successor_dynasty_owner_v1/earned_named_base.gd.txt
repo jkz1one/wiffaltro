@@ -2740,12 +2740,19 @@ static func _replay_earnings_retry_birth(head: Dictionary,pages: Array,destinati
 	return birth
 
 
+# Same closed loss wire, with explicit exact playoff journal cardinality.
+static func equipment_d1_loss_receipt(finish: String,playoff_count: int) -> String:
+	if finish=="missed" and playoff_count==0: return "missed"
+	if finish=="semifinal_exit" and playoff_count==1: return "semifinal"
+	if finish=="final_runner_up" and playoff_count==2: return "runner_up"
+	return ""
+
 static func missed_close_pins(value: Dictionary) -> Array:
 	if target(value)!="equipment" or not value.get("head") is Dictionary: return []
 	var close: Variant=value.get("missed_close")
 	if not Archive.C.keys(close,["head","aggregate","award"]) or not close.head is Dictionary \
 			or not close.aggregate is Dictionary or not close.award is Dictionary \
-			or close.award.get("finish")!="missed" or close.award.get("version")!=2: return []
+			or close.award.get("finish") not in ["missed","semifinal","runner_up"] or close.award.get("version")!=2: return []
 	var older:=Archive._head(Archive._wire(value.head))
 	var next:=Archive._head(Archive._wire(close.head))
 	var prefix:=page_ids(value)
@@ -2758,8 +2765,11 @@ static func missed_close_pins(value: Dictionary) -> Array:
 # No caller-supplied receipt, aggregate or claimed champion is authority.
 static func seal_equipment_d1_missed(value: Dictionary, season: SeasonState) -> Dictionary:
 	if not _route_value(value) or target(value)!="equipment" or value.has("missed_close") \
-			or value.get("rounds",[]).size()!=10 or value.has("playoffs") or season==null \
-			or Equipment.finish(season)!="missed" or not Archive.C.same(capture_current(value,season),value.current): return {}
+			or value.has("title_close") or value.get("rounds",[]).size()!=10 or season==null \
+			or not Archive.C.same(capture_current(value,season),value.current): return {}
+	var finish:=Equipment.finish(season)
+	var loss: String=equipment_d1_loss_receipt(finish,value.get("playoffs",[]).size())
+	if loss.is_empty(): return {}
 	var basis: Dictionary=season.career.start_basis
 	var ordinal: int=int(basis.get("ordinal",0))
 	var id: String="%s:%d:close"%[basis.get("lineage",""),ordinal]
@@ -2767,8 +2777,9 @@ static func seal_equipment_d1_missed(value: Dictionary, season: SeasonState) -> 
 	var prior_head:=Archive._head(Archive._wire(value.head))
 	if prefix.is_empty() or prior_head.is_empty() or prior_head.ordinal!=ordinal \
 			or not Archive.C.same(prior_head.pages,prefix) or prefix.size()+1!=ordinal: return {}
-	var folded:=Progress.fold_installed_equipment_d1_missed(value.aggregate,season,id)
-	if folded.is_empty() or folded.aggregate.closed!=ordinal or folded.receipt.get("finish")!="missed" \
+	var folded:=Progress.fold_installed_equipment_d1_missed(value.aggregate,season,id) if loss=="missed" \
+		else Progress.fold_installed_equipment_d1_playoff_loss(value.aggregate,season,id)
+	if folded.is_empty() or folded.aggregate.closed!=ordinal or folded.receipt.get("finish")!=loss \
 			or not Archive.C.same(folded.aggregate.titles,value.aggregate.titles): return {}
 	var record: Dictionary={"reason":"complete","ordinal":ordinal,"id":id,"league":"equipment","tier":1,
 		"session_sha256":Life.digest(value),"native_session_sha256":Life.digest(value.current),
@@ -2797,7 +2808,8 @@ static func _replay_equipment_d1_missed(value: Dictionary,pages: Array) -> Dicti
 static func stage_equipment_d1_retry(source: Dictionary,terminal: SeasonState,page: PackedByteArray) -> Dictionary:
 	var pins:=missed_close_pins(source)
 	if pins.size()<3 or Archive._hash(page)!=pins.back() or terminal==null or terminal.career==null \
-			or Equipment.finish(terminal)!="missed" or not Archive.C.same(capture_current(source,terminal),source.current): return {}
+			or equipment_d1_loss_receipt(Equipment.finish(terminal),source.get("playoffs",[]).size())!=source.missed_close.award.get("finish") \
+			or not Archive.C.same(capture_current(source,terminal),source.current): return {}
 	var closed: Dictionary=source.missed_close
 	var before: Dictionary=terminal.career.start_basis
 	var lineage: String=before.get("lineage","")
@@ -4488,8 +4500,10 @@ static func _local_draft(value: Variant,live: bool,verified_current: bool) -> Se
 		if finish not in ["missed","semifinal","runner_up","champion"]: return null
 	elif value.offer.get("route")==COMMON_TO_DOUBLEHEADER:
 		if finish not in ["missed","semifinal","runner_up","champion"]: return null
+	elif retry:
+		if finish not in ["missed","semifinal","runner_up"]: return null
 	elif (paired_retry and finish not in ["missed","semifinal","runner_up","champion"]) \
-			or (not paired_retry and finish!=("missed" if retry else "champion")): return null
+			or (not paired_retry and finish!="champion"): return null
 	var goal:=target(value)
 	var closed: int=page_ids(value).size()
 	if closed<(3 if goal=="scramble" else 2): return null

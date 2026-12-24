@@ -63,5 +63,13 @@ func _ready() -> void:
 	ok=ok and not Equipment._draft_shape(wrong)
 	# Public control remains off; a null app and empty source cannot write.
 	ok=ok and not App.INSTALLED_EQUIPMENT_BASE_RETRY_ENABLED and Store.start_installed_equipment_base_retry(null,PackedByteArray()).is_empty()
+	# Loss wire classifications do not create a terminal or a title.
+	ok=ok and Named.equipment_d1_loss_receipt("missed",0)=="missed"
+	ok=ok and Named.equipment_d1_loss_receipt("semifinal_exit",1)=="semifinal"
+	ok=ok and Named.equipment_d1_loss_receipt("final_runner_up",2)=="runner_up"
+	ok=ok and Named.equipment_d1_loss_receipt("final_champion",2).is_empty()
+	ok=ok and Named.equipment_d1_loss_receipt("semifinal_exit",0).is_empty()
+	ok=ok and Named.equipment_d1_loss_receipt("final_runner_up",1).is_empty()
+	ok=ok and not Store.EQUIPMENT_D1_PLAYOFF_LOSS_ENABLED
 	print("Equipment earned successor ordered chain shape: ",ok)
 	get_tree().quit(0 if ok else 1)

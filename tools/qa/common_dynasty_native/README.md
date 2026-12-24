@@ -425,3 +425,13 @@ The new menu control remains disabled in stock source until actual native
 loss, award-once, draft and cold qualification. Proper source scene
 compiled and guarded descriptor/null-writer probe passed. No gameplay
 or visual claim, and no new save was produced during these checks.
+
+**Equipment D1 qualified loss (guarded):** the existing missed-season close
+and retry wire now also accepts an actual managed semifinal exit (one
+managed playoff journal) or runner-up (two), only after the native
+postseason scope, final, reward journal and before-bank checks. Existing
+missed and championship paths remain separate. The same exact loss page
+is independently rederived on Continue and a later retry. The normal
+D1 close/retry buttons for the additional finishes remain disabled until
+native qualification. Isolated classification/wire/gate checks and five
+assembly tests passed; no installed playoff, award or reopen claim.
