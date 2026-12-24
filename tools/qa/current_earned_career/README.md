@@ -221,3 +221,10 @@ held result has been backed. Each actual CPU report and one-time payout
 preserve prior score order, all club rewards, credits and both archived
 Base seasons. The last regular date and playoff branch require their
 own normal controls, not this ordinary regular-round driver.
+
+A successful export alone does not establish that the dynamically loaded
+QA driver parses. Before using a backed earned profile, launch the actual
+QA package in a fresh isolated profile with the generated QA marker but
+no Career slots or backed checkpoint witness. The driver must cleanly
+refuse the missing backed checkpoint with exit code 5, with no script
+parse/compile errors and no Career slot produced.
