@@ -1,0 +1,79 @@
+extends Node
+## Controlled source-only blank menu layout with actual admission policy.
+const Menu=preload("res://src/presentation/season/successor_dynasty_owner_v1/menu.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Unlocks=preload("res://src/gameplay/season/league_unlocks.gd")
+
+# This test selects the public menu presentation without starting a game
+# or simulating an installed-launch authorization. The installed launcher
+# is qualified separately on the exact occupied synthetic Career.
+class BlankApp:
+	extends "res://src/presentation/season/successor_dynasty_owner_v1/app.gd"
+	const Policy=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+	var evaluated: int=0
+	func starter_player() -> bool: return true
+	func league_entry_state(league: String,tier: int=0) -> String:
+		evaluated+=1
+		return Policy.state(league,tier,{})
+	func league_entry_reason(league: String,tier: int=0) -> String:
+		return Policy.reason(league,tier,{})
+
+var failures:=0
+func need(ok: bool,message: String) -> void:
+	if not ok:
+		failures+=1
+		printerr("CLUBHOUSE_HOME_FAIL ",message)
+
+func _ready() -> void: call_deferred("exercise")
+
+func exercise() -> void:
+	var fingerprint: String=Catalog.signature()
+	print("CLUBHOUSE_HOME_FINGERPRINT ",fingerprint)
+	need(fingerprint=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","verified gameplay identity")
+	var app:=BlankApp.new()
+	app.selected_league="standard"
+	var menu:=Menu.new()
+	app.menu=menu
+	get_tree().root.size=Vector2i(1280,720)
+	var host:=Control.new()
+	add_child(host)
+	host.size=Vector2(1280,720)
+	host.add_child(menu)
+	menu.build(app)
+	for size: Vector2 in [Vector2(1280,720),Vector2(700,400)]:
+		host.size=size
+		await get_tree().process_frame
+		need(is_equal_approx(menu.size.x,size.x),"menu uses requested client width")
+		app.evaluated=0
+		menu.render()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		var grid: GridContainer=menu.find_child("LeagueDirectory",true,false)
+		need(is_instance_valid(grid) and grid.get_child_count()==9 and app.evaluated==45,"blank nine leagues and exactly one query per tier")
+		if not is_instance_valid(grid): continue
+		var ids: Array=[]
+		for panel: Node in grid.get_children():
+			var league: String=panel.get_meta("league","")
+			ids.append(league)
+			var buttons:=panel.find_children("*","Button",true,false)
+			need(buttons.size()==int(Admission.state(league,0,{})=="playable"),"selection only if actual rule allows "+league)
+		need(ids==Unlocks.IDS,"all authored league IDs in order")
+		need(grid.columns==(2 if size.x>=1000 else 1),"responsive directory columns")
+		need(grid.get_global_rect().end.x<=size.x+1,"no horizontal overflow")
+		var action: Button=null
+		for node: Node in menu._body.get_children():
+			if node is Button and node.text=="NEW STANDARD BASE CAREER": action=node;break
+		need(action!=null and action.get_index()<grid.get_index() and action.get_theme_stylebox("focus").border_color==ClubhouseTheme.INK,"selected new career action sits above directory")
+	# Unverified owned-save preview must show requirements, never call access
+	# checks or render a selection button; no fake title flags are introduced.
+	menu._screen("home","WIFFALTRO","YOUR CLUB. YOUR SEASON.")
+	app.evaluated=0
+	menu._earned_leagues(false)
+	await get_tree().process_frame
+	var preview: GridContainer=menu.find_child("LeagueDirectory",true,false)
+	need(preview!=null and preview.get_child_count()==9 and app.evaluated==0 and preview.find_children("*","Button",true,false).is_empty(),"cold preview requirements only")
+	need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"),"no installed save")
+	host.queue_free();await get_tree().process_frame;app.free()
+	print("CLUBHOUSE_HOME_CONTROLLED failures=",failures," visual_render=false saves=0")
+	get_tree().quit(0 if failures==0 else 1)

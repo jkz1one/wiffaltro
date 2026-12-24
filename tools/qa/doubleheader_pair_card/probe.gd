@@ -64,6 +64,21 @@ func exercise() -> void:
 			elif row.id==cpu.id: need(row.score==[4,5] and row.status=="SAVED · UNPAID","saved CPU score")
 			else: need(row.score.is_empty() and row.status=="UPCOMING","missing CPU report never inferred")
 	season.physical.pending={}
+	# A waiting first leg is not the next pair boundary. The reset label
+	# belongs only after an actually paid second leg.
+	season.results.assign(previous.filter(func(row: Dictionary)->bool: return int(row.round)<2))
+	season.round_index=2
+	var first_leg: Dictionary={}
+	for f: Dictionary in season.schedule:
+		if int(f.round)==2 and 0 in [f.away,f.home]: first_leg=f;break
+	season.physical.pending={"human":[first_leg.id,1,2],"reports":[]}
+	var pending_first:=Pair.from_season(season,"doubleheader_held",100,2)
+	var isolated:=VBoxContainer.new();add_child(isolated)
+	if not pending_first.is_empty():
+		var waiting:=Pair.mount(isolated,pending_first)
+		need(waiting.find_child("CarryHeading",true,false)==null,"unpaid first leg never announces next pair reset")
+	else: need(false,"held first-leg card")
+	isolated.queue_free();await get_tree().process_frame
 	for size: Vector2 in [Vector2(1280,720),Vector2(700,400)]:
 		await _layout(paid,size)
 		if not held.is_empty(): await _layout(held,size)

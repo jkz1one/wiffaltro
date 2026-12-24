@@ -49,14 +49,18 @@ static func from_season(season: SeasonState, state: String, credits: int, ordina
 	if round_index<10 and round_index%2==1:
 		var next: Dictionary=season.pending_fixture()
 		if not next.is_empty():
-			var exact: Dictionary=SeasonDoubleheaderBuild.pair_for(season.build,int(next.id))
+			# Installed Careers store successor_reward envelopes; the legacy
+			# helper reads a different journal. Use the same exact paid-workload
+			# adapter that validates this build at match start, never a guess.
+			var successor: bool=season.build.get_script()==load("res://src/gameplay/season/successor_league_general_v2/build.gd")
+			var exact: Dictionary=load("res://src/gameplay/season/successor_league_general_v2/doubleheader_build.gd").pair_for(season.build,int(next.id)) if successor else SeasonDoubleheaderBuild.pair_for(season.build,int(next.id))
 			if not exact.is_empty():
 				carry_ready=true
 				for id: String in season.teams[0].roster:
 					var player: PlayerDefinition=season.player_definition(id)
 					if player==null: return {}
 					carry.append({"id":id,"name":player.display_name,"load":float(exact.debt.get(id,0.0))})
-	return {"pair":pair+1,"round":round_index,"ordinal":ordinal,"cash":season.cash(),
+	return {"pair":pair+1,"round":round_index,"state":state,"ordinal":ordinal,"cash":season.cash(),
 		"credits":credits,"legs":legs,"carry_ready":carry_ready,"carry":carry}
 
 static func _label(parent: Node, text: String, size: int, color: Color, node_name: String="") -> Label:
@@ -120,6 +124,6 @@ static func mount(parent: Node, card: Dictionary) -> PanelContainer:
 		for row: Dictionary in card.carry:
 			var load_label:=_label(body,"%s  ·  %.1f workload units"%[row.name,row.load],16,ClubhouseTheme.PAPER)
 			load_label.set_meta("player_id",row.id)
-	elif card.round%2==0 and card.round<10:
+	elif card.state=="doubleheader_paid" and card.round%2==0 and card.round<10:
 		_label(body,"NEXT PAIR STARTS WITH FRESH PITCHING WORKLOAD",16,ClubhouseTheme.MUTED,"CarryHeading")
 	return panel

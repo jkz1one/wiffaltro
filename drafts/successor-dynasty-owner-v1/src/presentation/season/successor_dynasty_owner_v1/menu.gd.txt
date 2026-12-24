@@ -7,6 +7,7 @@ const Profile=preload("res://src/gameplay/season/successor_dynasty_owner_v1/dyna
 var _round_resume: Button
 var _round_progress: Label
 var _next_round_refresh: int = 0
+var _league_directory_open: bool = false
 
 func _process(_delta: float) -> void:
 	if not is_instance_valid(_round_progress) or not is_visible_in_tree(): return
@@ -81,10 +82,12 @@ func render() -> void:
 		return
 	if app.season == null:
 		if app.starter_player():
-			_label(_body,"STARTER BETA",18)
-			_earned_leagues(not Store.occupied())
-			if Store.occupied():
-				_bound_button(_body,"CONTINUE SAVED CAREER",Callable(app,"continue_saved_career"))
+			_label(_body,"CAREER CLUBHOUSE  ·  BETA",18)
+			var occupied: bool=Store.occupied()
+			if occupied:
+				var resume_button:=_bound_button(_body,"CONTINUE SAVED CAREER",Callable(app,"continue_saved_career"))
+				ClubhouseTheme.primary(resume_button)
+				_note("Open your saved career. Its history is checked before play resumes.")
 				if not app.standard_legacy_offer.is_empty():
 					_bound_button(_body,"MAKE OLDER STANDARD SAVE COPY",Callable(app,"request_standard_legacy_copy").bind(app.standard_legacy_offer))
 				if app.standard_legacy_open_ready:
@@ -93,8 +96,12 @@ func render() -> void:
 					_bound_button(_body,"REOPEN LAST COMPLETE SAVE",Callable(app,"reopen_last_complete_save").bind(app.interrupted_save_offer))
 				if not app.backup_restore_offer.is_empty():
 					_bound_button(_body,"RESTORE VERIFIED BACKUP",Callable(app,"request_restore_backup").bind(app.backup_restore_offer))
+				_bound_button(_body,"HIDE LEAGUE PROGRESSION" if _league_directory_open else "VIEW LEAGUE PROGRESSION",Callable(self,"_toggle_league_directory"))
+				if _league_directory_open: _earned_leagues(false)
 			else:
-				_bound_button(_body,"NEW "+app.selected_league.to_upper()+" BASE CAREER",Callable(app,"create_fresh"))
+				var new_button:=_bound_button(_body,"NEW "+app.selected_league.to_upper()+" BASE CAREER",Callable(app,"create_fresh"))
+				ClubhouseTheme.primary(new_button)
+				_earned_leagues(true)
 			_note("Starter Beta careers are saved separately from other Wiffaltro builds.")
 			return
 		if not Store.standard_d1_slot_kind().is_empty():
@@ -3842,21 +3849,66 @@ func _bound_button(parent: Node,text: String,action: Callable) -> Button:
 		if app.get("career_owner")!=envelope or app.season!=state or app.get("saved_bytes")!=bytes: return
 		action.call())
 const EarnedUnlocks = preload("res://src/gameplay/season/league_unlocks.gd")
+func _toggle_league_directory() -> void:
+	_league_directory_open=not _league_directory_open
+	render()
+	# Restore the focus to the disclosure rather than sending the player to
+	# a hidden control when the directory collapses.
+	for child: Node in _body.get_children():
+		if child is Button and child.text in ["VIEW LEAGUE PROGRESSION","HIDE LEAGUE PROGRESSION"]:
+			child.grab_focus.call_deferred()
+			break
+
+func _league_card_label(parent: Node,text: String,size: int,color: Color) -> Label:
+	var label:=_label(parent,text,size)
+	label.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	label.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	label.add_theme_color_override("font_color",color)
+	return label
+
 func _earned_leagues(selectable: bool = true) -> void:
-	_label(_body,"LEAGUES" if app.starter_player() else "LEAGUE ACCESS PREVIEW",20)
+	var cold_preview: bool=app.starter_player() and not selectable and app.season==null and app.career_owner==null
+	_label(_body,"LEAGUE ACCESS PREVIEW" if cold_preview or not app.starter_player() else "LEAGUES",20)
+	if cold_preview: _note("Continue verifies your saved championships and actual unlocks. These are the league entry requirements.")
+	var grid:=GridContainer.new()
+	grid.name="LeagueDirectory"
+	grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation",10)
+	grid.add_theme_constant_override("v_separation",10)
+	_body.add_child(grid)
+	var layout:=func()->void: grid.columns=2 if grid.size.x>=880 else 1
+	grid.resized.connect(layout)
+	layout.call()
 	for league: String in EarnedUnlocks.IDS:
+		var panel:=PanelContainer.new()
+		panel.set_meta("league",league)
+		panel.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		panel.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,12))
+		grid.add_child(panel)
+		var card:=VBoxContainer.new()
+		card.add_theme_constant_override("separation",5)
+		panel.add_child(card)
+		_league_card_label(card,league.to_upper(),22,ClubhouseTheme.PAPER)
+		if cold_preview:
+			_league_card_label(card,"BASE ENTRY  ·  "+EarnedUnlocks.requirement(league),16,ClubhouseTheme.PAPER)
+			_league_card_label(card,"D1 · D2 · D3 · D4",16,ClubhouseTheme.GOLD)
+			_league_card_label(card,"Win the preceding difficulty in this league.",14,ClubhouseTheme.MUTED)
+			continue
 		var state: String=app.league_entry_state(league)
 		if state=="playable" and selectable:
-			_bound_button(_body,("SELECTED · " if app.selected_league==league else "SELECT · ")+league.to_upper()+" BASE",Callable(app,"select_league").bind(league))
+			var choice:=_bound_button(card,("SELECTED · " if app.selected_league==league else "SELECT · ")+league.to_upper()+" BASE",Callable(app,"select_league").bind(league))
+			if app.selected_league==league: ClubhouseTheme.primary(choice)
 		elif state=="playable":
-			_note(league.to_upper()+" BASE · EARNED" if league not in ["standard","dugout"] else league.to_upper()+" BASE · AVAILABLE")
+			_league_card_label(card,"BASE · EARNED" if league not in ["standard","dugout"] else "BASE · AVAILABLE",16,ClubhouseTheme.GREEN)
 		else:
-			_note("%s BASE · %s · %s"%[league.to_upper(),"EARNED, NOT PLAYABLE" if state=="unwired" else "LOCKED",app.league_entry_reason(league)])
+			_league_card_label(card,"BASE · "+("EARNED, NOT PLAYABLE" if state=="unwired" else "LOCKED"),16,ClubhouseTheme.GOLD if state=="unwired" else ClubhouseTheme.MUTED)
+			_league_card_label(card,app.league_entry_reason(league),16,ClubhouseTheme.PAPER)
 		var tiers: Array[String]=[]
 		for tier: int in range(1,5):
 			var tier_state: String=app.league_entry_state(league,tier)
 			tiers.append("D%d %s"%[tier,"available" if tier_state=="playable" else ("earned, not playable" if tier_state=="unwired" else "locked")])
-		_note(" · ".join(tiers)+" (win the preceding difficulty in this league)")
+		_league_card_label(card," · ".join(tiers),16,ClubhouseTheme.MUTED)
+		_league_card_label(card,"Win the preceding difficulty in this league.",14,ClubhouseTheme.MUTED)
 
 func _earned_create(league: String, ticket: RefCounted) -> void:
 	if app.league_entry_state(league)=="playable":
