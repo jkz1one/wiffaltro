@@ -459,3 +459,12 @@ early empty view while the career is still being verified is not a failed
 save. Ordinary repeat Continue, Shop and onward release gating still need
 their separate acceptance checks. The production later-title gate remains
 disabled.
+
+The exact paid Equipment save then passed strict verification in the
+authenticated-checkpoint candidate (180.810 seconds) and ordinary same-build
+Continue (3.117 seconds, previously 193.199). The marker binds the exact save,
+package, profile and every required ordered page; the local data remains
+private/disposable. No cache or key is part of a backup. The next distinct
+QA modes exercise the real Equipment Shop with the verified generated paid
+save and the actual missing-required-page Continue refusal, then a purchased
+receipt cold reopen. These new Shop/negative modes are not yet qualified.
