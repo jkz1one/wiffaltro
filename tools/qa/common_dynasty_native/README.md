@@ -353,3 +353,29 @@ maximum arithmetic residual 2.843e-14), using the authored net charge/refund
 formula. This is signed actual saved workload evidence, not a separate visual
 launch assertion; recovery entering the next pair is not qualified here.
 No later tier, postseason or Mac claim.
+
+### Later earned Dugout championship to Equipment (guarded)
+
+The authenticated native title was won on the second Dugout season (both
+actual earlier seasons retained, including the earlier semifinal loss).
+The old Equipment Base public entry incorrectly required ordinal 1.
+Reuse the canonical ordered Dugout precursor conversion and actual title
+replay; the new entry derives a fresh ordinal-3 Equipment draft from the
+real 283-credit title bank. The original one-page route and its original
+stage proof remain unchanged. The later-origin app flag is disabled pending
+actual installed qualification and successor routing; it is not a release
+claim.
+
+The new disposable QA starts from the exact verified closed later title,
+tests actual entry/cancel/confirm, four picks, managed game, CPU settlement,
+exact paid result and subsequent cold resume. Source manifest and five
+assembly tests passed; the pinned Godot source scene compiled, and the
+reviewed candidate package exported. Native launch then exited 3 before
+accessing the save or producing game output. The identical known verified
+Doubleheader stock package also exited 3 in an empty isolated profile,
+including after removing only four byte-verified reproducible assembly
+copies; no save was created or changed. This is a test-environment launch
+blocker, not a verified Equipment behavior failure. Both original title
+slots and its required archive remain exact. Do not claim entry, gameplay,
+Shop or onward progression was verified; resume from the exact backup
+when native launch is working. No repeated matches.

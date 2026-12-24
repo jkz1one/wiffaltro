@@ -6807,14 +6807,17 @@ static func write_installed_dugout_d1_birth(owner: RefCounted, expected: PackedB
 static func start_installed_equipment(owner: RefCounted, expected: PackedByteArray) -> Dictionary:
 	if saving or _ticket!=null or not _installed_dugout_d1_lane() \
 			or not installed_owner_shape(owner) or not match_owner(owner,expected): return {}
-	var staged:=EquipmentBase.stage(owner)
+	var staged:=EquipmentBase.stage(owner) if owner.current_ordinal()==1 else EquipmentBase.stage_retry_title(owner,_installed_dugout_retry_predecessors(owner,expected))
 	if staged.is_empty() or not match_owner(owner,expected): return {}
 	var value:=EquipmentBase.draft_value(staged)
 	var draft:=EquipmentBase.local_draft(value)
 	var body:=_native_encoded(value)
 	if draft==null or body.is_empty() or not match_owner(owner,expected): return {}
 	saving=true
-	var kept:=_keep_installed_dugout_d1_page(staged.page)
+	var kept: bool=true
+	for page: PackedByteArray in staged.get("pages",[staged.page]):
+		if not _keep_installed_dugout_d1_page(page):
+			kept=false;break
 	var saved: bool=kept and _installed_dugout_d1_lane() and _matches(expected) and _write_exact_bytes(body,expected)
 	saving=false
 	if not saved: return {}
@@ -7331,14 +7334,16 @@ static func _installed_equipment_source(body: PackedByteArray,value: Dictionary)
 	if body.is_empty() or not value.get("head") is Dictionary or not value.get("offer") is Dictionary \
 			or not _installed_dugout_d1_page_root(false): return {}
 	var head:=BaseArchive._head(BaseArchive._wire(value.head))
-	if head.is_empty() or head.ordinal!=2: return {}
-	var pin: String=head.pages[0]
-	if value.offer.get("page_sha256")!=pin: return {}
-	var path:=_installed_dugout_d1_page_path(pin)
-	if path.is_empty() or not _base_archive_absent(path+".tmp"): return {}
-	var member:=_base_archive_member(path)
-	if member.is_empty() or not member.present or BaseArchive._hash(member.bytes)!=pin: return {}
-	return {"bytes":body,"pin":pin,"pages":[member.bytes],"equipment":value}
+	if head.is_empty() or head.kind!=BaseArchive.HEAD or head.pages.is_empty(): return {}
+	if value.offer.get("page_sha256")!=head.pages.back() or value.offer.get("head_sha256")!=BaseArchive._hash(BaseArchive._wire(head)): return {}
+	var pages: Array[PackedByteArray]=[]
+	for pin: String in head.pages:
+		var path:=_installed_dugout_d1_page_path(pin)
+		if path.is_empty() or not _base_archive_absent(path+".tmp"): return {}
+		var member:=_base_archive_member(path)
+		if member.is_empty() or not member.present or BaseArchive._hash(member.bytes)!=pin: return {}
+		pages.append(member.bytes)
+	return {"bytes":body,"pin":head.pages.back(),"pages":pages,"equipment":value}
 
 static func _installed_equipment_view(body: PackedByteArray,value: Dictionary,draft: SeasonState) -> Dictionary:
 	var named: bool=value.kind==EarnedNamedBase.KIND
