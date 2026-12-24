@@ -21,6 +21,18 @@ func _ready() -> void:
 			ok=ok and Named.page_ids(bad).is_empty()
 		var redundant:=legacy.duplicate(true);redundant.offer.ordered_title_pages=pins.slice(0,2)
 		ok=ok and Named.page_ids(redundant).is_empty()
+	# An earned Equipment title can be later than page 2. Retry source
+	# shape must retain that interior pin, not misidentify a prior loss.
+	var retry: Dictionary={"offer":{"route":Named.EQUIPMENT_D1_RETRY,"origin_page_sha256":pins[0],
+		"prior_title_page_sha256":pins[2],"close_page_sha256":pins[4],"retry_pages":pins.slice(0,5)}}
+	ok=ok and Named.page_ids(retry)==pins.slice(0,5)
+	var invalid:=retry.duplicate(true);invalid.offer.prior_title_page_sha256=pins[4]
+	ok=ok and Named.page_ids(invalid).is_empty()
+	invalid=retry.duplicate(true);invalid.offer.prior_title_page_sha256=pins[5]
+	ok=ok and Named.page_ids(invalid).is_empty()
+	var original: Dictionary={"offer":{"route":Named.EQUIPMENT_D1_RETRY,"origin_page_sha256":pins[0],
+		"prior_title_page_sha256":pins[1],"close_page_sha256":pins[2]}}
+	ok=ok and Named.page_ids(original)==pins.slice(0,3)
 	for count: int in [2,3,6]:
 		var basis: Dictionary={"ordinal":count+1,"common_sequence":count}
 		var origin: Dictionary={"kind":Start.EQUIPMENT_D1_CHAIN_ARCHIVED,"ordered_sha256":pins.slice(0,count)}

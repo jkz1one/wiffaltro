@@ -391,3 +391,12 @@ The isolated Godot `equipment_later_chain_shape.tscn` probe passed legacy,
 three-/six-pin, wrong origin/close/ordinal/sequence and duplicate-pin cases;
 five assembly tests passed. This is structural coverage only, not a native
 championship, installed successor, later D1 close, or Equipment game pass.
+
+While the native launch preflight remains blocked, Equipment D1 completion
+and missed-season retry routing also now use the actual title chain: the
+championship fold checks the valid earned basis at its real career ordinal;
+a later retry keeps the actual Equipment Base title page rather than the
+second chronological page and rederives the entire initial earned prefix
+before replaying each subsequent attempt. The original three-pin retry
+representation is unchanged. Extended isolated ordered-chain probe passed.
+Native playoff, payout, retry and higher tier tests are still required.

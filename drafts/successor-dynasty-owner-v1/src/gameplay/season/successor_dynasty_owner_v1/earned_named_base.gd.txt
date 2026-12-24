@@ -75,7 +75,9 @@ static func page_ids(value: Dictionary) -> Array:
 		var pins: Variant=offer.get("retry_pages",[first,second,last])
 		if not pins is Array or pins.size()<3 or pins.size()>=ClubCareer.MAX_RUNS \
 				or (offer.has("retry_pages") and pins.size()==3) \
-				or pins[0]!=first or pins[1]!=second or pins.back()!=last: return []
+				or pins[0]!=first or pins.back()!=last: return []
+		var title_index: int=pins.find(second)
+		if title_index<1 or title_index>=pins.size()-1 or (pins.size()==3 and title_index!=1): return []
 		var seen: Dictionary={}
 		for pin: Variant in pins:
 			if not Archive._digest(pin) or seen.has(pin): return []
@@ -2820,9 +2822,14 @@ static func stage_equipment_d1_retry(source: Dictionary,terminal: SeasonState,pa
 			or not Archive.C.same(draft.league_rules,LeagueRules.capture_tier("equipment",1)): return {}
 	var current:=capture_current(source,draft)
 	if current.is_empty(): return {}
+	# Preserve the actual Equipment Base title pin through every D1 retry.
+	# A legitimate earlier Dugout retry can shift the title past index 1.
+	var title_pin: Variant=source.offer.get("prior_title_page_sha256") if equipment_d1_retry(source) else source.offer.get("close_page_sha256")
+	var title_index: int=pins.find(title_pin)
+	if title_index<1 or title_index>=pins.size()-1: return {}
 	var offer: Dictionary={"route":EQUIPMENT_D1_RETRY,"source_close":close_id,
 		"source_session_sha256":prior_id.close.native_session_sha256,"origin_page_sha256":pins[0],
-		"prior_title_page_sha256":pins[1],"close_page_sha256":pins.back(),"head_sha256":Archive._hash(Archive._wire(closed.head)),
+		"prior_title_page_sha256":title_pin,"close_page_sha256":pins.back(),"head_sha256":Archive._hash(Archive._wire(closed.head)),
 		"basis_sha256":Life.digest(basis)}
 	if pins.size()>3: offer.retry_pages=pins.duplicate()
 	var value: Dictionary={"kind":KIND,"version":1,"offer":offer,"head":closed.head,
@@ -2835,14 +2842,19 @@ static func _replay_equipment_retry_birth(head: Dictionary,pages: Array) -> Dict
 	var birth: Dictionary={}
 	for index: int in range(2,pages.size()):
 		var last:=Archive._page(pages[index],head,index+1)
-		if last.is_empty() or last.close.get("league")!="equipment" or last.close.get("tier")!=1 \
+		if last.is_empty(): return {}
+		# The first failed D1 season is not necessarily absolute page 3.
+		# Earlier pages are rederived together by the actual first earned
+		# Equipment D1 birth below, never admitted by a badge or index alone.
+		if birth.is_empty() and last.close.get("tier")==0 and last.close.get("league") in ["dugout","equipment"]: continue
+		if last.close.get("league")!="equipment" or last.close.get("tier")!=1 \
 				or last.close.get("reason")!="complete" or not _route_value(last.image) \
 				or target(last.image)!="equipment" or last.image.has("missed_close"): return {}
 		var old: Dictionary=last.image
 		var checked: Dictionary
-		if index==2:
-			if old.offer.get("route")!=EQUIPMENT_TO_D1: return {}
-			checked=replay(old,pages.slice(0,2))
+		if birth.is_empty():
+			if old.offer.get("route")!=EQUIPMENT_TO_D1 or page_ids(old)!=head.pages.slice(0,index): return {}
+			checked=replay(old,pages.slice(0,index))
 		else:
 			if not equipment_d1_retry(old) or not Archive.C.same(old.head,birth.value.head): return {}
 			checked=_replay_equipment_retry_tail(old,birth)
