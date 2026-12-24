@@ -212,6 +212,9 @@ func run() -> void:
 	if label=="retry-base":
 		await start_retry()
 		return
+	if label in ["d1-retry-birth","d1-retry-cold"]:
+		await earned_retry_d1(label)
+		return
 	var close_requested:=label.begins_with("close-")
 	label=label.trim_prefix("close-")
 	var held: bool=label.ends_with("-held")
@@ -374,3 +377,95 @@ func start_retry() -> void:
 		and app.career_owner.common.aggregate.currency==expected.credits,"normal retry Opening Day"):return
 	if not await backup_pause(app,"retry-draft"):return
 	await play_campaign(app)
+
+# First installed D1 birth after a genuine backed second-season Base title.
+# Use the same visible confirmation and background writer that a player uses.
+func d1_view(app: Variant,credits: int) -> Dictionary:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	if v.get("state")!="draft" or int(v.get("tier",1))!=1 or int(v.get("credits",-1))!=credits \
+			or int(v.get("cash",-1))!=0 or v.get("closed",true) or not Store.Codec.same(v.get("picks"),[]) \
+			or not v.get("offers") is Array or v.offers.is_empty() or button(app,"PLAY OPENING GAME")!=null \
+			or app.career_owner!=null or app.season!=null: return {}
+	for id: String in v.offers:
+		var player: PlayerDefinition=ContentDB.get_player(StringName(id))
+		if player==null or button(app,player.display_name)==null: return {}
+	return {"state":"draft","credits":credits,"cash":0,"tier":1,"picks":[],"offers":v.offers.duplicate(true)}
+
+func wait_d1_reader(app: Variant) -> bool:
+	var started:=Time.get_ticks_msec()
+	var next:=started+30000
+	while (app.installed_dugout_d1_reading() or app._busy) and Time.get_ticks_msec()-started<740000:
+		if Time.get_ticks_msec()>=next:
+			print("CURRENT_EARNED_QA_D1_READER_PROGRESS wall_ms=",Time.get_ticks_msec()-started)
+			next=Time.get_ticks_msec()+30000
+		await get_tree().process_frame
+	return not app.installed_dugout_d1_reading() and not app._busy
+
+func earned_retry_d1(mode: String) -> void:
+	var label: String="retry-closed" if mode=="d1-retry-birth" else "d1-retry-birth"
+	var path: String="user://qa-current-earned-%s.json"%label
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(expected is Dictionary and expected.get("pair",[])==pair() and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact backed earned D1 checkpoint"):return
+	var old:=pair()
+	var app: Variant=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=button(app,"CONTINUE SAVED CAREER")
+	if not check(resume!=null,"normal saved Career Continue"):return
+	var started:=Time.get_ticks_msec()
+	resume.pressed.emit()
+	await get_tree().process_frame
+	if not check(await wait_d1_reader(app) and pair()==old,"read without slot mutation"):return
+	print("CURRENT_EARNED_QA_D1_CONTINUE_MS ",Time.get_ticks_msec()-started)
+	var credits: int=int(expected.get("credits",-1))
+	if mode=="d1-retry-cold":
+		var cold:=d1_view(app,credits)
+		if not check(not cold.is_empty() and Store.Codec.same(cold,expected.get("draft",{})),"exact fresh D1 draft reopened"):return
+		print("CURRENT_EARNED_QA_D1_COLD_PASS ",JSON.stringify(cold))
+		get_tree().quit()
+		return
+	if not check(expected.get("champion")==0 and expected.get("dugout_title",false) and expected.get("d1_available",false)
+		and app._owned() and app.season!=null and app.season.champion==0 and app.season.phase==SeasonState.Phase.COMPLETE
+		and app.season.results.size()==33 and ClubCareer.same(scores(app.season),expected.scores)
+		and app.career_owner.current_ordinal()==2 and app.career_owner.lifecycle_status()=="closed"
+		and app.career_owner.common.aggregate.currency==credits and app.installed_dugout_d1_available(),"actual backed second-season title"):return
+	var action:=button(app,"START DUGOUT D1…")
+	if not check(action!=null,"actual earned D1 offer"):return
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible and app._lifecycle_action=="installed_dugout_d1","actual D1 confirmation"):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not check(pair()==old and app._owned() and app.installed_dugout_d1_available(),"cancel preserved closed title"):return
+	action=button(app,"START DUGOUT D1…")
+	if not check(action!=null,"actual D1 offer after cancel"):return
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible,"actual D1 confirmation after cancel"):return
+	started=Time.get_ticks_msec()
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not check(await wait_d1_reader(app),"earned title archive check finished"):return
+	var born:=pair()
+	var draft:=d1_view(app,credits)
+	if not check(not draft.is_empty() and born[0]!=old[0] and born[1]==old[0],"actual new D1 draft with credits, zero Cash and no picks"):return
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not check(pair()==born and Store.Codec.same(draft,d1_view(app,credits)),"duplicate confirmation inert"):return
+	print("CURRENT_EARNED_QA_D1_BIRTH_MS ",Time.get_ticks_msec()-started)
+	var out: String="user://qa-current-earned-d1-retry-birth.json"
+	var ack: String="user://qa-current-earned-d1-retry-birth.backed"
+	if not check(not FileAccess.file_exists(out) and not FileAccess.file_exists(ack),"new D1 native witness"):return
+	var w:=FileAccess.open(out,FileAccess.WRITE)
+	if not check(w!=null,"D1 witness writable"):return
+	w.store_string(JSON.stringify({"pair":born,"credits":credits,"draft":draft,"prior_closed_pair":old,"prior_scores":expected.scores,"prior_cash":expected.cash}))
+	w.close()
+	var digest:=FileAccess.get_sha256(out)
+	print("CURRENT_EARNED_QA_D1_AWAIT_BACKUP d1-retry-birth ",digest)
+	var limit:=Time.get_ticks_msec()+1200000
+	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<limit:
+		OS.delay_msec(100)
+		await get_tree().process_frame
+	if not check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==born,"exact D1 independently backed acknowledgement"):return
+	print("CURRENT_EARNED_QA_D1_BIRTH_PASS ",JSON.stringify(draft))
+	get_tree().quit()

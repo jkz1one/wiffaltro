@@ -137,3 +137,17 @@ stall limits remain unchanged. A timeout is explicitly marked rather than
 described as a failed save. No payout, result or save guard is weakened.
 Continue only from the independently backed held/paid checkpoint. Retained
 catalogue experiment is off by default and is not a production speed fix.
+
+## Genuinely earned retry-season D1 transition
+
+Only after a completed, independently backed second-season Base championship
+and actual Season Close, `d1-retry-birth` reopens the exact `retry-closed`
+witness and uses the visible START DUGOUT D1 confirmation, cancellation and
+normal background archive check. It verifies a zero-Cash, zero-pick authentic
+D1 draft retaining all banked Club Credits, refuses duplicate confirmation
+and pauses at a native `d1-retry-birth` witness. The observer must audit the
+new flat save and every referenced immutable archive against exact backed
+predecessors before the private upload and acknowledgement. Then a fresh
+`d1-retry-cold` verifies the same draft and unchanged slots. This only
+qualifies D1; it does not imply Equipment or Dynasty access. Never use a
+no-title checkpoint, artificially grant a title, or replay already-paid games.
