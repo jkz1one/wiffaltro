@@ -4,14 +4,16 @@ This native Linux QA bootstrap is **not** a distributable build and does not
 grant titles, create test scores, or alter an existing career's rules. It uses
 the exact independently verified, generated Sponsorship D3 championship
 under the current Forward gameplay and player catalogs. Never stage a real
-player profile. Keep the public Common Dynasty gate disabled until native
-entry, payout and cold reopening have passed and remaining defects are fixed.
+player profile. The Common-origin gate is enabled in the verified recovery candidate after
+actual native entry, payout, owned lesson, direct later round and fresh
+reopening passed. Other origin gates are unchanged.
 
 Use the exact reviewed source assembly and `apply_forward_catalog` from
 `tools/build_successor_engineering_linux.py` (all three manifest overlays),
 then its reviewed package configuration and test pruning. In the isolated
-QA project only, enable `INSTALLED_COMMON_DYNASTY_ENABLED` and use
-`entry.gd.txt` as the native bootstrap. Adapt the existing isolated
+QA project only, use `entry.gd.txt` as the native bootstrap. The reviewed
+production app source supplies the now-enabled Common-origin gate; do not
+patch it separately. Adapt the existing isolated
 fixed-frame launcher patch to the explicit marker and directory prefix in
 the bootstrap; preserve all native lease and worker checks. No other game
 source changes are needed for the qualification. The worker dispatch stays
@@ -22,7 +24,7 @@ and contain the private marker `qa-common-dynasty-synthetic-only` with
 `generated disposable sponsorship title QA` followed by newline. Set
 `WIFFALTRO_COMMON_DYNASTY_NATIVE_QA=1`. Use `qa-common-dynasty-native.json`
 to supply the exact independently checked pair and required pages, with
-mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, `shop`, `cache-negative`, `lesson-round2`, `round2-resume`, or `round2-cold`. The generated
+mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, `shop`, `cache-negative`, `lesson-round2`, `round2-resume`, `round2-cold`, or `gate`. The generated
 fixture's actual closed ordinal is 11, 1,589 Credits, 33 final-season scores
 and an earned Sponsorship D3 title. This is not a shortcut around the
 ordinary source's complete authenticated history.
@@ -107,3 +109,15 @@ fixture/seed, report staging and native writer lease; no game or award is
 short-circuited. Resume only backed held or CPU pending state and test
 round2-cold against the exact paid results, lesson and duplicate refusal.
 Runtime resumed CPU/settlement proof remains pending at this checkpoint.
+
+Actual recovered Round 2 paid directly in one session without replay of
+its saved Home Opener: second-round CPU results 6–9 and 4–5, 18 Cash once,
+1,589 Credits and all six scores, learned level-1 Knuckle-Curve retained.
+Duplicate payout inert; fresh actual same-build Continue 14.157s, next
+Round 3 available. The genuine Sponsorship D3 title was separately used
+with exact stock production gate source: normal Continue and actual
+visible Start Dynasty confirmation/cancel passed without writing either
+slot or any predecessor page. Earlier immediate opening settlement refusal
+was recovered and conservatively addressed; it was not uniquely reproduced
+in the later detached parity test. This does not qualify every title origin,
+the Mac build, manual visuals, or the full beta.
