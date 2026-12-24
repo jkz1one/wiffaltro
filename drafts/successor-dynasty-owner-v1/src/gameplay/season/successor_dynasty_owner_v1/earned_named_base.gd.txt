@@ -3132,7 +3132,7 @@ static func restore_doubleheader_d1_champion_source(image: Dictionary) -> Dictio
 # Read-only preflight: hash the exact ordered pages before expensive replay.
 # The caller supplies the expected head from the relevant installed revision.
 static func _d1_champion_ordered_head(head_bytes: PackedByteArray,pages: Array,count: int) -> Dictionary:
-	if count not in [3,4] or pages.size()!=count: return {}
+	if count<3 or count>=ClubCareer.MAX_RUNS or pages.size()!=count: return {}
 	var head:=Archive._head(head_bytes)
 	if head.is_empty() or int(head.ordinal)!=count+1 or head.pages.size()!=count: return {}
 	for index: int in count:
@@ -3150,15 +3150,16 @@ static func _prove_d1_native_close_prefix(source: Dictionary,pages: Array) -> Se
 	if not doubleheader_d1(source) or not _route_value(source) \
 		or (not source.has("cpu_close") and not source.has("club_close")): return null
 	var head_bytes:=Archive._wire(source.head)
-	var head:=_d1_champion_ordered_head(head_bytes,pages,3)
+	var count: int=page_ids(source).size()
+	var head:=_d1_champion_ordered_head(head_bytes,pages,count)
 	if head.is_empty() or head.pages!=page_ids(source) or Archive._hash(head_bytes)!=source.offer.get("head_sha256"): return null
-	var third:=Archive._page(pages[2],head,3)
+	var third:=Archive._page(pages.back(),head,count)
 	if third.is_empty() or third.close.get("league")!="doubleheader" or third.close.get("tier")!=0 \
 			or not doubleheader_d1_available(third.image): return null
-	var base:=replay(third.image,pages.slice(0,2))
+	var base:=replay(third.image,pages.slice(0,-1))
 	if base.is_empty(): return null
 	var derived:=stage_installed_doubleheader_d1(third.image,base.draft)
-	if derived.is_empty() or derived.page!=pages[2]: return null
+	if derived.is_empty() or derived.page!=pages.back(): return null
 	for key: String in ["head","offer","aggregate","receipt"]:
 		if not Archive.C.same(source.get(key),derived.value.get(key)): return null
 	# This is a strict detached reconstruction, not a current-hash shortcut.
@@ -3183,23 +3184,25 @@ static func _link_doubleheader_d1_champion_page(source: Dictionary) -> Dictionar
 	var linked:=Archive.make_page_and_head(Archive._wire(source.head),image,_d1_champion_page_close(source,image))
 	if linked.is_empty(): return {}
 	var head:=Archive._head(linked.head)
-	if head.is_empty() or head.ordinal!=5 or head.pages.slice(0,3)!=page_ids(source) \
-			or head.pages[3]!=Archive._hash(linked.page): return {}
+	if head.is_empty() or head.ordinal!=int(source.head.ordinal)+1 or head.pages.slice(0,-1)!=page_ids(source) \
+			or head.pages.back()!=Archive._hash(linked.page): return {}
 	return linked
 
 # Future four-page reader: this only proves the ancestry and prior banked
 # champion. It neither reads an installed D2 draft nor changes a slot.
 static func prove_doubleheader_d1_champion_page(head_bytes: PackedByteArray,pages: Array) -> Dictionary:
-	var head:=_d1_champion_ordered_head(head_bytes,pages,4)
+	var count: int=pages.size()
+	if count<4: return {}
+	var head:=_d1_champion_ordered_head(head_bytes,pages,count)
 	if head.is_empty(): return {}
-	var last:=Archive._page(pages[3],head,4)
+	var last:=Archive._page(pages.back(),head,count)
 	if last.is_empty(): return {}
 	var source:=restore_doubleheader_d1_champion_source(last.image)
-	if source.is_empty() or head.pages.slice(0,3)!=page_ids(source) \
+	if source.is_empty() or head.pages.slice(0,-1)!=page_ids(source) \
 			or not Archive.C.same(last.close,_d1_champion_page_close(source,last.image)): return {}
-	var linked:=Archive.append_head(Archive._wire(source.head),pages[3])
+	var linked:=Archive.append_head(Archive._wire(source.head),pages.back())
 	if linked!=head_bytes: return {}
-	var regular:=_prove_d1_champion_prefix(source,pages.slice(0,3))
+	var regular:=_prove_d1_champion_prefix(source,pages.slice(0,-1))
 	if regular==null: return {}
 	return {"source":source,"regular":regular}
 
@@ -3216,14 +3219,15 @@ static func _build_doubleheader_d2_draft(head_bytes: PackedByteArray,owned: Dict
 	if Life.digest(inherited)!=owned.offer.basis_sha256: return null
 	var closed: Dictionary=owned.club_close
 	var bank: Dictionary=closed.aggregate
-	if bank.closed!=4 or not bank.titles.get("doubleheader:1",false) or bank.titles.has("doubleheader:2") \
+	if bank.closed!=int(owned.head.ordinal) or not bank.titles.get("doubleheader:1",false) or bank.titles.has("doubleheader:2") \
 			or Life.digest(bank)!=closed.aggregate_sha256: return null
 	var head:=Archive._head(head_bytes)
-	if head.is_empty() or head.ordinal!=5 or head.pages.size()!=4 or head.pages.slice(0,3)!=page_ids(owned): return null
+	if head.is_empty() or head.ordinal!=int(owned.head.ordinal)+1 or head.pages.size()<4 or head.pages.slice(0,-1)!=page_ids(owned): return null
 	var runtime: Script=Archive._owner().Adapter.OrdinaryRuntime
 	var lineage: String=inherited.lineage
-	var seed: int=("ordinary:%s:5:nextseed"%lineage).hash() & 0x7fffffff
-	var fresh: Dictionary=runtime.CommonStart.make(seed,lineage,5,4,Life.digest(bank),Archive._owner().Common.projection_from(bank,inherited))
+	var ordinal: int=int(head.ordinal)
+	var seed: int=("ordinary:%s:%d:nextseed"%[lineage,ordinal]).hash() & 0x7fffffff
+	var fresh: Dictionary=runtime.CommonStart.make(seed,lineage,ordinal,ordinal-1,Life.digest(bank),Archive._owner().Common.projection_from(bank,inherited))
 	var basis: Dictionary=runtime.CommonStart.bind_earned_doubleheader_d2(fresh,head.pages,closed.id,Archive._hash(head_bytes))
 	var draft: SeasonState=runtime.create_earned_doubleheader_d2_draft(basis) if not basis.is_empty() else null
 	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() or draft.build.cash()!=0 \
@@ -3728,7 +3732,7 @@ static func _doubleheader_d1_forward_retry_proof(source: Dictionary,pages: Array
 	if terminal==null or terminal.career==null: return {}
 	var closed: Dictionary=source.get("club_close",source.get("cpu_close",{}))
 	var aggregate: Dictionary=closed.aggregate
-	if not Progress.valid(aggregate) or aggregate.closed!=4 or not aggregate.titles.get("doubleheader:0",false) \
+	if not Progress.valid(aggregate) or aggregate.closed!=int(source.head.ordinal) or not aggregate.titles.get("doubleheader:0",false) \
 		or aggregate.titles.has("doubleheader:1") or Life.digest(aggregate)!=closed.aggregate_sha256: return {}
 	var compact:=_doubleheader_d1_retry_source_image(source) if source.has("cpu_close") else _compact_d1_managed_archive(source)
 	if compact.is_empty(): return {}
@@ -3756,12 +3760,22 @@ static func _prove_doubleheader_forward_head(head_bytes: PackedByteArray,pages: 
 	for i: int in range(pages.size()):
 		if not pages[i] is PackedByteArray or pages[i].is_empty() or pages[i].size()>Archive.MAX_PAGE \
 			or Archive._hash(pages[i])!=head.pages[i]: return {}
+	# Find the first real D1 close in this ordered lineage, not an
+	# absolute career year. Its strict proof below replays all predecessors.
+	var first_count: int=0
+	var first_page: Dictionary={}
+	for i: int in range(3,pages.size()):
+		var candidate:=Archive._page(pages[i],head,i+1)
+		if candidate.is_empty(): return {}
+		if candidate.image.get("kind") in [DOUBLEHEADER_D1_FORWARD_RETRY_IMAGE,DOUBLEHEADER_D1_CHAMPION_SOURCE_IMAGE]:
+			first_count=i+1
+			first_page=candidate
+			break
+	if first_count==0: return {}
 	var first: Dictionary=head.duplicate()
-	first.ordinal=5
-	first.pages=head.pages.slice(0,4)
+	first.ordinal=first_count+1
+	first.pages=head.pages.slice(0,first_count)
 	var prefix:=Archive._wire(first)
-	var first_page:=Archive._page(pages[3],first,4)
-	if first_page.is_empty(): return {}
 	var current: Dictionary={}
 	var draft: SeasonState
 	if first_page.image.get("kind")==DOUBLEHEADER_D1_FORWARD_RETRY_IMAGE:
@@ -3769,16 +3783,16 @@ static func _prove_doubleheader_forward_head(head_bytes: PackedByteArray,pages: 
 		var compact: Dictionary=first_page.image.source
 		var prior:=restore_doubleheader_d1_retry_source(compact) if compact.get("kind")==DOUBLEHEADER_D1_RETRY_SOURCE_IMAGE else _expand_d1_managed_archive(compact)
 		if prior.is_empty(): return {}
-		var replay:=_doubleheader_d1_forward_retry_proof(prior,pages.slice(0,3))
-		if replay.is_empty() or replay.page!=pages[3] or replay.head!=prefix: return {}
+		var replay:=_doubleheader_d1_forward_retry_proof(prior,pages.slice(0,first_count-1))
+		if replay.is_empty() or replay.page!=pages[first_count-1] or replay.head!=prefix: return {}
 		current={"draft":replay.draft,"aggregate":replay.aggregate}
 	else:
-		var proved:=prove_doubleheader_d1_champion_page(prefix,pages.slice(0,4))
+		var proved:=prove_doubleheader_d1_champion_page(prefix,pages.slice(0,first_count))
 		if proved.is_empty(): return {}
 		draft=_build_doubleheader_d2_draft(prefix,proved.source,proved.regular.career.start_basis)
 		if draft==null: return {}
 		current={"draft":draft,"aggregate":proved.source.club_close.aggregate}
-	for i: int in range(4,pages.size()):
+	for i: int in range(first_count,pages.size()):
 		var page:=Archive._page(pages[i],head,i+1)
 		if page.is_empty() or not Archive.C.keys(page.image,["kind","season","next_tier"]) \
 			or page.image.kind!="doubleheader-verified-forward-close-v1" or not page.image.season is Dictionary \
@@ -3818,13 +3832,13 @@ static func stage_doubleheader_d1_missed_retry(source: Dictionary,terminal: Seas
 			or terminal.round_index!=DOUBLEHEADER_D1_PAID_LIMIT or terminal.results.size()!=33: return {}
 	var api:=Archive._owner()
 	var prior:=Archive._head(Archive._wire(source.head))
-	if prior.is_empty() or prior.ordinal!=4 or prior.pages!=page_ids(source) or prior.pages.size()!=3 \
+	if prior.is_empty() or prior.pages!=page_ids(source) or prior.pages.size()<3 \
 			or not Archive.C.same(api.Adapter.Ordinary._capture_structural(terminal),source.current): return {}
 	var closed: Dictionary=source.cpu_close
 	var exact:=cpu_close_record(source,terminal)
 	if exact.is_empty() or not Archive.C.same(exact,closed): return {}
 	var bank: Dictionary=closed.aggregate
-	if not Progress.valid(bank) or bank.closed!=4 or bank.titles!=source.aggregate.titles \
+	if not Progress.valid(bank) or bank.closed!=int(prior.ordinal) or bank.titles!=source.aggregate.titles \
 			or Life.digest(bank)!=closed.aggregate_sha256: return {}
 	var record:=closed.duplicate()
 	record.erase("aggregate")
@@ -3835,13 +3849,14 @@ static func stage_doubleheader_d1_missed_retry(source: Dictionary,terminal: Seas
 	var appended:=Archive.make_page_and_head(Archive._wire(prior),image,record)
 	if appended.is_empty(): return {}
 	var head:=Archive._head(appended.head)
-	if head.is_empty() or head.ordinal!=5 or head.pages.slice(0,3)!=prior.pages \
+	if head.is_empty() or head.ordinal!=int(prior.ordinal)+1 or head.pages.slice(0,-1)!=prior.pages \
 			or head.pages.back()!=Archive._hash(appended.page): return {}
 	var old_basis: Dictionary=terminal.career.start_basis
 	var lineage: String=old_basis.lineage
-	var seed: int=("ordinary:%s:5:nextseed"%lineage).hash() & 0x7fffffff
+	var ordinal: int=int(head.ordinal)
+	var seed: int=("ordinary:%s:%d:nextseed"%[lineage,ordinal]).hash() & 0x7fffffff
 	var runtime: Script=api.Adapter.OrdinaryRuntime
-	var fresh: Dictionary=runtime.CommonStart.make(seed,lineage,5,4,Life.digest(bank),api.Common.projection_from(bank,old_basis))
+	var fresh: Dictionary=runtime.CommonStart.make(seed,lineage,ordinal,ordinal-1,Life.digest(bank),api.Common.projection_from(bank,old_basis))
 	var basis: Dictionary=runtime.CommonStart.bind_earned_doubleheader_d1_retry(fresh,head.pages,closed.id,Archive._hash(appended.head))
 	if basis.is_empty(): return {}
 	var draft: SeasonState=runtime.create_earned_doubleheader_d1_draft(basis)

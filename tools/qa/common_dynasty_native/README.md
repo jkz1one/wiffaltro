@@ -130,3 +130,12 @@ wire, valid longer vectors, duplicate/wrong-origin/wrong-predecessor/
 wrong-close and redundant short representations were checked. No save,
 title, score or funds were manufactured; actual later-title admission and
 downstream promotion remain separate qualification.
+
+Follow-on D1-to-D2/forward proof takes the actual prior lineage length,
+not an absolute season number. It locates the first D1 champion or retry
+close and still strictly verifies the entire prefix and each later page.
+Current native structural run checks a longer ordered head, refuses
+shuffled/non-page inputs, accepts an exact structural origin ordinal and
+refuses the wrong ordinal. Initial direct QA dictionary-equality assertion failed; replaced with explicit nonempty,
+exact pins and ordinal checks; repeated native run passed. No positive
+title or installed promotion is claimed by these vectors.
