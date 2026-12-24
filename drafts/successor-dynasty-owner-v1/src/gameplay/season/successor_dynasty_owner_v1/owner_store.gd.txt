@@ -11845,6 +11845,7 @@ const STANDARD_SCRAMBLE_FINAL_HUMAN_KIND: String="standard-scramble-final-human-
 const STANDARD_SCRAMBLE_SEMIFINAL_HUMAN_KIND: String="standard-scramble-semifinal-human-v1"
 const INSTALLED_SCRAMBLE_FORWARD_KIND: String="installed-scramble-forward-draft-v1"
 const SCRAMBLE_FORWARD_ORIGIN_KIND: String="installed-scramble-banked-parent-v1"
+const SCRAMBLE_COMMON_ORIGIN_KIND: String="installed-scramble-common-title-v1"
 static var _installed_standard_scramble_bound: PackedByteArray
 
 static func _standard_scramble_origin_shape(value: Variant) -> bool:
@@ -11855,9 +11856,10 @@ static func _standard_scramble_origin_shape(value: Variant) -> bool:
 		and value.aggregate is Dictionary and value.initial is Dictionary
 
 static func _standard_scramble_origin_basis(origin: Dictionary) -> Dictionary:
-	return origin.basis if origin.kind in [STANDARD_D4_SCRAMBLE_ORIGIN_KIND,SCRAMBLE_FORWARD_ORIGIN_KIND] else origin.preview.carrier.basis
+	return origin.basis if origin.kind in [STANDARD_D4_SCRAMBLE_ORIGIN_KIND,SCRAMBLE_FORWARD_ORIGIN_KIND,SCRAMBLE_COMMON_ORIGIN_KIND] else origin.preview.carrier.basis
 
 static func _scramble_forward_origin_shape(value: Variant) -> bool:
+	if value is Dictionary and value.get("kind")==SCRAMBLE_COMMON_ORIGIN_KIND: return _scramble_common_origin_shape(value)
 	if not Codec.keys(value,["version","kind","source","tier","basis","aggregate","initial"]) \
 		or not Codec.whole(value.version,1,1) or value.kind!=SCRAMBLE_FORWARD_ORIGIN_KIND \
 		or not Codec.whole(value.tier,0,4) or not value.basis is Dictionary \
@@ -11871,6 +11873,56 @@ static func _scramble_forward_origin_shape(value: Variant) -> bool:
 	var tag: Dictionary=basis.get("archive_origin",{})
 	return starts.scramble_forward_tier(basis)==int(value.tier) and tag.get("kind")==starts.SCRAMBLE_FORWARD \
 		and tag.get("sha256")==value.source.source_sha256
+
+# A Common title is real only on a settled, banked, strictly admitted owner.
+# Preserve the entire original owner envelope, with all prerequisite pages,
+# as a separate root of the existing flat Scramble chapter chain.
+static func _scramble_common_origin_shape(value: Variant) -> bool:
+	if not Codec.keys(value,["version","kind","source","source_close","tier","basis","aggregate","initial"]) \
+			or not Codec.whole(value.version,1,1) or value.kind!=SCRAMBLE_COMMON_ORIGIN_KIND \
+			or not Codec.whole(value.tier,0,0) or not value.source_close is String or value.source_close.is_empty() \
+			or not value.aggregate is Dictionary or not value.initial is Dictionary \
+			or not preload("standard_d1_transition.gd").valid_retry_page(value.source): return false
+	var basis: Variant=value.basis
+	return Adapter.OrdinaryRuntime.CommonStart.valid(basis) and basis.version==1 \
+		and Codec.whole(basis.ordinal,4,ClubCareer.MAX_RUNS) and basis.common_sequence==basis.ordinal-1 \
+		and Owner.Common.Progress.valid(value.aggregate) and int(value.aggregate.closed)==int(basis.common_sequence) \
+		and Owner.Life.digest(value.aggregate)==basis.common_sha256 \
+		and "scramble" in preload("res://src/gameplay/season/league_unlocks.gd").from_titles(value.aggregate.titles)
+
+static func _scramble_common_title_owner(owner: RefCounted) -> bool:
+	if owner==null or owner.get_script()!=Owner or owner.active!="ordinary" or owner.session==null \
+			or not owner.paused.is_empty() or not Owner._missing_dynasty(owner) \
+			or owner.lifecycle_status()!="closed" or owner.lifecycle_reason()!="complete" \
+			or owner.session.phase!=SeasonState.Phase.COMPLETE or not owner.ordinary_state.get("proposal",{}).is_empty() \
+			or owner.common.cursors.dynasty!=0 or owner.common.sequence!=owner.current_ordinal() \
+			or owner.current_ordinal()>=ClubCareer.MAX_RUNS: return false
+	return "scramble" in preload("res://src/gameplay/season/league_unlocks.gd").from_titles(owner.common.aggregate.titles)
+
+static func _scramble_common_origin_from_owner(owner: RefCounted,ref: Dictionary) -> Dictionary:
+	if not _scramble_common_title_owner(owner) or not Owner.Common.valid(owner) or not preload("standard_d1_transition.gd").valid_retry_page(ref): return {}
+	var ordinal: int=owner.current_ordinal()+1
+	var lineage: String=owner.ordinary_state.lineage
+	var seed: int=preload("standard_d1_transition.gd").retry_seed(lineage,ordinal)
+	var aggregate: Dictionary=owner.common.aggregate.duplicate(true)
+	var basis: Dictionary=Adapter.OrdinaryRuntime.CommonStart.make(seed,lineage,ordinal,owner.common.sequence,Owner.Life.digest(aggregate),Owner.Common.projection(owner))
+	if basis.is_empty(): return {}
+	var draft: SeasonState=Adapter.OrdinaryRuntime.create_common(basis,"scramble")
+	if draft==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() or draft.cash()!=0 \
+			or not draft.physical.pending.is_empty() or not Codec.same(draft.career.start_basis,basis): return {}
+	var origin: Dictionary={"version":1,"kind":SCRAMBLE_COMMON_ORIGIN_KIND,"source":ref,"source_close":owner.ordinary_state.last_close.id,
+		"tier":0,"basis":basis,"aggregate":aggregate,"initial":Adapter.capture("ordinary",draft)}
+	return origin if not origin.initial.is_empty() and _scramble_common_origin_shape(origin) else {}
+
+static func _replay_common_scramble_origin(origin: Dictionary) -> Dictionary:
+	if not _scramble_common_origin_shape(origin): return {}
+	var bytes:=_read_installed_standard_d1_retry_page(origin.source)
+	if bytes.is_empty() or not Codec.same(preload("standard_d1_transition.gd").retry_page(bytes),origin.source): return {}
+	var payload:=_installed_payload(bytes)
+	if payload.is_empty(): return {}
+	var owner: RefCounted=Owner.restore(Owner._bytes_value(payload))
+	var rebuilt:=_scramble_common_origin_from_owner(owner,origin.source)
+	return rebuilt if not rebuilt.is_empty() and Codec.same(rebuilt,origin) else {}
 
 static func _scramble_root_tier(value: Dictionary) -> int:
 	return int(value.origin.tier) if value.kind==INSTALLED_SCRAMBLE_FORWARD_KIND else 0
@@ -12781,7 +12833,7 @@ static func _scramble_verify_origin(value: Dictionary) -> Dictionary:
 	var path: Array[Dictionary]=[]
 	var row:=value
 	var used: Dictionary={}
-	while row.kind==INSTALLED_SCRAMBLE_FORWARD_KIND:
+	while row.kind==INSTALLED_SCRAMBLE_FORWARD_KIND and row.origin.kind!=SCRAMBLE_COMMON_ORIGIN_KIND:
 		var basis: Dictionary=row.origin.basis
 		var ref: Dictionary=row.origin.source
 		if path.size()>=ClubCareer.MAX_RUNS or used.has(ref.source_sha256): return {}
@@ -12797,7 +12849,9 @@ static func _scramble_verify_origin(value: Dictionary) -> Dictionary:
 		path.push_back(row)
 		row=parent
 	var origin_bytes:=_standard_scramble_draft_wire(row.origin)
-	var origin:=replay_installed_standard_d4_scramble_origin(origin_bytes) \
+	var origin: Dictionary={}
+	if row.origin.kind==SCRAMBLE_COMMON_ORIGIN_KIND: origin=_replay_common_scramble_origin(row.origin)
+	else: origin=replay_installed_standard_d4_scramble_origin(origin_bytes) \
 		if row.kind==INSTALLED_STANDARD_D4_SCRAMBLE_DRAFT_KIND else _replay_standard_d2_scramble_origin(origin_bytes)
 	if origin.is_empty(): return {}
 	while not path.is_empty():
@@ -13385,7 +13439,7 @@ static func _installed_standard_scramble_view(bytes: PackedByteArray,value: Dict
 		ready=_standard_scramble_round_two_ready(draft) if paid else EquipmentBase.play_slot(draft)=="regular"
 		if later_paid: ready=_standard_scramble_regular_ready(draft,draft.round_index) and EquipmentBase.play_slot(draft)=="regular"
 	var view: Dictionary={"state":"scramble_paid" if paid else ("scramble_held" if held else "scramble_draft"),
-		"from_standard":true,"bytes":bytes.duplicate(),"scramble_tier":_scramble_root_tier(value),
+		"from_standard":true,"career_titles":value.origin.kind in [SCRAMBLE_COMMON_ORIGIN_KIND,SCRAMBLE_FORWARD_ORIGIN_KIND],"bytes":bytes.duplicate(),"scramble_tier":_scramble_root_tier(value),
 		"credits":int(value.origin.aggregate.currency),"cash":draft.cash(),"picks":draft.picks.duplicate(),
 		"offers":draft.offers(),"round":draft.round_index,"stage":"regular" if held or ready or paid else "","finish":"",
 		"can_play":ready,"can_shop":false,"offer_ratings":{},"club_score":value.held.human.slice(1,3) if held else [],"team_stats":_standard_scramble_team_stats(draft)}
@@ -13853,6 +13907,38 @@ static func open_installed_standard_scramble_draft(expected: PackedByteArray,rea
 			elif _standard_scramble_pregame_value(source.value):
 				_remember_standard_scramble_pregame(expected,source.value,draft,files)
 	return view
+
+static func installed_common_scramble_available(owner: RefCounted) -> bool:
+	return _installed_dugout_d1_lane() and owner!=null and owner==_owner and owner.session==_owner_session \
+		and installed_owner_shape(owner) and _scramble_common_title_owner(owner)
+
+static func write_installed_common_scramble_birth(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
+			or not app.INSTALLED_COMMON_SCRAMBLE_ENABLED or saving or _ticket!=null or not app._busy \
+			or app.saved_bytes!=expected or app.career_owner==null or app.season!=app.career_owner.session \
+			or not app._lifecycle_action.is_empty() or not app._exit_mode.is_empty() or app.retained!=null \
+			or is_instance_valid(app.lab) or is_instance_valid(app.ai_runner) or is_instance_valid(app._loadout_modal) \
+			or app.menu==null or not app.menu.visible or app.menu.page!="home": return {}
+	var owner: RefCounted=app.career_owner
+	if not installed_common_scramble_available(owner) or not match_owner(owner,expected): return {}
+	var archive:=_installed_wire(expected)
+	var ref:=preload("standard_d1_transition.gd").retry_page(archive)
+	var origin:=_scramble_common_origin_from_owner(owner,ref)
+	if origin.is_empty() or not match_owner(owner,expected): return {}
+	var value: Dictionary={"kind":INSTALLED_SCRAMBLE_FORWARD_KIND,"version":1,"origin":origin,"picks":[]}
+	var body:=_standard_scramble_draft_wire(value)
+	var parsed: Variant=Owner._bytes_value(body)
+	if body.is_empty() or not _standard_scramble_draft_shape(parsed) or _standard_scramble_draft_wire(parsed)!=body: return {}
+	var draft:=_standard_scramble_draft_local(parsed)
+	if draft==null or not match_owner(owner,expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(body,expected,true) if _keep_installed_dugout_d1_page(archive) and _matches(expected) else "not_renamed"
+	saving=false
+	if outcome in ["saved","renamed_unverified"]: _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	_installed_standard_scramble_bound=body.duplicate()
+	_remember_standard_scramble_pregame(body,parsed,draft,_standard_scramble_snapshot_inventory())
+	return {"outcome":outcome,"view":_installed_standard_scramble_view(body,parsed,draft)}
 
 static func write_installed_standard_scramble_birth(expected: PackedByteArray,reader: Node,pins: PackedStringArray=PackedStringArray()) -> Dictionary:
 	if not OS.has_feature("wiffaltro_catalog_forward_v1") or saving or _ticket!=null or not _installed_dugout_d1_lane() \

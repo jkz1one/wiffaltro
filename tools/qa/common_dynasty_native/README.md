@@ -276,3 +276,25 @@ results intact, with no additional writes. Normal Continue is separate from
 initial strict 553.281 s; away/home settlements took 62.201/76.725 s, held
 writes 44.155/51.711 s and CPU actions 70–114 s. This is installed Linux
 functional evidence, not visual polish, Mac or final performance acceptance.
+
+### Genuine Common title to Scramble Base
+
+The authored admission policy accepts a tier-2 championship in any league.
+The installed Common owner previously exposed only certain origins. This
+candidate uses the genuine current Sponsorship title chain (including the
+banked D2 title) as an exact immutable root of the existing forward Scramble
+chapter engine. The original owner envelope and its eight required title
+pages are retained; strict cold reconstruction must restore that owner and
+derive the new basis, aggregate and exact initial draft from the genuine
+banked history. Prior Standard/Dugout/Scramble origins are unchanged and the
+public Common Scramble control remains disabled until qualification.
+
+In the separately staged QA-only enabled application, the real normal menu
+showed Start Scramble Base, cancel left both slots and eight pages unchanged,
+and confirmed birth saved the new exact draft with 1,589 Club Credits, zero
+new Season Cash and the same earned title aggregate. The newly archived full
+original slot matched its immutable pin and was privately verified along with
+all original pages. This proves actual birth/transport only; four picks,
+physical gameplay, paid round and fresh reopen still require acceptance. The
+`Scramble-common-*` generated evidence is synthetic and private; no save,
+archive bytes, cache or key is part of this commit.
