@@ -7431,6 +7431,8 @@ static func pick_installed_equipment(expected: PackedByteArray,id: String) -> Di
 	if not value is Dictionary or value.get("kind")!=EquipmentBase.DRAFT_KIND: return {}
 	var source:=_installed_equipment_source(expected,value)
 	if source.is_empty(): return {}
+	var prior_pins:=_equipment_base_verified_checkpoint_pins(source)
+	var carry:=_has_earned_external_checkpoint(expected,prior_pins)
 	var draft:=EquipmentBase.local_draft(value)
 	if draft==null or draft.picks.size()>=4 or not draft.choose_player(id): return {}
 	value.current=Owner.Adapter.capture("ordinary",draft)
@@ -7442,6 +7444,8 @@ static func pick_installed_equipment(expected: PackedByteArray,id: String) -> Di
 	saving=false
 	if not saved: return {}
 	_installed_equipment_bound=body
+	if carry:
+		_remember_equipment_transition_checkpoint(body,source.pages,prior_pins)
 	return _installed_equipment_view(body,value,draft)
 
 # Fixed read-only child. It cannot enter raw(), any writer, or become
@@ -23202,6 +23206,16 @@ static func _remember_earned_external_checkpoint(source: Dictionary) -> void:
 		source.bytes,pins,EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer(),_earned_external_checkpoint_current.bind(source.bytes,pins))
 
 
+# Carry an already authenticated predecessor proof only after the existing
+# native transaction has durably committed its canonical successor bytes.
+# Each subsequent read still authenticates the exact new revision and pages.
+static func _remember_equipment_transition_checkpoint(body: PackedByteArray,pages: Array,prior_pins: PackedStringArray) -> void:
+	if prior_pins.is_empty() or _installed_equipment_bound!=body: return
+	var durable:=_installed_dugout_d1_source()
+	if durable.get("bytes")==body and durable.get("pages")==pages and _equipment_base_verified_checkpoint_pins(durable)==prior_pins:
+		_remember_earned_external_checkpoint(durable)
+
+
 static func _open_earned_external_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
 	var pins:=_earned_external_checkpoint_pins(source)
 	if not _has_earned_external_checkpoint(expected,pins): return {}
@@ -28574,6 +28588,11 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 			var hold: bool=witness.is_empty() and shop_log.is_empty() and _earnings_regular_hold_step(previous,current)
 			if (hold or paid or first_shop) and _has_earned_external_checkpoint(expected,eligible):
 				prior_pins=eligible
+	elif not named:
+		# All Equipment transitions reaching this writer already have a bound
+		# native receipt/projection; preserve the verified exact predecessor.
+		var eligible:=_equipment_base_verified_checkpoint_pins(source)
+		if _has_earned_external_checkpoint(expected,eligible): prior_pins=eligible
 	var value: Dictionary=_installed_named_snapshot(source).duplicate(true)
 	value.current=current
 	var journal_key: String="rounds" if named else "regular"
@@ -28614,6 +28633,7 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 				_remember_earned_external_checkpoint(durable)
 		return _installed_named_base_view(body,parsed,native)
 	_installed_equipment_bound=body
+	_remember_equipment_transition_checkpoint(body,source.pages,prior_pins)
 	return _installed_equipment_view(body,parsed,native)
 
 static func _stage_installed_earned_dynasty_cpu(round_plan: Dictionary,expected: PackedByteArray,report: Dictionary) -> Dictionary:
