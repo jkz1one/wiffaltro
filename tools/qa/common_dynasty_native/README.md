@@ -121,3 +121,12 @@ slot or any predecessor page. Earlier immediate opening settlement refusal
 was recovered and conservatively addressed; it was not uniquely reproduced
 in the later detached parity test. This does not qualify every title origin,
 the Mac build, manual visuals, or the full beta.
+
+The guarded empty-profile mode `WIFFALTRO_NAMED_TITLE_LINEAGE_QA=1` checks
+the ordered history references for primary Dugout-to-Doubleheader/Scramble
+entry and Doubleheader retry/D1 after intervening unsuccessful seasons.
+Native Linux run: NAMED_TITLE_LINEAGE_SHAPES_PASS, exit 0. Original short
+wire, valid longer vectors, duplicate/wrong-origin/wrong-predecessor/
+wrong-close and redundant short representations were checked. No save,
+title, score or funds were manufactured; actual later-title admission and
+downstream promotion remain separate qualification.

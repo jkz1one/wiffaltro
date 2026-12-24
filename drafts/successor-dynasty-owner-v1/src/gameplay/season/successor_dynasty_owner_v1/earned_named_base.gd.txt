@@ -90,12 +90,26 @@ static func page_ids(value: Dictionary) -> Array:
 		return pins
 	if doubleheader_base_retry(value) or doubleheader_d1(value):
 		var chain: Variant=offer.get("retry_pages")
-		if not chain is Array or chain.size()!=3: return []
+		if not chain is Array or chain.size()<3 or chain.size()>=ClubCareer.MAX_RUNS: return []
 		var seen: Dictionary={}
 		for pin: Variant in chain:
 			if not Archive._digest(pin) or seen.has(pin): return []
 			seen[pin]=true
 		return chain
+	# Retain the original wire for the inaugural title routes; later
+	# legitimate attempts have the complete ordered lineage explicitly.
+	if offer.has("ordered_title_pages"):
+		if offer.get("route") not in [DUGOUT_D1_TO_DOUBLEHEADER,DUGOUT_D2_TO_SCRAMBLE]: return []
+		var minimum: int=2 if goal=="doubleheader" else 3
+		var ordered: Variant=offer.ordered_title_pages
+		if not ordered is Array or ordered.size()<=minimum or ordered.size()>=ClubCareer.MAX_RUNS \
+				or ordered[0]!=offer.get("origin_page_sha256") or ordered.back()!=offer.get("close_page_sha256") \
+				or (goal=="scramble" and ordered[1]!=offer.get("prior_title_page_sha256")): return []
+		var used: Dictionary={}
+		for pin: Variant in ordered:
+			if not Archive._digest(pin) or used.has(pin): return []
+			used[pin]=true
+		return ordered
 	if equipment_source_goal(goal) or goal=="doubleheader": return [offer.get("origin_page_sha256"),offer.get("close_page_sha256")]
 	return [offer.get("origin_page_sha256"),offer.get("prior_title_page_sha256"),offer.get("close_page_sha256")]
 
@@ -2846,30 +2860,35 @@ static func _replay_equipment_retry_tail(value: Dictionary,computed: Dictionary)
 static func stage_scramble(source: Dictionary, season: SeasonState, previous_pages: Array) -> Dictionary:
 	if not Archive.C.keys(source,["kind","version","head","current"]) or source.kind!=FITTED_DUGOUT_KIND \
 			or not Archive.C.whole(source.version,4,4) or not source.head is Dictionary \
-			or not source.current is Dictionary or previous_pages.size()!=2 \
-			or not previous_pages[0] is PackedByteArray or not previous_pages[1] is PackedByteArray: return {}
+			or not source.current is Dictionary or previous_pages.size()<2 or previous_pages.size()>=ClubCareer.MAX_RUNS: return {}
 	var verified:=DugoutD2._champion_source(source.current,source.head,season,2)
-	if verified.is_empty() or verified.pages!=[Archive._hash(previous_pages[0]),Archive._hash(previous_pages[1])]: return {}
+	var prefix: Array=[]
+	for page: Variant in previous_pages:
+		if not page is PackedByteArray: return {}
+		prefix.append(Archive._hash(page))
+	if verified.is_empty() or verified.pages!=prefix: return {}
+	var ordinal: int=int(verified.ordinal)
+	if ordinal>=ClubCareer.MAX_RUNS: return {}
 	var common: Dictionary=source.current.common
 	var native_close: Dictionary=source.current.ordinary_state.last_close
-	if not Progress.valid(common.aggregate) or common.aggregate.closed!=3 \
+	if not Progress.valid(common.aggregate) or common.aggregate.closed!=ordinal \
 			or common.aggregate.titles!={"dugout:0":true,"dugout:1":true,"dugout:2":true} \
 			or not Unlocks.from_titles(common.aggregate.titles).has("scramble"): return {}
 	var old_head:=Archive._wire(verified)
-	var close: Dictionary={"reason":"complete","ordinal":3,"id":native_close.id,"league":"dugout","tier":2,
+	var close: Dictionary={"reason":"complete","ordinal":ordinal,"id":native_close.id,"league":"dugout","tier":2,
 		"session_sha256":Life.digest(source),"native_session_sha256":native_close.session_sha256,
 		"aggregate_sha256":Life.digest(common.aggregate),"receipt":native_close.receipt}
 	var linked:=Archive.make_page_and_head(old_head,source,close)
 	if linked.is_empty(): return {}
 	var head:=Archive._head(linked.head)
-	if head.is_empty() or head.ordinal!=4 or head.pages.slice(0,2)!=verified.pages \
-			or head.pages[2]!=Archive._hash(linked.page): return {}
+	if head.is_empty() or head.ordinal!=ordinal+1 or head.pages.slice(0,-1)!=verified.pages \
+			or head.pages.back()!=Archive._hash(linked.page): return {}
 	var api:=Archive._owner()
 	var lineage: String=source.current.ordinary_state.lineage
-	var seed: int=("ordinary:%s:4:nextseed"%lineage).hash() & 0x7fffffff
+	var seed: int=("ordinary:%s:%d:nextseed"%[lineage,ordinal+1]).hash() & 0x7fffffff
 	var live: Script=api.Adapter.OrdinaryRuntime
 	var detached: Dictionary={"common":common,"session":season}
-	var basis: Dictionary=live.CommonStart.make(seed,lineage,4,3,close.aggregate_sha256,api.Common.projection(detached,season))
+	var basis: Dictionary=live.CommonStart.make(seed,lineage,ordinal+1,ordinal,close.aggregate_sha256,api.Common.projection(detached,season))
 	var draft: SeasonState=null if basis.is_empty() else live.create_common(basis,"scramble")
 	if draft==null or draft.career==null or not Archive.C.same(draft.career.start_basis,basis) \
 			or not Equipment.named_runtime(draft) or draft.phase!=SeasonState.Phase.DRAFT \
@@ -2878,8 +2897,9 @@ static func stage_scramble(source: Dictionary, season: SeasonState, previous_pag
 	if image.is_empty(): return {}
 	var offer: Dictionary={"route":DUGOUT_D2_TO_SCRAMBLE,"source_close":close.id,
 		"source_session_sha256":close.native_session_sha256,"previous_head_sha256":Archive._hash(old_head),
-		"origin_page_sha256":head.pages[0],"prior_title_page_sha256":head.pages[1],"close_page_sha256":head.pages[2],
+		"origin_page_sha256":head.pages[0],"prior_title_page_sha256":head.pages[1],"close_page_sha256":head.pages.back(),
 		"head_sha256":Archive._hash(linked.head),"basis_sha256":Life.digest(basis)}
+	if head.pages.size()>3: offer.ordered_title_pages=head.pages.duplicate()
 	var value: Dictionary={"kind":KIND,"version":1,"head":head,"offer":offer,"current":image,
 		"aggregate":common.aggregate.duplicate(true),"receipt":close.receipt.duplicate(true)}
 	return {"value":value,"draft":draft,"page":linked.page}
@@ -2889,30 +2909,36 @@ static func stage_scramble(source: Dictionary, season: SeasonState, previous_pag
 static func stage_doubleheader(source: Dictionary,season: SeasonState,previous: Array) -> Dictionary:
 	if not Archive.C.keys(source,["kind","version","head","current"]) or source.kind!=FITTED_DUGOUT_KIND \
 			or not Archive.C.whole(source.version,2,2) or not source.head is Dictionary \
-			or not source.current is Dictionary or previous.size()!=1 or not previous[0] is PackedByteArray: return {}
+			or not source.current is Dictionary or previous.is_empty() or previous.size()>=ClubCareer.MAX_RUNS: return {}
 	var verified:=DugoutD2._champion_source(source.current,source.head,season,1)
-	if verified.is_empty() or verified.pages!=[Archive._hash(previous[0])]: return {}
+	var prefix: Array=[]
+	for page: Variant in previous:
+		if not page is PackedByteArray: return {}
+		prefix.append(Archive._hash(page))
+	if verified.is_empty() or verified.pages!=prefix: return {}
+	var ordinal: int=int(verified.ordinal)
+	if ordinal>=ClubCareer.MAX_RUNS: return {}
 	var common: Dictionary=source.current.common
 	var native_close: Dictionary=source.current.ordinary_state.last_close
-	if not Progress.valid(common.aggregate) or common.aggregate.closed!=2 \
+	if not Progress.valid(common.aggregate) or common.aggregate.closed!=ordinal \
 			or common.aggregate.titles!={"dugout:0":true,"dugout:1":true} \
 			or not Unlocks.from_titles(common.aggregate.titles).has("doubleheader"): return {}
 	var old_head:=Archive._wire(verified)
-	var close: Dictionary={"reason":"complete","ordinal":2,"id":native_close.id,"league":"dugout","tier":1,
+	var close: Dictionary={"reason":"complete","ordinal":ordinal,"id":native_close.id,"league":"dugout","tier":1,
 		"session_sha256":Life.digest(source),"native_session_sha256":native_close.session_sha256,
 		"aggregate_sha256":Life.digest(common.aggregate),"receipt":native_close.receipt}
 	var linked:=Archive.make_page_and_head(old_head,source,close)
 	if linked.is_empty(): return {}
 	var head:=Archive._head(linked.head)
 	var next_head_sha:=Archive._hash(linked.head)
-	if head.is_empty() or head.ordinal!=3 or head.pages.slice(0,1)!=verified.pages \
-			or head.pages[1]!=Archive._hash(linked.page): return {}
+	if head.is_empty() or head.ordinal!=ordinal+1 or head.pages.slice(0,-1)!=verified.pages \
+			or head.pages.back()!=Archive._hash(linked.page): return {}
 	var api:=Archive._owner()
 	var lineage: String=source.current.ordinary_state.lineage
-	var seed: int=("ordinary:%s:3:nextseed"%lineage).hash() & 0x7fffffff
+	var seed: int=("ordinary:%s:%d:nextseed"%[lineage,ordinal+1]).hash() & 0x7fffffff
 	var runtime: Script=api.Adapter.OrdinaryRuntime
 	var detached: Dictionary={"common":common,"session":season}
-	var base: Dictionary=runtime.CommonStart.make(seed,lineage,3,2,close.aggregate_sha256,api.Common.projection(detached,season))
+	var base: Dictionary=runtime.CommonStart.make(seed,lineage,ordinal+1,ordinal,close.aggregate_sha256,api.Common.projection(detached,season))
 	var basis: Dictionary=runtime.CommonStart.bind_earned_doubleheader(base,head.pages,close.id,next_head_sha)
 	var draft: SeasonState=null if basis.is_empty() else runtime.create_earned_doubleheader_draft(basis)
 	if not _paired_opening(draft) or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() \
@@ -2921,8 +2947,9 @@ static func stage_doubleheader(source: Dictionary,season: SeasonState,previous: 
 	if current.is_empty(): return {}
 	var offer: Dictionary={"route":DUGOUT_D1_TO_DOUBLEHEADER,"source_close":close.id,
 		"source_session_sha256":close.native_session_sha256,"previous_head_sha256":Archive._hash(old_head),
-		"origin_page_sha256":head.pages[0],"close_page_sha256":head.pages[1],
+		"origin_page_sha256":head.pages[0],"close_page_sha256":head.pages.back(),
 		"head_sha256":next_head_sha,"basis_sha256":Life.digest(basis)}
+	if head.pages.size()>2: offer.ordered_title_pages=head.pages.duplicate()
 	var value: Dictionary={"kind":KIND,"version":1,"head":head,"offer":offer,
 		"current":current,"aggregate":common.aggregate.duplicate(true),"receipt":close.receipt.duplicate(true)}
 	return {"value":value,"draft":draft,"page":linked.page}
@@ -2946,7 +2973,7 @@ static func stage_doubleheader_base_retry(source: Dictionary,source_session: Sea
 	var closed: Dictionary=source.club_close if managed else source.cpu_close
 	var bank: Dictionary=closed.aggregate
 	if prior.is_empty() or prior.pages!=page_ids(source) or prior.ordinal!=ordinal \
-			or prior.pages.size()!=2 or terminal.round_index!=PAIRED_PAID_LIMIT or terminal.results.size()!=33 \
+			or prior.pages.size()<2 or terminal.round_index!=PAIRED_PAID_LIMIT or terminal.results.size()!=33 \
 			or not Progress.valid(bank) or bank.closed!=ordinal or ordinal>=ClubCareer.MAX_RUNS \
 			or Life.digest(bank)!=closed.aggregate_sha256: return {}
 	var exact_close:=_club_managed_close_from_terminal(source,terminal) if managed else cpu_close_record(source,terminal)
@@ -4369,7 +4396,8 @@ static func _local_draft(value: Variant,live: bool,verified_current: bool) -> Se
 	elif (paired_retry and finish not in ["missed","runner_up","champion"]) \
 			or (not paired_retry and finish!=("missed" if retry else "champion")): return null
 	var goal:=target(value)
-	var closed: int=page_ids(value).size() if retry or paired_retry or earnings_retry else (3 if goal=="scramble" else 2)
+	var closed: int=page_ids(value).size()
+	if closed<(3 if goal=="scramble" else 2): return null
 	if (retry or earnings_retry) and closed<3: return null
 	var titles: Dictionary={"dugout:0":true}
 	if equipment_source_goal(goal): titles["equipment:0"]=true
@@ -4503,7 +4531,8 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 	var paired: bool=goal=="doubleheader"
 	var retry:=equipment_d1_retry(value)
 	var earnings_retry:=earnings_base_retry(value) or earnings_tier(value)>0
-	var expected: int=page_ids(value).size() if retry or earnings_retry or doubleheader_base_retry(value) or doubleheader_d1(value) else (3 if goal=="scramble" else 2)
+	var expected: int=page_ids(value).size()
+	if expected<(3 if goal=="scramble" else 2): return {}
 	if (retry or earnings_retry) and expected<3: return {}
 	if pages.size()!=expected: return {}
 	var digests: Array=[]
@@ -4518,7 +4547,7 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 	var closing:=Archive._page(pages.back(),head,expected)
 	if closing.is_empty() or closing.close.get("reason")!="complete": return {}
 	if doubleheader_d1(value):
-		if expected!=3 or closing.close.get("league")!="doubleheader" or closing.close.get("tier")!=0 \
+		if expected<3 or closing.close.get("league")!="doubleheader" or closing.close.get("tier")!=0 \
 				or not _route_value(closing.image) or not doubleheader_d1_available(closing.image): return {}
 		var previous:=replay(closing.image,pages.slice(0,expected-1))
 		if previous.is_empty(): return {}
@@ -4547,14 +4576,16 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 	elif goal=="doubleheader":
 		if closing.close.get("league")!="dugout" or closing.close.get("tier")!=1 \
 				or not closing.image.get("head") is Dictionary or not closing.image.get("current") is Dictionary: return {}
-		var prefix: Array[PackedByteArray]=[pages[0]]
+		var prefix: Array[PackedByteArray]=[]
+		prefix.assign(pages.slice(0,expected-1))
 		var proved:=DugoutD2.D1.restore_completed_from_pages(Archive._wire(closing.image.head),prefix,closing.image.current)
 		if proved==null: return {}
 		computed=stage_doubleheader(closing.image,proved,prefix)
 	else:
 		if closing.close.get("league")!="dugout" or closing.close.get("tier")!=2 \
 				or not closing.image.get("head") is Dictionary or not closing.image.get("current") is Dictionary: return {}
-		var prefix: Array[PackedByteArray]=[pages[0],pages[1]]
+		var prefix: Array[PackedByteArray]=[]
+		prefix.assign(pages.slice(0,expected-1))
 		var proved:=DugoutD2.restore_completed_from_pages(Archive._wire(closing.image.head),prefix,closing.image.current)
 		if proved==null: return {}
 		computed=stage_scramble(closing.image,proved,prefix)
