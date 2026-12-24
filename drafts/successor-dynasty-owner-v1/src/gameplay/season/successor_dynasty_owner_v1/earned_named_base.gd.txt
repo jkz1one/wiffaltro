@@ -101,8 +101,8 @@ static func page_ids(value: Dictionary) -> Array:
 	# Retain the original wire for the inaugural title routes; later
 	# legitimate attempts have the complete ordered lineage explicitly.
 	if offer.has("ordered_title_pages"):
-		if offer.get("route") not in [DUGOUT_D1_TO_DOUBLEHEADER,DUGOUT_D2_TO_SCRAMBLE]: return []
-		var minimum: int=2 if goal=="doubleheader" else 3
+		if offer.get("route") not in [DUGOUT_D1_TO_DOUBLEHEADER,DUGOUT_D2_TO_SCRAMBLE,EQUIPMENT_TO_EARNINGS,EQUIPMENT_TO_D1]: return []
+		var minimum: int=3 if goal=="scramble" else 2
 		var ordered: Variant=offer.ordered_title_pages
 		if not ordered is Array or ordered.size()<=minimum or ordered.size()>=ClubCareer.MAX_RUNS \
 				or ordered[0]!=offer.get("origin_page_sha256") or ordered.back()!=offer.get("close_page_sha256") \
@@ -117,7 +117,7 @@ static func page_ids(value: Dictionary) -> Array:
 
 # Only this authored pair is installed. Other named legs must supply their
 # own authenticated source proof, not a caller-selected league or badge.
-static func stage(source: Dictionary, season: SeasonState, origin_page: PackedByteArray,equipment_d1: bool=false,archived_aggregate_sha256: String="") -> Dictionary:
+static func stage(source: Dictionary, season: SeasonState, origin_history: Variant,equipment_d1: bool=false,archived_aggregate_sha256: String="") -> Dictionary:
 	var league: String="equipment" if equipment_d1 else "earnings"
 	var tier: int=int(equipment_d1)
 	if season==null or season.career==null or Equipment.finish(season)!="final_champion" \
@@ -132,27 +132,33 @@ static func stage(source: Dictionary, season: SeasonState, origin_page: PackedBy
 	var basis: Dictionary=season.career.start_basis
 	var previous: Dictionary=source.aggregate
 	if image.is_empty() or not Archive.C.same(source.current,image) or not Progress.valid(previous) \
-			or previous.closed!=1 or previous.titles!={"dugout:0":true} \
-			or basis.get("ordinal")!=2 or basis.get("common_sequence")!=1 \
+			or previous.closed<1 or previous.titles!={"dugout:0":true} \
+			or basis.get("ordinal")!=previous.closed+1 or basis.get("common_sequence")!=previous.closed \
 			or basis.get("common_sha256")!=Life.digest(previous) or source.offer.get("basis_sha256")!=Life.digest(basis): return {}
+	var ordinal: int=int(basis.ordinal)
+	if ordinal>=ClubCareer.MAX_RUNS: return {}
 	var old_head_bytes:=Archive._wire(source.head)
 	var old_head:=Archive._head(old_head_bytes)
-	if old_head.is_empty() or old_head.ordinal!=2 or Archive._hash(origin_page)!=old_head.pages[0] \
-			or old_head.pages[0]!=source.offer.get("page_sha256"): return {}
+	var pages: Array=origin_history if origin_history is Array else [origin_history]
+	if old_head.is_empty() or old_head.kind!=Archive.HEAD or old_head.ordinal!=ordinal or pages.size()!=ordinal-1 \
+			or old_head.pages.back()!=source.offer.get("page_sha256") or Archive._hash(old_head_bytes)!=source.offer.get("head_sha256"): return {}
+	for i: int in pages.size():
+		if not pages[i] is PackedByteArray or Archive._hash(pages[i])!=old_head.pages[i] \
+				or Archive._page(pages[i],old_head,i+1).is_empty(): return {}
 	var lineage: String=basis.get("lineage","")
-	var id: String="%s:2:close"%lineage
-	var folded:=Progress.fold(previous,"ordinary",season,id,2,"complete",true)
+	var id: String="%s:%d:close"%[lineage,ordinal]
+	var folded:=Progress.fold(previous,"ordinary",season,id,ordinal,"complete",true)
 	# New closes count committed spare purchases. For the already pinned
 	# old page, reproduce its original aggregate and compare the entire
 	# rebuilt page in strict replay; do not rewrite old careers.
 	if not archived_aggregate_sha256.is_empty() and not folded.is_empty() \
 			and Life.digest(folded.aggregate)!=archived_aggregate_sha256:
-		folded=Progress.fold(previous,"ordinary",season,id,2,"complete")
+		folded=Progress.fold(previous,"ordinary",season,id,ordinal,"complete")
 		if folded.is_empty() or Life.digest(folded.aggregate)!=archived_aggregate_sha256: return {}
 	if folded.is_empty() or folded.receipt.get("finish")!="champion" or not Progress.valid(folded.aggregate) \
-			or folded.aggregate.closed!=2 or folded.aggregate.titles!={"dugout:0":true,"equipment:0":true} \
+			or folded.aggregate.closed!=ordinal or folded.aggregate.titles!={"dugout:0":true,"equipment:0":true} \
 			or not league in Unlocks.from_titles(folded.aggregate.titles): return {}
-	var close: Dictionary={"reason":"complete","ordinal":2,"id":id,"league":"equipment","tier":0,
+	var close: Dictionary={"reason":"complete","ordinal":ordinal,"id":id,"league":"equipment","tier":0,
 		"session_sha256":Life.digest(source),"native_session_sha256":Life.digest(image),
 		"aggregate_sha256":Life.digest(folded.aggregate),"receipt":folded.receipt}
 	if equipment_d1 and Progress.earned_next_tier(season,league,tier,id,close.native_session_sha256,
@@ -162,15 +168,15 @@ static func stage(source: Dictionary, season: SeasonState, origin_page: PackedBy
 	var chain:=Archive.make_page_and_head(old_head_bytes,source,close)
 	if chain.is_empty(): return {}
 	var head:=Archive._head(chain.head)
-	if head.is_empty() or head.ordinal!=3 or head.pages.size()!=2 or head.pages[0]!=old_head.pages[0] \
-			or head.pages[1]!=Archive._hash(chain.page): return {}
-	var seed: int=("ordinary:%s:3:nextseed"%lineage).hash() & 0x7fffffff
+	if head.is_empty() or head.ordinal!=ordinal+1 or head.pages.size()!=ordinal or head.pages.slice(0,-1)!=old_head.pages \
+			or head.pages.back()!=Archive._hash(chain.page): return {}
+	var seed: int=("ordinary:%s:%d:nextseed"%[lineage,ordinal+1]).hash() & 0x7fffffff
 	# Projection only consumes its common aggregate and native source basis.
 	var detached: Dictionary={"common":{"aggregate":folded.aggregate},"session":season}
-	var start: Dictionary=api.Adapter.OrdinaryRuntime.CommonStart.make(seed,lineage,3,2,
+	var start: Dictionary=api.Adapter.OrdinaryRuntime.CommonStart.make(seed,lineage,ordinal+1,ordinal,
 		close.aggregate_sha256,api.Common.projection(detached,season))
 	if equipment_d1:
-		start=api.Adapter.OrdinaryRuntime.CommonStart.bind_equipment_d1_chain(start,head.pages[0],head.pages[1])
+		start=api.Adapter.OrdinaryRuntime.CommonStart.bind_equipment_d1_earned_chain(start,head.pages)
 	var draft: SeasonState=null if start.is_empty() else api.Adapter.OrdinaryRuntime.create_common(start,league)
 	if draft==null or not Archive.C.same(draft.league_rules,LeagueRules.capture_tier(league,tier)) \
 			or not Archive.C.same(draft.career.start_basis,start) \
@@ -179,8 +185,9 @@ static func stage(source: Dictionary, season: SeasonState, origin_page: PackedBy
 	if current.is_empty(): return {}
 	var offer: Dictionary={"route":EQUIPMENT_TO_D1 if equipment_d1 else EQUIPMENT_TO_EARNINGS,"source_close":id,
 		"source_session_sha256":close.native_session_sha256,"previous_head_sha256":Archive._hash(old_head_bytes),
-		"origin_page_sha256":head.pages[0],"close_page_sha256":head.pages[1],
+		"origin_page_sha256":head.pages[0],"close_page_sha256":head.pages.back(),
 		"head_sha256":Archive._hash(chain.head),"basis_sha256":Life.digest(start)}
+	if head.pages.size()>2: offer.ordered_title_pages=head.pages.duplicate()
 	var value: Dictionary={"kind":KIND,"version":1,"head":head,"offer":offer,
 		"current":current,"aggregate":folded.aggregate,"receipt":folded.receipt}
 	return {"value":value,"draft":draft,"page":chain.page}
@@ -4654,9 +4661,10 @@ static func replay(value: Variant, pages: Array, origin_output: Variant=null) ->
 		computed=stage_common_doubleheader(owner,digests)
 	elif equipment_source_goal(goal):
 		if closing.close.get("league")!="equipment" or closing.close.get("tier")!=0: return {}
-		var recognized:=Equipment.replay_draft(closing.image,pages[0])
+		var prefix: Array=pages.slice(0,expected-1)
+		var recognized:=Equipment.replay_draft(closing.image,prefix)
 		if recognized.is_empty(): return {}
-		computed=stage(closing.image,recognized.draft,pages[0],goal=="equipment",closing.close.aggregate_sha256)
+		computed=stage(closing.image,recognized.draft,prefix,goal=="equipment",closing.close.aggregate_sha256)
 	elif doubleheader_base_retry(value):
 		if closing.close.get("league")!="doubleheader" or closing.close.get("tier")!=0 \
 				or not _route_value(closing.image) or not doubleheader_base_retry_available(closing.image): return {}

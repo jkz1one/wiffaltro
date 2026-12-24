@@ -379,3 +379,15 @@ blocker, not a verified Equipment behavior failure. Both original title
 slots and its required archive remain exact. Do not claim entry, gameplay,
 Shop or onward progression was verified; resume from the exact backup
 when native launch is working. No repeated matches.
+
+**Independent onward route work while native launch is blocked:** Equipment
+Base championship → Earnings Base / Equipment D1 now derives the real
+career ordinal, exact ordered predecessor pages, native closed receipt and
+unchanged title bank. The original two-pin successor representation stays
+unchanged; later titles bind every verified predecessor and append the exact
+Equipment title page. The later D1 structural scope requires ordinal and
+sequence to match the distinct ordered pins, not an invented prior retry.
+The isolated Godot `equipment_later_chain_shape.tscn` probe passed legacy,
+three-/six-pin, wrong origin/close/ordinal/sequence and duplicate-pin cases;
+five assembly tests passed. This is structural coverage only, not a native
+championship, installed successor, later D1 close, or Equipment game pass.

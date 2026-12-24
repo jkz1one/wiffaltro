@@ -1,0 +1,35 @@
+extends Node
+# Pure later-origin shape regression, not a title or playable save.
+const Named=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_named_base.gd")
+const Start=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+func _ready() -> void:
+	var pins: Array=[]
+	for i: int in range(6): pins.append(("equipment-shape-not-a-page-%d"%i).sha256_text())
+	var ok: bool=true
+	for route: String in [Named.EQUIPMENT_TO_EARNINGS,Named.EQUIPMENT_TO_D1]:
+		var legacy: Dictionary={"offer":{"route":route,"origin_page_sha256":pins[0],"close_page_sha256":pins[1]}}
+		ok=ok and Named.page_ids(legacy)==pins.slice(0,2)
+		for count: int in [3,6]:
+			var longer:=legacy.duplicate(true)
+			longer.offer.close_page_sha256=pins[count-1];longer.offer.ordered_title_pages=pins.slice(0,count)
+			ok=ok and Named.page_ids(longer)==pins.slice(0,count)
+			var bad:=longer.duplicate(true);bad.offer.ordered_title_pages[1]=pins[0]
+			ok=ok and Named.page_ids(bad).is_empty()
+			bad=longer.duplicate(true);bad.offer.origin_page_sha256=pins[1]
+			ok=ok and Named.page_ids(bad).is_empty()
+			bad=longer.duplicate(true);bad.offer.close_page_sha256=pins[1]
+			ok=ok and Named.page_ids(bad).is_empty()
+		var redundant:=legacy.duplicate(true);redundant.offer.ordered_title_pages=pins.slice(0,2)
+		ok=ok and Named.page_ids(redundant).is_empty()
+	for count: int in [2,3,6]:
+		var basis: Dictionary={"ordinal":count+1,"common_sequence":count}
+		var origin: Dictionary={"kind":Start.EQUIPMENT_D1_CHAIN_ARCHIVED,"ordered_sha256":pins.slice(0,count)}
+		ok=ok and Start._equipment_d1_earned_chain_shape(basis,origin)
+		var bad:=origin.duplicate(true);bad.ordered_sha256[1]=pins[0]
+		ok=ok and not Start._equipment_d1_earned_chain_shape(basis,bad)
+		bad=origin.duplicate(true);bad.ordered_sha256[1]="not-a-pin"
+		ok=ok and not Start._equipment_d1_earned_chain_shape(basis,bad)
+		basis.ordinal+=1;ok=ok and not Start._equipment_d1_earned_chain_shape(basis,origin)
+		basis.ordinal-=1;basis.common_sequence-=1;ok=ok and not Start._equipment_d1_earned_chain_shape(basis,origin)
+	print("Equipment earned successor ordered chain shape: ",ok)
+	get_tree().quit(0 if ok else 1)
