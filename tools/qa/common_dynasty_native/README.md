@@ -331,3 +331,25 @@ before the next action. The resume mode continues only the exact retained
 state. Cold mode checks the paid pair and next pair button; stock gate mode
 checks normal entry/cancel without writing. These modes are acceptance tests,
 not evidence of completion until their results are recorded.
+
+**Qualified result:** Native opening pair completed 5–0 and 6–8 managed,
+with CPU scores 7–5, 5–1, 12–0 and 0–2. All six scores, 42 new Season Cash
+(18+24) and the original 1,589 Credits retained; both duplicate settlement
+actions inert. Ten generated revisions independently verified in private
+backups. The exact paid current and previous revisions, eleven predecessor
+pages and next Pair 2 Game 1 survived fresh-process Continue (274.728 s
+first strict), and the stock candidate fresh strict (277.839 s). The existing
+authenticated typed checkpoint with the full ordered pin set reduced repeat
+Continue to 3.960 s. Removing one required generated page refused checkpoint
+adoption without modifying either slot, restoring that exact page and verifying
+the original checksum returned Continue to 4.814 s. Stock source native menu
+gate: 170.290 s initial strict, all three earned controls visible and actual
+Doubleheader confirmation cancellation preserved the original pair/eight pages.
+
+Read-only audit of the exact backed paid pair confirmed the actual signed
+return-match initial stamina for all eight player IDs matches the computed
+first-game workload debt across reversed home/away sides (six nonzero;
+maximum arithmetic residual 2.843e-14), using the authored net charge/refund
+formula. This is signed actual saved workload evidence, not a separate visual
+launch assertion; recovery entering the next pair is not qualified here.
+No later tier, postseason or Mac claim.
