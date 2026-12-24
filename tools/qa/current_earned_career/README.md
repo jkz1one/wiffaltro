@@ -168,3 +168,12 @@ forward predecessor replay, explicitly requiring a completed managed
 championship before and after replay, the exact Close, 12 managed games
 and all 33 results; first-season and legacy title replay are unchanged.
 Normal installed D1 confirmation and cold reopen still have to pass.
+
+The patched strict replay diagnostic reproduced the exact later title, source,
+page and head; a remaining actual D1 confirmation refusal was therefore
+localized beyond the in-process replay. The `d1-retry-worker-diag` mode
+uses the real native background reader/decoder but no writer. It logs only
+bounded output sizes/line counts, completion status and equality of the
+child fingerprint to the independently derived parent candidate; it also
+checks the staged native parts and local draft. No returned diagnosis
+authorizes any slot change.

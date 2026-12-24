@@ -218,6 +218,9 @@ func run() -> void:
 	if label=="d1-retry-diag":
 		await diagnose_retry_d1()
 		return
+	if label=="d1-retry-worker-diag":
+		await diagnose_retry_d1_worker()
+		return
 	var close_requested:=label.begins_with("close-")
 	label=label.trim_prefix("close-")
 	var held: bool=label.ends_with("-held")
@@ -548,4 +551,53 @@ func diagnose_retry_d1() -> void:
 		print("D1_RETRY_DIAG page_exact=",stage.page==ordered[-1]," head_exact=",A._wire(stage.head)==linked.head)
 	if not check(pair()==frozen,"read-only diagnostic left exact slots unchanged"):return
 	print("D1_RETRY_DIAG_COMPLETE")
+	get_tree().quit()
+
+# A diagnostic reader subclass is not an admitted writer and is never passed
+# to Store.commit_installed_dugout_retry_birth. It runs the original real
+# child and normal decoder; only bounded byte/line counts are logged.
+class D1TracingReader extends "res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd":
+	func _drain(child: Dictionary) -> bool:
+		var ok: bool=super._drain(child)
+		if not ok or child.get("pid")==-1:
+			var bytes: PackedByteArray=child.get("buffer",PackedByteArray())
+			var lines: PackedStringArray=bytes.get_string_from_utf8().split("\n",false)
+			print("D1_WORKER_DIAG drain=",ok," stdout_bytes=",bytes.size()," lines=",lines.size(),
+				" stderr_bytes=",child.err.get_length() if child.get("err")!=null else -1)
+		return ok
+
+func diagnose_retry_d1_worker() -> void:
+	var path: String="user://qa-current-earned-retry-closed.json"
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(expected is Dictionary and expected.get("pair",[])==pair()
+		and expected.get("champion")==0 and expected.get("dugout_title",false) and expected.get("d1_available",false)
+		and FileAccess.get_file_as_string("user://qa-current-earned-retry-closed.backed").strip_edges()==FileAccess.get_sha256(path),"exact backed title worker diagnostic scope"):return
+	var frozen:=pair()
+	var app: Variant=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=button(app,"CONTINUE SAVED CAREER")
+	if not check(resume!=null,"diagnostic native Continue"):return
+	resume.pressed.emit()
+	if not check(await wait_d1_reader(app) and app._owned() and pair()==frozen and app.installed_dugout_d1_available(),"diagnostic exact live owner"):return
+	var owner: RefCounted=app.career_owner
+	var source:=Store._installed_dugout_retry_title_source()
+	var predecessors:=Store._installed_dugout_retry_predecessors(owner,app.saved_bytes)
+	if not check(not source.is_empty() and predecessors.size()==1,"native staged title source"):return
+	var earned: Script=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_dugout_d1.gd")
+	var cheap: Dictionary=earned._rebuild_installed_retry_birth(source.value,predecessors)
+	if not check(not cheap.is_empty(),"parent staged candidate"):return
+	var fingerprint: String=Store._dugout_retry_draft_fingerprint(cheap)
+	var value: Dictionary={"kind":Store.INSTALLED_DUGOUT_D1_KIND,"version":1,"head":cheap.head,"current":cheap.current}
+	var parts:=Store._installed_dugout_d1_parts(value)
+	var draft:=Store._installed_dugout_d1_local_draft(cheap.current.ordinary)
+	print("D1_WORKER_DIAG parent_parts=",not parts.is_empty()," local_draft=",draft!=null," fingerprint_present=",not fingerprint.is_empty())
+	var reader:=D1TracingReader.new()
+	add_child(reader)
+	if not check(reader.start_dugout_retry_title(app.saved_bytes),"real bounded background reader starts"):return
+	var outcome: String=await reader.completed
+	var verified: String=reader.verified_dugout_retry_title(app.saved_bytes)
+	print("D1_WORKER_DIAG outcome=",outcome," proof_present=",not verified.is_empty()," exact_parent_fingerprint=",not verified.is_empty() and verified==fingerprint)
+	if not check(pair()==frozen and app._owned(),"read-only real worker left exact title unchanged"):return
+	print("D1_WORKER_DIAG_COMPLETE")
 	get_tree().quit()
