@@ -22,7 +22,7 @@ and contain the private marker `qa-common-dynasty-synthetic-only` with
 `generated disposable sponsorship title QA` followed by newline. Set
 `WIFFALTRO_COMMON_DYNASTY_NATIVE_QA=1`. Use `qa-common-dynasty-native.json`
 to supply the exact independently checked pair and required pages, with
-mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, `shop`, or `cache-negative`. The generated
+mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, `shop`, `cache-negative`, or `lesson-round2`. The generated
 fixture's actual closed ordinal is 11, 1,589 Credits, 33 final-season scores
 and an earned Sponsorship D3 title. This is not a shortcut around the
 ordinary source's complete authenticated history.
@@ -84,3 +84,14 @@ slots; it checks the authenticated path refuses without writes. Apply only
 to a disposable synthetic profile and restore the exact page afterward.
 Neither local checkpoint image nor authentication key belongs in backups
 or source control. Actual speed result remains to be measured.
+
+Observed exact same Shop-open save: strict initial Continue 501.685s,
+ordinary repeat fresh process 14.513s. The cached path rejected a missing
+required compressed predecessor and separately altered bytes; exact restored
+page and both slots verified. Reuse the same authenticated unchanged title
+proof for in-session deterministic mutations, requiring exact prior bound
+revision and revalidated page inventory and packed metadata. A failed cache
+check falls back to original strict replay. The lesson-round2 mode buys only
+an actual offered affordable legal lesson, checks active and remembered
+mastery, then a distinct actual Home Opener, both CPU jobs and direct payout.
+These new runtime results are pending at the source checkpoint.
