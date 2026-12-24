@@ -95,7 +95,7 @@ func _qa_launch() -> void:
 	if rq is Dictionary and rq.get("mode") in ["equipment-retry-birth","equipment-retry-resume","equipment-retry-cold","equipment-retry-shop","equipment-retry-shop-cold","equipment-retry-campaign","equipment-retry-final-alt"]:
 		await _qa_equipment_retry_launch(rq)
 		return
-	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","late-settle-parity","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","workshop-season2-gear-buy","workshop-season2-gear-sale","workshop-season2-gear-cold","scramble-common-birth","scramble-common-play","scramble-common-cold","scramble-common-gate","scramble-common-shop","scramble-common-shop-cold","scramble-common-pack","scramble-common-pack-resume","scramble-common-pack-cold","scramble-common-pack-field","doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold","doubleheader-common-nextpair","doubleheader-common-nextpair-cold"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","workshop-season2-gear-buy","workshop-season2-gear-sale","workshop-season2-gear-cold","cache-negative"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
+	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","late-settle-parity","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","workshop-season2-gear-buy","workshop-season2-gear-sale","workshop-season2-gear-cold","scramble-common-birth","scramble-common-play","scramble-common-cold","scramble-common-gate","scramble-common-shop","scramble-common-shop-cold","scramble-common-pack","scramble-common-pack-resume","scramble-common-pack-cold","scramble-common-pack-field","scramble-scorecard-held","scramble-scorecard-paid","doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold","doubleheader-common-nextpair","doubleheader-common-nextpair-cold"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","workshop-season2-gear-buy","workshop-season2-gear-sale","workshop-season2-gear-cold","cache-negative"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
 	var before:=_qa_pair()
 	var pages:=_qa_pages()
 	if rq.mode=="cache-negative":
@@ -126,6 +126,9 @@ func _qa_launch() -> void:
 		if not _qa_check(Time.get_ticks_msec()<started+900000,"Continue bounded"): return
 		await get_tree().process_frame
 	print("COMMON_DYNASTY_NATIVE_CONTINUE_MS ",Time.get_ticks_msec()-started)
+	if rq.mode in ["scramble-scorecard-held","scramble-scorecard-paid"]:
+		_qa_scramble_scorecard(app,rq,before,pages)
+		return
 	if rq.mode in ["doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold","doubleheader-common-nextpair","doubleheader-common-nextpair-cold"]:
 		await _qa_common_doubleheader(app,rq,before,pages)
 		return
@@ -1465,6 +1468,35 @@ func _qa_common_scramble_shop(app: Variant,rq: Dictionary,before: Array[String],
 	if not _qa_check(_qa_button(app,"PLAY ROUND 2")!=null,"paid training and next round ready"):return
 	if not await _qa_scramble_checkpoint(app,rq,"scramble-common-shoppaid",rq.managed,{"training":training}):return
 	print("COMMON_SCRAMBLE_TRAINING_PAID_PASS");get_tree().quit()
+
+# Native view on exact already backed held/paid Career; no action pressed.
+# A headless scene proves real controls/data, not actual rendered pixels.
+func _qa_scramble_scorecard(app: Variant,rq: Dictionary,before: Array[String],pages: Dictionary) -> void:
+	var paid: bool=rq.mode=="scramble-scorecard-paid"
+	var view: Dictionary=app.installed_dugout_d1_draft
+	var card: Dictionary=view.get("scramble_scorecard",{})
+	if not _qa_check(view.get("state")==("scramble_paid" if paid else "scramble_held") and view.get("cash")==rq.cash and view.get("credits")==rq.credits and not card.is_empty() and card.get("paid")==paid and card.get("cash")==rq.cash,"exact native Scramble scorecard state: "+app.notice): return
+	if not _qa_check(QAStore.Codec.same([card.away_runs,card.home_runs],rq.managed) and card.get("won")==true and not str(card.away).is_empty() and not str(card.home).is_empty(),"actual saved managed score and named teams"): return
+	var panel: PanelContainer=app.menu.find_child("ScrambleScorecard",true,false)
+	if not _qa_check(is_instance_valid(panel) and panel.is_visible_in_tree(),"actual native scorecard panel"): return
+	var away: Label=panel.find_child("AwayClub",true,false)
+	var home: Label=panel.find_child("HomeClub",true,false)
+	var ascore: Label=panel.find_child("AwayScore",true,false)
+	var hscore: Label=panel.find_child("HomeScore",true,false)
+	var status: Label=panel.find_child("PaymentStatus",true,false)
+	var cash: Label=panel.find_child("CashReceipt",true,false)
+	if not _qa_check(away!=null and home!=null and ascore!=null and hscore!=null and status!=null and cash!=null and away.text==card.away and home.text==card.home and ascore.text==str(card.away_runs) and hscore.text==str(card.home_runs),"native card labels match actual view"): return
+	if not _qa_check(("PAYOUT PENDING" in status.text)==not paid and ("PAID" in status.text)==paid and ("GAME PAYOUT" in cash.text)==paid and str(rq.cash) in cash.text,"paid or pending presentation and exact current cash"): return
+	if paid:
+		if not _qa_check(card.get("game_income")==18 and "+18" in cash.text and _qa_button(app,"OPEN SHOP")!=null,"actual saved game payout remains distinct from spent Cash"): return
+	else:
+		if not _qa_check(not card.has("game_income"),"unpaid result never shows a credit"): return
+	var action:=_qa_button(app,"PLAY ROUND 2" if paid else "SETTLE ROUND")
+	if not _qa_check(action!=null,"normal actual primary action"): return
+	var focus: StyleBoxFlat=action.get_theme_stylebox("focus")
+	if not _qa_check(focus.border_color==ClubhouseTheme.INK and not focus.draw_center and _qa_pair()==before and _qa_pages()==pages,"primary focus contrast contract and exact slots/pages unchanged"): return
+	print("COMMON_SCRAMBLE_SCORECARD_NATIVE_PASS paid=",paid," score=",card.away_runs,"-",card.home_runs," cash=",card.cash," income=",card.get("game_income",-1)," visual_render=false")
+	get_tree().quit()
 
 # The fixed pack is a separate authored purchase/reveal, not a reroll
 # or a fabricated individual offer. Back up the actual paid reveal first.
