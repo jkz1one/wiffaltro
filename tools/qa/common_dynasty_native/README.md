@@ -298,3 +298,16 @@ all original pages. This proves actual birth/transport only; four picks,
 physical gameplay, paid round and fresh reopen still require acceptance. The
 `Scramble-common-*` generated evidence is synthetic and private; no save,
 archive bytes, cache or key is part of this commit.
+
+The complete genuine Common-origin Scramble qualification passed: four real
+players drafted with seeded stat mixes, actual Opening Day won 10–0 (CPU
+15–4 and 10–0), 18 Cash paid once, preserved 1,589 Credits and the exact
+original 33 results/title archive. Exact born/ready/held/CPU1/CPU2/paid
+revisions independently backed. Same-package fresh strict Continue 244.024 s
+and subsequent ordinary Continue 1.893 s, Round 2 ready and unchanged slots.
+The normal stock application now enables this earned control. An independently
+restored genuine title in the reviewed stock-source package showed both
+Scramble and Dynasty start controls, normal Scramble confirmation and cancel
+with its exact original pair and eight pages unchanged (205.265 s strict
+first read). No feature-cut or claim that all later tiers, performance,
+visual polish or Mac packaging have qualified.
