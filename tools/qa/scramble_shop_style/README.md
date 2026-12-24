@@ -4,7 +4,10 @@ Mount this directory as `res://scramble_shop_style_qa/` in a disposable
 Godot 4.6.3 assembled project and launch `probe.tscn` headlessly with
 fresh private HOME/XDG directories. Run once with
 `WIFFALTRO_SHOP_STYLE_SUCCESSOR=0` and once with `=1` to exercise the
-original and active successor Shop render paths through their own controls.
+original and installed owner Shop render paths through their own controls and
+origin/quote binding, without any Store writer. The existing authored gameplay
+fingerprint must remain unchanged; the fingerprinted general-v2 parent is
+restored byte-identically.
 A real generated Scramble draft and
 controlled model reward fund the display-only Shop. Check the sealed
 pack's actual quote, persistent confirmation balance, cancel, the fixed

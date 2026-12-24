@@ -131,35 +131,10 @@ func _refresh() -> void:
 	_clear()
 	var view: Dictionary = app.season.build.view()
 	var shop: Dictionary = view.shop
-	_heading.text = ("SCRAMBLE TRAINING SHOP • VISIT %d" if _scramble_style else "SEASON SHOP • VISIT %d") % shop.number
-	_balance.text = ("%d SEASON CASH" if _scramble_style else "%d Cash") % view.wallet.cash
-	_capacity.text = (
-		"Held %d / %d • Sponsors %d / %d"
-		% [
-			view.wallet.held.size(),
-			view.wallet.capacity.held,
-			view.wallet.sponsors.size(),
-			view.wallet.capacity.sponsors
-		]
-	)
-	if LeagueRules.equipment(app.season.build._league_rules):
-		_capacity.text += " • Spare %d / 1" % (0 if view.wallet.get("spare", {}).is_empty() else 1)
+	_render_wallet_header(view)
 	_label(_notice)
 	if shop.pack_status == "open":
-		_label(
-			(
-				(
-					"Choose up to %d more distinct cards from this fixed reveal. Already paid; no extra charge."
-					% shop.picks_remaining
-				)
-				if shop.has("picks_remaining")
-				else "Choose one card, then its recipient. This pack is already paid; no extra charge."
-			)
-		)
-		_render_fixed_reveal(shop,func(id: String)->Dictionary: return PitchCatalogPresentation.display_item(id))
-		_button(
-			"Skip this paid pack", _preview.bind(_request("pack_skip"), "Skip without a refund")
-		)
+		_render_open_pack(shop,func(id: String)->Dictionary: return PitchCatalogPresentation.display_item(id))
 	else:
 		for offer: String in shop.offers:
 			var item_id: String = shop.offers[offer]
@@ -747,6 +722,39 @@ func _clear() -> void:
 		child.queue_free()
 
 
+func _render_wallet_header(view: Dictionary) -> void:
+	var shop: Dictionary=view.shop
+	_heading.text = ("SCRAMBLE TRAINING SHOP • VISIT %d" if _scramble_style else "SEASON SHOP • VISIT %d") % shop.number
+	_balance.text = ("%d SEASON CASH" if _scramble_style else "%d Cash") % view.wallet.cash
+	_capacity.text = (
+		"Held %d / %d • Sponsors %d / %d"
+		% [
+			view.wallet.held.size(),
+			view.wallet.capacity.held,
+			view.wallet.sponsors.size(),
+			view.wallet.capacity.sponsors
+		]
+	)
+	if LeagueRules.equipment(app.season.build._league_rules):
+		_capacity.text += " • Spare %d / 1" % (0 if view.wallet.get("spare", {}).is_empty() else 1)
+
+
+func _render_open_pack(shop: Dictionary,display: Callable) -> void:
+	_label(
+		(
+			(
+				"Choose up to %d more distinct cards from this fixed reveal. Already paid; no extra charge."
+				% shop.picks_remaining
+			)
+			if shop.has("picks_remaining")
+			else "Choose one card, then its recipient. This pack is already paid; no extra charge."
+		)
+	)
+	_render_fixed_reveal(shop,display)
+	_button(
+		"Skip this paid pack", _preview.bind(_request("pack_skip"), "Skip without a refund")
+	)
+
 # Shared by the original and installed successor Shop views. The virtual
 # buttons, approved quotes and recipient callbacks remain the active lineage.
 func _render_fixed_reveal(shop: Dictionary,display: Callable) -> void:
@@ -802,6 +810,28 @@ func _begin_sealed_pack() -> void:
 		sealed.add_child(_offer_body)
 		var heading:=_label("DEVELOPMENT PACK  ·  FIXED REVEAL")
 		heading.add_theme_font_size_override("font_size",22)
+
+
+# The installed successor's frozen refresh still constructs the authoritative
+# sealed purchase quote. Move that exact group into a styled section.
+func _style_existing_sealed_pack() -> void:
+	for node: Node in _body.find_children("*","Button",true,false):
+		if not node.has_meta("shop_command") or node.get_meta("shop_command").get("op")!="pack_open": continue
+		var group: Node=node.get_meta("shop_quote_group",null)
+		if not is_instance_valid(group) or group.get_parent()!=_body: return
+		var index: int=group.get_index()
+		var panel:=PanelContainer.new()
+		panel.set_meta("scramble_sealed_pack",true)
+		panel.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,12))
+		_body.add_child(panel)
+		_body.move_child(panel,index)
+		var content:=VBoxContainer.new()
+		content.add_theme_constant_override("separation",6)
+		panel.add_child(content)
+		var title:=SeasonPlayerCard.line(content,"DEVELOPMENT PACK  ·  FIXED REVEAL")
+		title.add_theme_font_size_override("font_size",22)
+		group.reparent(content)
+		return
 
 
 func _update_review_cash(result: Dictionary) -> void:

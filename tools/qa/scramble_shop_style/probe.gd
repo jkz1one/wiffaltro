@@ -1,8 +1,9 @@
 extends Node
 ## Controlled actual Shop controls; synthetic funding, no installed save or rendered pixels.
 var failures:=0
-const SuccessorApp=preload("res://src/presentation/season/successor_league_general_v2/app.gd")
-const SuccessorShop=preload("res://src/presentation/season/successor_league_general_v2/shop_window.gd")
+const SuccessorApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const SuccessorShop=preload("res://src/presentation/season/successor_dynasty_owner_v1/shop_window.gd")
+const CatalogContext=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
 const SuccessorItems=preload("res://src/gameplay/season/successor_league_general_v2/progression.gd")
 
 func need(ok: bool,label: String) -> void:
@@ -63,6 +64,10 @@ func exercise() -> void:
 	await _frames()
 	print("SCRAMBLE_SHOP_PROBE_VIEWPORT root=",get_tree().root.size," screen=",DisplayServer.screen_get_size())
 	var rules:=LeagueRules.capture("scramble",0,443)
+	var fingerprint: String=CatalogContext.signature()
+	print("SCRAMBLE_SHOP_GAMEPLAY_FINGERPRINT ",fingerprint)
+	if fingerprint!="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc":
+		need(false,"current verified Career fingerprint unchanged");get_tree().quit(1);return
 	var app: SeasonApp=SuccessorApp.new() if successor else SeasonApp.new()
 	app.season=SeasonState.create_closed_league(443,rules,true)
 	if app.season==null:
@@ -74,7 +79,18 @@ func exercise() -> void:
 	need(build.commit(_command(build,"reward",{"game":0,"win":true})).get("ok",false),"controlled actual earned-game reward")
 	need(build.commit(_command(build,"open")).get("ok",false),"controlled actual shop opening")
 	app.season.build=build
-	var window: SeasonShopWindow=SuccessorShop.new() if successor else SeasonShopWindow.new();window.app=app;add_child(window);window.popup_centered()
+	var window: SeasonShopWindow=SuccessorShop.new() if successor else SeasonShopWindow.new()
+	window.app=app
+	if successor:
+		# In-memory generated owner window, no save, real origin/quote guard.
+		app.menu=SeasonMenu.new()
+		add_child(app.menu)
+		app.set("installed_dugout_d1_draft",{"state":"scramble_paid"})
+		app.set("_installed_dugout_d1_shop",window)
+		app.menu.add_child(window)
+	else:
+		add_child(window)
+	window.popup_centered()
 	await _frames()
 	window.size=Vector2i(700,400);await _frames()
 	var snapshot:=build.to_data()
@@ -137,6 +153,8 @@ func exercise() -> void:
 		if cancel!=null: cancel.pressed.emit();await _frames()
 		need(build.to_data()==opened and build.view().shop.cards==reveal,"same fixed reveal after browsing")
 	need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"),"no installed save")
-	window.queue_free();await _frames();app.free()
+	window.queue_free();await _frames()
+	if successor and is_instance_valid(app.menu): app.menu.queue_free();await _frames()
+	app.free()
 	print("SCRAMBLE_SHOP_STYLE_CONTROLLED successor=",successor," failures=",failures," visual_render=false saves=0")
 	get_tree().quit(0 if failures==0 else 1)
