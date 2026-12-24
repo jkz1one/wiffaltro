@@ -468,3 +468,16 @@ private/disposable. No cache or key is part of a backup. The next distinct
 QA modes exercise the real Equipment Shop with the verified generated paid
 save and the actual missing-required-page Continue refusal, then a purchased
 receipt cold reopen. These new Shop/negative modes are not yet qualified.
+
+Actual native missing-history acceptance passed: remove one exact required
+converted page only from the independently backed synthetic fixture; the
+existing authenticated proof and normal Continue both refused, with neither
+save slot changed. The host restored and independently rehashed the original
+page and both slots. In the next proof-carry build, real Equipment Shop open,
+cancel, confirm, and duplicate-confirmation controls passed. The actual
+Alley Bat (A02) cost 12 Season Cash, leaving 6; all three opening results,
+four picks and 283 Club Credits remained. Both Shop revisions were privately
+backed before advancing. Fresh same-build Continue after purchase was
+2.406 seconds and the exact equipped receipt, balance, next-round control,
+slots and all three history files survived. This proves the Shop write and
+ordinary post-write reopen, not gear-effect balance or championship progression.
