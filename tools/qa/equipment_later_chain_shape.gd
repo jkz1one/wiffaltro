@@ -3,6 +3,8 @@ extends Node
 const Named=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_named_base.gd")
 const Start=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
 const Equipment=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_equipment_base.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 func _ready() -> void:
 	var pins: Array=[]
 	for i: int in range(6): pins.append(("equipment-shape-not-a-page-%d"%i).sha256_text())
@@ -59,5 +61,7 @@ func _ready() -> void:
 	ok=ok and Equipment._draft_shape(wrong)
 	wrong=base.duplicate(true);wrong.opening_shop=[{}]
 	ok=ok and not Equipment._draft_shape(wrong)
+	# Public control remains off; a null app and empty source cannot write.
+	ok=ok and not App.INSTALLED_EQUIPMENT_BASE_RETRY_ENABLED and Store.start_installed_equipment_base_retry(null,PackedByteArray()).is_empty()
 	print("Equipment earned successor ordered chain shape: ",ok)
 	get_tree().quit(0 if ok else 1)

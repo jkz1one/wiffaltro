@@ -6825,6 +6825,37 @@ static func start_installed_equipment(owner: RefCounted, expected: PackedByteArr
 	_installed_equipment_bound=body
 	return _installed_equipment_view(body,value,draft)
 
+# Bank a completed Equipment Base loss and birth the next Base draft
+# under one exact installed transaction. No standalone mutable title award,
+# and neither a stale button nor an unverified earlier save can write.
+static func start_installed_equipment_base_retry(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if saving or _ticket!=null or not _installed_dugout_d1_shop_app(app) or app.season!=null \
+			or not app.INSTALLED_EQUIPMENT_BASE_RETRY_ENABLED or not app._busy or app.saved_bytes!=expected \
+			or app.menu==null or not app.menu.visible or app.menu.page!="home" \
+			or not app.installed_dugout_d1_draft.get("equipment_base_retry_available",false): return {}
+	var source:=_bound_installed_equipment(expected,true)
+	if source.is_empty(): return {}
+	var staged:=EquipmentBase.stage_base_retry(source.equipment,source.draft)
+	if staged.is_empty(): return {}
+	var value:=EquipmentBase.draft_value(staged)
+	var normalized:=_native_materialize(value)
+	if normalized.is_empty() or not Codec.same(normalized.value,value): return {}
+	var draft:=EquipmentBase.local_draft(normalized.value)
+	if draft==null: return {}
+	var head: Dictionary=normalized.value.head
+	if head.pages.size()!=source.pages.size()+1 or head.pages.back()!=BaseArchive._hash(staged.page): return {}
+	for i: int in source.pages.size():
+		if BaseArchive._hash(source.pages[i])!=head.pages[i]: return {}
+	var current:=_installed_dugout_d1_source()
+	if current.is_empty() or current.get("bytes")!=expected or current.get("pages")!=source.pages or not _matches(expected): return {}
+	saving=true
+	var outcome:=_write_exact_result(normalized.bytes,expected,true) if _keep_installed_dugout_d1_page(staged.page) and _matches(expected) else "not_renamed"
+	saving=false
+	if outcome in ["saved","renamed_unverified"]: _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	_installed_equipment_bound=normalized.bytes.duplicate()
+	return {"outcome":outcome,"view":_installed_equipment_view(normalized.bytes,normalized.value,draft)}
+
 # The exact admitted CP463 result is the only writer for this bridge.
 # A settled score alone does not award or expose Earnings.
 static func start_installed_equipment_successor(app: Variant, expected: PackedByteArray,equipment_d1: bool=false) -> Dictionary:
@@ -7377,6 +7408,10 @@ static func _installed_equipment_view(body: PackedByteArray,value: Dictionary,dr
 		"cpu_total":total,"can_play":not held and not EquipmentBase.play_slot(draft).is_empty(),
 		"stage":EquipmentBase.play_slot(draft),"can_shop":paid and EquipmentBase.shop_window(draft,_installed_named_witness(value)),
 		"more_cpu":more,"finish":EquipmentBase.finish(draft)}
+	if not named and prefix=="equipment" and paid and not held and draft.phase==SeasonState.Phase.COMPLETE \
+			and value.head.get("ordinal",ClubCareer.MAX_RUNS)<ClubCareer.MAX_RUNS \
+			and view.finish in ["missed","semifinal_exit","final_runner_up"]:
+		view.equipment_base_retry_available=true
 	# Expose only banked discoveries from the exact admitted save.
 	if prefix in ["equipment","equipment_d1","earnings"]:
 		var bank: Dictionary=value.aggregate

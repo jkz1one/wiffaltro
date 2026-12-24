@@ -1169,6 +1169,8 @@ func installed_dugout_d1_available() -> bool:
 # Later genuine Dugout title path remains guarded until actual Equipment
 # entry, paid gameplay and onward routing are qualified.
 const INSTALLED_EQUIPMENT_RETRY_ORIGIN_ENABLED: bool=false
+# Enable only after actual loss close, payout and fresh-process verification.
+const INSTALLED_EQUIPMENT_BASE_RETRY_ENABLED: bool=false
 
 func installed_equipment_base_available() -> bool:
 	return _installed_dugout_title_ready() and (career_owner.current_ordinal()==1 or \
@@ -2006,6 +2008,22 @@ func request_installed_equipment() -> void:
 	_lifecycle_owner=career_owner; _lifecycle_season=season; _lifecycle_bytes=saved_bytes.duplicate()
 	_lifecycle_dialog.title="Start Equipment Base?"
 	_lifecycle_dialog.dialog_text="Start a new four-player draft. Your Dugout championship and Club Credits carry over. Season Cash starts over."
+	_lifecycle_dialog.popup_centered(Vector2i(640,240))
+	_lifecycle_dialog.get_cancel_button().grab_focus()
+
+func _equipment_base_retry_ready(expected: PackedByteArray) -> bool:
+	return INSTALLED_EQUIPMENT_BASE_RETRY_ENABLED and not _busy and not installed_dugout_d1_reading() \
+		and _lifecycle_action.is_empty() and installed_dugout_d1_draft.get("state")=="equipment_paid" \
+		and installed_dugout_d1_draft.get("equipment_base_retry_available",false) and saved_bytes==expected \
+		and career_owner==null and season==null and not is_instance_valid(lab) \
+		and menu!=null and menu.visible and menu.page=="home"
+
+func request_equipment_base_retry(expected: PackedByteArray) -> void:
+	if not _equipment_base_retry_ready(expected): return
+	_lifecycle_action="installed_equipment_base_retry"
+	_lifecycle_bytes=expected.duplicate()
+	_lifecycle_dialog.title="Close this Equipment season and draft again?"
+	_lifecycle_dialog.dialog_text="Keep the completed season and bank its Club Credits once. Start another Equipment Base season with a new four-player draft and fresh Season Cash. No championship is awarded."
 	_lifecycle_dialog.popup_centered(Vector2i(640,240))
 	_lifecycle_dialog.get_cancel_button().grab_focus()
 
@@ -6218,6 +6236,21 @@ func _confirm_lifecycle() -> void:
 		_busy=false
 		if view.is_empty(): notice="The next draft was not confirmed. Use Continue to check the saved season."
 		else: _open_installed_dugout_d1(view)
+		show_season()
+		return
+	if action=="installed_equipment_base_retry":
+		var before:=_lifecycle_bytes.duplicate()
+		_cancel_lifecycle()
+		if not _equipment_base_retry_ready(before): return
+		_busy=true
+		var result:=Store.start_installed_equipment_base_retry(self,before)
+		_busy=false
+		match result.get("outcome",""):
+			"saved": _open_installed_dugout_d1(result.view)
+			"renamed_unverified":
+				_open_installed_dugout_d1({})
+				notice="The next Equipment season needs verification. Use Continue before playing."
+			_: notice="The next Equipment draft was not confirmed. Use Continue to inspect your saved season."
 		show_season()
 		return
 	if action=="installed_equipment_d1_retry":

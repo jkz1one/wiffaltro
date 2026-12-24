@@ -413,3 +413,15 @@ descriptor probe passed legacy/retry shape, wrong source kind/league,
 impossible shop shape and null terminal refusal, and five assembly tests
 passed. This increment is projection only, no public close/next-season
 control yet and no claim of actual installed loss or retry.
+
+**Guarded normal menu wiring:** the Equipment Base loss continuation now
+has an explicit confirmation ("Close this Equipment season and draft
+again?") with Cancel as default. The native Store rechecks the exact
+admitted Equipment revision and prior ordered pages, appends the
+rederived terminal page, then atomically banks the award and saves the
+fresh draft. A stale action cannot reapply it; an unverified rename
+requires Continue rather than pretending the old save is unchanged.
+The new menu control remains disabled in stock source until actual native
+loss, award-once, draft and cold qualification. Proper source scene
+compiled and guarded descriptor/null-writer probe passed. No gameplay
+or visual claim, and no new save was produced during these checks.
