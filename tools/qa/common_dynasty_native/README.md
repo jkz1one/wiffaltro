@@ -507,3 +507,16 @@ its immediate post-transaction timing has not yet been measured natively.
 The original current-rule runner-up, new draft and historic old-rules
 champion remain separate. Old CP463 has a different gameplay catalog and
 is not a valid current-rules title proof.
+
+The separate actual championship-game input case reused the verified
+semifinal in a disposable isolated profile, leaving the original runner-up
+and next-draft saves intact. Normal keyboard pitcher selection chose Shiloh
+Dean; the actual first release and subsequent pitching records confirmed the
+choice. Same rules, roster, game seed and prior paid history; final result
+was 2–10 (club loss), with normal 12 Cash paid once and all 33 results
+preserved. Neither actual runner-up is a championship and no more finalist
+rerolls are warranted. The current-rules title-win successor case remains
+open. The two normal Equipment Base entry/retry gates are now enabled for
+the actual verified earned-entry, full-season, Shop and loss/redraft path;
+their code matches the isolated qualified gates. This does not enable the
+separate unverified D1 playoff-loss gate or claim a current championship.
