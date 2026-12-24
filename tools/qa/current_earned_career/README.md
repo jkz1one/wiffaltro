@@ -90,3 +90,17 @@ including any exact required immutable archive member in the private
 backup. Do not include local cache keys or caches. Subsequent stages use
 the retry-prefixed witness labels and verified ordinal/seed. This is a
 compiled QA path, not proof of a retry title or D1 entry.
+
+## Resume timing diagnostics
+
+The disposable progress driver now emits separate monotonic elapsed times for
+the normal Continue action through verified owner, managed gameplay and
+managed-score save, each saved-round action dispatch, and each corresponding
+committed revision. These timings include real validation performed in those
+actions, not the external backup wait. CPU revision times still include
+simulation and writing together, and the fixed-frame headless run is not a
+player-facing Mac speed measurement. Run the existing no-argument guarded
+launcher with line-buffered output (e.g. stdbuf -oL -eL) to preserve diagnostic
+markers if the cloud session is interrupted. Resume only a verified exact
+paid or held witness. No production source, rules, save schema or validation
+is changed.
