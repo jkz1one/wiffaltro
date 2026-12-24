@@ -23094,11 +23094,29 @@ static func _has_earned_external_checkpoint(expected: PackedByteArray,pins: Pack
 		==EARNED_EXTERNAL_CHECKPOINT_MARKER.to_utf8_buffer()
 
 
+# The strict Equipment verifier authenticates the complete canonical current
+# revision, not just champion results. Reuse that proof for any structurally
+# admitted Equipment state while every ordered predecessor remains exact.
+# Cache publication still requires the existing verified bound revision.
+static func _equipment_base_verified_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+	var value: Variant=source.get("equipment")
+	if not EquipmentBase._draft_shape(value) or not source.get("pages") is Array: return PackedStringArray()
+	var head:=BaseArchive._head(BaseArchive._wire(value.head))
+	if head.is_empty() or head.kind!=BaseArchive.HEAD or head.pages.is_empty() \
+			or source.pages.size()!=head.pages.size() or source.get("pin")!=head.pages.back() \
+			or value.offer.page_sha256!=head.pages.back() or value.offer.head_sha256!=BaseArchive._hash(BaseArchive._wire(head)):
+		return PackedStringArray()
+	for i: int in head.pages.size():
+		var page: Variant=source.pages[i]
+		if not page is PackedByteArray or page.is_empty() or BaseArchive._hash(page)!=head.pages[i]: return PackedStringArray()
+	return PackedStringArray(head.pages)
+
+
 static func _earned_external_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	if OS.get_name()!="Linux": return PackedStringArray()
 	var draft_pins:=_earned_named_draft_checkpoint_pins(source)
 	if not draft_pins.is_empty(): return draft_pins
-	if source.has("equipment"): return _equipment_base_champion_checkpoint_pins(source)
+	if source.has("equipment"): return _equipment_base_verified_checkpoint_pins(source)
 	if not source.has("named_base"): return PackedStringArray()
 	var value: Dictionary=source.named_base
 	if EarnedNamedBase.target(value)!="earnings": return PackedStringArray()
@@ -23189,7 +23207,7 @@ static func _open_earned_external_checkpoint(expected: PackedByteArray,source: D
 	if not _has_earned_external_checkpoint(expected,pins): return {}
 	var equipment: bool=source.has("equipment")
 	var draft:=EquipmentBase.local_draft(source.equipment,true) if equipment else EarnedNamedBase.local_draft(source.named_base,true)
-	if draft==null or (equipment and EquipmentBase.finish(draft)!="final_champion") or not _matches(expected): return {}
+	if draft==null or not _matches(expected): return {}
 	var current:=_installed_dugout_d1_source()
 	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _earned_external_checkpoint_pins(current)!=pins: return {}
 	var view:=_installed_equipment_view(expected,source.equipment,draft) if equipment else _installed_named_base_view(expected,source.named_base,draft)
