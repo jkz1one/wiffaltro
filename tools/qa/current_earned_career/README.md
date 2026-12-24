@@ -158,3 +158,13 @@ conversion, parent candidate construction, native page replay, title replay
 and capture, logging only differing field names and timings. No diagnostic
 output is admissible by the writer and neither slot is changed. It is not a
 substitute for normal earned confirmation or a cold D1 reopen.
+
+Diagnostic of the genuine second-season title found the earlier native
+predecessor replay and parent candidate both succeeded, while the title
+replay selected the first-installed Base lineup dialect. That dialect
+requires target run one and rejects the Common retry birth. The candidate
+fix routes only the later installed title through the existing exact
+forward predecessor replay, explicitly requiring a completed managed
+championship before and after replay, the exact Close, 12 managed games
+and all 33 results; first-season and legacy title replay are unchanged.
+Normal installed D1 confirmation and cold reopen still have to pass.
