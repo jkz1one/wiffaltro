@@ -9883,6 +9883,9 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 		return {"bytes":expected.duplicate(),"tier":source.tier,"picks":draft.picks.duplicate(),"offers":draft.offers(),
 			"credits":int(source.current.common.aggregate.currency),"cash":draft.cash(),"state":d2_state,"closed":source.closed,
 			"close_available":not source.closed and not close_d2.is_empty(),"completion":completion_d2,
+			"retry_fitted_available":source.closed and close_d2 in ["missed","semifinal","runner_up"] \
+				and source.current.common.aggregate.titles.get("dugout:%d"%(int(source.tier)-1),false) \
+				and not source.current.common.aggregate.titles.get("dugout:%d"%int(source.tier),false),
 			"d3_title_banked":source.tier==3 and source.closed and close_d2=="champion" and completion_d2.get("finish")=="champion" \
 				and source.current.common.aggregate.titles.get("dugout:3")==true \
 				and preload("res://src/gameplay/season/league_unlocks.gd").from_titles(source.current.common.aggregate.titles).has("dynasty"),
@@ -24012,17 +24015,20 @@ static func write_installed_dugout_d1_retry(app: Variant) -> Dictionary:
 	return installed_dugout_d1_view(body)
 
 
-static func write_installed_dugout_d2_birth(app: Variant) -> Dictionary:
+static func write_installed_dugout_d2_birth(app: Variant,retry: bool=false) -> Dictionary:
 	if not _installed_dugout_d1_shop_app(app) or app.season!=null: return {}
 	var expected: PackedByteArray=app.saved_bytes
 	var source:=_bound_installed_dugout_d1(expected)
 	if source.is_empty() or not source.closed or source.tier not in [1,2,3] or not source.dynasty.is_empty(): return {}
-	var tier: int=int(source.tier)+1
-	if not app.installed_dugout_d1_draft.get("start_d%d_available"%tier,false): return {}
+	var tier: int=int(source.tier) if retry else int(source.tier)+1
+	if retry:
+		if tier not in [2,3] or not app.installed_dugout_d1_draft.get("retry_fitted_available",false): return {}
+	elif not app.installed_dugout_d1_draft.get("start_d%d_available"%tier,false): return {}
 	var session: SeasonState=_installed_dugout_d1_bound.draft
 	var earned: Script=preload("earned_dugout_d2.gd")
 	var staged: Dictionary
-	if tier==4: staged=earned.prepare_d4(source.current,source.head,session)
+	if retry: staged=earned.prepare_retry(source.current,source.head,session,tier)
+	elif tier==4: staged=earned.prepare_d4(source.current,source.head,session)
 	elif tier==3: staged=earned.prepare_d3(source.current,source.head,session)
 	else: staged=earned.prepare_next(source.current,source.head,session)
 	if staged.is_empty(): return {}
