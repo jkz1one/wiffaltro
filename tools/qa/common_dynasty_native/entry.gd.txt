@@ -95,7 +95,7 @@ func _qa_launch() -> void:
 	if rq is Dictionary and rq.get("mode") in ["equipment-retry-birth","equipment-retry-resume","equipment-retry-cold","equipment-retry-shop","equipment-retry-shop-cold","equipment-retry-campaign","equipment-retry-final-alt"]:
 		await _qa_equipment_retry_launch(rq)
 		return
-	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","late-settle-parity","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","workshop-season2-gear-buy","workshop-season2-gear-sale","workshop-season2-gear-cold","scramble-common-birth","scramble-common-play","scramble-common-cold","scramble-common-gate","scramble-common-shop","scramble-common-shop-cold","scramble-common-pack","scramble-common-pack-resume","scramble-common-pack-cold","scramble-common-pack-field","scramble-scorecard-held","scramble-scorecard-paid","scramble-scorecard-paid-shop","doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold","doubleheader-common-nextpair","doubleheader-common-nextpair-cold"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","workshop-season2-gear-buy","workshop-season2-gear-sale","workshop-season2-gear-cold","cache-negative"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
+	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","late-settle-parity","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","workshop-season2-gear-buy","workshop-season2-gear-sale","workshop-season2-gear-cold","scramble-common-birth","scramble-common-play","scramble-common-cold","scramble-common-gate","scramble-common-shop","scramble-common-shop-cold","scramble-common-pack","scramble-common-pack-resume","scramble-common-pack-cold","scramble-common-pack-field","scramble-scorecard-held","scramble-scorecard-paid","scramble-scorecard-paid-shop","doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold","doubleheader-common-nextpair","doubleheader-common-nextpair-cold","doubleheader-pair-card"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","workshop-season2-gear-buy","workshop-season2-gear-sale","workshop-season2-gear-cold","cache-negative"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
 	var before:=_qa_pair()
 	var pages:=_qa_pages()
 	if rq.mode=="cache-negative":
@@ -129,7 +129,7 @@ func _qa_launch() -> void:
 	if rq.mode in ["scramble-scorecard-held","scramble-scorecard-paid","scramble-scorecard-paid-shop"]:
 		await _qa_scramble_scorecard(app,rq,before,pages)
 		return
-	if rq.mode in ["doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold","doubleheader-common-nextpair","doubleheader-common-nextpair-cold"]:
+	if rq.mode in ["doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold","doubleheader-common-nextpair","doubleheader-common-nextpair-cold","doubleheader-pair-card"]:
 		await _qa_common_doubleheader(app,rq,before,pages)
 		return
 	if rq.mode in ["scramble-common-birth","scramble-common-play","scramble-common-cold","scramble-common-gate","scramble-common-shop","scramble-common-shop-cold","scramble-common-pack","scramble-common-pack-resume","scramble-common-pack-cold","scramble-common-pack-field"]:
@@ -1730,6 +1730,40 @@ func _qa_doubleheader_checkpoint(app: Variant,rq: Dictionary,label: String) -> b
 		await get_tree().process_frame
 	return _qa_check(false,"independently verified Doubleheader backup required")
 
+# Actual read-only UI proof on the already paid third leg of a real Career.
+func _qa_doubleheader_pair_card(app: Variant,rq: Dictionary,before: Array[String],pages: Dictionary) -> void:
+	var view: Dictionary=app.installed_dugout_d1_draft
+	var card: Dictionary=view.get("doubleheader_pair_card",{})
+	if not _qa_check(card.get("pair")==2 and card.get("round")==3 and card.get("ordinal")==12 and card.get("cash")==rq.cash and card.get("credits")==rq.credits and card.get("legs",[]).size()==2,"actual pair and separate budgets"): return
+	if not _qa_check(card.legs[0].matches.size()==3 and card.legs[1].matches.size()==3,"actual six named fixtures"): return
+	for leg: int in range(2):
+		for row: Dictionary in card.legs[leg].matches:
+			if not _qa_check(not str(row.away).is_empty() and not str(row.home).is_empty(),"actual named teams"): return
+			if leg==0:
+				var score: Array=[]
+				for saved: Array in rq.current_scores:
+					if int(saved[0])==row.id: score=saved.slice(1,3);break
+				if not _qa_check(not score.is_empty() and QAStore.Codec.same(row.score,score) and row.status=="PAID","actual third-leg score and paid status"): return
+			else:
+				if not _qa_check(row.score.is_empty() and row.status=="UPCOMING","return leg unplayed"): return
+	if not _qa_check(card.get("carry_ready",false) and card.get("carry",[]).size()==4,"exact paid predecessor carry, not a forecast"): return
+	var ids: Array=[]
+	var nonzero: int=0
+	for row: Dictionary in card.carry:
+		ids.append(row.id)
+		if float(row.load)>0.0: nonzero+=1
+		if not _qa_check(float(row.load)>=0.0 and not str(row.name).is_empty(),"actual player-identity carry value"): return
+	var picked: Array=rq.picks.duplicate()
+	ids.sort();picked.sort()
+	if not _qa_check(QAStore.Codec.same(ids,picked) and nonzero>0,"actual roster carry and workload retained"): return
+	var panel: PanelContainer=app.menu.find_child("DoubleheaderPairCard",true,false)
+	var action:=_qa_button(app,"PLAY PAIR 2, GAME 2")
+	if not _qa_check(is_instance_valid(panel) and action!=null and action.get_index()<panel.get_index() and panel.find_child("SeasonCash",true,false).text=="SEASON CASH  54" and panel.find_child("ClubCredits",true,false).text=="CLUB CREDITS  1589","actual visible pair with next play first and exact wallets"): return
+	var focus: StyleBoxFlat=action.get_theme_stylebox("focus")
+	if not _qa_check(focus.border_color==ClubhouseTheme.INK and _qa_pair()==before and _qa_pages()==pages,"primary focus and exact save unchanged"): return
+	print("COMMON_DOUBLEHEADER_PAIR_CARD_NATIVE_PASS pair=",card.pair," cash=",card.cash," carry_players=",ids.size()," nonzero=",nonzero," visual_render=false")
+	get_tree().quit()
+
 func _qa_common_doubleheader(app: Variant,rq: Dictionary,before: Array[String],pages: Dictionary) -> void:
 	if rq.mode in ["doubleheader-common-birth","doubleheader-common-gate"]:
 		if not _qa_check(app.career_owner!=null and app.season!=null and app.career_owner.lifecycle_status()=="closed" and QAStore.Codec.same(_qa_score_rows(app.season),rq.scores) and QAStore.Codec.same(app.career_owner.common.aggregate.titles,rq.titles) and app.career_owner.common.aggregate.currency==1589 and app.installed_common_doubleheader_available() and _qa_pair()==before and _qa_pages()==pages,"actual tier-1 Common title available for Doubleheader"):return
@@ -1751,12 +1785,15 @@ func _qa_common_doubleheader(app: Variant,rq: Dictionary,before: Array[String],p
 		if not await _qa_doubleheader_checkpoint(app,rq,"doubleheader-common-born"):return
 	else:
 		if not _qa_check(not _qa_doubleheader_source(app,rq).is_empty() and _qa_pair()==before and app.installed_dugout_d1_draft.cash==rq.cash and QAStore.Codec.same(app.installed_dugout_d1_draft.picks,rq.picks),"exact Common Doubleheader reopen"):return
-		if rq.mode in ["doubleheader-common-cold","doubleheader-common-nextpair-cold"]:
+		if rq.mode in ["doubleheader-common-cold","doubleheader-common-nextpair-cold","doubleheader-pair-card"]:
 			var view: Dictionary=app.installed_dugout_d1_draft
 			var rows: Array=[]
 			for row: Dictionary in view.results:rows.append([int(row.id),int(row.away_runs),int(row.home_runs)])
-			var second: bool=rq.mode=="doubleheader-common-nextpair-cold"
+			var second: bool=rq.mode in ["doubleheader-common-nextpair-cold","doubleheader-pair-card"]
 			if not _qa_check(view.state=="doubleheader_paid" and rows.size()==(9 if second else 6) and QAStore.Codec.same(rows,rq.current_scores) and _qa_button(app,"PLAY PAIR 2, GAME 2" if second else "PLAY PAIR 2, GAME 1")!=null,"exact paid Common pair and actual next game ready"):return
+			if rq.mode=="doubleheader-pair-card":
+				_qa_doubleheader_pair_card(app,rq,before,pages)
+				return
 			print("COMMON_DOUBLEHEADER_NEXT_PAIR_COLD_PASS" if second else "COMMON_DOUBLEHEADER_COLD_PASS");get_tree().quit();return
 	var v: Dictionary=app.installed_dugout_d1_draft
 	if v.picks.size()<4:
