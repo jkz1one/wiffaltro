@@ -2954,18 +2954,25 @@ static func stage_doubleheader(source: Dictionary,season: SeasonState,previous: 
 		"current":current,"aggregate":common.aggregate.duplicate(true),"receipt":close.receipt.duplicate(true)}
 	return {"value":value,"draft":draft,"page":linked.page}
 
-# A banked inaugural miss or a banked managed final can repeat Base.
+# A banked Base finish can repeat, including subsequent losses.
 # The original authenticated finish is replayed; this never grants a title.
 static func doubleheader_base_retry_available(source: Dictionary) -> bool:
-	return target(source)=="doubleheader" and not doubleheader_base_retry(source) \
-		and (source.has("cpu_close") or (source.has("club_managed_final_paid") \
+	return target(source)=="doubleheader" and not doubleheader_d1(source) \
+		and (source.has("cpu_close") or (source.has("club_cpu_final") \
+		and source.get("club_close",{}).get("receipt",{}).get("finish")=="semifinal") \
+		or (source.has("club_managed_final_paid") \
 		and source.get("club_close",{}).get("receipt",{}).get("finish") in ["champion","runner_up"]))
 
 static func stage_doubleheader_base_retry(source: Dictionary,source_session: SeasonState) -> Dictionary:
 	if not _route_value(source) or not doubleheader_base_retry_available(source) or source_session==null: return {}
 	if not Archive.C.same(Archive._owner().Adapter.Ordinary._capture_structural(source_session),source.current): return {}
 	var managed: bool=source.has("club_close")
-	var terminal: SeasonState=_club_managed_paid_terminal(source_session,source).get("candidate") if managed else source_session
+	var terminal: SeasonState=source_session
+	if managed:
+		if source.has("club_cpu_final"):
+			terminal=Paired._earned_club_cpu_final_result(_club_cpu_final_projection(source_session,source),source.club_cpu_final).get("candidate")
+		else:
+			terminal=_club_managed_paid_terminal(source_session,source).get("candidate")
 	if terminal==null or terminal.career==null or terminal.phase!=SeasonState.Phase.COMPLETE: return {}
 	var prior:=Archive._head(Archive._wire(source.head))
 	var old_basis: Dictionary=terminal.career.start_basis
@@ -2976,7 +2983,11 @@ static func stage_doubleheader_base_retry(source: Dictionary,source_session: Sea
 			or prior.pages.size()<2 or terminal.round_index!=PAIRED_PAID_LIMIT or terminal.results.size()!=33 \
 			or not Progress.valid(bank) or bank.closed!=ordinal or ordinal>=ClubCareer.MAX_RUNS \
 			or Life.digest(bank)!=closed.aggregate_sha256: return {}
-	var exact_close:=_club_managed_close_from_terminal(source,terminal) if managed else cpu_close_record(source,terminal)
+	var exact_close: Dictionary
+	if managed:
+		exact_close=_club_cpu_close_record_from_terminal(source,terminal) if source.has("club_cpu_final") else _club_managed_close_from_terminal(source,terminal)
+	else:
+		exact_close=cpu_close_record(source,terminal)
 	if exact_close.is_empty() or not Archive.C.same(exact_close,closed): return {}
 	var record: Dictionary=closed.duplicate()
 	record.erase("aggregate")
@@ -4099,7 +4110,7 @@ static func _club_cpu_close_record_from_terminal(value: Dictionary,session: Seas
 	if not Paired._earned_club_cpu_final_close_scope(session) or not value.get("aggregate") is Dictionary: return {}
 	var basis: Dictionary=session.career.start_basis
 	var tier: int=1 if doubleheader_d1(value) else 0
-	var ordinal: int=4 if tier==1 else 3
+	var ordinal: int=int(basis.ordinal)
 	var id: String="%s:%d:close"%[basis.get("lineage",""),ordinal]
 	if Life.digest(value.aggregate)!=basis.get("common_sha256"): return {}
 	var folded:=Progress.fold_installed_doubleheader_d1_qualified(value.aggregate,session,id,false) if tier==1 else Progress.fold_installed_doubleheader_qualified_loss(value.aggregate,session,id)
@@ -4125,7 +4136,7 @@ static func _club_managed_close_from_terminal(value: Dictionary,session: SeasonS
 	if not Paired._earned_club_managed_final_close_scope(session) or not value.get("aggregate") is Dictionary: return {}
 	var basis: Dictionary=session.career.start_basis
 	var tier: int=1 if doubleheader_d1(value) else 0
-	var ordinal: int=4 if tier==1 else 3
+	var ordinal: int=int(basis.ordinal)
 	var id: String="%s:%d:close"%[basis.get("lineage",""),ordinal]
 	if Life.digest(value.aggregate)!=basis.get("common_sha256"): return {}
 	var folded:=Progress.fold_installed_doubleheader_d1_qualified(value.aggregate,session,id,true) if tier==1 else Progress.fold_installed_doubleheader_managed_final(value.aggregate,session,id)
@@ -4143,6 +4154,15 @@ static func _club_managed_close_from_terminal(value: Dictionary,session: SeasonS
 
 static func _cpu_close_shape(close: Variant) -> bool:
 	return _cpu_close_shape_for(close,"missed")
+
+# The actual authenticated head carries the career ordinal. The historical
+# two-page diagnostic above retains its original narrow shape.
+static func _paired_close_shape(value: Dictionary,close: Variant,finish: String,tier: int=0) -> bool:
+	var count: int=page_ids(value).size()
+	if count<2+tier or count>=ClubCareer.MAX_RUNS or not value.get("head") is Dictionary: return false
+	var head:=Archive._head(Archive._wire(value.head))
+	return not head.is_empty() and head.ordinal==count+1 and head.pages==page_ids(value) \
+		and _cpu_close_shape_for(close,finish,count+1,tier) and close.id.split(":")[2]==str(count+1)
 
 static func _cpu_close_shape_for(close: Variant,finish: String,ordinal: int=3,tier: int=0) -> bool:
 	return Archive.C.keys(close,["id","ordinal","reason","league","tier","session_sha256","aggregate_sha256","aggregate","receipt"]) \
@@ -4269,7 +4289,7 @@ static func _append_d1_club_postseason_fields(value: Dictionary,fields: Array) -
 		if fields.has("club_managed_final_paid"):
 			finish="champion" if value.club_managed_final_paid.club_won else "runner_up"
 		elif not fields.has("club_cpu_final"): return false
-		if not _cpu_close_shape_for(value.club_close,finish,4,1) or not Progress.valid(value.club_close.aggregate): return false
+		if not _paired_close_shape(value,value.club_close,finish,1) or not Progress.valid(value.club_close.aggregate): return false
 		fields.append("club_close")
 	return true
 
@@ -4311,7 +4331,7 @@ static func _route_value(value: Variant) -> bool:
 			d1_fields.append("cpu_playoffs")
 		if value.has("cpu_close"):
 			var close: Variant=value.cpu_close
-			if value.get("cpu_playoffs",[]).size()!=3 or not _cpu_close_shape_for(close,"missed",4,1): return false
+			if value.get("cpu_playoffs",[]).size()!=3 or not _paired_close_shape(value,close,"missed",1): return false
 			d1_fields.append("cpu_close")
 		if value.has("club_semifinal"):
 			if d1_fields.has("cpu_playoffs") or d1_fields.has("cpu_close") \
@@ -4351,7 +4371,7 @@ static func _route_value(value: Variant) -> bool:
 			if not value.cpu_playoffs[i] is Dictionary or not Paired._bound_report(value.cpu_playoffs[i],30+i): return false
 		fields.append("cpu_playoffs")
 	if value.has("cpu_close"):
-		if not fields.has("cpu_playoffs") or value.cpu_playoffs.size()!=3 or not _cpu_close_shape(value.cpu_close): return false
+		if not fields.has("cpu_playoffs") or value.cpu_playoffs.size()!=3 or not _paired_close_shape(value,value.cpu_close,"missed"): return false
 		fields.append("cpu_close")
 	if value.has("club_semifinal"):
 		if target(value)!="doubleheader" or not value.has("rounds") or value.rounds.size()!=PAIRED_PAID_LIMIT \
@@ -4380,7 +4400,7 @@ static func _route_value(value: Variant) -> bool:
 		if fields.has("club_managed_final_paid"):
 			finish="champion" if value.club_managed_final_paid.club_won else "runner_up"
 		elif not fields.has("club_cpu_final"): return false
-		if not _cpu_close_shape_for(value.club_close,finish) or not Progress.valid(value.club_close.aggregate): return false
+		if not _paired_close_shape(value,value.club_close,finish) or not Progress.valid(value.club_close.aggregate): return false
 		fields.append("club_close")
 	return Archive.C.keys(value,fields) \
 		and value.kind==KIND and Archive.C.whole(value.version,1,1) and value.head is Dictionary \
@@ -4408,7 +4428,7 @@ static func _local_draft(value: Variant,live: bool,verified_current: bool) -> Se
 	var finish: Variant=value.receipt.get("finish")
 	if earnings_retry:
 		if finish not in ["missed","semifinal","runner_up","champion"]: return null
-	elif (paired_retry and finish not in ["missed","runner_up","champion"]) \
+	elif (paired_retry and finish not in ["missed","semifinal","runner_up","champion"]) \
 			or (not paired_retry and finish!=("missed" if retry else "champion")): return null
 	var goal:=target(value)
 	var closed: int=page_ids(value).size()
@@ -4418,7 +4438,7 @@ static func _local_draft(value: Variant,live: bool,verified_current: bool) -> Se
 	if equipment_source_goal(goal): titles["equipment:0"]=true
 	else: titles["dugout:1"]=true
 	if goal=="scramble": titles["dugout:2"]=true
-	if paired_retry and finish=="champion": titles["doubleheader:0"]=true
+	if paired_retry and (finish=="champion" or value.aggregate.titles.get("doubleheader:0",false)): titles["doubleheader:0"]=true
 	if promoted_earnings:
 		for required: int in range(named_earnings_tier):
 			titles["earnings:%d"%required]=true
