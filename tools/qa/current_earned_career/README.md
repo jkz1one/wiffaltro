@@ -238,3 +238,11 @@ bank exactly once and expose only actually earned D2/Doubleheader entry.
 Pause at every real held/CPU/paid/closed checkpoint. Resume the latest
 backed `d1-post-r10-*`, `d1-post-semi-*`, `d1-post-final-*` or
 `d1-post-closed`; closed mode is a read-only full process reopen.
+
+A current earned D1 loss at absolute career ordinal 3 exposed a real
+Close refusal: the stock ClubSeasonRecord receipt versions the difficulty
+(`tier + 1`), not the absolute career ordinal. The reducer must compare
+the tier version while retaining exact ordinal/close ID and native
+paid-terminal checks. Read-only actual fold is checked before confirmation;
+verify the correct finish, one-time award and absence of unearned unlocks
+through the normal native Close control.
