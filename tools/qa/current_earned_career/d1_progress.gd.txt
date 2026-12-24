@@ -93,6 +93,9 @@ func run() -> void:
 		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(MARKER)=="generated disposable current earned QA\n" \
 		and not FileAccess.file_exists(Store.PATH),"isolated native generated Career"):return
 	var label:=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME")
+	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_CAMPAIGN")=="1":
+		await regular_resume(label)
+		return
 	if not check(label in ["d1-retry-birth","d1-retry-ready","d1-retry-held","d1-retry-cpu1","d1-retry-cpu2","d1-retry-paid"],"explicit native checkpoint"):return
 	var path: String="user://qa-current-earned-%s.json"%label
 	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -216,3 +219,170 @@ func settle(app: Variant,managed: Array) -> void:
 	if not await checkpoint(app,"d1-retry-paid",managed):return
 	print("CURRENT_D1_OPENER_PAID_PASS")
 	get_tree().quit()
+
+# The existing normal regular-round route carries the earned D1 roster and
+# all actual earlier score/reward history through Rounds 2–9. The last
+# regular date has separate bracket rules and is not forced through this lane.
+func regular_scores(s: SeasonState) -> Array:
+	var result: Array=[]
+	for row: Dictionary in s.results: result.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	return result
+func regular_exact(app: Variant,paid: int,prior: Array,cash: int,state: String,count: int,managed: Array=[]) -> bool:
+	var s: SeasonState=Store._installed_dugout_d1_bound.get("draft")
+	var v: Dictionary=app.installed_dugout_d1_draft
+	if s==null or s.phase!=SeasonState.Phase.REGULAR or s.round_index!=paid or s.cash()!=cash \
+		or s.results.size()!=3*paid or s.player_results.size()!=paid or s.physical.reports.size()!=2*paid \
+		or not Store.Codec.same(s.picks,roster) or not Store.Codec.same(s.league_rules,LeagueRules.capture_tier("dugout",1)) \
+		or not Store.Codec.same(regular_scores(s),prior) or not Store.Owner.Common._starter_dugout_rewards_match(s) \
+		or v.get("state")!=state or v.get("credits")!=283 or v.get("tier")!=1 or int(v.get("cpu_reports",-1))!=count \
+		or not history(app):return false
+	for id: int in range(3*paid):
+		if id%3==0:
+			if not Store.Codec.same(s.player_results[id/3],s.results[id]):return false
+		else:
+			if int(s.physical.reports[2*(id/3)+id%3-1].get("fixture",-1))!=id:return false
+	if state=="paid":return s.physical.pending.is_empty()
+	var pending:=s.physical.pending
+	return state=="unpaid" and pending.get("reports",[]).size()==count and pending.get("human",[]).size()==13 \
+		and Store.Codec.same(pending.human.slice(0,3),[paid*3,managed[0],managed[1]])
+
+func regular_pause(app: Variant,label: String,managed: Array) -> bool:
+	var s: SeasonState=Store._installed_dugout_d1_bound.draft
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var old:=pair()
+	var path: String="user://qa-current-earned-%s.json"%label
+	var ack: String="user://qa-current-earned-%s.backed"%label
+	if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack) and history(app),"new exact regular checkpoint"):return false
+	var f:=FileAccess.open(path,FileAccess.WRITE)
+	if not check(f!=null,"regular witness writable"):return false
+	f.store_string(JSON.stringify({"pair":old,"state":v.state,"picks":roster,"credits":v.credits,"cash":v.cash,"tier":v.tier,"round_index":s.round_index,"reports":v.get("cpu_reports",0),"scores":regular_scores(s),"managed":managed,"history":Array(pins)}))
+	f.close()
+	var digest:=FileAccess.get_sha256(path)
+	print("CURRENT_D1_REGULAR_AWAIT_BACKUP ",label," ",digest)
+	var deadline:=Time.get_ticks_msec()+1200000
+	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
+		OS.delay_msec(100)
+		await get_tree().process_frame
+	return check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==old and history(app),"exact backed regular checkpoint")
+
+func regular_resume(label: String) -> void:
+	var valid:=label=="d1-retry-paid"
+	for i: int in range(2,10):
+		if label in ["d1-regular-r%d-held"%i,"d1-regular-r%d-cpu1"%i,"d1-regular-r%d-cpu2"%i,"d1-regular-r%d-paid"%i]:valid=true
+	if not check(valid,"explicit regular qualification checkpoint"):return
+	var path: String="user://qa-current-earned-%s.json"%label
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(expected is Dictionary and Store.Codec.same(expected.pair,pair()) and expected.credits==283 \
+		and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact backed regular checkpoint"):return
+	var app: Variant=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=button(app,"CONTINUE SAVED CAREER")
+	if not check(resume!=null,"actual saved Career Continue"):return
+	var clock:=Time.get_ticks_msec()
+	var frozen:=pair()
+	resume.pressed.emit()
+	var strict: bool=app.installed_dugout_d1_reading()
+	if not check(await idle(app,740000) and pair()==frozen,"exact regular Continue"):return
+	var source:=Store._installed_dugout_d1_source()
+	pins=Store._dugout_d1_pregame_pages(source,app.saved_bytes)
+	roster=expected.picks
+	var index: int=int(expected.get("round_index",1))
+	var prior: Array=expected.scores
+	var managed: Array=expected.managed
+	var cash: int=int(expected.cash)
+	if not check(pins.size()==2 and pins==PackedStringArray(expected.history) and regular_exact(app,index,prior,cash,expected.state,int(expected.reports),managed),"exact genuine regular history reopened"):return
+	print("CURRENT_D1_REGULAR_CONTINUE_MS ",Time.get_ticks_msec()-clock," strict=",strict)
+	if expected.state=="unpaid":
+		if not await regular_settle(app,index,prior,cash,managed):return
+	while Store._installed_dugout_d1_bound.draft.round_index<9:
+		var s: SeasonState=Store._installed_dugout_d1_bound.draft
+		index=s.round_index;prior=regular_scores(s);cash=s.cash()
+		managed=await regular_play(app,index,prior,cash)
+		if managed.is_empty():return
+		if not await regular_pause(app,"d1-regular-r%d-held"%(index+1),managed):return
+		if not await regular_settle(app,index,prior,cash,managed):return
+	var s: SeasonState=Store._installed_dugout_d1_bound.draft
+	print("CURRENT_D1_REGULAR_R9_PASS cash=",s.cash()," scores=",JSON.stringify(regular_scores(s)))
+	get_tree().quit()
+
+func regular_play(app: Variant,index: int,prior: Array,cash: int) -> Array:
+	var action:=button(app,"PLAY NEXT GAME")
+	var bound: SeasonState=Store._installed_dugout_d1_bound.draft
+	var fixture:=bound.pending_fixture()
+	var old:=pair()
+	if not check(action!=null and int(fixture.id)==index*3 and regular_exact(app,index,prior,cash,"paid",0),"actual next paid regular fixture"):return []
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(await idle(app),"actual regular launch finished"):return []
+	var lab: PitchBatLab=app.lab
+	var s: SeasonState=app.season
+	if not check(s!=null and is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and app._fixture_id==index*3 and pair()==old,"normal exact scheduled fixture"):return []
+	var team: TeamMatchState=lab._match_state.home_team if fixture.home==0 else lab._match_state.away_team
+	var actual: Array=[]
+	for player: Variant in team.roster: actual.append(String(player.definition.id))
+	if not check(Store.Codec.same(actual,roster) and Store.Codec.same(s.picks,roster),"live earned roster"):return []
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay():break
+		await get_tree().physics_frame
+	if not check(not lab._match_presentation_director.blocks_gameplay(),"intro returned control"):return []
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=Adapter.fixtures("ordinary").seed_for(s,fixture)
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	var start:=Time.get_ticks_msec()
+	for frame: int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:break
+		if frame>0 and frame%18000==0:print("CURRENT_D1_REGULAR_FRAME ",index," ",frame," plate=",lab._match_state.plate_appearance_number)
+	for frame: int in range(300):
+		if app._continue.visible and not app._continue.disabled:break
+		await get_tree().process_frame
+	if not check(lab._match_state.phase==MatchState.Phase.GAME_END and app._continue.visible and not app._continue.disabled,"actual result action"):return []
+	var result: Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	print("CURRENT_D1_REGULAR_MANAGED_MS ",index," ",Time.get_ticks_msec()-start)
+	start=Time.get_ticks_msec()
+	app._continue.pressed.emit()
+	if not check(await idle(app) and committed(old) and regular_exact(app,index,prior,cash,"unpaid",0,result),"actual managed result held unpaid with prior awards"):return []
+	print("CURRENT_D1_REGULAR_HELD_MS ",index," ",Time.get_ticks_msec()-start," score=",result)
+	return result
+
+func regular_settle(app: Variant,index: int,prior: Array,cash: int,managed: Array) -> bool:
+	var reports: int=int(app.installed_dugout_d1_draft.cpu_reports)
+	var s: SeasonState=Store._installed_dugout_d1_bound.draft
+	var fixture:=s.pending_fixture()
+	if not check(regular_exact(app,index,prior,cash,"unpaid",reports,managed) and int(fixture.id)==index*3,"same actual unpaid fixture"):return false
+	for i: int in range(reports,2):
+		var action:=button(app,"PLAY CPU GAME %d OF 2"%(i+1))
+		if not check(action!=null,"normal CPU action"):return false
+		var old:=pair()
+		var start:=Time.get_ticks_msec()
+		action.pressed.emit()
+		await get_tree().process_frame
+		if not check(await idle(app,720000) and committed(old) and regular_exact(app,index,prior,cash,"unpaid",i+1,managed),"normal CPU result committed unpaid"):return false
+		print("CURRENT_D1_REGULAR_CPU_MS ",index," ",i+1," ",Time.get_ticks_msec()-start)
+		if not await regular_pause(app,"d1-regular-r%d-cpu%d"%(index+1,i+1),managed):return false
+	s=Store._installed_dugout_d1_bound.draft
+	var exact:=prior.duplicate(true)
+	exact.append([index*3,managed[0],managed[1]])
+	for i: int in 2:
+		var report: Dictionary=s.physical.pending.reports[i]
+		if not check(int(report.fixture)==index*3+i+1 and report.get("report",{}).has("physical"),"actual CPU report"):return false
+		exact.append([int(report.fixture),report.report.physical.away_runs,report.report.physical.home_runs])
+	var won: bool=(managed[0]>managed[1])==(fixture.away==0)
+	var earned: int=18 if won else 12
+	var action:=button(app,"SETTLE ROUND")
+	if not check(action!=null,"normal payout action"):return false
+	var old:=pair()
+	var start:=Time.get_ticks_msec()
+	action.pressed.emit()
+	if not check(await idle(app) and committed(old) and regular_exact(app,index+1,exact,cash+earned,"paid",0),"exact regular payout and full award history"):return false
+	var paid:=pair()
+	app.settle_installed_dugout_d1(app.saved_bytes.duplicate())
+	await get_tree().process_frame
+	if not check(pair()==paid and regular_exact(app,index+1,exact,cash+earned,"paid",0),"repeat payout inert"):return false
+	print("CURRENT_D1_REGULAR_SETTLE_MS ",index," ",Time.get_ticks_msec()-start," cash=",cash+earned," scores=",JSON.stringify(exact))
+	return await regular_pause(app,"d1-regular-r%d-paid"%(index+1),managed)

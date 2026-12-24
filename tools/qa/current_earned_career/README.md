@@ -211,3 +211,13 @@ Resume the latest backed `d1-retry-ready`, `d1-retry-held`,
 is a read-only cold process check of the actual paid round. All steps
 require the same two immutable history pages; no source, score, reward,
 or archive is supplied or edited by the driver. No Mac or visual claim.
+
+The same exact earned D1 overlay supports Rounds 2–9 using
+`WIFFALTRO_CURRENT_EARNED_CAMPAIGN=1` and initial resume
+`d1-retry-paid` (or the latest independently backed
+`d1-regular-rN-held`, `d1-regular-rN-cpu1`, `d1-regular-rN-cpu2`,
+`d1-regular-rN-paid`). A real game is never replayed after its exact
+held result has been backed. Each actual CPU report and one-time payout
+preserve prior score order, all club rewards, credits and both archived
+Base seasons. The last regular date and playoff branch require their
+own normal controls, not this ordinary regular-round driver.
