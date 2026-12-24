@@ -435,3 +435,10 @@ is independently rederived on Continue and a later retry. The normal
 D1 close/retry buttons for the additional finishes remain disabled until
 native qualification. Isolated classification/wire/gate checks and five
 assembly tests passed; no installed playoff, award or reopen claim.
+
+The Earnings retry/promotion replayer likewise no longer assumes its first
+closed Earnings attempt is absolute page three. It replays the full actual
+Equipment-to-Earnings earned prefix once at the first Earnings close,
+then advances the ordered native close chain. Later retry and D1 pin
+shapes reject duplicates. Isolated regression passed; actual later
+Earnings gameplay/promotion still awaits native qualification.

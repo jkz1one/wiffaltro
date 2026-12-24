@@ -71,5 +71,12 @@ func _ready() -> void:
 	ok=ok and Named.equipment_d1_loss_receipt("semifinal_exit",0).is_empty()
 	ok=ok and Named.equipment_d1_loss_receipt("final_runner_up",1).is_empty()
 	ok=ok and not Store.EQUIPMENT_D1_PLAYOFF_LOSS_ENABLED
+	# A later legitimate Equipment title may place the first Earnings
+	# close beyond page 3. Subsequent Earnings routes retain all pins.
+	for route: String in [Named.EARNINGS_BASE_RETRY,Named.EARNINGS_TO_D1]:
+		var later: Dictionary={"offer":{"route":route,"retry_pages":pins.slice(0,5)}}
+		ok=ok and Named.page_ids(later)==pins.slice(0,5)
+		later.offer.retry_pages[2]=pins[0]
+		ok=ok and Named.page_ids(later).is_empty()
 	print("Equipment earned successor ordered chain shape: ",ok)
 	get_tree().quit(0 if ok else 1)
