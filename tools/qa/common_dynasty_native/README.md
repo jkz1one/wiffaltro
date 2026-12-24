@@ -493,3 +493,17 @@ higher-tier entitlement is claimed. The actual qualifying A02 ledger was
 empty at purchase and contains eleven subsequent completed game uses by
 the final (nine regular, semifinal and final). The loss-and-redraft and
 successor tally carry must be tested separately from permanent collection.
+
+The real runner-up loss/retry candidate passed normal confirmation and
+cancellation: 105 Club Credits banked once, total 388, empty ordinal 4
+Equipment Base draft with zero Season Cash and no championship. The
+immutable terminal page was appended, all previous pages retained. Actual
+Alley Bat uses carried 11→11, and permanent discovery A02 survived.
+A strict fresh new-draft reopen passed (349.055 seconds; new revision first
+verification), and ordinary same-build repeat Continue passed in 1.060
+seconds, exact slots and four pages unchanged. The additional proof-carry
+source for successful loss/redraft was compiled and backed independently;
+its immediate post-transaction timing has not yet been measured natively.
+The original current-rule runner-up, new draft and historic old-rules
+champion remain separate. Old CP463 has a different gameplay catalog and
+is not a valid current-rules title proof.
