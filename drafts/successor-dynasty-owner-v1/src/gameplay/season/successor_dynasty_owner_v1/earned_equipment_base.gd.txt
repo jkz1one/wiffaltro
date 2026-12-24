@@ -6,6 +6,7 @@ const DugoutTitle = preload("earned_dugout_d1.gd")
 const Life = preload("lifecycle.gd")
 const Unlocks = preload("res://src/gameplay/season/league_unlocks.gd")
 const KIND: String = "earned-equipment-base-offer-v1"
+const RETRY_KIND: String = "earned-equipment-base-retry-offer-v1"
 const DRAFT_KIND: String = "installed-earned-equipment-base-draft-v1"
 const REGULAR_LIMIT: int = 10
 
@@ -72,68 +73,139 @@ static func draft_value(staged: Dictionary) -> Dictionary:
 	if staged.has("playoffs"): value.playoffs = staged.playoffs
 	return value
 
-# Cold reconstruction is intentionally separate from file or Store authority.
-# A successful result authorizes nothing until the owning process rechecks
-# the same unchanged revision and page. Forward is the only supported mode.
-static func replay_draft(value: Variant, archive_pages: Variant) -> Dictionary:
-	if not OS.has_feature("wiffaltro_catalog_forward_v1") or not value is Dictionary: return {}
+# This routine checks structure only. The strict cold replay and Store
+# lease still own authority over the native source and every archive page.
+static func _draft_shape(value: Variant) -> bool:
+	if not value is Dictionary: return false
+	var paid: bool=value.has("opening_paid")
+	var regular: bool=value.has("regular")
+	var fields: Array=["kind","version","head","offer","current","aggregate"]
+	if paid: fields.append("opening_paid")
+	if value.has("opening_shop"):
+		if not paid or not value.opening_shop is Array or value.opening_shop.is_empty() or value.opening_shop.size()>128: return false
+		fields.append("opening_shop")
+	if regular:
+		if not paid or not value.regular is Array or value.regular.is_empty() or value.regular.size()>=REGULAR_LIMIT: return false
+		fields.append("regular")
+	if value.has("playoffs"):
+		if not regular or value.regular.size()!=REGULAR_LIMIT-1 or not value.playoffs is Array \
+				or value.playoffs.is_empty() or value.playoffs.size()>2: return false
+		fields.append("playoffs")
+	if not Archive.C.keys(value,fields) or value.kind!=DRAFT_KIND or not Archive.C.whole(value.version,1,1) \
+			or not value.head is Dictionary or not value.offer is Dictionary or not value.current is Dictionary \
+			or not value.aggregate is Dictionary: return false
+	var offer: Dictionary=value.offer
+	if not Archive.C.keys(offer,["kind","source_close","source_session_sha256","previous_head_sha256",
+		"head_sha256","page_sha256","source_league","source_tier","league","tier","basis_sha256"]): return false
+	return ((offer.kind==KIND and offer.source_league=="dugout") or (offer.kind==RETRY_KIND and offer.source_league=="equipment")) \
+		and offer.league=="equipment" and Archive.C.whole(offer.source_tier,0,0) and Archive.C.whole(offer.tier,0,0)
+
+# Atomic terminal loss + fresh Base draft. The earlier season is paid
+# exactly once in the new history, not by a separate mutable title claim.
+static func stage_base_retry(source: Dictionary,season: SeasonState) -> Dictionary:
+	if not _draft_shape(source) or season==null or season.career==null or season.physical==null \
+			or season.build==null or season.phase!=SeasonState.Phase.COMPLETE or season.champion==0 \
+			or season.round_index!=REGULAR_LIMIT or season.results.size()!=33 \
+			or not LeagueRules.equipment(season.league_rules) or season.league_rules.get("tier")!=0 \
+			or not season.physical.pending.is_empty() or not season.physical.needed.is_empty() \
+			or season.physical.projecting or season.build.pack_pending(): return {}
+	var classification:=finish(season)
+	var expected_finish: String={"missed":"missed","semifinal_exit":"semifinal","final_runner_up":"runner_up"}.get(classification,"")
+	if expected_finish.is_empty(): return {}
+	var api:=Archive._owner()
+	var progress: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/common_progress.gd")
+	var basis: Dictionary=season.career.start_basis
+	var before: Dictionary=source.aggregate
+	var head_bytes:=Archive._wire(source.head)
+	var head:=Archive._head(head_bytes)
+	var current: Dictionary=api.Adapter.capture("ordinary",season)
+	if head.is_empty() or head.kind!=Archive.HEAD or head.pages.is_empty() or head.ordinal>=ClubCareer.MAX_RUNS \
+			or Archive._hash(head_bytes)!=source.offer.head_sha256 or head.pages.back()!=source.offer.page_sha256 \
+			or current.is_empty() or not Archive.C.same(current,source.current) or not progress.valid(before) \
+			or before.titles!={"dugout:0":true} or before.closed+1!=head.ordinal \
+			or basis.get("ordinal")!=head.ordinal or basis.get("common_sequence")!=before.closed \
+			or basis.get("common_sha256")!=Life.digest(before) or Life.digest(basis)!=source.offer.basis_sha256: return {}
+	var ordinal: int=int(head.ordinal)
+	var lineage: String=basis.get("lineage","")
+	var id: String="%s:%d:close"%[lineage,ordinal]
+	var folded: Dictionary=progress.fold(before,"ordinary",season,id,ordinal,"complete",true)
+	if folded.is_empty() or folded.aggregate.closed!=ordinal or not Archive.C.same(folded.aggregate.titles,before.titles) \
+			or folded.receipt.get("finish")!=expected_finish: return {}
+	var close: Dictionary={"reason":"complete","ordinal":ordinal,"id":id,"league":"equipment","tier":0,
+		"session_sha256":Life.digest(source),"native_session_sha256":Life.digest(current),
+		"aggregate_sha256":Life.digest(folded.aggregate),"receipt":folded.receipt}
+	var link:=Archive.make_page_and_head(head_bytes,source,close)
+	if link.is_empty(): return {}
+	var next:=Archive._head(link.head)
+	if next.is_empty() or next.ordinal!=ordinal+1 or next.pages.slice(0,-1)!=head.pages or next.pages.back()!=Archive._hash(link.page): return {}
+	var seed: int=("ordinary:%s:%d:nextseed"%[lineage,ordinal+1]).hash() & 0x7fffffff
+	var runtime: Script=api.Adapter.OrdinaryRuntime
+	var start: Dictionary=runtime.CommonStart.make(seed,lineage,ordinal+1,ordinal,close.aggregate_sha256,api.Common.projection_from(folded.aggregate,basis))
+	var draft: SeasonState=null if start.is_empty() else runtime.create_common(start,"equipment")
+	if draft==null or draft.career==null or draft.phase!=SeasonState.Phase.DRAFT or not draft.picks.is_empty() \
+			or draft.build.cash()!=0 or not Archive.C.same(draft.career.start_basis,start) \
+			or not Archive.C.same(draft.league_rules,LeagueRules.capture("equipment")): return {}
+	var image: Dictionary=api.Adapter.capture("ordinary",draft)
+	if image.is_empty(): return {}
+	var offer: Dictionary={"kind":RETRY_KIND,"source_close":id,"source_session_sha256":close.native_session_sha256,
+		"previous_head_sha256":Archive._hash(head_bytes),"head_sha256":Archive._hash(link.head),
+		"page_sha256":Archive._hash(link.page),"source_league":"equipment","source_tier":0,
+		"league":"equipment","tier":0,"basis_sha256":Life.digest(start)}
+	return {"offer":offer,"head":next,"page":link.page,"current":image,"aggregate":folded.aggregate,"receipt":folded.receipt}
+
+# First genuine title and each later exact paid attempt are replayed once,
+# without recursive replay of the already authenticated prefix.
+static func replay_draft(value: Variant,archive_pages: Variant) -> Dictionary:
+	if not OS.has_feature("wiffaltro_catalog_forward_v1") or not _draft_shape(value): return {}
 	var pages: Array=archive_pages if archive_pages is Array else [archive_pages]
 	if pages.is_empty() or pages.size()>=ClubCareer.MAX_RUNS: return {}
-	for item: Variant in pages:
-		if not item is PackedByteArray or item.is_empty() or item.size()>Archive.MAX_PAGE: return {}
-	var page: PackedByteArray=pages.back()
-	var paid: bool = value.has("opening_paid")
-	var has_shop: bool = value.has("opening_shop")
-	var fields: Array = ["kind", "version", "head", "offer", "current", "aggregate"]
-	if paid: fields.append("opening_paid")
-	if has_shop:
-		if not paid or not value.opening_shop is Array or value.opening_shop.is_empty() or value.opening_shop.size() > 128: return {}
-		fields.append("opening_shop")
-	var has_regular: bool = value.has("regular")
-	if has_regular:
-		if not paid or not value.regular is Array or value.regular.is_empty() or value.regular.size() >= REGULAR_LIMIT: return {}
-		fields.append("regular")
-	var has_playoffs: bool = value.has("playoffs")
-	if has_playoffs:
-		if not has_regular or value.regular.size() != REGULAR_LIMIT-1 \
-			or not value.playoffs is Array or value.playoffs.is_empty() or value.playoffs.size()>2: return {}
-		fields.append("playoffs")
-	if not Archive.C.keys(value, fields) \
-		or value.kind != DRAFT_KIND or not Archive.C.whole(value.version, 1, 1) \
-		or not value.head is Dictionary or not value.offer is Dictionary or not value.current is Dictionary \
-		or page.is_empty() or page.size() > Archive.MAX_PAGE:
-		return {}
-	var offer: Dictionary = value.offer
-	if not Archive.C.keys(offer, ["kind", "source_close", "source_session_sha256", "previous_head_sha256",
-		"head_sha256", "page_sha256", "source_league", "source_tier", "league", "tier", "basis_sha256"]) \
-		or offer.kind != KIND or offer.source_league != "dugout" or offer.league != "equipment" \
-		or not Archive.C.whole(offer.source_tier, 0, 0) or not Archive.C.whole(offer.tier, 0, 0):
-		return {}
-	var head_bytes: PackedByteArray = Archive._wire(value.head)
-	var head: Dictionary = Archive._head(head_bytes)
-	if head.is_empty() or head.kind!=Archive.HEAD or head.ordinal!=pages.size()+1 or head.pages.back()!=offer.page_sha256 \
-		or offer.page_sha256!=Archive._hash(page) or offer.head_sha256!=Archive._hash(head_bytes):
-		return {}
+	var head_bytes:=Archive._wire(value.head)
+	var head:=Archive._head(head_bytes)
+	if head.is_empty() or head.kind!=Archive.HEAD or head.ordinal!=pages.size()+1 \
+			or head.pages.back()!=value.offer.page_sha256 or Archive._hash(head_bytes)!=value.offer.head_sha256: return {}
+	var prior: Dictionary=head.duplicate(true)
+	prior.pages.pop_back();prior.ordinal=int(prior.ordinal)-1
+	if Archive._hash(Archive._wire(prior))!=value.offer.previous_head_sha256: return {}
+	var title_index: int=-1
 	for i: int in pages.size():
-		if Archive._hash(pages[i])!=head.pages[i] or Archive._page(pages[i],head,i+1).is_empty(): return {}
-	var old: Dictionary=head.duplicate(true)
-	old.pages.pop_back();old.ordinal=int(old.ordinal)-1
-	if Archive._hash(Archive._wire(old))!=offer.previous_head_sha256: return {}
-	var original: Dictionary = Archive._page(page, head, pages.size())
-	if original.is_empty() or original.close.get("league") != "dugout" \
-		or original.close.get("tier") != 0 or original.close.get("reason") != "complete" \
-		or not original.close.get("receipt") is Dictionary \
-		or original.close.receipt.get("finish") != "champion":
-		return {}
-	var native: RefCounted = Archive.Core.root(int(head.seed), head.league)
+		var raw: Variant=pages[i]
+		if not raw is PackedByteArray or raw.is_empty() or raw.size()>Archive.MAX_PAGE or Archive._hash(raw)!=head.pages[i]: return {}
+		var checked:=Archive._page(raw,head,i+1)
+		if checked.is_empty() or checked.close.get("tier")!=0 or checked.close.get("reason")!="complete": return {}
+		if checked.close.get("league")=="dugout" and title_index<0: continue
+		if checked.close.get("league")!="equipment" or i<1: return {}
+		if title_index<0: title_index=i-1
+	if title_index<0: title_index=pages.size()-1
+	if (value.offer.kind==KIND)!=(title_index==pages.size()-1): return {}
+	var title_head:=head.duplicate(true)
+	title_head.pages=head.pages.slice(0,title_index)
+	title_head.ordinal=title_index+1
+	var native: RefCounted=Archive.Core.root(int(head.seed),head.league)
 	if native==null: return {}
-	for i: int in pages.size()-1:
-		if not Archive.advance_installed_forward_predecessor(native,pages[i],old,i): return {}
-	if pages.size()>1:
-		if not DugoutTitle._apply_installed_retry_title(native,original.image,original.close): return {}
-	elif not Archive.Core._apply_closed(native,original.image,original.close,false,true): return {}
-	var computed: Dictionary=stage(native) if pages.size()==1 else _stage_title(native,{"image":Archive._owner().capture(native),"head":old})
-	if computed.is_empty() or computed.page != page: return {}
+	for i: int in title_index:
+		if not Archive.advance_installed_forward_predecessor(native,pages[i],title_head,i): return {}
+	var title:=Archive._page(pages[title_index],head,title_index+1)
+	if not title.close.get("receipt") is Dictionary or title.close.receipt.get("finish")!="champion": return {}
+	if title_index>0:
+		if not DugoutTitle._apply_installed_retry_title(native,title.image,title.close): return {}
+	elif not Archive.Core._apply_closed(native,title.image,title.close,false,true): return {}
+	var computed: Dictionary=stage(native) if title_index==0 else _stage_title(native,{"image":Archive._owner().capture(native),"head":title_head})
+	if computed.is_empty() or computed.page!=pages[title_index]: return {}
+	for i: int in range(title_index+1,pages.size()):
+		var previous:=Archive._page(pages[i],head,i+1)
+		if not _draft_shape(previous.image): return {}
+		var replayed:=_replay_tail(previous.image,computed)
+		if replayed.is_empty(): return {}
+		computed=stage_base_retry(previous.image,replayed.draft)
+		if computed.is_empty() or computed.page!=pages[i]: return {}
+	return _replay_tail(value,computed)
+
+static func _replay_tail(value: Dictionary,computed: Dictionary) -> Dictionary:
+	if not _draft_shape(value): return {}
+	var paid: bool=value.has("opening_paid")
+	var has_shop: bool=value.has("opening_shop")
+	var has_regular: bool=value.has("regular")
+	var has_playoffs: bool=value.has("playoffs")
 	var draft: SeasonState = Archive._owner().Adapter.restore("ordinary", computed.current)
 	var picks: Variant = value.current.get("state", {}).get("picks") if value.current.get("state") is Dictionary else null
 	if draft == null or not picks is Array or picks.size() > 4: return {}
@@ -183,7 +255,7 @@ static func replay_draft(value: Variant, archive_pages: Variant) -> Dictionary:
 				if pending_plan(draft, true).is_empty(): return {}
 	computed.current = Archive._owner().Adapter.capture("ordinary", draft)
 	if computed.current.is_empty() or not Archive.C.same(draft_value(computed), value): return {}
-	return {"draft": draft, "aggregate": native.common.aggregate.duplicate(true)}
+	return {"draft": draft, "aggregate": computed.aggregate.duplicate(true)}
 
 # The exact earned profiles share native game, bank and Shop reducers,
 # not admission. Each caller still authenticates its own title archive.

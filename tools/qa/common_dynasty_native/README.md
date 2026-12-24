@@ -400,3 +400,16 @@ second chronological page and rederives the entire initial earned prefix
 before replaying each subsequent attempt. The original three-pin retry
 representation is unchanged. Extended isolated ordered-chain probe passed.
 Native playoff, payout, retry and higher tier tests are still required.
+
+**Equipment Base loss continuation (projection, guarded):** a completed
+miss, semifinal exit or runner-up may derive a fresh Equipment Base draft
+from the actual native terminal receipt. The prior complete ordinary owner
+record is appended as an immutable page; the native fold banks the actual
+loss award once without creating a championship. The cold reader now
+replays the first genuine Dugout title followed by each actual Equipment
+attempt once, comparing exact regenerated pages and final draft. Original
+inaugural title wire and strict journal checks remain. The isolated
+descriptor probe passed legacy/retry shape, wrong source kind/league,
+impossible shop shape and null terminal refusal, and five assembly tests
+passed. This increment is projection only, no public close/next-season
+control yet and no claim of actual installed loss or retry.

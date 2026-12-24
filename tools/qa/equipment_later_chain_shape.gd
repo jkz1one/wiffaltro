@@ -2,6 +2,7 @@ extends Node
 # Pure later-origin shape regression, not a title or playable save.
 const Named=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_named_base.gd")
 const Start=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+const Equipment=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_equipment_base.gd")
 func _ready() -> void:
 	var pins: Array=[]
 	for i: int in range(6): pins.append(("equipment-shape-not-a-page-%d"%i).sha256_text())
@@ -43,5 +44,20 @@ func _ready() -> void:
 		ok=ok and not Start._equipment_d1_earned_chain_shape(basis,bad)
 		basis.ordinal+=1;ok=ok and not Start._equipment_d1_earned_chain_shape(basis,origin)
 		basis.ordinal-=1;basis.common_sequence-=1;ok=ok and not Start._equipment_d1_earned_chain_shape(basis,origin)
+	# Structural retry descriptor only. No actual season or title is
+	# created, and the native loss reducer cannot proceed without one.
+	var base: Dictionary={"kind":Equipment.DRAFT_KIND,"version":1,"head":{},"current":{},"aggregate":{},
+		"offer":{"kind":Equipment.RETRY_KIND,"source_close":"shape-only","source_session_sha256":pins[0],
+		"previous_head_sha256":pins[1],"head_sha256":pins[2],"page_sha256":pins[3],
+		"source_league":"equipment","source_tier":0,"league":"equipment","tier":0,"basis_sha256":pins[4]}}
+	ok=ok and Equipment._draft_shape(base) and Equipment.stage_base_retry(base,null).is_empty()
+	var wrong:=base.duplicate(true);wrong.offer.source_league="dugout"
+	ok=ok and not Equipment._draft_shape(wrong)
+	wrong=base.duplicate(true);wrong.offer.kind=Equipment.KIND
+	ok=ok and not Equipment._draft_shape(wrong)
+	wrong=base.duplicate(true);wrong.offer.kind=Equipment.KIND;wrong.offer.source_league="dugout"
+	ok=ok and Equipment._draft_shape(wrong)
+	wrong=base.duplicate(true);wrong.opening_shop=[{}]
+	ok=ok and not Equipment._draft_shape(wrong)
 	print("Equipment earned successor ordered chain shape: ",ok)
 	get_tree().quit(0 if ok else 1)
