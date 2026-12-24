@@ -156,44 +156,7 @@ func _refresh() -> void:
 				else "Choose one card, then its recipient. This pack is already paid; no extra charge."
 			)
 		)
-		if _scramble_style:
-			_pack_grid=GridContainer.new()
-			_pack_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-			_pack_grid.add_theme_constant_override("h_separation",10)
-			_pack_grid.add_theme_constant_override("v_separation",10)
-			_body.add_child(_pack_grid)
-			_layout_pack_grid()
-		for item_id: String in shop.cards:
-			var card: PanelContainer=null
-			if _scramble_style:
-				card=PanelContainer.new()
-				card.set_meta("fixed_pack_card",item_id)
-				card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
-				card.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,12))
-				_pack_grid.add_child(card)
-				_offer_body=VBoxContainer.new()
-				_offer_body.add_theme_constant_override("separation",6)
-				card.add_child(_offer_body)
-				var tag:=_label("FIXED REVEAL  ·  ALREADY PAID")
-				tag.add_theme_font_size_override("font_size",14)
-				tag.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
-				var name_label:=_label(PitchCatalogPresentation.display_item(item_id).name)
-				name_label.add_theme_font_size_override("font_size",22)
-			_label(_development_effect(PitchCatalogPresentation.display_item(item_id)))
-			if _scramble_style:
-				var cost:=_label("0 EXTRA SEASON CASH")
-				cost.add_theme_color_override("font_color",ClubhouseTheme.GREEN)
-				cost.add_theme_font_size_override("font_size",16)
-			var command: Dictionary = _request("pack_pick", {"item": item_id})
-			var choice: Button = _button(
-				PitchCatalogPresentation.display_item(item_id).name, _choose.bind(item_id, command)
-			)
-			if _scramble_style: choice.set_meta("shop_quote_group",card)
-			if shop.has("available_cards") and not shop.available_cards.has(item_id):
-				choice.disabled = true
-				choice.tooltip_text = \
-					"Already chosen or no eligible recipient remains. The reveal does not refresh."
-			_offer_body=null
+		_render_fixed_reveal(shop,func(id: String)->Dictionary: return PitchCatalogPresentation.display_item(id))
 		_button(
 			"Skip this paid pack", _preview.bind(_request("pack_skip"), "Skip without a refund")
 		)
@@ -256,16 +219,7 @@ func _refresh() -> void:
 			)
 		)
 		if shop.pack_status == "sealed":
-			if _scramble_style:
-				var sealed:=PanelContainer.new()
-				sealed.set_meta("scramble_sealed_pack",true)
-				sealed.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,12))
-				_body.add_child(sealed)
-				_offer_body=VBoxContainer.new()
-				_offer_body.add_theme_constant_override("separation",6)
-				sealed.add_child(_offer_body)
-				var heading:=_label("DEVELOPMENT PACK  ·  FIXED REVEAL")
-				heading.add_theme_font_size_override("font_size",22)
+			_begin_sealed_pack()
 			var base_price: int = int(shop.get("pack_base_price", 8))
 			var quote: int = int(shop.get("pack_quote", 8 - int(shop.get("union_credit", 0))))
 			if shop.has("pack_base_price"):
@@ -747,10 +701,7 @@ func _preview(command: Dictionary, description: String) -> void:
 			effect
 		]
 	)
-	if is_instance_valid(_review_summary):
-		var delta: int=int(result.before_cash)-int(result.after.wallet.cash)
-		var difference: String=("COST %d"%delta) if delta>0 else ("REFUND %d"%-delta if delta<0 else "NO EXTRA CASH")
-		_review_summary.text="SEASON CASH  %d → %d  ·  %s"%[int(result.before_cash),int(result.after.wallet.cash),difference]
+	_update_review_cash(result)
 	_confirm.get_label().hide()
 	_review_scroll.scroll_vertical = 0
 	_confirm.popup_centered(Vector2i(mini(760, size.x - 32), mini(440, size.y - 48)))
@@ -795,6 +746,69 @@ func _clear() -> void:
 		_body.remove_child(child)
 		child.queue_free()
 
+
+# Shared by the original and installed successor Shop views. The virtual
+# buttons, approved quotes and recipient callbacks remain the active lineage.
+func _render_fixed_reveal(shop: Dictionary,display: Callable) -> void:
+	if _scramble_style:
+		_pack_grid=GridContainer.new()
+		_pack_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_pack_grid.add_theme_constant_override("h_separation",10)
+		_pack_grid.add_theme_constant_override("v_separation",10)
+		_body.add_child(_pack_grid)
+		_layout_pack_grid()
+	for item_id: String in shop.cards:
+		var item: Dictionary=display.call(item_id)
+		var card: PanelContainer=null
+		if _scramble_style:
+			card=PanelContainer.new()
+			card.set_meta("fixed_pack_card",item_id)
+			card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			card.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,12))
+			_pack_grid.add_child(card)
+			_offer_body=VBoxContainer.new()
+			_offer_body.add_theme_constant_override("separation",6)
+			card.add_child(_offer_body)
+			var tag:=_label("FIXED REVEAL  ·  ALREADY PAID")
+			tag.add_theme_font_size_override("font_size",14)
+			tag.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+			var name_label:=_label(item.name)
+			name_label.add_theme_font_size_override("font_size",22)
+		_label(_development_effect(item))
+		if _scramble_style:
+			var cost:=_label("0 EXTRA SEASON CASH")
+			cost.add_theme_color_override("font_color",ClubhouseTheme.GREEN)
+			cost.add_theme_font_size_override("font_size",16)
+		var command: Dictionary = _request("pack_pick", {"item": item_id})
+		var choice: Button = _button(
+			item.name, _choose.bind(item_id, command)
+		)
+		if _scramble_style: choice.set_meta("shop_quote_group",card)
+		if shop.has("available_cards") and not shop.available_cards.has(item_id):
+			choice.disabled = true
+			choice.tooltip_text = \
+				"Already chosen or no eligible recipient remains. The reveal does not refresh."
+		_offer_body=null
+
+
+func _begin_sealed_pack() -> void:
+	if _scramble_style:
+		var sealed:=PanelContainer.new()
+		sealed.set_meta("scramble_sealed_pack",true)
+		sealed.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,12))
+		_body.add_child(sealed)
+		_offer_body=VBoxContainer.new()
+		_offer_body.add_theme_constant_override("separation",6)
+		sealed.add_child(_offer_body)
+		var heading:=_label("DEVELOPMENT PACK  ·  FIXED REVEAL")
+		heading.add_theme_font_size_override("font_size",22)
+
+
+func _update_review_cash(result: Dictionary) -> void:
+	if is_instance_valid(_review_summary):
+		var delta: int=int(result.before_cash)-int(result.after.wallet.cash)
+		var difference: String=("COST %d"%delta) if delta>0 else ("REFUND %d"%-delta if delta<0 else "NO EXTRA CASH")
+		_review_summary.text="SEASON CASH  %d → %d  ·  %s"%[int(result.before_cash),int(result.after.wallet.cash),difference]
 
 # Responsive columns leave each fixed offer and its action together at
 # compact width. The read-only reveal and exact target/quote callbacks stay intact.

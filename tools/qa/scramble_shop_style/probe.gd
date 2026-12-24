@@ -1,6 +1,9 @@
 extends Node
 ## Controlled actual Shop controls; synthetic funding, no installed save or rendered pixels.
 var failures:=0
+const SuccessorApp=preload("res://src/presentation/season/successor_league_general_v2/app.gd")
+const SuccessorShop=preload("res://src/presentation/season/successor_league_general_v2/shop_window.gd")
+const SuccessorItems=preload("res://src/gameplay/season/successor_league_general_v2/progression.gd")
 
 func need(ok: bool,label: String) -> void:
 	if not ok:
@@ -55,11 +58,12 @@ func _compact_review(window: SeasonShopWindow,phase: String) -> void:
 	print("SCRAMBLE_SHOP_COMPACT ",phase," dialog=",dialog.size," visible_receipt=",receipt.get_global_rect()," actions=",ok.get_global_rect(),"/",cancel.get_global_rect()," scroll=",window._review_scroll.scroll_vertical)
 
 func exercise() -> void:
+	var successor: bool=OS.get_environment("WIFFALTRO_SHOP_STYLE_SUCCESSOR")=="1"
 	get_tree().root.size=Vector2i(1280,720)
 	await _frames()
 	print("SCRAMBLE_SHOP_PROBE_VIEWPORT root=",get_tree().root.size," screen=",DisplayServer.screen_get_size())
 	var rules:=LeagueRules.capture("scramble",0,443)
-	var app:=SeasonApp.new()
+	var app: SeasonApp=SuccessorApp.new() if successor else SeasonApp.new()
 	app.season=SeasonState.create_closed_league(443,rules,true)
 	if app.season==null:
 		need(false,"real closed Scramble draft");app.free();get_tree().quit(1);return
@@ -70,7 +74,7 @@ func exercise() -> void:
 	need(build.commit(_command(build,"reward",{"game":0,"win":true})).get("ok",false),"controlled actual earned-game reward")
 	need(build.commit(_command(build,"open")).get("ok",false),"controlled actual shop opening")
 	app.season.build=build
-	var window:=SeasonShopWindow.new();window.app=app;add_child(window);window.popup_centered()
+	var window: SeasonShopWindow=SuccessorShop.new() if successor else SeasonShopWindow.new();window.app=app;add_child(window);window.popup_centered()
 	await _frames()
 	window.size=Vector2i(700,400);await _frames()
 	var snapshot:=build.to_data()
@@ -101,7 +105,7 @@ func exercise() -> void:
 	for card: Node in window._pack_grid.get_children():
 		need(card is PanelContainer and card.has_meta("fixed_pack_card"),"fixed choice belongs to panel")
 		var card_id: String=card.get_meta("fixed_pack_card")
-		var name: String=PitchCatalogPresentation.display_item(card_id).name
+		var name: String=SuccessorItems.display_item(card_id).name if successor else PitchCatalogPresentation.display_item(card_id).name
 		var button:=_button(card,name)
 		need(card_id in reveal and button!=null and button.get_meta("shop_quote_group")==card,"exact choice/action group")
 	window.size=Vector2i(1000,650);window._layout_pack_grid();await _frames()
@@ -134,5 +138,5 @@ func exercise() -> void:
 		need(build.to_data()==opened and build.view().shop.cards==reveal,"same fixed reveal after browsing")
 	need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"),"no installed save")
 	window.queue_free();await _frames();app.free()
-	print("SCRAMBLE_SHOP_STYLE_CONTROLLED failures=",failures," visual_render=false saves=0")
+	print("SCRAMBLE_SHOP_STYLE_CONTROLLED successor=",successor," failures=",failures," visual_render=false saves=0")
 	get_tree().quit(0 if failures==0 else 1)
