@@ -1,0 +1,55 @@
+# Genuine Common-owner earned Dynasty qualification
+
+This native Linux QA bootstrap is **not** a distributable build and does not
+grant titles, create test scores, or alter an existing career's rules. It uses
+the exact independently verified, generated Sponsorship D3 championship
+under the current Forward gameplay and player catalogs. Never stage a real
+player profile. Keep the public Common Dynasty gate disabled until native
+entry, payout and cold reopening have passed and remaining defects are fixed.
+
+Use the exact reviewed source assembly and `apply_forward_catalog` from
+`tools/build_successor_engineering_linux.py` (all three manifest overlays),
+then its reviewed package configuration and test pruning. In the isolated
+QA project only, enable `INSTALLED_COMMON_DYNASTY_ENABLED` and use
+`entry.gd.txt` as the native bootstrap. Adapt the existing isolated
+fixed-frame launcher patch to the explicit marker and directory prefix in
+the bootstrap; preserve all native lease and worker checks. No other game
+source changes are needed for the qualification. The worker dispatch stays
+unchanged. This headless fixed-frame QA is not a visual or Mac acceptance.
+
+The disposable profile must be under `/tmp/wiffaltro-common-dynasty-native.`
+and contain the private marker `qa-common-dynasty-synthetic-only` with
+`generated disposable sponsorship title QA` followed by newline. Set
+`WIFFALTRO_COMMON_DYNASTY_NATIVE_QA=1`. Use `qa-common-dynasty-native.json`
+to supply the exact independently checked pair and required pages, with
+mode `birth`, `cold`, `play`, `settle`, or `paid-cold`. The generated
+fixture's actual closed ordinal is 11, 1,589 Credits, 33 final-season scores
+and an earned Sponsorship D3 title. This is not a shortcut around the
+ordinary source's complete authenticated history.
+
+- Birth verifies actual Continue, native menu, cancel and confirmation.
+  The disk backup must match the original envelope and the immutable source
+  page must match its checked body bytes, not the outer envelope hash.
+- Cold independently verifies the exact new draft without writing.
+- Play uses actual available draft buttons and real physical Opening Day,
+  then the two normal CPU controls and native settlement. It pauses after
+  each meaningful durable checkpoint. Audit exact generated files and verify
+  a private backup before writing the matching native witness SHA to the
+  stage's `.backed` file. Never acknowledge a denied or unverified backup.
+- Settle resumes an exact backed two-CPU unpaid checkpoint; it does not
+  replay a fixture.
+- Paid-cold verifies the exact paid score rows/credits/cash, next fixture
+  control, absence of a repeated settlement button, and byte-inert duplicate
+  submission. Numeric equality uses the existing canonical codec.
+- Keep all exact predecessor pages, both raw slots and native or independently
+  identified custody records private. No raw saves, credentials, caches or
+  raw logs are part of source control.
+
+Observed on the isolated candidate: actual title Continue and birth, exact
+body page custody, cold draft reopen, four real picks, real managed 6–7 and
+CPU 5–9 / 4–6 reports. In-session payout refused; after exact cold recovery
+the real payout wrote all three results, 12 Cash and all six reward receipts.
+The first independent write audit was necessary because the harness compared
+the external envelope hash to its internal body page; the later paid check
+needed canonical array comparison. These are distinct QA and product issues.
+No public menu enable, complete beta, normal load-time, or Mac claim is made.
