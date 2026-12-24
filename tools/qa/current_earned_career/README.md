@@ -127,3 +127,13 @@ report's simulated elapsed time and play count; matches vary, so this is
 a diagnostic, not proof of same-fixture speedup. Off by default. This tests
 the Godot resource cache behavior previously documented in
 tools/qa/historical_catalog_retention, not a new gameplay simulator.
+
+The disposable observer's original five-minute wall-clock idle deadline
+expired before a later CPU report was ready, leaving the exact held pair
+unchanged. The CPU revision observer now logs actual runner progress every
+30 seconds and allows a bounded 12 minutes of wall time; all normal other
+action deadlines and the authored runner's existing simulated-time and
+stall limits remain unchanged. A timeout is explicitly marked rather than
+described as a failed save. No payout, result or save guard is weakened.
+Continue only from the independently backed held/paid checkpoint. Retained
+catalogue experiment is off by default and is not a production speed fix.

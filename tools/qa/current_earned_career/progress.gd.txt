@@ -55,10 +55,23 @@ func scores(s: SeasonState) -> Array:
 	for row: Dictionary in s.results: result.append([int(row.id),int(row.away_runs),int(row.home_runs)])
 	return result
 
-func idle(app: Variant) -> bool:
-	var deadline:=Time.get_ticks_msec()+300000
+func idle(app: Variant, cpu_revision: bool=false) -> bool:
+	var started:=Time.get_ticks_msec()
+	# The ordinary authored fixture owns its existing simulated-time/stall
+	# limits; only this disposable observer's wall timeout changes. Report
+	# actual progress instead of confusing a slow cloud runner with a save error.
+	var deadline:=started+(720000 if cpu_revision else 300000)
+	var next_heartbeat:=started+30000
 	while app._busy and Time.get_ticks_msec()<deadline:
+		if cpu_revision and Time.get_ticks_msec()>=next_heartbeat:
+			var runner: Node=app.ai_runner
+			if is_instance_valid(runner) and runner.get_script()==Adapter.runner("ordinary") and is_instance_valid(runner._lab) and runner._lab._match_state!=null:
+				var state: MatchState=runner._lab._match_state
+				print("CURRENT_EARNED_QA_CPU_PROGRESS wall_ms=",Time.get_ticks_msec()-started," simulated=",runner._elapsed," plate=",state.plate_appearance_number," throw=",runner._lab._throw_number," phase=",state.phase)
+			next_heartbeat=Time.get_ticks_msec()+30000
 		await get_tree().process_frame
+	if app._busy:
+		print("CURRENT_EARNED_QA_TIMEOUT ", "cpu_revision" if cpu_revision else "ordinary_action"," wall_ms=",Time.get_ticks_msec()-started)
 	return not app._busy
 
 func button(root: Node,caption: String) -> Button:
@@ -148,7 +161,7 @@ func settle_date(app: Variant,index: int,prior: Array,cash: int,fixture: Diction
 				if not check(app.starter_npc_running() and app.ai_runner._pid>0,"opening native CPU child"):return false
 			else:
 				if not check(app.ai_runner.get_script()==Adapter.runner("ordinary"),"normal later ordinary CPU runner"):return false
-		if not check(await idle(app) and app._owned() and pair()[1]==old[0] and pair()[0]!=old[0],"one committed round revision"):return false
+		if not check(await idle(app,true) and app._owned() and pair()[1]==old[0] and pair()[0]!=old[0],"one committed round revision"):return false
 		print("CURRENT_EARNED_QA_TIMING round_action_to_revision_ms ",index," ",step," ",Time.get_ticks_msec()-started)
 		if not app.season.physical.pending.is_empty():
 			if not check(app.season.cash()==cash and ClubCareer.same(app.season.physical.pending.human,human)
