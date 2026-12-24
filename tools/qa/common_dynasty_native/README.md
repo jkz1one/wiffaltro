@@ -247,3 +247,20 @@ pages and duplicate-inert payment. Actual settlement 67.059 s (previous
 from the payout. No game was replayed. Other leagues, carried seasons and
 playoffs remain on their established verification paths. This is a significant
 improvement, not final beta-performance or Mac acceptance.
+
+### Carried Season 2 funded field qualification
+
+The `workshop-season2` mode resumes an exact independently backed Season 2
+born save with the paid receiver and free cone, not a manufactured title or
+new draft. It reuses the established actual managed-match, CPU and settlement
+controls for away fixture 0 and home fixture 3. Each stage saves and pauses
+for exact private custody before proceeding. It requires all 33 earlier
+results, six rosters, nine title pages, 1,628 Club Credits and the exact funded
+home property to survive throughout. The first home launch additionally
+checks the real fixture-derived stadium and mounted bought receiver/cone
+objects rather than comparing a menu image. `workshop-season2-cold` checks
+the paid six current-season scores and next fixture after a process restart.
+The actual away opener completed 2–3 (away/home); the native held revision
+was independently backed with zero new Season Cash and all prior history
+unchanged. CPU settlement, home play and cold paid acceptance are separate
+remaining tests, not claimed by this initial checkpoint.
