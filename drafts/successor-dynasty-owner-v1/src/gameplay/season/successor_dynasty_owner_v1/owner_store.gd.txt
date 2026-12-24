@@ -108,6 +108,7 @@ static var paired_admission_ms: int = 0
 static var paired_shop_candidate_ms: int = 0
 static var paired_shop_admission_ms: int = 0
 static var first_common_regular_append_hits: int=0
+static var first_common_typed_proof_hits: int=0
 # Process-private admission. Never serialized; no caller validation flag/payload.
 static var _owner_session: SeasonState
 static var _candidate_session: SeasonState
@@ -28456,6 +28457,17 @@ static func _settle_installed_earned_dynasty(round_plan: Dictionary,expected: Pa
 	if not proposed.dynasty is Dictionary or _installed_earned_dynasty_draft(proposed,ordinary)==null: return {}
 	return _write_installed_earned_dynasty_draft(source,expected,next,witness)
 
+# Compare every score and all six wallet/receipt projections.
+static func _earned_dynasty_payment_parity(proof: Dictionary,warm: SeasonState) -> bool:
+	if proof.is_empty() or proof.has("fixture") or not proof.get("candidate") is SeasonState or warm==null: return false
+	var next: SeasonState=proof.candidate
+	if not Codec.same(next.results,warm.results) or not Codec.same(next.player_results,warm.player_results): return false
+	for id: int in range(6):
+		var a: SeasonBuild=next.build if id==0 else next.opponents.clubs[str(id)].build
+		var b: SeasonBuild=warm.build if id==0 else warm.opponents.clubs[str(id)].build
+		if a.cash()!=b.cash() or not Codec.same(a._bank.view().rewards,b._bank.view().rewards): return false
+	return true
+
 static func _settle_installed_earned_dynasty_regular(round_plan: Dictionary,expected: PackedByteArray) -> Dictionary:
 	var source: Dictionary=round_plan.source
 	var warm: SeasonState=round_plan.projection.candidate
@@ -28467,23 +28479,37 @@ static func _settle_installed_earned_dynasty_regular(round_plan: Dictionary,expe
 	# Report keys use native number types. Payment comes only from the exact
 	# disk proof; the transient producer and cold reader must give the same
 	# results and six wallet deltas, not merely the same score.
-	var materialized: SeasonState
-	if third:
-		var birth:=_earned_dynasty_native_active_plan(source,_installed_dugout_d1_bound.dynasty,_installed_dugout_d1_bound.dynasty_next)
-		materialized=_earned_dynasty_third_current(birth,source.dynasty_third)
-	else:
-		materialized=_earned_dynasty_verified_second(source,_installed_dugout_d1_bound.dynasty) if carried \
-			else _installed_earned_dynasty_draft(source,_installed_dugout_d1_bound.draft)
-	if materialized==null: return {}
 	var post: bool=round_plan.round==10
-	var proof:=_earned_dynasty_playoff_plan(materialized) if post else _earned_dynasty_regular_plan(materialized)
-	if proof.is_empty() or proof.has("fixture"): return {}
+	var proof: Dictionary={}
+	# The existing authenticated/strict bound state retains native report
+	# numbers, unlike the portable JSON image. Hydrate a separately detached
+	# typed image only from that exact bound state, then project this real
+	# pending pair independently. Full replay remains the fallback.
+	if not third and not carried and round_plan.round>=1 and round_plan.round<=8 \
+			and _dynasty_common_origin_head(source.head) and round_plan.count==2:
+		var exact:=_bound_installed_dugout_d1(expected)
+		if not exact.is_empty() and exact.bytes==source.bytes and exact.pages==source.pages \
+				and Codec.same(exact.dynasty,original) and round_plan.session==_installed_active_dynasty(exact):
+			var typed:=Adapter.Dynasty.capture_checkpoint_state(round_plan.session)
+			if not typed.is_empty() and Codec.same(Adapter.Dynasty._checkpoint_portable_image(typed),original):
+				var detached:=Adapter.Dynasty.hydrate_checkpoint_state(typed)
+				if detached!=null:
+					var direct:=_earned_dynasty_regular_plan(detached)
+					if _earned_dynasty_payment_parity(direct,warm):
+						proof=direct
+						first_common_typed_proof_hits+=1
+	if proof.is_empty():
+		var materialized: SeasonState
+		if third:
+			var birth:=_earned_dynasty_native_active_plan(source,_installed_dugout_d1_bound.dynasty,_installed_dugout_d1_bound.dynasty_next)
+			materialized=_earned_dynasty_third_current(birth,source.dynasty_third)
+		else:
+			materialized=_earned_dynasty_verified_second(source,_installed_dugout_d1_bound.dynasty) if carried \
+				else _installed_earned_dynasty_draft(source,_installed_dugout_d1_bound.draft)
+		if materialized==null: return {}
+		proof=_earned_dynasty_playoff_plan(materialized) if post else _earned_dynasty_regular_plan(materialized)
+	if not _earned_dynasty_payment_parity(proof,warm): return {}
 	var next: SeasonState=proof.candidate
-	if not Codec.same(next.results,warm.results) or not Codec.same(next.player_results,warm.player_results): return {}
-	for id: int in range(6):
-		var a: SeasonBuild=next.build if id==0 else next.opponents.clubs[str(id)].build
-		var b: SeasonBuild=warm.build if id==0 else warm.opponents.clubs[str(id)].build
-		if a.cash()!=b.cash() or not Codec.same(a._bank.view().rewards,b._bank.view().rewards): return {}
 	var image:=Adapter.capture("dynasty",next)
 	if image.is_empty(): return {}
 	var row: Dictionary={"human":witness.human.duplicate(true),"cpu":round_plan.count,"shop":[]}

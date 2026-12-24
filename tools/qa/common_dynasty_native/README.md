@@ -232,3 +232,18 @@ An attempted direct pending-image projection did not qualify (zero hits) and
 was removed rather than shipped. The original full verification and strict
 cold reader remain in place; this is a narrow verified writer improvement,
 not a claim that all rounds, modes or load performance are optimized.
+
+A follow-up read-only diagnosis established that a portable JSON hydrate could
+recapture the source image but could not project the saved pending fixtures
+with the correct native number graph. Instead, the admitted bound state now
+provides its exact typed checkpoint image, verified against the current
+portable save, and a separate typed hydrate independently projects only the
+actual pending reports. The older replay fallback is unchanged. In a new
+isolated copy of the same exact late unpaid fixture, both typed proof and
+verified writer append fired once; the full previously backed paid slot pair
+matched byte-for-byte, all 27 scores, 132 Cash, 1,589 Credits, nine immutable
+pages and duplicate-inert payment. Actual settlement 67.059 s (previous
+124.825 s and original 152.025 s); first strict resume was 495.152 s, separate
+from the payout. No game was replayed. Other leagues, carried seasons and
+playoffs remain on their established verification paths. This is a significant
+improvement, not final beta-performance or Mac acceptance.
