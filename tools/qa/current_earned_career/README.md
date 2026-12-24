@@ -259,3 +259,16 @@ of the exact new pair and all three pages. Set resume
 `d1-retry-after-loss` to reopen from that backed witness in a fresh
 process; a separate isolated copy missing derived cache/key requires
 the same full chronological replay, never the rotating backup.
+
+An actual second D1 attempt after the verified loss retry uses
+`WIFFALTRO_CURRENT_EARNED_RETRY2=1` and resume
+`d1-retry-after-loss` (325 credits, three real archived seasons).
+The same visible-draft/game/payout/bracket driver changes only its exact
+checkpoint namespace (`d1-retry2-*`). It makes a distinct actual pitcher
+choice from the real offer, then attempts one affordable real stat
+development purchase in the Opening Day Shop, verifying cancel, charge,
+rating, prior rewards and the next live roster. No market reroll or
+fabricated score/title. Continue the same process through distinct final
+date/bracket/close rather than restarting the current earned season; if
+interrupted resume the latest exact independently backed stage. The
+default first D1 route and its historic receipts are unchanged.

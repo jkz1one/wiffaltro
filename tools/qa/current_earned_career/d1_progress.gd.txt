@@ -8,6 +8,23 @@ const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/le
 const MARKER="user://qa-current-earned-synthetic-only"
 var pins: PackedStringArray
 var roster: Array=[]
+var retry2: bool=false
+var career_credits: int=283
+var coaching: Dictionary={}
+
+func actual_label(label: String) -> String:
+	if not retry2:return label
+	if label=="d1-retry-birth":return "d1-retry-after-loss"
+	if label.begins_with("d1-regular-"):return label.replace("d1-regular-","d1-retry2-regular-")
+	if label.begins_with("d1-post-"):return label.replace("d1-post-","d1-retry2-post-")
+	return label.replace("d1-retry-","d1-retry2-")
+
+func logical_label(label: String) -> String:
+	if not retry2:return label
+	if label=="d1-retry-after-loss":return "d1-retry-birth"
+	if label.begins_with("d1-retry2-regular-"):return label.replace("d1-retry2-regular-","d1-regular-")
+	if label.begins_with("d1-retry2-post-"):return label.replace("d1-retry2-post-","d1-post-")
+	return label.replace("d1-retry2-","d1-retry-")
 
 func _ready() -> void: call_deferred("run")
 func check(ok: bool, why: String) -> bool:
@@ -28,7 +45,7 @@ func history(app: Variant) -> bool:
 	return not source.is_empty() and source.bytes==app.saved_bytes and Store._dugout_d1_pregame_pages(source,app.saved_bytes)==pins
 func view(app: Variant,state: String,reports: int) -> bool:
 	var v: Dictionary=app.installed_dugout_d1_draft
-	return v.get("state")==state and v.get("credits")==283 and v.get("tier")==1 and not v.get("closed",true) \
+	return v.get("state")==state and v.get("credits")==career_credits and v.get("tier")==1 and not v.get("closed",true) \
 		and Store.Codec.same(v.get("picks"),roster) and (state in ["draft","ready"] or int(v.get("cpu_reports",-1))==reports) \
 		and (state=="paid" or v.get("cash")==0) and history(app)
 func committed(prior: Array[String]) -> bool:
@@ -50,15 +67,15 @@ func rating(d: PlayerDefinition,index: int) -> int:
 func checkpoint(app: Variant,label: String,managed: Array=[]) -> bool:
 	var old:=pair()
 	var v: Dictionary=app.installed_dugout_d1_draft
-	var path: String="user://qa-current-earned-%s.json"%label
-	var ack: String="user://qa-current-earned-%s.backed"%label
+	var path: String="user://qa-current-earned-%s.json"%actual_label(label)
+	var ack: String="user://qa-current-earned-%s.backed"%actual_label(label)
 	if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack) and history(app),"new exact checkpoint"):return false
 	var f:=FileAccess.open(path,FileAccess.WRITE)
 	if not check(f!=null,"native witness writable"):return false
-	f.store_string(JSON.stringify({"pair":old,"state":v.state,"picks":roster,"credits":v.credits,"cash":v.cash,"tier":v.tier,"offers":v.get("offers",[]),"reports":v.get("cpu_reports",0),"scores":v.get("scores",[]),"managed":managed,"history":Array(pins)}))
+	f.store_string(JSON.stringify({"pair":old,"state":v.state,"picks":roster,"credits":v.credits,"cash":v.cash,"tier":v.tier,"offers":v.get("offers",[]),"reports":v.get("cpu_reports",0),"scores":v.get("scores",[]),"managed":managed,"history":Array(pins),"coaching":coaching}))
 	f.close()
 	var digest:=FileAccess.get_sha256(path)
-	print("CURRENT_D1_OPENER_AWAIT_BACKUP ",label," ",digest)
+	print("CURRENT_D1_OPENER_AWAIT_BACKUP ",actual_label(label)," ",digest)
 	var deadline:=Time.get_ticks_msec()+1200000
 	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
 		OS.delay_msec(100)
@@ -92,7 +109,9 @@ func run() -> void:
 	if not check(OS.get_name()=="Linux" and OS.has_feature(Admission.CAREER_FORWARD_FEATURE) and Admission.installed_career_owned() \
 		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(MARKER)=="generated disposable current earned QA\n" \
 		and not FileAccess.file_exists(Store.PATH),"isolated native generated Career"):return
-	var label:=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME")
+	retry2=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RETRY2")=="1"
+	if retry2:career_credits=325
+	var label:=logical_label(OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME"))
 	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_RETRY_LOSS")=="1":
 		await retry_loss(label)
 		return
@@ -102,11 +121,11 @@ func run() -> void:
 	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_CAMPAIGN")=="1":
 		await regular_resume(label)
 		return
-	if not check(label in ["d1-retry-birth","d1-retry-ready","d1-retry-held","d1-retry-cpu1","d1-retry-cpu2","d1-retry-paid"],"explicit native checkpoint"):return
-	var path: String="user://qa-current-earned-%s.json"%label
+	if not check(label in ["d1-retry-birth","d1-retry-ready","d1-retry-held","d1-retry-cpu1","d1-retry-cpu2","d1-retry-paid","d1-retry-shop-open","d1-retry-shop-paid"],"explicit native checkpoint"):return
+	var path: String="user://qa-current-earned-%s.json"%actual_label(label)
 	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
-	if not check(expected is Dictionary and Store.Codec.same(expected.pair,pair()) and expected.credits==283 \
-		and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact private checkpoint"):return
+	if not check(expected is Dictionary and Store.Codec.same(expected.pair,pair()) and expected.credits==career_credits \
+		and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%actual_label(label)).strip_edges()==FileAccess.get_sha256(path),"exact private checkpoint"):return
 	var app: Variant=App.new()
 	add_child(app)
 	await get_tree().process_frame
@@ -119,8 +138,12 @@ func run() -> void:
 	if not check(await idle(app,740000) and pair()==frozen,"exact read-only native Continue"):return
 	var source:=Store._installed_dugout_d1_source()
 	pins=Store._dugout_d1_pregame_pages(source,app.saved_bytes)
-	if not check(pins.size()==2 and pins==PackedStringArray(source.head.pages) and (label=="d1-retry-birth" or pins==PackedStringArray(expected.history)),"exact two verified predecessor pages"):return
+	if not check(pins.size()==(3 if retry2 else 2) and pins==PackedStringArray(source.head.pages) and (label=="d1-retry-birth" and not retry2 or pins==PackedStringArray(expected.history)),"exact two verified predecessor pages"):return
 	print("CURRENT_D1_OPENER_CONTINUE_MS ",Time.get_ticks_msec()-clock," strict=",strict)
+	if retry2:
+		var fitted: Script=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_dugout_d2.gd")
+		var current: SeasonState=Store._installed_dugout_d1_bound.draft
+		if not check(fitted.prepare_retry(source.current,source.head,current,2).is_empty() and fitted.prepare_retry(source.current,source.head,current,3).is_empty() and not app.installed_dugout_d1_draft.get("retry_fitted_available",false),"wrong-tier fitted retries refused"):return
 	var managed: Array=[]
 	if label=="d1-retry-birth":
 		if not check(view(app,"draft",0) and Store.Codec.same(app.installed_dugout_d1_draft.offers,expected.draft.offers),"exact genuine earned D1 draft"):return
@@ -131,6 +154,8 @@ func run() -> void:
 				var d: PlayerDefinition=ContentDB.get_player(StringName(id))
 				if d==null:continue
 				var v:=rating(d,index)
+				# Distinct actual retry roster choice, never a changed rating.
+				if retry2 and index==0 and id=="player.cal_mercer":v+=1000
 				if v>best:best=v;chosen=id
 			if not check(not chosen.is_empty(),"actual available candidate"):return
 			var d: PlayerDefinition=ContentDB.get_player(StringName(chosen))
@@ -145,8 +170,16 @@ func run() -> void:
 	else:
 		roster=expected.picks
 		managed=expected.managed
-		if not check(view(app,expected.state,int(expected.reports)) and (expected.state=="ready" or live_state(expected.state,managed,int(expected.reports))),"exact earned checkpoint reopened"):return
-		if label=="d1-retry-paid":
+		coaching=expected.get("coaching",{})
+		var shop_paid: bool=retry2 and label=="d1-retry-shop-paid"
+		var same_state: bool=regular_exact(app,1,expected.scores,int(expected.cash),"paid",0) if shop_paid else (view(app,expected.state,int(expected.reports)) and (expected.state=="ready" or live_state(expected.state,managed,int(expected.reports))))
+		if not check(same_state,"exact earned checkpoint reopened"):return
+		if label in ["d1-retry-paid","d1-retry-shop-open","d1-retry-shop-paid"]:
+			if retry2:
+				if label!="d1-retry-shop-paid":
+					if not await actual_shop(app,managed,label=="d1-retry-shop-open"):return
+				await continuous_regular(app)
+				return
 			print("CURRENT_D1_OPENER_COLD_PAID_PASS ",JSON.stringify(app.installed_dugout_d1_draft.scores))
 			get_tree().quit();return
 	if label in ["d1-retry-birth","d1-retry-ready"]:
@@ -224,6 +257,10 @@ func settle(app: Variant,managed: Array) -> void:
 	print("CURRENT_D1_OPENER_SETTLE_MS ",Time.get_ticks_msec()-start," scores=",app.installed_dugout_d1_draft.scores," cash=",app.installed_dugout_d1_draft.cash)
 	if not await checkpoint(app,"d1-retry-paid",managed):return
 	print("CURRENT_D1_OPENER_PAID_PASS")
+	if retry2:
+		if not await actual_shop(app,managed,false):return
+		await continuous_regular(app)
+		return
 	get_tree().quit()
 
 # The existing normal regular-round route carries the earned D1 roster and
@@ -240,7 +277,7 @@ func regular_exact(app: Variant,paid: int,prior: Array,cash: int,state: String,c
 		or s.results.size()!=3*paid or s.player_results.size()!=paid or s.physical.reports.size()!=2*paid \
 		or not Store.Codec.same(s.picks,roster) or not Store.Codec.same(s.league_rules,LeagueRules.capture_tier("dugout",1)) \
 		or not Store.Codec.same(regular_scores(s),prior) or not Store.Owner.Common._starter_dugout_rewards_match(s) \
-		or v.get("state")!=state or v.get("credits")!=283 or v.get("tier")!=1 or int(v.get("cpu_reports",-1))!=count \
+		or v.get("state")!=state or v.get("credits")!=career_credits or v.get("tier")!=1 or int(v.get("cpu_reports",-1))!=count \
 		or not history(app):return false
 	for id: int in range(3*paid):
 		if id%3==0:
@@ -256,15 +293,15 @@ func regular_pause(app: Variant,label: String,managed: Array) -> bool:
 	var s: SeasonState=Store._installed_dugout_d1_bound.draft
 	var v: Dictionary=app.installed_dugout_d1_draft
 	var old:=pair()
-	var path: String="user://qa-current-earned-%s.json"%label
-	var ack: String="user://qa-current-earned-%s.backed"%label
+	var path: String="user://qa-current-earned-%s.json"%actual_label(label)
+	var ack: String="user://qa-current-earned-%s.backed"%actual_label(label)
 	if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack) and history(app),"new exact regular checkpoint"):return false
 	var f:=FileAccess.open(path,FileAccess.WRITE)
 	if not check(f!=null,"regular witness writable"):return false
-	f.store_string(JSON.stringify({"pair":old,"state":v.state,"picks":roster,"credits":v.credits,"cash":v.cash,"tier":v.tier,"round_index":s.round_index,"reports":v.get("cpu_reports",0),"scores":regular_scores(s),"managed":managed,"history":Array(pins)}))
+	f.store_string(JSON.stringify({"pair":old,"state":v.state,"picks":roster,"credits":v.credits,"cash":v.cash,"tier":v.tier,"round_index":s.round_index,"reports":v.get("cpu_reports",0),"scores":regular_scores(s),"managed":managed,"history":Array(pins),"coaching":coaching}))
 	f.close()
 	var digest:=FileAccess.get_sha256(path)
-	print("CURRENT_D1_REGULAR_AWAIT_BACKUP ",label," ",digest)
+	print("CURRENT_D1_REGULAR_AWAIT_BACKUP ",actual_label(label)," ",digest)
 	var deadline:=Time.get_ticks_msec()+1200000
 	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
 		OS.delay_msec(100)
@@ -272,14 +309,14 @@ func regular_pause(app: Variant,label: String,managed: Array) -> bool:
 	return check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==old and history(app),"exact backed regular checkpoint")
 
 func regular_resume(label: String) -> void:
-	var valid:=label=="d1-retry-paid"
+	var valid:=label in ["d1-retry-paid","d1-retry-shop-paid","d1-retry-shop-open"]
 	for i: int in range(2,10):
 		if label in ["d1-regular-r%d-held"%i,"d1-regular-r%d-cpu1"%i,"d1-regular-r%d-cpu2"%i,"d1-regular-r%d-paid"%i]:valid=true
 	if not check(valid,"explicit regular qualification checkpoint"):return
-	var path: String="user://qa-current-earned-%s.json"%label
+	var path: String="user://qa-current-earned-%s.json"%actual_label(label)
 	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
-	if not check(expected is Dictionary and Store.Codec.same(expected.pair,pair()) and expected.credits==283 \
-		and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact backed regular checkpoint"):return
+	if not check(expected is Dictionary and Store.Codec.same(expected.pair,pair()) and expected.credits==career_credits \
+		and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%actual_label(label)).strip_edges()==FileAccess.get_sha256(path),"exact backed regular checkpoint"):return
 	var app: Variant=App.new()
 	add_child(app)
 	await get_tree().process_frame
@@ -297,19 +334,30 @@ func regular_resume(label: String) -> void:
 	var prior: Array=expected.scores
 	var managed: Array=expected.managed
 	var cash: int=int(expected.cash)
-	if not check(pins.size()==2 and pins==PackedStringArray(expected.history) and regular_exact(app,index,prior,cash,expected.state,int(expected.reports),managed),"exact genuine regular history reopened"):return
+	if not check(pins.size()==(3 if retry2 else 2) and pins==PackedStringArray(expected.history) and regular_exact(app,index,prior,cash,expected.state,int(expected.reports),managed),"exact genuine regular history reopened"):return
 	print("CURRENT_D1_REGULAR_CONTINUE_MS ",Time.get_ticks_msec()-clock," strict=",strict)
+	coaching=expected.get("coaching",{})
 	if expected.state=="unpaid":
 		if not await regular_settle(app,index,prior,cash,managed):return
+	if retry2 and label in ["d1-retry-paid","d1-retry-shop-open"]:
+		if not await actual_shop(app,managed,label=="d1-retry-shop-open"):return
+	await continuous_regular(app)
+
+func continuous_regular(app: Variant) -> void:
 	while Store._installed_dugout_d1_bound.draft.round_index<9:
 		var s: SeasonState=Store._installed_dugout_d1_bound.draft
-		index=s.round_index;prior=regular_scores(s);cash=s.cash()
-		managed=await regular_play(app,index,prior,cash)
+		var index: int=s.round_index
+		var prior:=regular_scores(s)
+		var cash:=s.cash()
+		var managed:=await regular_play(app,index,prior,cash)
 		if managed.is_empty():return
 		if not await regular_pause(app,"d1-regular-r%d-held"%(index+1),managed):return
 		if not await regular_settle(app,index,prior,cash,managed):return
 	var s: SeasonState=Store._installed_dugout_d1_bound.draft
 	print("CURRENT_D1_REGULAR_R9_PASS cash=",s.cash()," scores=",JSON.stringify(regular_scores(s)))
+	if retry2:
+		await continuous_postseason(app)
+		return
 	get_tree().quit()
 
 func regular_play(app: Variant,index: int,prior: Array,cash: int) -> Array:
@@ -328,6 +376,8 @@ func regular_play(app: Variant,index: int,prior: Array,cash: int) -> Array:
 	var actual: Array=[]
 	for player: Variant in team.roster: actual.append(String(player.definition.id))
 	if not check(Store.Codec.same(actual,roster) and Store.Codec.same(s.picks,roster),"live earned roster"):return []
+	if retry2 and not coaching.is_empty():
+		if not check(int(s.build.player(coaching.player).stats[coaching.family])==int(coaching.rating[1]),"actual purchased upgrade carried into next fixture"):return []
 	for frame: int in range(1800):
 		if not lab._match_presentation_director.blocks_gameplay():break
 		await get_tree().physics_frame
@@ -414,15 +464,15 @@ func post_pause(app: Variant,label: String,managed: Array=[]) -> bool:
 	var s: SeasonState=Store._installed_dugout_d1_bound.draft
 	var v: Dictionary=app.installed_dugout_d1_draft
 	var old:=pair()
-	var path: String="user://qa-current-earned-%s.json"%label
-	var ack: String="user://qa-current-earned-%s.backed"%label
+	var path: String="user://qa-current-earned-%s.json"%actual_label(label)
+	var ack: String="user://qa-current-earned-%s.backed"%actual_label(label)
 	if not check(not FileAccess.file_exists(path) and not FileAccess.file_exists(ack) and post_history(app),"new exact bracket checkpoint"):return false
 	var f:=FileAccess.open(path,FileAccess.WRITE)
 	if not check(f!=null,"bracket witness writable"):return false
-	f.store_string(JSON.stringify({"pair":old,"state":v.state,"picks":roster,"credits":v.credits,"cash":v.cash,"tier":v.tier,"round_index":s.round_index,"reports":v.get("cpu_reports",0),"scores":regular_scores(s),"managed":managed,"history":Array(pins),"finish":v.get("finish",""),"champion":s.champion,"phase":s.phase,"closed":v.closed,"completion":v.get("completion",{}),"d2_available":v.get("start_d2_available",false),"doubleheader_available":v.get("start_doubleheader_available",false),"seeds":s.playoff_seeds,"club_fixture":s.pending_fixture().get("id",-1)}))
+	f.store_string(JSON.stringify({"pair":old,"state":v.state,"picks":roster,"credits":v.credits,"cash":v.cash,"tier":v.tier,"round_index":s.round_index,"reports":v.get("cpu_reports",0),"scores":regular_scores(s),"managed":managed,"history":Array(pins),"finish":v.get("finish",""),"champion":s.champion,"phase":s.phase,"closed":v.closed,"completion":v.get("completion",{}),"d2_available":v.get("start_d2_available",false),"doubleheader_available":v.get("start_doubleheader_available",false),"seeds":s.playoff_seeds,"club_fixture":s.pending_fixture().get("id",-1),"coaching":coaching}))
 	f.close()
 	var digest:=FileAccess.get_sha256(path)
-	print("CURRENT_D1_POST_AWAIT_BACKUP ",label," ",digest)
+	print("CURRENT_D1_POST_AWAIT_BACKUP ",actual_label(label)," ",digest)
 	var deadline:=Time.get_ticks_msec()+1200000
 	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
 		OS.delay_msec(100)
@@ -435,10 +485,10 @@ func post_resume(label: String) -> void:
 		for n: int in range(1,6):
 			if label=="d1-post-%s-cpu%d"%[stage,n]:valid=true
 	if not check(valid,"explicit backed bracket checkpoint"):return
-	var path: String="user://qa-current-earned-%s.json"%label
+	var path: String="user://qa-current-earned-%s.json"%actual_label(label)
 	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
 	if not check(expected is Dictionary and Store.Codec.same(expected.pair,pair()) and \
-		FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact backed bracket witness"):return
+		FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%actual_label(label)).strip_edges()==FileAccess.get_sha256(path),"exact backed bracket witness"):return
 	var app: Variant=App.new()
 	add_child(app)
 	await get_tree().process_frame
@@ -452,7 +502,7 @@ func post_resume(label: String) -> void:
 	var source:=Store._installed_dugout_d1_source()
 	pins=PackedStringArray(expected.history)
 	roster=expected.picks
-	if not check(pins.size()==2 and post_exact(app,expected.scores,int(expected.cash),int(expected.credits)) \
+	if not check(pins.size()==(3 if retry2 else 2) and post_exact(app,expected.scores,int(expected.cash),int(expected.credits)) \
 		and app.installed_dugout_d1_draft.state==expected.state and int(app.installed_dugout_d1_draft.cpu_reports)==int(expected.reports),"exact prior bracket reopened"):return
 	print("CURRENT_D1_POST_CONTINUE_MS ",Time.get_ticks_msec()-clock," strict=",strict)
 	if label=="d1-post-closed":
@@ -460,9 +510,13 @@ func post_resume(label: String) -> void:
 			and app.installed_dugout_d1_draft.start_d2_available==expected.d2_available and app.installed_dugout_d1_draft.start_doubleheader_available==expected.doubleheader_available,"same exact closed title/lock"):return
 		print("CURRENT_D1_POST_COLD_CLOSED_PASS ",expected.finish," credits=",expected.credits)
 		get_tree().quit();return
+	coaching=expected.get("coaching",{})
 	if expected.state in ["unpaid","semifinal_unpaid","final_unpaid"]:
 		var stage: String="r10" if expected.state=="unpaid" else ("semi" if expected.state=="semifinal_unpaid" else "final")
 		if not await post_settle(app,stage,expected.scores,int(expected.cash),expected.managed):return
+	await continuous_postseason(app)
+
+func continuous_postseason(app: Variant) -> void:
 	while not app.installed_dugout_d1_draft.get("close_available",false):
 		var s: SeasonState=Store._installed_dugout_d1_bound.draft
 		var v: Dictionary=app.installed_dugout_d1_draft
@@ -487,7 +541,7 @@ func post_play(app: Variant,caption: String,stage: String,prior: Array,cash: int
 	var id: int=int(fixture.get("id",-1))
 	var old:=pair()
 	if not check(action!=null and (id==27 if stage=="r10" else (id in [30,31] if stage=="semi" else id==32)) \
-		and (fixture.away==0 or fixture.home==0) and post_exact(app,prior,cash,283),"actual managed bracket fixture"):return []
+		and (fixture.away==0 or fixture.home==0) and post_exact(app,prior,cash,career_credits),"actual managed bracket fixture"):return []
 	action.pressed.emit()
 	await get_tree().process_frame
 	if not check(await idle(app),"native bracket launch"):return []
@@ -522,7 +576,7 @@ func post_play(app: Variant,caption: String,stage: String,prior: Array,cash: int
 	print("CURRENT_D1_POST_MANAGED_MS ",stage," ",Time.get_ticks_msec()-start)
 	start=Time.get_ticks_msec()
 	app._continue.pressed.emit()
-	if not check(await idle(app) and committed(old) and post_exact(app,prior,cash,283),"managed bracket result saved without payout"):return []
+	if not check(await idle(app) and committed(old) and post_exact(app,prior,cash,career_credits),"managed bracket result saved without payout"):return []
 	var after: SeasonState=Store._installed_dugout_d1_bound.draft
 	if not check(Store.Codec.same(after.physical.pending.human.slice(0,3),[id,managed[0],managed[1]]) and after.physical.pending.reports.is_empty(),"exact held bracket managed score"):return []
 	print("CURRENT_D1_POST_HELD_MS ",stage," ",Time.get_ticks_msec()-start," score=",managed)
@@ -534,7 +588,7 @@ func post_settle(app: Variant,stage: String,prior: Array,cash: int,managed: Arra
 	var id: int=int(fixture.get("id",-1))
 	var human: Array=s.physical.pending.get("human",[]).duplicate(true)
 	var state: String="unpaid" if stage=="r10" else ("semifinal_unpaid" if stage=="semi" else "final_unpaid")
-	if not check(managed.size()==2 and app.installed_dugout_d1_draft.state==state and post_exact(app,prior,cash,283) \
+	if not check(managed.size()==2 and app.installed_dugout_d1_draft.state==state and post_exact(app,prior,cash,career_credits) \
 		and Store.Codec.same(human.slice(0,3),[id,managed[0],managed[1]]),"exact held bracket result"):return false
 	while int(app.installed_dugout_d1_draft.cpu_reports)<int(app.installed_dugout_d1_draft.cpu_total):
 		var v: Dictionary=app.installed_dugout_d1_draft
@@ -547,7 +601,7 @@ func post_settle(app: Variant,stage: String,prior: Array,cash: int,managed: Arra
 		var start:=Time.get_ticks_msec()
 		action.pressed.emit()
 		await get_tree().process_frame
-		if not check(await idle(app,720000) and committed(old) and post_exact(app,prior,cash,283) \
+		if not check(await idle(app,720000) and committed(old) and post_exact(app,prior,cash,career_credits) \
 			and app.installed_dugout_d1_draft.state==state and int(app.installed_dugout_d1_draft.cpu_reports)==count+1,"actual bracket CPU saved unpaid"):return false
 		s=Store._installed_dugout_d1_bound.draft
 		if not check(Store.Codec.same(s.physical.pending.human,human) and Store.Codec.same(s.physical.pending.reports.slice(0,count),prior_reports) \
@@ -577,11 +631,11 @@ func post_settle(app: Variant,stage: String,prior: Array,cash: int,managed: Arra
 	if not check(actual.size()==prior.size()+additions.size() and Store.Codec.same(actual.slice(0,prior.size()),prior),"exact prior bracket scores"):return false
 	for row: Array in additions:
 		if not check(actual.slice(prior.size()).any(func(item: Array)->bool:return Store.Codec.same(item,row)),"same actual settled score"):return false
-	if not check(post_exact(app,actual,cash+earned,283) and s.physical.pending.is_empty() and app.installed_dugout_d1_draft.state=="paid","one actual bracket payout, complete club rewards"):return false
+	if not check(post_exact(app,actual,cash+earned,career_credits) and s.physical.pending.is_empty() and app.installed_dugout_d1_draft.state=="paid","one actual bracket payout, complete club rewards"):return false
 	var paid:=pair()
 	app.settle_installed_dugout_d1(app.saved_bytes.duplicate())
 	await get_tree().process_frame
-	if not check(pair()==paid and post_exact(app,actual,cash+earned,283),"duplicate bracket payout inert"):return false
+	if not check(pair()==paid and post_exact(app,actual,cash+earned,career_credits),"duplicate bracket payout inert"):return false
 	print("CURRENT_D1_POST_SETTLED ",stage," ms=",Time.get_ticks_msec()-start," finish=",app.installed_dugout_d1_draft.finish," cash=",s.cash()," scores=",JSON.stringify(actual))
 	return await post_pause(app,"d1-post-%s-paid"%stage,managed)
 
@@ -592,7 +646,7 @@ func post_close(app: Variant) -> void:
 	var prior:=regular_scores(s);var cash:=s.cash();var champion:=s.champion
 	var action:=button(app,"CLOSE SEASON")
 	var old:=pair()
-	if not check(action!=null and prior.size()==33 and s.phase==SeasonState.Phase.COMPLETE and post_exact(app,prior,cash,283),"actual completed bracket close"):return
+	if not check(action!=null and prior.size()==33 and s.phase==SeasonState.Phase.COMPLETE and post_exact(app,prior,cash,career_credits),"actual completed bracket close"):return
 	# Read-only actual terminal fold before the normal writer. The Core
 	# receipt version is based on tier; the archive close ID on ordinal.
 	var source:=Store._installed_dugout_d1_source()
@@ -606,7 +660,7 @@ func post_close(app: Variant) -> void:
 	if not check(app._lifecycle_dialog.visible,"actual Close confirmation"):return
 	app._lifecycle_dialog.canceled.emit()
 	await get_tree().process_frame
-	if not check(pair()==old and post_exact(app,prior,cash,283),"cancel preserves completed season"):return
+	if not check(pair()==old and post_exact(app,prior,cash,career_credits),"cancel preserves completed season"):return
 	action=button(app,"CLOSE SEASON")
 	if not check(action!=null,"actual Close after cancel"):return
 	action.pressed.emit()
@@ -616,7 +670,7 @@ func post_close(app: Variant) -> void:
 	if not check(await idle(app,900000) and committed(old),"actual season close writer"):return
 	v=app.installed_dugout_d1_draft
 	var credits: int=int(v.credits)
-	if not check(v.closed and v.finish==finish and credits==283+int(v.completion.total) and post_exact(app,prior,cash,credits) \
+	if not check(v.closed and v.finish==finish and credits==career_credits+int(v.completion.total) and post_exact(app,prior,cash,credits) \
 		and v.start_d2_available==(champion==0) and v.start_doubleheader_available==(champion==0),"close awards once, no unearned unlock"):return
 	var closed:=pair()
 	app._lifecycle_dialog.confirmed.emit()
@@ -711,3 +765,90 @@ func retry_view(app: Variant,credits: int) -> Dictionary:
 		var player: PlayerDefinition=ContentDB.get_player(StringName(id))
 		if player==null or button(app,player.display_name)==null:return {}
 	return {"state":"draft","tier":1,"credits":credits,"cash":0,"picks":[],"offers":v.offers.duplicate(true)}
+
+# One actual live shop purchase is a distinct path on this new genuine D1
+# attempt, not a manufactured result. Prefer pitching development, otherwise
+# an actually offered affordable stat card; never force a market or target.
+func meta_buttons(root: Node,key: String) -> Array[Button]:
+	var result: Array[Button]=[]
+	if root is Button and root.is_visible_in_tree() and not root.disabled and root.has_meta(key):result.append(root)
+	for child: Node in root.get_children():result.append_array(meta_buttons(child,key))
+	return result
+
+func actual_shop(app: Variant,managed: Array,already_opened: bool) -> bool:
+	var bound: SeasonState=Store._installed_dugout_d1_bound.draft
+	var prior:=regular_scores(bound)
+	var cash:=bound.cash()
+	var open:=button(app,"OPEN SHOP")
+	var original:=pair()
+	if not check(open!=null and regular_exact(app,1,prior,cash,"paid",0),"actual paid Opening Day Shop"):return false
+	var start:=Time.get_ticks_msec()
+	open.pressed.emit()
+	await get_tree().process_frame
+	var shop: SeasonShopWindow=app.get("_installed_dugout_d1_shop")
+	if not check(is_instance_valid(shop) and shop.visible and app.season!=null and app.season.cash()==cash \
+		and Store.Codec.same(regular_scores(app.season),prior) and Store.Owner.Common._starter_dugout_rewards_match(app.season),"actual D1 market opened, scores and Cash kept"):return false
+	var opened:=pair()
+	if not check((opened==original if already_opened else committed(original)),"exact normal shop-open revision"):return false
+	print("CURRENT_D1_RETRY2_SHOP_OPEN_MS ",Time.get_ticks_msec()-start)
+	if not already_opened:
+		if not await checkpoint(app,"d1-retry-shop-open",managed):return false
+	var view: Dictionary=app.season.build.view()
+	var offer_button: Button
+	var offer_id: String=""
+	var card_id: String=""
+	for want: String in ["development.pitching","development.contact","development.power","development.fielding"]:
+		for control: Button in meta_buttons(shop,"offer"):
+			var offer: String=str(control.get_meta("offer"))
+			if control.text=="BUY AND USE" and view.shop.offers.get(offer)==want and int(DevelopmentShopCatalog.CARDS[want].price)<=cash:
+				offer_button=control;offer_id=offer;card_id=want;break
+		if offer_button!=null:break
+	if offer_button==null:
+		print("CURRENT_D1_RETRY2_SHOP_NO_STAT_OFFER")
+		shop.close_requested.emit()
+		await get_tree().process_frame
+		return check(pair()==opened and regular_exact(app,1,prior,cash,"paid",0),"no eligible purchase, no fabricated spend")
+	var definition: Dictionary=DevelopmentShopCatalog.CARDS[card_id]
+	var family: String=definition.family
+	var cost: int=definition.price
+	offer_button.pressed.emit()
+	await get_tree().process_frame
+	if not check(pair()==opened,"target inspection is read only"):return false
+	var control: Button
+	var player: String=""
+	var targets:=meta_buttons(shop,"target")
+	for id: String in roster:
+		for target: Button in targets:
+			if target.get_meta("target").get("player")==id:control=target;player=id;break
+		if control!=null:break
+	if not check(control!=null,"actual eligible development target"):return false
+	var rating_before: int=int(app.season.build.player(player).stats[family])
+	control.pressed.emit()
+	await get_tree().process_frame
+	if not check(shop._confirm.visible and pair()==opened,"actual quote safe confirmation"):return false
+	shop._confirm.canceled.emit()
+	shop._confirm.hide()
+	await get_tree().process_frame
+	if not check(pair()==opened and app.season.cash()==cash and int(app.season.build.player(player).stats[family])==rating_before,"cancel leaves cost and rating unchanged"):return false
+	control.pressed.emit()
+	await get_tree().process_frame
+	if not check(shop._confirm.visible,"actual quote reopened"):return false
+	var request_id: String=str(shop._pending.get("id",""))
+	start=Time.get_ticks_msec()
+	shop._confirm.confirmed.emit()
+	await get_tree().process_frame
+	var rating_after: int=int(app.season.build.player(player).stats[family])
+	var command: Dictionary=app.season.build._events.back()
+	if not check(committed(opened) and not request_id.is_empty() and command.get("op")=="buy" and command.get("id")==request_id \
+		and command.get("offer")==offer_id and command.get("player")==player and app.season.cash()==cash-cost and rating_after==rating_before+1 \
+		and Store.Codec.same(regular_scores(app.season),prior) and Store.Owner.Common._starter_dugout_rewards_match(app.season),"actual development purchase and exact score ledger"):return false
+	var paid:=pair()
+	shop._confirm.confirmed.emit()
+	await get_tree().process_frame
+	if not check(pair()==paid and app.season.cash()==cash-cost,"duplicate quote inert"):return false
+	coaching={"card":card_id,"family":family,"player":player,"price":cost,"rating":[rating_before,rating_after],"request":request_id}
+	shop.close_requested.emit()
+	await get_tree().process_frame
+	if not check(pair()==paid and app.season==null and regular_exact(app,1,prior,cash-cost,"paid",0),"actual shop closed with exact purchased upgrade"):return false
+	print("CURRENT_D1_RETRY2_SHOP_PAID ",JSON.stringify(coaching)," ms=",Time.get_ticks_msec()-start)
+	return await checkpoint(app,"d1-retry-shop-paid",managed)
