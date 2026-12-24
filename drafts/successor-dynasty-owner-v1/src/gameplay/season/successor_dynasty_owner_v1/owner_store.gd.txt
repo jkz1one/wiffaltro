@@ -9933,6 +9933,8 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 		"shop_available":state=="paid" and not source.closed and draft.shop_available(),"closed":source.closed,
 		"close_available":not source.closed and state=="paid" and not earned.close_destination(draft).is_empty(),
 		"completion":completion,"tier":1,
+		"retry_d1_available":source.closed and finish in ["missed","semifinal_exit","final_runner_up"] \
+			and source.current.common.aggregate.titles.get("dugout:0",false) and not source.current.common.aggregate.titles.get("dugout:1",false),
 		"start_d2_available":source.closed and finish=="final_champion" and completion.get("finish")=="champion",
 		"start_doubleheader_available":source.closed and finish=="final_champion" and completion.get("finish")=="champion" \
 			and "doubleheader" in EarnedNamedBase.Unlocks.from_titles(source.current.common.aggregate.titles)}
@@ -23969,6 +23971,47 @@ static func _write_installed_earned_dynasty_third_regular(source: Dictionary,exp
 
 # Bound warm champion only. Keep each previously verified page immutable;
 # write and reread the new page before rotating the sole installed primary.
+# Same-tier D1 retry from the exact already banked loss. The original
+# native writer and immutable ordered page contract remain in charge.
+static func write_installed_dugout_d1_retry(app: Variant) -> Dictionary:
+	if not _installed_dugout_d1_shop_app(app) or app.season!=null: return {}
+	var expected: PackedByteArray=app.saved_bytes
+	var source:=_bound_installed_dugout_d1(expected)
+	if source.is_empty() or not source.closed or source.tier!=1 or not source.dynasty.is_empty() \
+			or not app.installed_dugout_d1_draft.get("retry_d1_available",false): return {}
+	var session: SeasonState=_installed_dugout_d1_bound.draft
+	var earned: Script=preload("earned_dugout_d1.gd")
+	if earned.close_destination(session) not in ["missed","semifinal","runner_up"]: return {}
+	var offer: Dictionary=earned.from_closed_retry_image(source.current,source.head)
+	if offer.is_empty(): return {}
+	var staged: Dictionary=earned.stage_retry_birth(source.current,source.head,offer)
+	if staged.is_empty(): return {}
+	var value: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":1,"head":staged.head,"current":staged.current}
+	var parts:=_installed_dugout_d1_parts(value)
+	var native:=_installed_dugout_d1_local_draft(staged.current.ordinary)
+	var body:=_dugout_retry_draft_bytes(staged)
+	var again:=_bound_installed_dugout_d1(expected)
+	if parts.is_empty() or native==null or body.is_empty() or again.is_empty() or not again.closed \
+			or again.pages!=source.pages or again.pin!=source.pin: return {}
+	saving=true
+	var kept: bool=_keep_installed_dugout_d1_page(staged.page)
+	for i: int in source.pages.size():
+		var path:=_installed_dugout_d1_page_path(source.head.pages[i])
+		if _base_archive_member(path).get("bytes",PackedByteArray())!=source.pages[i]:
+			kept=false
+			break
+	var outcome: String=_write_exact_result(body,expected,false) \
+		if kept and _installed_dugout_d1_lane() and _matches(expected) else "not_renamed"
+	saving=false
+	if outcome!="saved":
+		if outcome=="renamed_unverified": _invalidate()
+		return {}
+	_invalidate()
+	_installed_dugout_d1_bound={"bytes":body,"page":parts.pin,"draft":native}
+	_remember_dugout_d1_pregame(body,_installed_dugout_d1_source(),native)
+	return installed_dugout_d1_view(body)
+
+
 static func write_installed_dugout_d2_birth(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_shop_app(app) or app.season!=null: return {}
 	var expected: PackedByteArray=app.saved_bytes

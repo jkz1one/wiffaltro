@@ -93,6 +93,9 @@ func run() -> void:
 		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(MARKER)=="generated disposable current earned QA\n" \
 		and not FileAccess.file_exists(Store.PATH),"isolated native generated Career"):return
 	var label:=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME")
+	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_RETRY_LOSS")=="1":
+		await retry_loss(label)
+		return
 	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_POSTSEASON")=="1":
 		await post_resume(label)
 		return
@@ -622,3 +625,89 @@ func post_close(app: Variant) -> void:
 	print("CURRENT_D1_POST_CLOSE ",finish," champion=",champion," credits=",credits," D2=",v.start_d2_available," Doubleheader=",v.start_doubleheader_available)
 	if not await post_pause(app,"d1-post-closed"):return
 	get_tree().quit()
+
+# A genuinely banked D1 loss must not strand the Career. Start only the
+# normal offered same-tier retry, then verify the newly sealed predecessor
+# and fresh roster/Season Cash without inventing a championship.
+func retry_loss(label: String) -> void:
+	if not check(label in ["d1-post-closed","d1-retry-after-loss"],"explicit backed D1 retry checkpoint"):return
+	var path: String="user://qa-current-earned-%s.json"%label
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not check(expected is Dictionary and Store.Codec.same(expected.pair,pair()) and FileAccess.get_file_as_string("user://qa-current-earned-%s.backed"%label).strip_edges()==FileAccess.get_sha256(path),"exact backed D1 retry checkpoint"):return
+	var app: Variant=App.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=button(app,"CONTINUE SAVED CAREER")
+	if not check(resume!=null,"normal saved Career Continue"):return
+	var old:=pair()
+	var start:=Time.get_ticks_msec()
+	resume.pressed.emit()
+	var strict: bool=app.installed_dugout_d1_reading()
+	if not check(await idle(app,1200000) and pair()==old,"exact D1 retry source cold read"):return
+	print("CURRENT_D1_RETRY_CONTINUE_MS ",Time.get_ticks_msec()-start," strict=",strict)
+	var credits: int=int(expected.credits)
+	if label=="d1-retry-after-loss":
+		var born:=retry_view(app,credits)
+		var src:=Store._installed_dugout_d1_source()
+		if not check(not born.is_empty() and Store.Codec.same(born,expected.draft) and Store.Codec.same(src.head.pages,expected.history) and src.head.ordinal==expected.ordinal,"same verified retry draft and immutable history reopened"):return
+		print("CURRENT_D1_RETRY_COLD_PASS ",JSON.stringify(born))
+		get_tree().quit();return
+	var src:=Store._installed_dugout_d1_source()
+	var s: SeasonState=Store._installed_dugout_d1_bound.draft
+	var v: Dictionary=app.installed_dugout_d1_draft
+	if not check(src.closed and src.tier==1 and v.closed and v.retry_d1_available and not v.start_d2_available and not v.start_doubleheader_available \
+		and v.finish in ["missed","semifinal_exit","final_runner_up"] and s.champion!=0 and Store.Codec.same(regular_scores(s),expected.scores) \
+		and v.credits==credits and v.cash==expected.cash and src.head.ordinal==3 and Store.Codec.same(src.head.pages,expected.history),"actual closed loss and normal retry offer"):return
+	var action:=button(app,"NEXT DUGOUT D1 SEASON…")
+	if not check(action!=null,"actual same-tier retry button"):return
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible and app._lifecycle_action=="installed_dugout_d1_retry","actual retry confirmation"):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not check(pair()==old and app.installed_dugout_d1_draft.retry_d1_available,"cancel preserves banked result"):return
+	action=button(app,"NEXT DUGOUT D1 SEASON…")
+	if not check(action!=null,"actual retry again"):return
+	action.pressed.emit()
+	await get_tree().process_frame
+	if not check(app._lifecycle_dialog.visible,"actual retry confirmation after cancel"):return
+	start=Time.get_ticks_msec()
+	app._lifecycle_dialog.confirmed.emit()
+	if not check(await idle(app,1200000) and committed(old),"normal same-tier retry committed"):return
+	var new:=pair()
+	var born:=retry_view(app,credits)
+	var next:=Store._installed_dugout_d1_source()
+	if not check(not born.is_empty() and next.head.ordinal==4 and next.head.pages.size()==3 and Store.Codec.same(next.head.pages.slice(0,2),src.head.pages) \
+		and next.current.common.aggregate.titles.get("dugout:0",false) and not next.current.common.aggregate.titles.get("dugout:1",false),"fresh D1 retry carries earned rights and all history"):return
+	var archive: Script=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_base_archive.gd")
+	var sealed: Dictionary=archive._page(next.pages[2],next.head,3)
+	if not check(not sealed.is_empty() and Store.Codec.same(sealed.image,src.current.ordinary) and Store.Codec.same(sealed.close,src.current.ordinary_state.last_close),"exact previous loss sealed as third immutable page"):return
+	app._lifecycle_dialog.confirmed.emit()
+	await get_tree().process_frame
+	if not check(pair()==new and Store.Codec.same(born,retry_view(app,credits)),"repeat retry confirmation inert"):return
+	print("CURRENT_D1_RETRY_BIRTH_MS ",Time.get_ticks_msec()-start)
+	var out: String="user://qa-current-earned-d1-retry-after-loss.json"
+	var ack: String="user://qa-current-earned-d1-retry-after-loss.backed"
+	if not check(not FileAccess.file_exists(out) and not FileAccess.file_exists(ack),"new D1 retry witness"):return
+	var f:=FileAccess.open(out,FileAccess.WRITE)
+	if not check(f!=null,"D1 retry witness writable"):return
+	f.store_string(JSON.stringify({"pair":new,"credits":credits,"draft":born,"ordinal":next.head.ordinal,"history":next.head.pages,"prior_closed_pair":old,"prior_scores":expected.scores,"prior_cash":expected.cash,"prior_finish":expected.finish}))
+	f.close()
+	var digest:=FileAccess.get_sha256(out)
+	print("CURRENT_D1_RETRY_AWAIT_BACKUP d1-retry-after-loss ",digest)
+	var deadline:=Time.get_ticks_msec()+1200000
+	while not FileAccess.file_exists(ack) and Time.get_ticks_msec()<deadline:
+		OS.delay_msec(100)
+		await get_tree().process_frame
+	if not check(FileAccess.get_file_as_string(ack).strip_edges()==digest and pair()==new,"exact independently backed loss retry"):return
+	print("CURRENT_D1_RETRY_BIRTH_PASS ",JSON.stringify(born))
+	get_tree().quit()
+
+func retry_view(app: Variant,credits: int) -> Dictionary:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	if v.get("state")!="draft" or v.get("tier")!=1 or v.get("credits")!=credits or v.get("cash")!=0 or v.get("closed",true) \
+		or not Store.Codec.same(v.get("picks"),[]) or not v.get("offers") is Array or v.offers.is_empty() or app.season!=null or app.career_owner!=null:return {}
+	for id: String in v.offers:
+		var player: PlayerDefinition=ContentDB.get_player(StringName(id))
+		if player==null or button(app,player.display_name)==null:return {}
+	return {"state":"draft","tier":1,"credits":credits,"cash":0,"picks":[],"offers":v.offers.duplicate(true)}

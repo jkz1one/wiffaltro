@@ -6,6 +6,7 @@ const Archive = preload("starter_base_archive.gd")
 const Titles = preload("res://src/gameplay/season/club_league_career.gd")
 const Progress = preload("common_progress.gd")
 const KIND := "earned-dugout-d1-offer-v1"
+const RETRY_KIND := "earned-dugout-d1-retry-offer-v1"
 
 # Derive the first archive root from the actual native installed life.
 # This is a pure head candidate, not Store authority or an earned title.
@@ -34,7 +35,11 @@ static func from_closed_image(image: Dictionary, head: Dictionary) -> Dictionary
 	return _offer_and_page(image,head).get("offer",{})
 
 
-static func _offer_and_page(image: Dictionary, head: Dictionary) -> Dictionary:
+# A retry is a distinct offer from an authenticated completed D1 loss.
+static func from_closed_retry_image(image: Dictionary,head: Dictionary) -> Dictionary:
+	return _offer_and_page(image,head,true).get("offer",{})
+
+static func _offer_and_page(image: Dictionary, head: Dictionary,retry: bool=false) -> Dictionary:
 	if image.get("active")!="ordinary" or not image.get("ordinary_state") is Dictionary \
 		or not image.get("ordinary") is Dictionary or not image.get("common") is Dictionary: return {}
 	var state: Dictionary=image.ordinary_state
@@ -50,6 +55,7 @@ static func _offer_and_page(image: Dictionary, head: Dictionary) -> Dictionary:
 	var ordinal: Variant=state.get("ordinal")
 	var sequence: Variant=common.get("sequence")
 	var title: String=Titles.title_key("dugout",0)
+	var source_tier: int=1 if retry else 0
 	# Exact preceding championship, not a previously earned badge, a runner-up
 	# receipt, a different league's title, or an asserted target difficulty.
 	if not SeasonOwnership._whole(ordinal,1,ClubCareer.MAX_RUNS-1) \
@@ -57,8 +63,9 @@ static func _offer_and_page(image: Dictionary, head: Dictionary) -> Dictionary:
 		or common.cursors.get("ordinary")!=ordinal or aggregate.get("closed")!=sequence \
 		or not state.lineage.begins_with("ordinary:") or not Archive._digest(state.lineage.trim_prefix("ordinary:")) \
 		or not aggregate.get("titles") is Dictionary or aggregate.titles.get(title)!=true: return {}
+	if retry and (int(ordinal)<2 or aggregate.titles.get(Titles.title_key("dugout",1),false)): return {}
 	if close.get("id")!="%s:%d:close"%[state.lineage,int(ordinal)] or close.get("ordinal")!=ordinal \
-		or close.get("reason")!="complete" or close.get("league")!="dugout" or close.get("tier")!=0 \
+		or close.get("reason")!="complete" or close.get("league")!="dugout" or close.get("tier")!=source_tier \
 		or not close.get("first_title") is bool or not Archive._digest(close.get("session_sha256")) \
 		or close.session_sha256!=Life.digest(session): return {}
 	var aggregate_hash: String=Life.digest(aggregate)
@@ -66,12 +73,14 @@ static func _offer_and_page(image: Dictionary, head: Dictionary) -> Dictionary:
 		or fold.get("ordinal")!=ordinal or fold.get("sequence")!=sequence \
 		or fold.get("aggregate_sha256")!=aggregate_hash: return {}
 	var stock: Dictionary=session.state
-	if stock.get("phase")!=SeasonState.Phase.COMPLETE or stock.get("champion")!=0 \
+	if stock.get("phase")!=SeasonState.Phase.COMPLETE \
+		or (not SeasonOwnership._whole(stock.get("champion"),1,5) if retry else stock.get("champion")!=0) \
 		or stock.get("league_live")!=true \
-		or not ClubCareer.same(stock.get("league_rules"),LeagueRules.capture("dugout")): return {}
+		or not ClubCareer.same(stock.get("league_rules"),LeagueRules.capture_tier("dugout",1) if retry else LeagueRules.capture("dugout")): return {}
 	var scores: Dictionary=_score_proof(stock)
-	var receipt: Dictionary=ClubSeasonRecord.receipt(scores,close.first_title,0)
-	if receipt.get("finish")!="champion" or not ClubCareer.same(receipt,close.get("receipt")) \
+	var receipt: Dictionary=ClubSeasonRecord.receipt(scores,close.first_title,source_tier)
+	if (receipt.get("finish") not in ["missed","semifinal","runner_up"] if retry else receipt.get("finish")!="champion") \
+		or not ClubCareer.same(receipt,close.get("receipt")) \
 		or not ClubCareer.same(receipt,fold.get("receipt")): return {}
 	var head_bytes: PackedByteArray=Archive._wire(head)
 	var checked_head: Dictionary=Archive._head(head_bytes)
@@ -84,7 +93,7 @@ static func _offer_and_page(image: Dictionary, head: Dictionary) -> Dictionary:
 	if page.is_empty() or successor_head.is_empty() or rules.is_empty(): return {}
 	var next_ordinal: int=int(ordinal)+1
 	var next_seed: int=("ordinary:%s:%d:nextseed"%[state.lineage,next_ordinal]).hash() & 0x7fffffff
-	var offer: Dictionary={"kind":KIND,"version":1,"source_close":close.id,"source_session_sha256":close.session_sha256,
+	var offer: Dictionary={"kind":RETRY_KIND if retry else KIND,"version":1,"source_close":close.id,"source_session_sha256":close.session_sha256,
 		"source_head_sha256":Archive._hash(head_bytes),"archived_page_sha256":Archive._hash(page),
 		"target_head_sha256":Archive._hash(successor_head),"lineage":state.lineage,"next_ordinal":next_ordinal,
 		"seed":next_seed,"common_sequence":int(sequence),"common_sha256":aggregate_hash,"title":title,"rules":rules}
@@ -110,8 +119,11 @@ static func stage_birth(image: Dictionary, head: Dictionary, expected_offer: Dic
 	return _stage_birth(image,head,expected_offer,false)
 
 
-static func _stage_birth(image: Dictionary,head: Dictionary,expected_offer: Dictionary,replayed: bool) -> Dictionary:
-	var basis_link:=_offer_and_page(image,head)
+static func stage_retry_birth(image: Dictionary,head: Dictionary,expected_offer: Dictionary) -> Dictionary:
+	return _stage_birth(image,head,expected_offer,false,true)
+
+static func _stage_birth(image: Dictionary,head: Dictionary,expected_offer: Dictionary,replayed: bool,retry: bool=false) -> Dictionary:
+	var basis_link:=_offer_and_page(image,head,retry)
 	if basis_link.is_empty(): return {}
 	var offer: Dictionary=basis_link.offer
 	if not replayed and not ClubCareer.same(offer,expected_offer): return {}
@@ -185,10 +197,28 @@ static func _draft_birth_from_pages(head: PackedByteArray,pages: Array[PackedByt
 		var decoded: Dictionary=Archive._page(pages[i],checked,i+1)
 		if decoded.is_empty(): return {}
 		if i==final_index: last=decoded
-	if last.close.get("reason")!="complete" or last.close.get("league")!="dugout" or last.close.get("tier")!=0: return {}
+	if last.close.get("reason")!="complete" or last.close.get("league")!="dugout": return {}
 	var old: Dictionary=checked.duplicate(true)
 	old.pages.pop_back()
 	old.ordinal=int(old.ordinal)-1
+	if last.close.get("tier")==1:
+		# Reuse the previous ordered D1 birth and exact native game replay.
+		# The retry cannot treat a stored badge, score or close as authority.
+		if not installed_forward_retry or not last.close.get("receipt") is Dictionary \
+			or last.close.receipt.get("finish") not in ["missed","semifinal","runner_up"]: return {}
+		var prefix: Array[PackedByteArray]=pages.slice(0,final_index)
+		var birth:=_draft_birth_from_pages(Archive._wire(old),prefix,true,prefix.size()>1)
+		if birth.is_empty(): return {}
+		var played: Dictionary=birth.current.duplicate(true)
+		played.ordinary=last.image
+		var verified:=_restore_after_picks(birth,played,true)
+		if verified==null: return {}
+		var closed:=completed_current(played,verified)
+		if closed.is_empty() or not ClubCareer.same(closed.ordinary_state.last_close,last.close): return {}
+		var staged_retry:=_stage_birth(closed,old,{},true,true)
+		if staged_retry.is_empty() or staged_retry.page!=pages[final_index] or Archive._wire(staged_retry.head)!=head: return {}
+		return staged_retry
+	if last.close.get("tier")!=0: return {}
 	var authenticated: RefCounted=Archive.Core.root(int(checked.seed),checked.league)
 	if authenticated==null: return {}
 	for i: int in final_index:

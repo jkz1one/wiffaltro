@@ -246,3 +246,16 @@ the tier version while retaining exact ordinal/close ID and native
 paid-terminal checks. Read-only actual fold is checked before confirmation;
 verify the correct finish, one-time award and absence of unearned unlocks
 through the normal native Close control.
+
+For a genuine banked D1 loss, mode
+`WIFFALTRO_CURRENT_EARNED_RETRY_LOSS=1` with resume
+`d1-post-closed` tests the same-tier retry. The ordinary native
+confirmation must cancel without a write, then confirm exactly once,
+retain all earlier archived pages and seal the exact lost D1 season as
+the next immutable predecessor. It must not unlock D2 or grant a title.
+The new actual draft uses the existing D1 rules, carries credits and
+resets Season Cash and picks. Pause for an independent owner-only backup
+of the exact new pair and all three pages. Set resume
+`d1-retry-after-loss` to reopen from that backed witness in a fresh
+process; a separate isolated copy missing derived cache/key requires
+the same full chronological replay, never the rotating backup.
