@@ -6473,8 +6473,12 @@ static func _installed_dugout_d1_parts(value: Variant) -> Dictionary:
 			if format==19 or (format==20 and next is Dictionary and next.has("playoffs")):
 				next_keys.append("playoffs")
 			if format==20: next_keys.append("close")
+			var event_keys: Array=["id","from","to","seed","close","before","after","destination"]
+			if next is Dictionary and next.get("event") is Dictionary and next.event.has("binding"):
+				event_keys.append("binding")
 			if not Codec.keys(next,next_keys) or not next.season is Dictionary \
-					or not Codec.keys(next.event,["id","from","to","seed","close","before","after","destination"]) \
+					or not Codec.keys(next.event,event_keys) \
+					or (next.event.has("binding") and not next.event.binding is Dictionary) \
 					or not next.event.id is String or not next.event.close is String \
 					or not Codec.whole(next.event.from,1,1) or not Codec.whole(next.event.to,2,2) \
 					or not Codec.whole(next.event.seed,0,2147483647) or not BaseArchive._digest(next.event.before) \
@@ -8519,7 +8523,18 @@ static func _earned_dynasty_prepare_second(source: Dictionary,first: SeasonState
 	carrier.last_close=close.local.duplicate(true)
 	carrier.ledger=close.ledger.duplicate(true)
 	carrier.common=close.common.duplicate(true)
-	if not Owner.Common.dynasty_next_supported(carrier): return {"blocked":"Some shared career rights still need to be reconciled. Season 1 has not changed."}
+	if not Owner.Common.dynasty_next_supported(carrier):
+		# Use the same authenticated common award descriptor already used
+		# by later carried seasons. The legacy path/wire remains unchanged
+		# when it can represent all rights. A differing or unprovable local
+		# entitlement still refuses; never discard a pennant or plaque.
+		var carried:=_earned_dynasty_carried_plan(first,first,close,2)
+		if carried.has("wire"):
+			# v15 also pins the prior Close ID directly. Later compact
+			# carried wires keep it only inside the original binding.
+			carried.wire.event.close=close.local.id
+			return carried
+		return carried if not carried.is_empty() else {"blocked":"Some shared career rights still need to be reconciled. Season 1 has not changed."}
 	if not Owner.Life.overflow(carrier.last_close.profiles["club:0"]).is_empty():
 		return {"blocked":"Two Fielding abilities need an explicit choice before Season 2. Season 1 has not changed."}
 	var seed_value: int=("installed-dynasty:next:"+str(close.local.id)).hash() & 0x7fffffff
@@ -8579,7 +8594,7 @@ static func _earned_dynasty_third_verified(source: Dictionary, first: SeasonStat
 # pure planner. Nothing here reads a path, writes a head or grants a start.
 static func _earned_dynasty_carried_plan(first: SeasonState,previous: SeasonState,
 		close: Dictionary,ordinal: int,applied: Dictionary={}) -> Dictionary:
-	if not Codec.whole(ordinal,3,ClubCareer.MAX_RUNS) or not _earned_dynasty_close_boundary(first) \
+	if not Codec.whole(ordinal,2,ClubCareer.MAX_RUNS) or not _earned_dynasty_close_boundary(first) \
 			or not _earned_dynasty_close_boundary(previous) \
 			or not Codec.whole(previous._dynasty_start.get("season_ordinal"),ordinal-1,ordinal-1) \
 			or not Codec.keys(close,["common","local","ledger","workshop"]) \

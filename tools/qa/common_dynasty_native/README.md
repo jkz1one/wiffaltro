@@ -167,3 +167,17 @@ with the shared-rights reconciliation notice, leaving the backed closed
 save byte-identical. No purchase or Season 2 success is claimed. The
 rollover-cold mode is present but remains unexecuted until the actual
 earned handoff succeeds.
+
+The shared-award carry candidate reuses the existing re-derived common
+carry binding for the initial handoff when the legacy gate cannot
+represent compact awards. Old eligible no-binding events keep their
+wire. Native preview and cancel then worked, but commit initially
+refused: the v15 parser also requires the direct Close ID that later
+compact events keep inside their binding. An isolated read-only
+diagnostic using the exact verified closed season reproduced the
+structural failure (portable recapture and native JSON materialization
+both succeeded). The v15-specific direct Close ID now matches the
+existing verified Close. Repeated detached proof passed structural
+parts, exact event and Close comparison, and re-derived next season.
+Actual native resume from the existing banked close is underway; no
+repeat Close, fabricated credit or installed carry claim.
