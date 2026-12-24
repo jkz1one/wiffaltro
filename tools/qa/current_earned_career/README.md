@@ -151,3 +151,10 @@ predecessors before the private upload and acknowledgement. Then a fresh
 `d1-retry-cold` verifies the same draft and unchanged slots. This only
 qualifies D1; it does not imply Equipment or Dynasty access. Never use a
 no-title checkpoint, artificially grant a title, or replay already-paid games.
+
+The `d1-retry-diag` mode is a read-only diagnostic after a real closed title
+whose normal D1 birth was refused. It checks exact source binding, predecessor
+conversion, parent candidate construction, native page replay, title replay
+and capture, logging only differing field names and timings. No diagnostic
+output is admissible by the writer and neither slot is changed. It is not a
+substitute for normal earned confirmation or a cold D1 reopen.
