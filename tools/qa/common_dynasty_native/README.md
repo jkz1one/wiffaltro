@@ -264,3 +264,15 @@ The actual away opener completed 2–3 (away/home); the native held revision
 was independently backed with zero new Season Cash and all prior history
 unchanged. CPU settlement, home play and cold paid acceptance are separate
 remaining tests, not claimed by this initial checkpoint.
+
+The same actual carried candidate completed both rounds. Away opener 2–3,
+CPU 9–2 and 5–6 (12 Season Cash), then home game 12–10, CPU 0–2 and 5–7
+(24 total Season Cash), all eight intermediate held/CPU/paid revisions
+independently backed. The actual home fixture mounted both purchased chair
+and cone; all six rosters, 33 earlier scores, 1,628 Credits and exact property
+were unchanged. Duplicate payouts were inert. A fresh native process of the
+same reviewed package reached Round 3 in 20.735 s, all 39 total recorded
+results intact, with no additional writes. Normal Continue is separate from
+initial strict 553.281 s; away/home settlements took 62.201/76.725 s, held
+writes 44.155/51.711 s and CPU actions 70–114 s. This is installed Linux
+functional evidence, not visual polish, Mac or final performance acceptance.
