@@ -85,6 +85,13 @@ static func primary(button: Button) -> void:
 		style.content_margin_top = 5
 		style.content_margin_bottom = 5
 		button.add_theme_stylebox_override(state, style)
+	# Gold-on-gold has no boundary contrast. Use ink on the gold primary only;
+	# the shared theme keeps gold focus on dark secondary buttons.
+	var focus: StyleBoxFlat = surface(true, 0)
+	focus.draw_center = false
+	focus.border_color = INK
+	focus.set_border_width_all(3)
+	button.add_theme_stylebox_override("focus", focus)
 	# Main automatically focuses Continue. Godot uses the focus foreground even
 	# without pointer hover, so gold primary controls need the same dark ink.
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
