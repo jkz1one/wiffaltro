@@ -22,7 +22,7 @@ and contain the private marker `qa-common-dynasty-synthetic-only` with
 `generated disposable sponsorship title QA` followed by newline. Set
 `WIFFALTRO_COMMON_DYNASTY_NATIVE_QA=1`. Use `qa-common-dynasty-native.json`
 to supply the exact independently checked pair and required pages, with
-mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, or `shop`. The generated
+mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, `shop`, or `cache-negative`. The generated
 fixture's actual closed ordinal is 11, 1,589 Credits, 33 final-season scores
 and an earned Sponsorship D3 title. This is not a shortcut around the
 ordinary source's complete authenticated history.
@@ -72,3 +72,15 @@ or a purchase. The structural progress reader does not load typed-origin
 archive bytes; the writer now retains the existing exact ordered verified
 pages for its strict reconstruction. The paid opening Shop/round-two runtime
 check is still in progress at this checkpoint.
+
+The named Common-origin Shop actually opened with all paid results and
+credits unchanged; no affordable gear was offered on that specific visit.
+The first-season local checkpoint reuses existing authenticated typed
+transport; it is pinned to the entire sorted archive inventory as well as
+the exact build, private profile and current slot. Test first strict and
+repeat actual Continue separately using the exact generated Shop-open pair.
+The negative mode requires exactly one named missing/changed page and intact
+slots; it checks the authenticated path refuses without writes. Apply only
+to a disposable synthetic profile and restore the exact page afterward.
+Neither local checkpoint image nor authentication key belongs in backups
+or source control. Actual speed result remains to be measured.

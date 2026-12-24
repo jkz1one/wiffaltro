@@ -21011,6 +21011,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 	if not view.is_empty() and reader.verified_revision(expected):
 		_remember_dugout_d1_pregame(expected,source,draft)
 		_remember_dugout_d1_regular_checkpoint(expected,source,draft)
+		_remember_common_dynasty_checkpoint(source)
 	if not view.is_empty() and (source.tier==4 or (source.tier==3 and not source.dynasty_third.is_empty())) \
 			and reader.verified_revision(expected):
 		if source.tier==4:
@@ -22235,6 +22236,79 @@ static func _remember_career_checkpoint(source: Dictionary,draft: SeasonState) -
 const DYNASTY_CHECKPOINT_DOMAIN: String="wiffaltro:dynasty-local-checkpoint:v1"
 const DYNASTY_CHECKPOINT_RAW_LIMIT: int=64*1024*1024
 
+# Common-origin Dynasty uses the same authenticated local checkpoint transport
+# and typed recapture as the established career and carried Dynasty lanes.
+# The first strict reader still checks the entire immutable title ancestry.
+# Include the full sorted, content-verified page directory, not just the
+# immediate title page: a missing or changed earlier compressed page makes
+# the checkpoint unusable. Never write any canonical slot on a cache hit.
+const COMMON_DYNASTY_CHECKPOINT_DOMAIN: String="wiffaltro:common-dynasty-local-checkpoint:v1"
+
+static func _common_dynasty_checkpoint_pins(source: Dictionary) -> PackedStringArray:
+	if OS.get_name()!="Linux" or not _dynasty_common_origin_head(source.get("head")) 			or not source.get("dynasty_next",{}).is_empty() or not source.get("dynasty_third",{}).is_empty() 			or source.get("dynasty",{}).is_empty() or source.dynasty.get("session",{}).get("ordinal")!=1:
+		return PackedStringArray()
+	var pins:=_standard_scramble_snapshot_inventory()
+	return pins if pins.has(source.head.pages[0]+".json") else PackedStringArray()
+
+static func _common_dynasty_ordinary_checkpoint_shape(ordinary: SeasonState,source: Dictionary) -> bool:
+	return ordinary!=null and ordinary.phase==SeasonState.Phase.COMPLETE and ordinary.champion==0 		and ordinary.results.size()==33 and not _dynasty_common_origin_parts(source.head,source.current).is_empty() 		and Codec.same(Adapter.Ordinary.capture(ordinary),source.current.ordinary)
+
+static func _common_dynasty_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
+	if saving or _ticket!=null or not _installed_dugout_d1_lane(): return false
+	var current:=_installed_dugout_d1_source()
+	return current.get("bytes")==expected and _common_dynasty_checkpoint_pins(current)==pins
+
+# Mint only after the native strict reader or a successful exact writer
+# established this bound revision. The typed transport itself grants no
+# authority, and its portable image must equal the canonical save.
+static func _remember_common_dynasty_checkpoint(source: Dictionary) -> void:
+	var pins:=_common_dynasty_checkpoint_pins(source)
+	if pins.is_empty() or _installed_dugout_d1_bound.get("bytes")!=source.bytes 			or not _common_dynasty_checkpoint_current(source.bytes,pins): return
+	var ordinary: SeasonState=_installed_dugout_d1_bound.get("draft")
+	var active: SeasonState=_installed_dugout_d1_bound.get("dynasty")
+	if ordinary==null or active==null: return
+	var ordinary_image:=CareerCheckpointCodec.capture_checkpoint_image(ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
+	var dynasty_image:=Adapter.Dynasty.capture_checkpoint_state(active)
+	if ordinary_image.is_empty() or dynasty_image.is_empty() 			or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(dynasty_image),source.dynasty): return
+	var raw:=var_to_bytes({"ordinary":ordinary_image,"dynasty":dynasty_image})
+	if raw.is_empty() or raw.size()>DYNASTY_CHECKPOINT_RAW_LIMIT: return
+	var compressed:=raw.compress(FileAccess.COMPRESSION_ZSTD)
+	if compressed.is_empty(): return
+	var frame:=PackedByteArray()
+	frame.resize(4)
+	frame.encode_u32(0,raw.size())
+	frame.append_array(compressed)
+	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,COMMON_DYNASTY_CHECKPOINT_DOMAIN,
+		CAREER_CHECKPOINT_LIMIT,source.bytes,pins,frame,_common_dynasty_checkpoint_current.bind(source.bytes,pins))
+
+static func _refresh_common_dynasty_checkpoint_after_commit(expected: PackedByteArray) -> void:
+	var durable:=_installed_dugout_d1_source()
+	if durable.get("bytes")==expected: _remember_common_dynasty_checkpoint(durable)
+
+static func _open_common_dynasty_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
+	var pins:=_common_dynasty_checkpoint_pins(source)
+	if pins.is_empty(): return {}
+	var frame:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,COMMON_DYNASTY_CHECKPOINT_DOMAIN,
+		CAREER_CHECKPOINT_LIMIT,expected,pins)
+	if frame.size()<=4: return {}
+	var length:=frame.decode_u32(0)
+	if length<=0 or length>DYNASTY_CHECKPOINT_RAW_LIMIT: return {}
+	var raw:=frame.slice(4).decompress(length,FileAccess.COMPRESSION_ZSTD)
+	if raw.size()!=length: return {}
+	var image: Variant=bytes_to_var(raw)
+	if not Codec.keys(image,["ordinary","dynasty"]) or not image.ordinary is PackedByteArray or not image.dynasty is Dictionary: return {}
+	var ordinary:=CareerCheckpointCodec.hydrate_checkpoint_image(image.ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
+	var active:=Adapter.Dynasty.hydrate_checkpoint_state(image.dynasty)
+	if ordinary==null or active==null or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(image.dynasty),source.dynasty) 			or not _matches(expected): return {}
+	var current:=_installed_dugout_d1_source()
+	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _common_dynasty_checkpoint_pins(current)!=pins: return {}
+	_invalidate()
+	_installed_dugout_d1_bound={"bytes":expected.duplicate(),"page":source.pin,"draft":ordinary,"dynasty":active}
+	var view:=_installed_dugout_proven_view(expected,current)
+	if view.is_empty(): _invalidate()
+	return view
+
+
 static func _dynasty_checkpoint_pins(source: Dictionary) -> PackedStringArray:
 	if OS.get_name()!="Linux" or source.get("tier")!=3 or source.get("dynasty_compact_ordinal")!=4 \
 			or source.get("dynasty_compact_history",[]).size()!=1 or source.get("dynasty",{}).is_empty() \
@@ -22694,6 +22768,8 @@ static func open_installed_career_checkpoint(expected: PackedByteArray) -> Dicti
 		return _open_earned_external_checkpoint(expected,source)
 	if not source.has("equipment_d2") and not source.has("equipment_d3"):
 		if source.get("tier")==1: return _open_dugout_d1_regular_checkpoint(expected,source)
+		if _dynasty_common_origin_head(source.get("head")) and source.get("dynasty_next",{}).is_empty():
+			return _open_common_dynasty_checkpoint(expected,source)
 		return _open_dynasty_checkpoint(expected,source)
 	var draft:=_read_equipment_checkpoint(source)
 	if draft==null or not _matches(expected): return {}
@@ -24113,6 +24189,7 @@ static func _write_typed_dynasty_birth(head: Dictionary,current: Dictionary,birt
 	if outcome!="saved": return {"outcome":outcome}
 	_installed_dugout_d1_bound={"bytes":body,"page":pin,"draft":birth.ordinary,"dynasty":birth.season}
 	var view:=installed_dugout_d1_view(body)
+	if not view.is_empty() and _dynasty_common_origin_head(head): _refresh_common_dynasty_checkpoint_after_commit(body)
 	return {"outcome":"renamed_unverified"} if view.is_empty() else {"outcome":"saved","view":view}
 
 # The installed D3 journal alone can issue the first Dynasty save. The
@@ -24150,7 +24227,9 @@ static func _write_installed_earned_dynasty_draft(source: Dictionary,expected: P
 	if not saved: return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":season}
-	return installed_dugout_d1_view(body)
+	var view:=installed_dugout_d1_view(body)
+	if not view.is_empty() and _dynasty_common_origin_head(source.head): _refresh_common_dynasty_checkpoint_after_commit(body)
+	return view
 
 static func _pick_installed_earned_dynasty(source: Dictionary,expected: PackedByteArray,id: String) -> Dictionary:
 	var old: SeasonState=_installed_dugout_d1_bound.dynasty
@@ -30264,7 +30343,9 @@ static func _write_installed_earned_dynasty_progress(source: Dictionary,expected
 	if not saved: return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":reconstructed if version>=12 or _dynasty_typed_origin_head(source.head) else candidate}
-	return installed_dugout_d1_view(body)
+	var view:=installed_dugout_d1_view(body)
+	if not view.is_empty() and _dynasty_common_origin_head(source.head): _refresh_common_dynasty_checkpoint_after_commit(body)
+	return view
 
 static func stage_earned_dugout_d1(owner: RefCounted, expected: PackedByteArray) -> Dictionary:
 	var offer:=earned_dugout_d1_offer(owner,expected)
