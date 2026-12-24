@@ -13,15 +13,20 @@ Use the exact reviewed source assembly and `apply_forward_catalog` from
 then its reviewed package configuration and test pruning. In the isolated
 QA project only, use `entry.gd.txt` as the native bootstrap. The reviewed
 production app source supplies the now-enabled Common-origin gate; do not
-patch it separately. Adapt the existing isolated
-fixed-frame launcher patch to the explicit marker and directory prefix in
-the bootstrap; preserve all native lease and worker checks. No other game
+patch it separately. Apply the adjacent `fixed_frame_launcher.patch` only to a temporary copy
+of the native Linux launcher. It preserves the native lease and worker
+checks and admits exactly the two generated fixture markers already
+recognized by the QA bootstrap. Never change a fixture marker to pretend
+that an unrelated profile qualifies. Missing or malformed markers refuse
+before launching the game and now emit a specific diagnostic. No other game
 source changes are needed for the qualification. The worker dispatch stays
 unchanged. This headless fixed-frame QA is not a visual or Mac acceptance.
 
 The disposable profile must be under `/tmp/wiffaltro-common-dynasty-native.`
 and contain the private marker `qa-common-dynasty-synthetic-only` with
-`generated disposable sponsorship title QA` followed by newline. Set
+`generated disposable sponsorship title QA` or, for the independently
+verified Equipment test, `generated disposable dugout title QA`, followed
+by newline. The owner-only regular marker remains mandatory. Set
 `WIFFALTRO_COMMON_DYNASTY_NATIVE_QA=1`. Use `qa-common-dynasty-native.json`
 to supply the exact independently checked pair and required pages, with
 mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, `shop`, `cache-negative`, `lesson-round2`, `round2-resume`, `round2-cold`, or `gate`. The generated
