@@ -22,7 +22,7 @@ and contain the private marker `qa-common-dynasty-synthetic-only` with
 `generated disposable sponsorship title QA` followed by newline. Set
 `WIFFALTRO_COMMON_DYNASTY_NATIVE_QA=1`. Use `qa-common-dynasty-native.json`
 to supply the exact independently checked pair and required pages, with
-mode `birth`, `cold`, `play`, `settle`, `paid-cold`, or `parity`. The generated
+mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, or `shop`. The generated
 fixture's actual closed ordinal is 11, 1,589 Credits, 33 final-season scores
 and an earned Sponsorship D3 title. This is not a shortcut around the
 ordinary source's complete authenticated history.
@@ -63,3 +63,12 @@ the exact existing saved CPU2 report also passed for all six wallets and
 both opening projections. The prior warm refusal did not reproduce in this
 detached probe; retain the already verified canonical candidate when
 committing opening CPU reports, without claiming the exact cause is proven.
+
+Shop mode resumes the exact backed paid Opening Day. The visible real Shop
+opening must preserve the typed title origin and paid scores; an affordable
+authored gear offer, if actually offered, is checked by real quote and
+confirmation, a canceled confirmation and a duplicate. Never invent an offer
+or a purchase. The structural progress reader does not load typed-origin
+archive bytes; the writer now retains the existing exact ordered verified
+pages for its strict reconstruction. The paid opening Shop/round-two runtime
+check is still in progress at this checkpoint.
