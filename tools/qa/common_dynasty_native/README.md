@@ -139,3 +139,13 @@ shuffled/non-page inputs, accepts an exact structural origin ordinal and
 refuses the wrong ordinal. Initial direct QA dictionary-equality assertion failed; replaced with explicit nonempty,
 exact pins and ordinal checks; repeated native run passed. No positive
 title or installed promotion is claimed by these vectors.
+
+The gear-after-round2 mode opens the next legitimate Shop from the exact
+already paid earned Common Dynasty second-round save. Native Linux
+Continue completed strict first verification in 470.455 seconds, actual
+second visit opened (six scores, 18 Cash, 1,589 Credits, all nine archive
+pages unchanged), and its generated evidence was privately backed and
+verified. This visit offered abilities, a tactical item and mastery, not
+equipment. The test stopped normally without buying a made-up item.
+The guarded follow-up gear-sale-cold and gear-sold-cold modes require an
+actual purchased receipt and have not been positively exercised yet.
