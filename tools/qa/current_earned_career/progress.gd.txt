@@ -7,6 +7,40 @@ const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/le
 const MARKER="user://qa-current-earned-synthetic-only"
 const SEED=841736
 
+const Catalog=preload("res://src/gameplay/season/successor_dynasty_owner_v1/catalog.gd")
+const V7=preload("res://src/gameplay/pitching/working_pitch_catalog_v7.gd")
+var retained_authored: Array[Resource]=[]
+
+# Optional diagnostic only: retain authored inputs, never the detached recipes
+# used by a fixture. Do not alter their properties or the catalogue provider.
+func retain_authored_catalog() -> bool:
+	var before: String=Catalog.game_signature()
+	var paths: Array[String]=["res://src/content/manifest/working_pitch_manifest.tres",
+		"res://src/content/manifest/working_pitch_manifest_v6.tres"]
+	for path: String in paths:
+		var manifest: ContentManifest=load(path) as ContentManifest
+		if manifest==null or manifest.pitches.is_empty() or not ResourceLoader.has_cached(path): return false
+		retained_authored.append(manifest)
+	var historical_paths: Array=[]
+	historical_paths.append_array(WorkingPitchCatalog.RETIRED_PATHS.values())
+	historical_paths.append_array(WorkingPitchCatalog.HISTORICAL_CANONICAL_PATHS.values())
+	for path: String in historical_paths:
+		var pitch: PitchDefinition=load(path) as PitchDefinition
+		if pitch==null or pitch.delivery_profile==null or not ResourceLoader.has_cached(path): return false
+		retained_authored.append(pitch)
+	for path: String in ["res://src/content/pitches/successor_v7/super_curve.tres",
+		"res://src/content/pitches/successor_v7/gypsy_drop.tres",
+		"res://src/content/pitches/successor_v7/knuckle_drop.tres",
+		"res://src/content/pitches/successor_v7/forkball.tres"]:
+		var authored: PitchDefinition=load(path) as PitchDefinition
+		if authored==null or authored.delivery_profile==null: return false
+		retained_authored.append(authored)
+		var detached: PitchDefinition=V7.get_recipe(String(authored.id))
+		if detached==null or detached==authored or detached.delivery_profile==authored.delivery_profile or not ResourceLoader.has_cached(path): return false
+	var after: String=Catalog.game_signature()
+	print("CURRENT_EARNED_QA_RETAINED_AUTHORED ",retained_authored.size()," signature=",after)
+	return not before.is_empty() and before==after
+
 func check(ok: bool,label: String) -> bool:
 	if not ok:
 		printerr("CURRENT_EARNED_QA_FAIL ",label)
@@ -160,6 +194,7 @@ func run() -> void:
 	if not check(OS.get_name()=="Linux" and OS.has_feature(Admission.CAREER_FORWARD_FEATURE) and Admission.installed_career_owned()
 		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(MARKER)=="generated disposable current earned QA\n"
 		and not FileAccess.file_exists(Store.PATH),"isolated real native owner"):return
+	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_RETAIN_CATALOG")=="1" and not check(retain_authored_catalog(),"authored resource retention preserves signature and detachment"):return
 	var label:=OS.get_environment("WIFFALTRO_CURRENT_EARNED_RESUME")
 	if label=="retry-base":
 		await start_retry()

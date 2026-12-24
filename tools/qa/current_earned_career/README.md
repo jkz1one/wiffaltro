@@ -112,3 +112,18 @@ stages or pays anything. Compare this marker with the corresponding committed
 revision timing to separate simulation/report generation from validation
 and writing. A round settlement action without a CPU runner has no such
 marker. Use the next distinct actual fixture, not a replay.
+
+## Optional authored-resource retention comparison
+
+On the next already-planned distinct fixture only, the isolated QA driver
+may start with `WIFFALTRO_CURRENT_EARNED_RETAIN_CATALOG=1`. It holds the
+two authored manifests, named historical recipe resources and the four
+V7 exotic authored resources for the duration of the process. It checks
+the exact live catalogue signature before and after and verifies that the
+V7 recipe and delivery objects remain detached. No resource properties,
+providers, physics, rules, validation, save schema or source fingerprint
+are modified. Compare report-ready wall duration against the physical
+report's simulated elapsed time and play count; matches vary, so this is
+a diagnostic, not proof of same-fixture speedup. Off by default. This tests
+the Godot resource cache behavior previously documented in
+tools/qa/historical_catalog_retention, not a new gameplay simulator.
