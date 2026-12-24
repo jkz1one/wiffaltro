@@ -22,7 +22,7 @@ and contain the private marker `qa-common-dynasty-synthetic-only` with
 `generated disposable sponsorship title QA` followed by newline. Set
 `WIFFALTRO_COMMON_DYNASTY_NATIVE_QA=1`. Use `qa-common-dynasty-native.json`
 to supply the exact independently checked pair and required pages, with
-mode `birth`, `cold`, `play`, `settle`, or `paid-cold`. The generated
+mode `birth`, `cold`, `play`, `settle`, `paid-cold`, or `parity`. The generated
 fixture's actual closed ordinal is 11, 1,589 Credits, 33 final-season scores
 and an earned Sponsorship D3 title. This is not a shortcut around the
 ordinary source's complete authenticated history.
@@ -41,6 +41,9 @@ ordinary source's complete authenticated history.
 - Paid-cold verifies the exact paid score rows/credits/cash, next fixture
   control, absence of a repeated settlement button, and byte-inert duplicate
   submission. Numeric equality uses the existing canonical codec.
+- Parity uses a separate exact CPU1/CPU2 generated pair and the existing
+  pure report staging and opening projection. It checks actual saved-score
+  and wallet parity without any writer access or replaying a game.
 - Keep all exact predecessor pages, both raw slots and native or independently
   identified custody records private. No raw saves, credentials, caches or
   raw logs are part of source control.
@@ -53,3 +56,10 @@ The first independent write audit was necessary because the harness compared
 the external envelope hash to its internal body page; the later paid check
 needed canonical array comparison. These are distinct QA and product issues.
 No public menu enable, complete beta, normal load-time, or Mac claim is made.
+
+The actual paid draft reopened with all three scores, 12 Cash and 1,589
+Credits; duplicate settlement was inert. Read-only projection parity over
+the exact existing saved CPU2 report also passed for all six wallets and
+both opening projections. The prior warm refusal did not reproduce in this
+detached probe; retain the already verified canonical candidate when
+committing opening CPU reports, without claiming the exact cause is proven.
