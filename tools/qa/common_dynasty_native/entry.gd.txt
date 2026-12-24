@@ -83,13 +83,16 @@ func _qa_launch() -> void:
 		_qa_named_lineage_shapes()
 		return
 	var rq: Variant=JSON.parse_string(FileAccess.get_file_as_string("user://qa-common-dynasty-native.json"))
+	if rq is Dictionary and rq.get("mode") in ["equipment-alt-title-successor","equipment-alt-successor-cold"]:
+		await _qa_equipment_alt_title(rq)
+		return
 	if rq is Dictionary and rq.get("mode") in ["equipment-retry-loss-close","equipment-retry-loss-cold"]:
 		await _qa_equipment_loss(rq)
 		return
 	if rq is Dictionary and rq.get("mode")=="equipment-retry-cache-negative":
 		await _qa_equipment_retry_cache_negative(rq)
 		return
-	if rq is Dictionary and rq.get("mode") in ["equipment-retry-birth","equipment-retry-resume","equipment-retry-cold","equipment-retry-shop","equipment-retry-shop-cold","equipment-retry-campaign"]:
+	if rq is Dictionary and rq.get("mode") in ["equipment-retry-birth","equipment-retry-resume","equipment-retry-cold","equipment-retry-shop","equipment-retry-shop-cold","equipment-retry-campaign","equipment-retry-final-alt"]:
 		await _qa_equipment_retry_launch(rq)
 		return
 	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","late-settle-parity","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","scramble-common-birth","scramble-common-play","scramble-common-cold","scramble-common-gate","doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","cache-negative"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
@@ -1513,7 +1516,7 @@ func _qa_equipment_retry_launch(rq: Dictionary) -> void:
 		if not await _qa_equipment_retry_checkpoint(app,rq,"equipment-retry-born"):return
 	else:
 		if not _qa_check(not _qa_equipment_retry_source(app,rq).is_empty() and _qa_pair()==before and app.installed_dugout_d1_draft.cash==rq.cash and QAStore.Codec.same(app.installed_dugout_d1_draft.picks,rq.picks),"exact Equipment reopen"):return
-		if rq.mode=="equipment-retry-campaign":
+		if rq.mode in ["equipment-retry-campaign","equipment-retry-final-alt"]:
 			await _qa_equipment_campaign(app,rq,pages)
 			return
 		if rq.mode in ["equipment-retry-shop","equipment-retry-shop-cold"]:
@@ -1695,7 +1698,10 @@ func _qa_equipment_campaign(app: Variant,rq: Dictionary,pages: Dictionary) -> vo
 	var live:=_qa_equipment_campaign_live(app,rq)
 	var v: Dictionary=app.installed_dugout_d1_draft
 	var previous: String=str(rq.get("previous_stage","equipment-retry-shoppaid"))
+	var alt: bool=rq.mode=="equipment-retry-final-alt"
+	var prefix: String="equipment-alt-final" if alt else "equipment-campaign"
 	if not _qa_check(live!=null and v.state in ["equipment_paid","equipment_held"] and QAStore.Codec.same(_qa_score_rows(live),rq.get("full_scores",rq.current_scores)) and live.build.view().wallet.gear[rq.gear.slot].get("id")==rq.gear.receipt,"actual Equipment campaign continues exact paid gear and scores"):return
+	if alt and not _qa_check(v.finish=="final_ready" or (v.state=="equipment_held" and live.physical.pending.human[0]==32),"exact independently backed championship-game branch"):return
 	while true:
 		v=app.installed_dugout_d1_draft
 		live=_qa_equipment_campaign_live(app,rq)
@@ -1726,6 +1732,18 @@ func _qa_equipment_campaign(app: Variant,rq: Dictionary,pages: Dictionary) -> vo
 				if not lab._match_presentation_director.blocks_gameplay():break
 				await get_tree().physics_frame
 			if not _qa_check(not lab._match_presentation_director.blocks_gameplay(),"actual Equipment intro released"):return
+			if alt:
+				# A distinct legal starter decision from the exact genuine semifinal
+				# save: use the real keyboard handler twice to select Shiloh Dean.
+				# No change to game seed, teams, rules, score, or previous history.
+				if not _qa_check(fixture==32 and lab._player_is_pitching() and lab._match_state.pitcher().definition.id==&"player.cal_mercer" and MatchLabSupport.can_edit_pitch_plan(lab),"actual championship-game starter input available"):return
+				for key_press: int in 2:
+					var event:=InputEventKey.new()
+					event.keycode=KEY_E
+					event.pressed=true
+					PitchBatLabInput.handle(lab,event)
+				if not _qa_check(lab._match_state.pitcher().definition.id==&"player.shiloh_dean","actual legal starter choice Shiloh Dean"):return
+				print("COMMON_EQUIPMENT_ALT_FINAL_STARTER player.shiloh_dean")
 			lab._automation=MatchAutomation.new()
 			lab._automation.seed=active.seed
 			lab._automation.presentation_enabled=true
@@ -1748,7 +1766,7 @@ func _qa_equipment_campaign(app: Variant,rq: Dictionary,pages: Dictionary) -> vo
 			v=app.installed_dugout_d1_draft
 			live=_qa_equipment_campaign_live(app,rq)
 			if not _qa_check(_qa_pair()[1]==from[0] and _qa_pair()[0]!=from[0] and live!=null and v.state=="equipment_held" and v.cash==cash and v.cpu_reports==0 and QAStore.Codec.same(v.club_score,managed) and QAStore.Codec.same(_qa_score_rows(live),prior),"actual new held Equipment result, prior scores unchanged"):return
-			var stage: String="equipment-campaign-f%d-held"%fixture
+			var stage: String="%s-f%d-held"%[prefix,fixture]
 			if not await _qa_equipment_campaign_checkpoint(app,rq,stage,fixture,managed,previous):return
 			previous=stage
 		else:
@@ -1768,7 +1786,7 @@ func _qa_equipment_campaign(app: Variant,rq: Dictionary,pages: Dictionary) -> vo
 			live=_qa_equipment_campaign_live(app,rq)
 			if not _qa_check(_qa_pair()[1]==from[0] and _qa_pair()[0]!=from[0] and live!=null and v.state=="equipment_held" and v.cash==cash and v.cpu_reports==count+1 and QAStore.Codec.same(v.club_score,managed) and QAStore.Codec.same(_qa_score_rows(live),prior),"actual Equipment CPU retained, unpaid"):return
 			print("COMMON_EQUIPMENT_CAMPAIGN_CPU_MS ",fixture," ",count+1," ",Time.get_ticks_msec()-started)
-			var stage: String="equipment-campaign-f%d-cpu%d"%[fixture,count+1]
+			var stage: String="%s-f%d-cpu%d"%[prefix,fixture,count+1]
 			if not await _qa_equipment_campaign_checkpoint(app,rq,stage,fixture,managed,previous):return
 			previous=stage
 		var settle_label: String="SETTLE SEMIFINAL" if v.stage=="semifinal" else ("SETTLE FINAL" if v.stage=="final" else "SETTLE ROUND")
@@ -1794,7 +1812,7 @@ func _qa_equipment_campaign(app: Variant,rq: Dictionary,pages: Dictionary) -> vo
 		await get_tree().process_frame
 		if not _qa_check(_qa_pair()==paid,"duplicate Equipment payout inert"):return
 		print("COMMON_EQUIPMENT_CAMPAIGN_SETTLE_MS ",fixture," ",Time.get_ticks_msec()-started," cash=",v.cash)
-		var stage: String="equipment-campaign-f%d-paid"%fixture
+		var stage: String="%s-f%d-paid"%[prefix,fixture]
 		if not await _qa_equipment_campaign_checkpoint(app,rq,stage,fixture,managed,previous):return
 		previous=stage
 
@@ -1866,3 +1884,75 @@ func _qa_equipment_loss(rq: Dictionary) -> void:
 			get_tree().quit();return
 		await get_tree().process_frame
 	_qa_check(false,"independently verified loss retry backup required")
+
+# Only an actual physically completed champion branch can reach these
+# controls. A runner-up remains a runner-up, regardless of the QA request.
+func _qa_equipment_alt_title(rq: Dictionary) -> void:
+	var before:=_qa_pair()
+	var pages:=_qa_pages()
+	if not _qa_check(FileAccess.get_file_as_string("user://qa-common-dynasty-synthetic-only")=="generated disposable dugout title QA\n" and before==rq.pair and pages==rq.pages and rq.target in ["earnings","equipment_d1"],"exact independent title-route fixture"):return
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=_qa_button(app,"CONTINUE SAVED CAREER")
+	if not _qa_check(resume!=null,"actual title-route Continue"):return
+	var started:=Time.get_ticks_msec()
+	resume.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual title-route Continue complete"):return
+	print("COMMON_EQUIPMENT_TITLE_CONTINUE_MS ",Time.get_ticks_msec()-started)
+	var source:=QAStore._installed_dugout_d1_source()
+	var v: Dictionary=app.installed_dugout_d1_draft
+	if rq.mode=="equipment-alt-successor-cold":
+		if not _qa_check(source.has("named_base") and not v.is_empty() and _qa_pair()==before and _qa_pages()==pages and v.credits==rq.new_credits and v.cash==0 and v.picks.is_empty() and v.state==rq.target+"_draft","actual named successor cold reopened"):return
+		var draft: SeasonState=QAStore.EarnedNamedBase.local_draft(source.named_base)
+		if not _qa_check(draft!=null and QAStore.Codec.same(SeasonGearProgress.add(draft.build._gear_progress.start,draft.build._gear_progress.games),rq.next_gear),"actual successor exact gear tally"):return
+		print("COMMON_EQUIPMENT_TITLE_SUCCESSOR_COLD_PASS ",rq.target)
+		get_tree().quit();return
+	if not _qa_check(source.has("equipment") and not v.is_empty() and v.finish=="final_champion" and _qa_pair()==before and _qa_pages()==pages,"genuine actual Equipment championship, no synthetic entitlement"):return
+	var current: SeasonState=QAStore.EquipmentBase.local_draft(source.equipment,true)
+	if not _qa_check(current!=null and current.champion==0 and QAStore.Codec.same(_qa_score_rows(current),rq.full_scores),"actual championship scores and title"):return
+	var d1: bool=rq.target=="equipment_d1"
+	var proposed:=QAStore.EarnedNamedBase.stage(source.equipment,current,source.pages,d1)
+	if not _qa_check(not proposed.is_empty(),"canonical earned successor projection"):return
+	var control:=_qa_button(app,"BANK TITLE AND START EQUIPMENT D1" if d1 else "BANK TITLE AND START EARNINGS")
+	if not _qa_check(control!=null,"actual earned successor choice"):return
+	control.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible and _qa_pair()==before,"actual title choice confirmation read-only"):return
+	app._lifecycle_dialog.canceled.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==before and _qa_pages()==pages,"actual title cancel inert"):return
+	control=_qa_button(app,"BANK TITLE AND START EQUIPMENT D1" if d1 else "BANK TITLE AND START EARNINGS")
+	control.pressed.emit()
+	await get_tree().process_frame
+	app._lifecycle_dialog.confirmed.emit()
+	if not _qa_check(await _qa_idle(app),"actual title bank and new draft transaction"):return
+	var next:=QAStore._installed_dugout_d1_source()
+	v=app.installed_dugout_d1_draft
+	if not _qa_check(next.has("named_base") and v.state==rq.target+"_draft" and v.cash==0 and v.picks.is_empty() and _qa_pair()[1]==before[0] and _qa_pair()[0]!=before[0] and QAStore.Codec.same(next.named_base,proposed.value) and v.credits==proposed.value.aggregate.currency,"actual exact earned successor: "+app.notice):return
+	var inventory:=_qa_pages()
+	var pins:=QAStore.EarnedNamedBase.page_ids(next.named_base)
+	if not _qa_check(pins.size()==source.pages.size()+1 and inventory.size()==pages.size()+1 and next.pages.back()==proposed.page,"actual immutable championship page retained"):return
+	for name: String in pages:
+		if not _qa_check(inventory.get(name)==pages[name],"earlier exact history page preserved"):return
+	var draft: SeasonState=QAStore.EarnedNamedBase.local_draft(next.named_base)
+	if not _qa_check(draft!=null and draft.picks.is_empty(),"actual earned successor native draft"):return
+	var counts:=SeasonGearProgress.add(current.build._gear_progress.start,current.build._gear_progress.games)
+	var next_counts:=SeasonGearProgress.add(draft.build._gear_progress.start,draft.build._gear_progress.games)
+	var label: String="equipment-alt-title-"+rq.target
+	var witness: Dictionary={"mode":label,"target":rq.target,"pair":_qa_pair(),"pages":inventory,"source_pair":before,"source_pages":pages,"pins":pins,"titles":next.named_base.aggregate.titles,"receipt":proposed.value.receipt,"terminal_scores":rq.full_scores,"prior_credits":rq.credits,"new_credits":v.credits,"new_cash":v.cash,"prior_gear":counts,"next_gear":next_counts,"permanent_collection":next.named_base.aggregate.collection}
+	var filename: String="user://qa-common-dynasty-"+label+".json"
+	if not _qa_check(not FileAccess.file_exists(filename),"new earned successor witness only"):return
+	var file:=FileAccess.open(filename,FileAccess.WRITE)
+	if not _qa_check(file!=null,"write exact earned successor witness"):return
+	file.store_string(JSON.stringify(witness));file.close()
+	var pin:=FileAccess.get_sha256(filename)
+	print("COMMON_DYNASTY_AWAIT_BACKUP ",label," ",pin)
+	var end:=Time.get_ticks_msec()+900000
+	while Time.get_ticks_msec()<end:
+		if FileAccess.get_file_as_string("user://qa-common-dynasty-"+label+".backed").strip_edges()==pin:
+			print("COMMON_EQUIPMENT_TITLE_SUCCESSOR_PASS ",rq.target)
+			get_tree().quit();return
+		await get_tree().process_frame
+	_qa_check(false,"independently verified earned successor backup required")
