@@ -22,7 +22,7 @@ and contain the private marker `qa-common-dynasty-synthetic-only` with
 `generated disposable sponsorship title QA` followed by newline. Set
 `WIFFALTRO_COMMON_DYNASTY_NATIVE_QA=1`. Use `qa-common-dynasty-native.json`
 to supply the exact independently checked pair and required pages, with
-mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, `shop`, `cache-negative`, or `lesson-round2`. The generated
+mode `birth`, `cold`, `play`, `settle`, `paid-cold`, `parity`, `shop`, `cache-negative`, `lesson-round2`, `round2-resume`, or `round2-cold`. The generated
 fixture's actual closed ordinal is 11, 1,589 Credits, 33 final-season scores
 and an earned Sponsorship D3 title. This is not a shortcut around the
 ordinary source's complete authenticated history.
@@ -95,3 +95,15 @@ check falls back to original strict replay. The lesson-round2 mode buys only
 an actual offered affordable legal lesson, checks active and remembered
 mastery, then a distinct actual Home Opener, both CPU jobs and direct payout.
 These new runtime results are pending at the source checkpoint.
+
+Actual Common-origin lesson purchase passed: Overhand Knuckle-Curve for
+Mika Reed, mastery 1, 12 Cash once, prior three scores and nine pages
+unchanged. Purchased recipe appeared on the actual Home Opener roster; real
+managed game 9–10 saved. The cloud native test process was killed when
+starting CPU1; exact held pair remained unchanged. For this first Common
+origin, use the existing normal Dynasty physical runner in the already bound
+owner rather than launch a second full-history process. It still uses actual
+fixture/seed, report staging and native writer lease; no game or award is
+short-circuited. Resume only backed held or CPU pending state and test
+round2-cold against the exact paid results, lesson and duplicate refusal.
+Runtime resumed CPU/settlement proof remains pending at this checkpoint.
