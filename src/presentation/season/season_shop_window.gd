@@ -14,6 +14,9 @@ var _back: Button
 var _confirm: ConfirmationDialog
 var _review_scroll: ScrollContainer
 var _review_text: Label
+var _review_summary: Label
+var _pack_grid: GridContainer
+var _scramble_style: bool=false
 var _pending: Dictionary = {}
 var _notice: String = ""
 var _focus_layout_revision: int = 0
@@ -26,8 +29,11 @@ func _ready() -> void:
 	transient = true
 	exclusive = true
 	theme = ClubhouseTheme.create()
+	_scramble_style=app.season!=null and LeagueRules.scramble(app.season.league_rules)
 	close_requested.connect(_close)
-	size_changed.connect(func() -> void: _ensure_focus_visible.call_deferred())
+	size_changed.connect(func() -> void:
+		_layout_pack_grid()
+		_ensure_focus_visible.call_deferred())
 	gui_focus_changed.connect(
 		func(_control: Control) -> void: _ensure_focus_visible.call_deferred()
 	)
@@ -49,8 +55,15 @@ func _ready() -> void:
 	_heading.add_theme_font_size_override("font_size", 24)
 	_heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var wallet_box: VBoxContainer = VBoxContainer.new()
-	header.add_child(wallet_box)
+	if _scramble_style:
+		var wallet_card:=PanelContainer.new()
+		wallet_card.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,10))
+		header.add_child(wallet_card)
+		wallet_card.add_child(wallet_box)
+	else:
+		header.add_child(wallet_box)
 	_balance = SeasonPlayerCard.line(wallet_box, "")
+	if _scramble_style: _balance.add_theme_font_size_override("font_size",22)
 	_balance.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_capacity = SeasonPlayerCard.line(wallet_box, "", 14)
 	_capacity.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -87,7 +100,22 @@ func _ready() -> void:
 	_review_scroll.focus_mode = Control.FOCUS_ALL
 	_review_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_review_scroll.custom_minimum_size.y = 170
-	_confirm.add_child(_review_scroll)
+	if _scramble_style:
+		# Cash must remain readable while the long comparison scrolls.
+		var review_layout:=VBoxContainer.new()
+		review_layout.add_theme_constant_override("separation",8)
+		_confirm.add_child(review_layout)
+		var receipt:=PanelContainer.new()
+		receipt.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,8))
+		review_layout.add_child(receipt)
+		_review_summary=SeasonPlayerCard.line(receipt,"")
+		_review_summary.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+		_review_summary.add_theme_font_size_override("font_size",18)
+		_review_summary.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+		_review_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+		review_layout.add_child(_review_scroll)
+	else:
+		_confirm.add_child(_review_scroll)
 	_review_text = Label.new()
 	_review_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	_review_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -103,8 +131,8 @@ func _refresh() -> void:
 	_clear()
 	var view: Dictionary = app.season.build.view()
 	var shop: Dictionary = view.shop
-	_heading.text = "SEASON SHOP • VISIT %d" % shop.number
-	_balance.text = "%d Cash" % view.wallet.cash
+	_heading.text = ("SCRAMBLE TRAINING SHOP • VISIT %d" if _scramble_style else "SEASON SHOP • VISIT %d") % shop.number
+	_balance.text = ("%d SEASON CASH" if _scramble_style else "%d Cash") % view.wallet.cash
 	_capacity.text = (
 		"Held %d / %d • Sponsors %d / %d"
 		% [
@@ -128,16 +156,44 @@ func _refresh() -> void:
 				else "Choose one card, then its recipient. This pack is already paid; no extra charge."
 			)
 		)
+		if _scramble_style:
+			_pack_grid=GridContainer.new()
+			_pack_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			_pack_grid.add_theme_constant_override("h_separation",10)
+			_pack_grid.add_theme_constant_override("v_separation",10)
+			_body.add_child(_pack_grid)
+			_layout_pack_grid()
 		for item_id: String in shop.cards:
+			var card: PanelContainer=null
+			if _scramble_style:
+				card=PanelContainer.new()
+				card.set_meta("fixed_pack_card",item_id)
+				card.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+				card.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,12))
+				_pack_grid.add_child(card)
+				_offer_body=VBoxContainer.new()
+				_offer_body.add_theme_constant_override("separation",6)
+				card.add_child(_offer_body)
+				var tag:=_label("FIXED REVEAL  ·  ALREADY PAID")
+				tag.add_theme_font_size_override("font_size",14)
+				tag.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+				var name_label:=_label(PitchCatalogPresentation.display_item(item_id).name)
+				name_label.add_theme_font_size_override("font_size",22)
 			_label(_development_effect(PitchCatalogPresentation.display_item(item_id)))
+			if _scramble_style:
+				var cost:=_label("0 EXTRA SEASON CASH")
+				cost.add_theme_color_override("font_color",ClubhouseTheme.GREEN)
+				cost.add_theme_font_size_override("font_size",16)
 			var command: Dictionary = _request("pack_pick", {"item": item_id})
 			var choice: Button = _button(
 				PitchCatalogPresentation.display_item(item_id).name, _choose.bind(item_id, command)
 			)
+			if _scramble_style: choice.set_meta("shop_quote_group",card)
 			if shop.has("available_cards") and not shop.available_cards.has(item_id):
 				choice.disabled = true
 				choice.tooltip_text = \
 					"Already chosen or no eligible recipient remains. The reveal does not refresh."
+			_offer_body=null
 		_button(
 			"Skip this paid pack", _preview.bind(_request("pack_skip"), "Skip without a refund")
 		)
@@ -200,6 +256,16 @@ func _refresh() -> void:
 			)
 		)
 		if shop.pack_status == "sealed":
+			if _scramble_style:
+				var sealed:=PanelContainer.new()
+				sealed.set_meta("scramble_sealed_pack",true)
+				sealed.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,12))
+				_body.add_child(sealed)
+				_offer_body=VBoxContainer.new()
+				_offer_body.add_theme_constant_override("separation",6)
+				sealed.add_child(_offer_body)
+				var heading:=_label("DEVELOPMENT PACK  ·  FIXED REVEAL")
+				heading.add_theme_font_size_override("font_size",22)
 			var base_price: int = int(shop.get("pack_base_price", 8))
 			var quote: int = int(shop.get("pack_quote", 8 - int(shop.get("union_credit", 0))))
 			if shop.has("pack_base_price"):
@@ -227,6 +293,7 @@ func _refresh() -> void:
 			pack_button.disabled = pack_button.disabled or shop.choice_count == 0
 			if shop.choice_count == 0:
 				pack_button.tooltip_text = "No eligible development remains; no Cash can be charged."
+			_offer_body=null
 		else:
 			_label("Development pack: " + str(shop.pack_status).capitalize())
 		_label("SHOP SERVICES")
@@ -680,6 +747,10 @@ func _preview(command: Dictionary, description: String) -> void:
 			effect
 		]
 	)
+	if is_instance_valid(_review_summary):
+		var delta: int=int(result.before_cash)-int(result.after.wallet.cash)
+		var difference: String=("COST %d"%delta) if delta>0 else ("REFUND %d"%-delta if delta<0 else "NO EXTRA CASH")
+		_review_summary.text="SEASON CASH  %d → %d  ·  %s"%[int(result.before_cash),int(result.after.wallet.cash),difference]
 	_confirm.get_label().hide()
 	_review_scroll.scroll_vertical = 0
 	_confirm.popup_centered(Vector2i(mini(760, size.x - 32), mini(440, size.y - 48)))
@@ -718,10 +789,18 @@ func _close() -> void:
 
 func _clear() -> void:
 	_offer_body = null
+	_pack_grid = null
 	_scroll.scroll_vertical = 0
 	for child in _body.get_children():
 		_body.remove_child(child)
 		child.queue_free()
+
+
+# Responsive columns leave each fixed offer and its action together at
+# compact width. The read-only reveal and exact target/quote callbacks stay intact.
+func _layout_pack_grid() -> void:
+	if not is_instance_valid(_pack_grid): return
+	_pack_grid.columns=3 if size.x>=960 else (2 if size.x>=820 else 1)
 
 
 func _offer_card(offer: String, id: String) -> void:
