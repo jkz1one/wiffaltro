@@ -187,3 +187,12 @@ comparison. Only finite integral float/int equivalents are normalized;
 fractional values, existing slots, archive pages and all semantic checks
 remain unchanged. The read-only comparison must demonstrate semantic
 and canonical-byte equality before real confirmation is retried.
+
+The earned retry D1 pregame and ordinary regular checkpoint routes use the
+existing shared authenticated checkpoint. Require all ordered archive page
+hashes (not just the most recent champion) exactly, preserve the current
+revision/build/data-directory binding, and keep the pregame and regular
+state validators. For the backed two-season D1 draft, compare a first
+strict Continue with a repeated unchanged Continue. Check that omitted
+and altered page bytes are refused on copied source dictionaries; the
+real page and slots are never modified by the probe.

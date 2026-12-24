@@ -13490,18 +13490,28 @@ static func _read_career_view_pin(expected: PackedByteArray,files: PackedStringA
 	return pin if image.size()==64 and BaseArchive._digest(pin) else ""
 
 
-# Reuse the shared pregame pin. Only the first earned D1 draft and its
-# ready opener have no current-season gameplay history to validate here.
+# Reuse the shared authenticated D1 pin for every actually admitted
+# predecessor chain, including a Base championship earned after retries.
+# The source reader has read and hashed every exact immutable page.
+# The pin binds the complete ordered content-address list, not only the
+# latest title. The existing pregame / regular state proofs still apply.
 static func _dugout_d1_pregame_pages(source: Dictionary,expected: PackedByteArray) -> PackedStringArray:
 	if expected.is_empty() or source.get("bytes")!=expected or source.get("tier")!=1 \
-			or source.get("closed",true) or not source.get("dynasty",{}).is_empty() \
-			or source.get("head",{}).get("ordinal")!=2 or source.get("pages",[]).size()!=1:
+			or source.get("closed",true) or not source.get("dynasty",{}).is_empty():
 		return PackedStringArray()
 	var head: Variant=Owner._bytes_value(expected)
 	if not head is Dictionary or head.get("kind")!=INSTALLED_DUGOUT_D1_KIND or head.get("version")!=1:
 		return PackedStringArray()
+	var archived: Dictionary=BaseArchive._head(BaseArchive._wire(source.get("head",{})))
+	if archived.is_empty() or not Codec.same(archived,head.get("head",{})) \
+			or archived.ordinal<2 or archived.pages.size()!=archived.ordinal-1 \
+			or source.get("pages",[]).size()!=archived.pages.size(): return PackedStringArray()
 	var pin: Variant=source.get("pin")
-	return PackedStringArray([pin]) if BaseArchive._digest(pin) and Codec.same(source.head.pages,[pin]) else PackedStringArray()
+	var expected_pin: String=archived.pages[0] if archived.ordinal==2 else BaseArchive._hash(BaseArchive._wire(archived))
+	if not BaseArchive._digest(pin) or pin!=expected_pin: return PackedStringArray()
+	for i: int in archived.pages.size():
+		if not source.pages[i] is PackedByteArray or BaseArchive._hash(source.pages[i])!=archived.pages[i]: return PackedStringArray()
+	return PackedStringArray(archived.pages)
 
 
 static func _dugout_d1_pregame_proof(source: Dictionary,draft: SeasonState) -> String:
