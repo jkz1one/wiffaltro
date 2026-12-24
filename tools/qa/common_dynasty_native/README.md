@@ -311,3 +311,23 @@ Scramble and Dynasty start controls, normal Scramble confirmation and cancel
 with its exact original pair and eight pages unchanged (205.265 s strict
 first read). No feature-cut or claim that all later tiers, performance,
 visual polish or Mac packaging have qualified.
+
+### Common title to Doubleheader (guarded, 2026-12-24)
+
+`doubleheader-common-birth` uses a genuine closed Sponsorship D3 career
+with banked D1/D2/D3 titles, 33 prior results and 1,589 Club Credits. It
+checks the actual start/cancel confirmation, preserves the exact old slots,
+then births a regular paired draft from the complete authenticated 11-season
+origin (eight existing compressed pages, two exact inline predecessors and
+the last owner body). The new draft retains the real title bank, not a
+manufactured Dugout title. The first actual birth passed, with zero new Cash,
+zero new fixtures and all eleven immutable pages; separate audited synthetic
+checkpoint verified. The production Common-origin gate remains disabled
+pending paid pair and fresh-process qualification.
+
+The QA mode continues through four actual picks and both managed legs;
+each CPU result and settlement must have an independently verified backup
+before the next action. The resume mode continues only the exact retained
+state. Cold mode checks the paid pair and next pair button; stock gate mode
+checks normal entry/cancel without writing. These modes are acceptance tests,
+not evidence of completion until their results are recorded.

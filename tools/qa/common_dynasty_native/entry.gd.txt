@@ -83,7 +83,7 @@ func _qa_launch() -> void:
 		_qa_named_lineage_shapes()
 		return
 	var rq: Variant=JSON.parse_string(FileAccess.get_file_as_string("user://qa-common-dynasty-native.json"))
-	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","late-settle-parity","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","scramble-common-birth","scramble-common-play","scramble-common-cold","scramble-common-gate"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","cache-negative"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
+	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign","late-settle-parity","rollover-close","rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","scramble-common-birth","scramble-common-play","scramble-common-cold","scramble-common-gate","doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold"] and (rq.credits==1589 or (rq.mode in ["rollover-resume","rollover-cold","first-workshop","first-workshop-cold","workshop-season2","workshop-season2-cold","cache-negative"] and rq.credits>1589)) and rq.ordinal==11,"verified title fixture request"): return
 	var before:=_qa_pair()
 	var pages:=_qa_pages()
 	if rq.mode=="cache-negative":
@@ -114,6 +114,9 @@ func _qa_launch() -> void:
 		if not _qa_check(Time.get_ticks_msec()<started+900000,"Continue bounded"): return
 		await get_tree().process_frame
 	print("COMMON_DYNASTY_NATIVE_CONTINUE_MS ",Time.get_ticks_msec()-started)
+	if rq.mode in ["doubleheader-common-birth","doubleheader-common-gate","doubleheader-common-resume","doubleheader-common-cold"]:
+		await _qa_common_doubleheader(app,rq,before,pages)
+		return
 	if rq.mode in ["scramble-common-birth","scramble-common-play","scramble-common-cold","scramble-common-gate"]:
 		await _qa_common_scramble(app,rq,before,pages)
 		return
@@ -1295,3 +1298,142 @@ func _qa_common_scramble(app: Variant,rq: Dictionary,before: Array[String],pages
 	if not await _qa_scramble_checkpoint(app,rq,"scramble-common-paid",managed):return
 	print("COMMON_SCRAMBLE_PAID_PASS")
 	get_tree().quit()
+
+# Same actual Common title source; no fabricated Dugout result or title.
+func _qa_doubleheader_source(app: Variant,rq: Dictionary) -> Dictionary:
+	var source:=QAStore._installed_dugout_d1_source()
+	if not source.has("named_base"): return {}
+	var value: Dictionary=source.named_base
+	var original: Dictionary=rq.get("source_pages",rq.pages)
+	var head: Dictionary=value.head
+	var inventory:=_qa_pages()
+	if value.offer.get("route")!=QAStore.EarnedNamedBase.COMMON_TO_DOUBLEHEADER or head.kind!=QAStore.BaseArchive.COMMON_PAIRED_HEAD \
+		or head.ordinal!=12 or head.pages.size()!=11 or head.pages.back()!=rq.source_body \
+		or value.offer.source_close!=rq.close or not QAStore.Codec.same(value.aggregate.titles,rq.titles) \
+		or value.aggregate.currency!=1589 or inventory.size()!=11 or app.installed_dugout_d1_draft.get("credits")!=1589: return {}
+	for name: String in original:
+		if inventory.get(name)!=original[name] or not head.pages.has(original[name]): return {}
+	for pin: String in head.pages:
+		if inventory.get(pin+".json")!=pin: return {}
+	return source
+
+func _qa_doubleheader_checkpoint(app: Variant,rq: Dictionary,label: String) -> bool:
+	var source:=_qa_doubleheader_source(app,rq)
+	if not _qa_check(not source.is_empty(),"exact Common paired source and all eleven predecessor pins"):return false
+	var view: Dictionary=app.installed_dugout_d1_draft
+	var witness: Dictionary={"mode":label,"ordinal":11,"credits":1589,"pair":_qa_pair(),"pages":_qa_pages(),
+		"source_pair":rq.get("source_pair",rq.pair),"source_pages":rq.get("source_pages",rq.pages),"titles":rq.titles,"close":rq.close,
+		"scores":rq.scores,"picks":view.picks,"cash":view.cash,"state":view.state,"round":view.round,
+		"reports":view.cpu_reports,"current_scores":[],"source_body":rq.source_body,"pins":source.named_base.head.pages}
+	for row: Dictionary in view.results:witness.current_scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	var filename: String="user://qa-common-dynasty-"+label+".json"
+	if not _qa_check(not FileAccess.file_exists(filename),"fresh Doubleheader witness"):return false
+	var file:=FileAccess.open(filename,FileAccess.WRITE)
+	if not _qa_check(file!=null,"write Doubleheader witness"):return false
+	file.store_string(JSON.stringify(witness));file.close()
+	var pin:=FileAccess.get_sha256(filename)
+	print("COMMON_DYNASTY_AWAIT_BACKUP ",label," ",pin)
+	var limit:=Time.get_ticks_msec()+900000
+	while Time.get_ticks_msec()<limit:
+		if FileAccess.get_file_as_string("user://qa-common-dynasty-"+label+".backed").strip_edges()==pin:return true
+		await get_tree().process_frame
+	return _qa_check(false,"independently verified Doubleheader backup required")
+
+func _qa_common_doubleheader(app: Variant,rq: Dictionary,before: Array[String],pages: Dictionary) -> void:
+	if rq.mode in ["doubleheader-common-birth","doubleheader-common-gate"]:
+		if not _qa_check(app.career_owner!=null and app.season!=null and app.career_owner.lifecycle_status()=="closed" and QAStore.Codec.same(_qa_score_rows(app.season),rq.scores) and QAStore.Codec.same(app.career_owner.common.aggregate.titles,rq.titles) and app.career_owner.common.aggregate.currency==1589 and app.installed_common_doubleheader_available() and _qa_pair()==before and _qa_pages()==pages,"actual tier-1 Common title available for Doubleheader"):return
+		var start:=_qa_button(app,"START DOUBLEHEADER BASE…")
+		if not _qa_check(start!=null,"actual earned Doubleheader start control"):return
+		start.pressed.emit();await get_tree().process_frame
+		if not _qa_check(app._lifecycle_dialog.visible,"actual confirmation"):return
+		app._lifecycle_dialog.canceled.emit();await get_tree().process_frame
+		if not _qa_check(_qa_pair()==before and _qa_pages()==pages,"canceled birth preserved original title"):return
+		if rq.mode=="doubleheader-common-gate":
+			print("COMMON_DOUBLEHEADER_GATE_PASS");get_tree().quit();return
+		start=_qa_button(app,"START DOUBLEHEADER BASE…")
+		start.pressed.emit();await get_tree().process_frame
+		app._lifecycle_dialog.confirmed.emit()
+		if not _qa_check(await _qa_idle(app),"actual Common Doubleheader birth complete"):return
+		var view: Dictionary=app.installed_dugout_d1_draft
+		if not _qa_check(_qa_pair()[1]==before[0] and _qa_pair()[0]!=before[0] and view.get("state")=="doubleheader_draft" and view.picks.is_empty() and view.cash==0 and not _qa_doubleheader_source(app,rq).is_empty(),"actual paired draft: "+app.notice):return
+		if not await _qa_doubleheader_checkpoint(app,rq,"doubleheader-common-born"):return
+	else:
+		if not _qa_check(not _qa_doubleheader_source(app,rq).is_empty() and _qa_pair()==before and app.installed_dugout_d1_draft.cash==rq.cash and QAStore.Codec.same(app.installed_dugout_d1_draft.picks,rq.picks),"exact Common Doubleheader reopen"):return
+		if rq.mode=="doubleheader-common-cold":
+			var view: Dictionary=app.installed_dugout_d1_draft
+			var rows: Array=[]
+			for row: Dictionary in view.results:rows.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+			if not _qa_check(view.state=="doubleheader_paid" and rows.size()==6 and QAStore.Codec.same(rows,rq.current_scores) and _qa_button(app,"PLAY PAIR 2, GAME 1")!=null,"paid Common pair and next pair ready"):return
+			print("COMMON_DOUBLEHEADER_COLD_PASS");get_tree().quit();return
+	var v: Dictionary=app.installed_dugout_d1_draft
+	if v.picks.size()<4:
+		while v.picks.size()<4:
+			var id: String=v.offers[0]
+			var player: PlayerDefinition=ContentDB.get_player(StringName(id))
+			var button:=_qa_button(app,player.display_name if player!=null else id)
+			var prior:=_qa_pair()
+			if not _qa_check(button!=null,"actual paired roster choice"):return
+			button.pressed.emit();await get_tree().process_frame
+			if not _qa_check(await _qa_idle(app) and _qa_pair()[1]==prior[0] and not _qa_doubleheader_source(app,rq).is_empty(),"paired pick saved"):return
+			v=app.installed_dugout_d1_draft
+			if not _qa_check(v.picks.has(id),"selected paired roster persisted"):return
+		if not await _qa_doubleheader_checkpoint(app,rq,"doubleheader-common-ready"):return
+	for leg: int in range(int(v.round),2):
+		var cash: int=v.cash
+		var prior_scores: Array=v.results.duplicate(true)
+		if v.state!="doubleheader_held":
+			var play:=_qa_button(app,"PLAY PAIR 1, GAME %d"%(leg+1))
+			if not _qa_check(play!=null,"actual pair leg ready"):return
+			var prior:=_qa_pair()
+			play.pressed.emit();await get_tree().process_frame
+			if not _qa_check(await _qa_idle(app),"actual paired match launch"):return
+			var live: SeasonState=app.season
+			var lab: PitchBatLab=app.lab
+			if not _qa_check(live!=null and is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and app._fixture_id==leg*3 and live.league_rules.get("league")=="doubleheader","actual native paired fixture"):return
+			var fixture:=live.pending_fixture()
+			var team: TeamMatchState=lab._match_state.home_team if fixture.home==0 else lab._match_state.away_team
+			var roster: Array=[]
+			for athlete: Variant in team.roster:roster.append(String(athlete.definition.id))
+			if not _qa_check(QAStore.Codec.same(roster,v.picks) and _qa_pair()==prior,"actual picked roster on field"):return
+			for frame: int in range(1800):
+				if not lab._match_presentation_director.blocks_gameplay():break
+				await get_tree().physics_frame
+			if not _qa_check(not lab._match_presentation_director.blocks_gameplay(),"actual paired intro released"):return
+			lab._automation=MatchAutomation.new()
+			lab._automation.seed=live.seed;lab._automation.presentation_enabled=true;lab._automation.begin(lab)
+			for frame: int in range(100000):
+				await get_tree().physics_frame
+				if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+					lab._automation=null;PitchBatLabFeelSupport.begin_match_outro(lab)
+				if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:break
+			for frame: int in range(300):
+				if app._continue.visible and not app._continue.disabled:break
+				await get_tree().process_frame
+			if not _qa_check(lab._match_state.phase==MatchState.Phase.GAME_END and app._continue.visible and not app._continue.disabled,"actual pair result ready"):return
+			var score: Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+			app._continue.pressed.emit();await get_tree().process_frame
+			if not _qa_check(await _qa_idle(app),"pair result saved"):return
+			v=app.installed_dugout_d1_draft
+			var saved:=_qa_doubleheader_source(app,rq)
+			if not _qa_check(not saved.is_empty() and _qa_pair()[1]==prior[0] and v.state=="doubleheader_held" and v.cash==cash and v.cpu_reports==0 and QAStore.Codec.same(saved.named_base.current.physical.pending.human.slice(1,3),score),"actual managed held: "+app.notice):return
+			if not await _qa_doubleheader_checkpoint(app,rq,"doubleheader-common-leg%d-held"%(leg+1)):return
+		while v.cpu_reports<2:
+			var count: int=v.cpu_reports
+			var cpu:=_qa_button(app,"PLAY CPU GAME %d OF 2"%(count+1))
+			if not _qa_check(cpu!=null,"actual paired CPU control"):return
+			var prior:=_qa_pair();cpu.pressed.emit();await get_tree().process_frame
+			if not _qa_check(await _qa_idle(app),"paired CPU completed"):return
+			v=app.installed_dugout_d1_draft
+			if not _qa_check(_qa_pair()[1]==prior[0] and v.state=="doubleheader_held" and v.cash==cash and v.cpu_reports==count+1 and QAStore.Codec.same(v.results,prior_scores),"paired CPU saved once"):return
+			if not await _qa_doubleheader_checkpoint(app,rq,"doubleheader-common-leg%d-cpu%d"%[leg+1,count+1]):return
+		var settle:=_qa_button(app,"SETTLE GAME %d"%(leg+1))
+		if not _qa_check(settle!=null,"actual paired settlement control"):return
+		var prior:=_qa_pair();settle.pressed.emit();await get_tree().process_frame
+		if not _qa_check(await _qa_idle(app),"paired payout finished"):return
+		v=app.installed_dugout_d1_draft
+		if not _qa_check(_qa_pair()[1]==prior[0] and v.state=="doubleheader_paid" and v.round==leg+1 and v.results.size()==3*(leg+1) and v.cash>cash and QAStore.Codec.same(v.results.slice(0,prior_scores.size()),prior_scores),"actual paid paired leg: "+app.notice):return
+		var paid:=_qa_pair();app.settle_installed_dugout_d1(app.saved_bytes.duplicate());await get_tree().process_frame
+		if not _qa_check(_qa_pair()==paid,"duplicate paired payout inert"):return
+		if not await _qa_doubleheader_checkpoint(app,rq,"doubleheader-common-leg%d-paid"%(leg+1)):return
+	if not _qa_check(v.results.size()==6 and _qa_button(app,"PLAY PAIR 2, GAME 1")!=null,"full actual pair paid and next pair ready"):return
+	print("COMMON_DOUBLEHEADER_PAIR_PASS");get_tree().quit()

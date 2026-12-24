@@ -6901,7 +6901,8 @@ static func _installed_named_base_source(body: PackedByteArray,value: Dictionary
 	var count_allowed: bool=(count>=3 and count<ClubCareer.MAX_RUNS) if retry else count in [2,3]
 	if named_goal in ["doubleheader","scramble"]:
 		count_allowed=count>=(3 if named_goal=="scramble" else 2) and count<ClubCareer.MAX_RUNS
-	if head.is_empty() or not count_allowed or head.ordinal!=count+1 \
+	if head.is_empty() or (head.kind==BaseArchive.COMMON_PAIRED_HEAD and named_goal!="doubleheader") \
+			 or not count_allowed or head.ordinal!=count+1 \
 			or head.pages!=pins or BaseArchive._hash(head_bytes)!=value.offer.get("head_sha256"): return {}
 	var ordered: Array=head.pages
 	if value.has("earnings_close"): ordered=EarnedNamedBase.earnings_close_pins(value)
@@ -13907,6 +13908,93 @@ static func open_installed_standard_scramble_draft(expected: PackedByteArray,rea
 			elif _standard_scramble_pregame_value(source.value):
 				_remember_standard_scramble_pregame(expected,source.value,draft,files)
 	return view
+
+# The Common owner was restored from the exact current bytes before
+# this walk. Keep existing compressed pages as-is; expand only authored
+# inline predecessor fragments after their original content hash verifies.
+# Each logical closed season gets its own actual pin, not an invented page.
+static func _common_doubleheader_pages(current: PackedByteArray,owner: RefCounted) -> Array:
+	if current.is_empty() or not EarnedNamedBase.common_doubleheader_owner(owner): return []
+	var count: int=owner.current_ordinal()
+	var lineage: String=owner.ordinary_state.lineage
+	var body:=current
+	var stored:=current
+	var pages: Array=[]
+	var ids: Dictionary={}
+	for ordinal: int in range(count,0,-1):
+		var image: Variant=Owner._bytes_value(body)
+		if not image is Dictionary or not image.get("ordinary_state") is Dictionary: return []
+		var state: Dictionary=image.ordinary_state
+		if not Codec.whole(state.get("ordinal"),ordinal,ordinal) or state.get("lineage")!=lineage \
+				or state.get("status")!="closed" or not image.get("common") is Dictionary \
+				or int(image.common.get("sequence",-1))!=ordinal: return []
+		var pin:=BaseArchive._hash(stored)
+		if not BaseArchive._digest(pin) or ids.has(pin) or stored.size()>BaseArchive.MAX_PAGE: return []
+		ids[pin]=true
+		pages.push_front(stored)
+		var archive: Variant=state.get("archive",{})
+		if not archive is Dictionary: return []
+		if ordinal==1:
+			return pages if archive.is_empty() else []
+		if Codec.keys(archive,["kind","source","body_bytes","body_sha256"]):
+			# Owner.restore has already verified the applicable named
+			# envelope and transition. Reauthenticate both byte layers.
+			if not archive.source is Dictionary or not Codec.whole(archive.body_bytes,1,MAX_BYTES) \
+					or not BaseArchive._digest(archive.body_sha256): return []
+			stored=_read_installed_standard_d1_retry_page(archive.source)
+			if stored.is_empty(): return []
+			body=stored.decompress(int(archive.body_bytes),FileAccess.COMPRESSION_DEFLATE)
+			if body.size()!=int(archive.body_bytes) or BaseArchive._hash(body)!=archive.body_sha256: return []
+		elif archive.get("kind") in [Owner.Common.ARCHIVE_CHAIN,Owner.Common.ACADEMY_CHAIN,Owner.Common.SPONSOR_D1_CHAIN,Owner.Common.STARTER_DUGOUT_CHAIN]:
+			if ordinal!=3: return []
+			var kind: String=archive.kind
+			var first_kind: String=Owner.Common.STARTER_DUGOUT_ARCHIVE if kind==Owner.Common.STARTER_DUGOUT_CHAIN else Owner.Common.ARCHIVE_KIND
+			body=Owner.Common._two_archive_second_bytes(archive,kind,first_kind)
+			stored=body
+		elif Codec.keys(archive,["kind","sha256","source"]) and archive.kind in [Owner.Common.ARCHIVE_KIND,Owner.Common.STARTER_DUGOUT_ARCHIVE]:
+			if not archive.source is String or not BaseArchive._digest(archive.sha256): return []
+			body=archive.source.to_utf8_buffer()
+			if BaseArchive._hash(body)!=archive.sha256: return []
+			stored=body
+		else: return []
+		if body.is_empty() or body.size()>MAX_BYTES: return []
+	return []
+
+static func installed_common_doubleheader_available(owner: RefCounted) -> bool:
+	return _installed_dugout_d1_lane() and owner!=null and owner==_owner and owner.session==_owner_session \
+		and installed_owner_shape(owner) and EarnedNamedBase.common_doubleheader_owner(owner)
+
+static func write_installed_common_doubleheader_birth(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
+			or not app.INSTALLED_COMMON_DOUBLEHEADER_ENABLED or saving or _ticket!=null or not app._busy \
+			or app.saved_bytes!=expected or app.career_owner==null or app.season!=app.career_owner.session \
+			or not app._lifecycle_action.is_empty() or not app._exit_mode.is_empty() or app.retained!=null \
+			or is_instance_valid(app.lab) or is_instance_valid(app.ai_runner) or is_instance_valid(app._loadout_modal) \
+			or app.menu==null or not app.menu.visible or app.menu.page!="home": return {}
+	var owner: RefCounted=app.career_owner
+	if not installed_common_doubleheader_available(owner) or not match_owner(owner,expected): return {}
+	var pages:=_common_doubleheader_pages(expected,owner)
+	if pages.is_empty(): return {}
+	var pins: Array=[]
+	for page: PackedByteArray in pages: pins.append(BaseArchive._hash(page))
+	var staged:=EarnedNamedBase.stage_common_doubleheader(owner,pins)
+	if staged.is_empty() or not match_owner(owner,expected): return {}
+	var normalized:=_native_materialize(staged.value)
+	if normalized.is_empty() or not Codec.same(normalized.value,staged.value): return {}
+	var draft:=EarnedNamedBase.local_draft(normalized.value)
+	if draft==null or not match_owner(owner,expected): return {}
+	saving=true
+	var kept: bool=true
+	for page: PackedByteArray in pages:
+		if not _keep_installed_dugout_d1_page(page):
+			kept=false
+			break
+	var outcome:=_write_exact_result(normalized.bytes,expected,true) if kept and _matches(expected) else "not_renamed"
+	saving=false
+	if outcome in ["saved","renamed_unverified"]: _invalidate()
+	if outcome!="saved": return {"outcome":outcome}
+	_installed_named_base_bound=normalized.bytes.duplicate()
+	return {"outcome":outcome,"view":_installed_named_base_view(normalized.bytes,normalized.value,draft)}
 
 static func installed_common_scramble_available(owner: RefCounted) -> bool:
 	return _installed_dugout_d1_lane() and owner!=null and owner==_owner and owner.session==_owner_session \

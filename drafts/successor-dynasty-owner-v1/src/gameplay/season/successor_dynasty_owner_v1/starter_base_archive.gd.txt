@@ -4,6 +4,7 @@ const C = preload("codec.gd")
 const Core = preload("starter_base_chain.gd")
 const Life = preload("lifecycle.gd")
 const HEAD := "starter-base-head-v1"
+const COMMON_PAIRED_HEAD := "common-earned-doubleheader-head-v1"
 const PAGE := "starter-base-page-v1"
 const VERSION := 1
 const MAX_HEAD := 128 * 1024
@@ -32,8 +33,8 @@ static func _decode(raw: PackedByteArray, cap: int) -> Dictionary:
 	var decoded: Variant=_owner()._bytes_value(raw)
 	return decoded if decoded is Dictionary and C.primitive(decoded) and _wire(decoded)==raw else {}
 
-static func _root(seed: int, league: String) -> String:
-	return _hash(_wire({"kind":HEAD,"version":VERSION,"seed":seed,"league":league}))
+static func _root(seed: int, league: String,kind: String=HEAD) -> String:
+	return _hash(_wire({"kind":kind,"version":VERSION,"seed":seed,"league":league}))
 
 static func make_head(seed: int, league: String) -> PackedByteArray:
 	if not C.whole(seed,0,2147483647) or league!="dugout": return PackedByteArray()
@@ -43,15 +44,24 @@ static func make_head(seed: int, league: String) -> PackedByteArray:
 static func _head(raw: PackedByteArray) -> Dictionary:
 	var h: Dictionary=_decode(raw,MAX_HEAD)
 	if not C.keys(h,["kind","version","seed","league","root","ordinal","pages"]) \
-			or h.kind!=HEAD or h.version!=VERSION or h.league!="dugout" \
+			or h.version!=VERSION or not ((h.kind==HEAD and h.league=="dugout") \
+			or (h.kind==COMMON_PAIRED_HEAD and h.league=="doubleheader" and C.whole(h.ordinal,3,ClubCareer.MAX_RUNS))) \
 			or not C.whole(h.seed,0,2147483647) or not C.whole(h.ordinal,1,ClubCareer.MAX_RUNS) \
 			or not h.pages is Array or h.pages.size()!=int(h.ordinal)-1 \
-			or not _digest(h.root) or h.root!=_root(int(h.seed),h.league): return {}
+			or not _digest(h.root) or h.root!=_root(int(h.seed),h.league,h.kind): return {}
 	var seen: Dictionary={}
 	for id: Variant in h.pages:
 		if not _digest(id) or id==h.root or seen.has(id): return {}
 		seen[id]=true
 	return h
+
+# Exact Common predecessor pins are a distinct authority family, never a
+# renamed Dugout title. This is structural transport; strict replay owns
+# the Common owner and every actual predecessor.
+static func common_paired_head(seed: int,pins: Array) -> Dictionary:
+	var value: Dictionary={"kind":COMMON_PAIRED_HEAD,"version":VERSION,"seed":seed,"league":"doubleheader",
+		"root":_root(seed,"doubleheader",COMMON_PAIRED_HEAD),"ordinal":pins.size()+1,"pages":pins.duplicate()}
+	return _head(_wire(value))
 
 static func _previous(h: Dictionary, ordinal: int) -> String:
 	return h.root if ordinal==1 else h.pages[ordinal-2]
