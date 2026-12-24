@@ -70,7 +70,17 @@ func _ready() -> void:
 	ok=ok and Named.equipment_d1_loss_receipt("final_champion",2).is_empty()
 	ok=ok and Named.equipment_d1_loss_receipt("semifinal_exit",0).is_empty()
 	ok=ok and Named.equipment_d1_loss_receipt("final_runner_up",1).is_empty()
-	ok=ok and not Store.EQUIPMENT_D1_PLAYOFF_LOSS_ENABLED
+	# Recovery candidate is wired, but a shape-only route has no save authority.
+	ok=ok and Store.EQUIPMENT_D1_PLAYOFF_LOSS_ENABLED
+	for finish: String in ["missed","semifinal_exit","final_runner_up","final_champion","unfinished"]:
+		for count: int in range(4):
+			var journal: Array=[]
+			for ignored: int in range(count): journal.append({})
+			ok=ok and Store._equipment_d1_loss_route({"playoffs":journal},finish)==Named.equipment_d1_loss_receipt(finish,count)
+	ok=ok and Store._equipment_d1_loss_route({"playoffs":"not-a-journal"},"missed").is_empty()
+	ok=ok and Store.complete_installed_equipment_d1_missed(null).is_empty()
+	ok=ok and Store.start_installed_equipment_d1_retry(null,PackedByteArray()).is_empty()
+	ok=ok and Named.seal_equipment_d1_missed({},null).is_empty()
 	# A later legitimate Equipment title may place the first Earnings
 	# close beyond page 3. Subsequent Earnings routes retain all pins.
 	for route: String in [Named.EARNINGS_BASE_RETRY,Named.EARNINGS_TO_D1]:
