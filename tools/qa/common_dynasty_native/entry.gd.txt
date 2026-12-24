@@ -83,7 +83,7 @@ func _qa_launch() -> void:
 		_qa_named_lineage_shapes()
 		return
 	var rq: Variant=JSON.parse_string(FileAccess.get_file_as_string("user://qa-common-dynasty-native.json"))
-	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold"] and rq.credits==1589 and rq.ordinal==11,"verified title fixture request"): return
+	if not _qa_check(rq is Dictionary and rq.mode in ["birth","cold","play","settle","paid-cold","parity","shop","cache-negative","lesson-round2","round2-resume","round2-cold","gate","gear-after-round2","gear-sale-cold","gear-sold-cold","campaign"] and rq.credits==1589 and rq.ordinal==11,"verified title fixture request"): return
 	var before:=_qa_pair()
 	var pages:=_qa_pages()
 	if rq.mode=="cache-negative":
@@ -114,6 +114,9 @@ func _qa_launch() -> void:
 		if not _qa_check(Time.get_ticks_msec()<started+900000,"Continue bounded"): return
 		await get_tree().process_frame
 	print("COMMON_DYNASTY_NATIVE_CONTINUE_MS ",Time.get_ticks_msec()-started)
+	if rq.mode=="campaign":
+		await _qa_campaign(app,rq,before,pages)
+		return
 	if rq.mode in ["gear-after-round2","gear-sale-cold","gear-sold-cold"]:
 		await _qa_gear_after_round2(app,rq,before,pages)
 		return
@@ -751,3 +754,112 @@ func _qa_gear_after_round2(app: Variant,rq: Dictionary,before: Array[String],pag
 	if not await _qa_checkpoint(app,label,rq.managed,{"gear":gear}):return
 	print("COMMON_DYNASTY_GEAR_TRANSACTION_PASS ",label)
 	get_tree().quit()
+
+# Actual earned first Dynasty season. Keep one native process for distinct
+# fixtures, pausing only to retain each generated revision independently.
+# Resume from an exact prior witness; never replay a held or paid game.
+func _qa_campaign(app: Variant,rq: Dictionary,before: Array[String],pages: Dictionary) -> void:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var s: SeasonState=_qa_live()
+	if not _qa_check(s!=null and v.state in ["dynasty_pending","dynasty_paid","dynasty_postseason_ready"] and v.credits==1589 and v.cash==rq.cash and QAStore.Codec.same(_qa_score_rows(s),rq.scores) and s.round_index>=2 and s.build.player("player.mika_reed").active.has("pitch.overhand_knuckle_curve") and _qa_pair()==before and _qa_pages()==pages,"exact earned Dynasty campaign start"):return
+	if v.state=="dynasty_pending":
+		if not _qa_check(v.reports==rq.reports and QAStore.Codec.same(v.score,rq.managed) and s.pending_fixture().id==rq.fixture,"exact already-held campaign game"):return
+		if not await _qa_campaign_settle(app,rq.scores,int(rq.cash),rq.managed,s.pending_fixture(),pages):return
+	while app.installed_dugout_d1_draft.get("state") in ["dynasty_paid","dynasty_postseason_ready"]:
+		s=_qa_live()
+		var prior:=_qa_score_rows(s)
+		var fixture:=s.pending_fixture()
+		var cash:=s.cash()
+		var managed:=await _qa_campaign_play(app,prior,cash,fixture,pages)
+		if managed.size()!=2:return
+		if not await _qa_campaign_settle(app,prior,cash,managed,fixture,pages):return
+	v=app.installed_dugout_d1_draft
+	s=_qa_live()
+	if not _qa_check(v.state=="dynasty_regular_done" and v.close_available and s.phase==SeasonState.Phase.COMPLETE and s.results.size()==33 and s.physical.pending.is_empty() and _qa_button(app,"CLOSE DYNASTY SEASON")!=null,"actual earned season completed, close exposed"):return
+	print("COMMON_DYNASTY_CAMPAIGN_COMPLETE ",JSON.stringify({"cash":v.cash,"credits":v.credits,"scores":_qa_score_rows(s),"champion":s.champion}))
+	get_tree().quit()
+
+func _qa_campaign_play(app: Variant,prior: Array,cash: int,fixture: Dictionary,pages: Dictionary) -> Array:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var id: int=int(fixture.get("id",-1))
+	var caption: String="PLAY DYNASTY ROUND %d"%(int(v.round)+1) if v.state=="dynasty_paid" else "PLAY DYNASTY "+str(v.postseason).to_upper()
+	var action:=_qa_button(app,caption)
+	if not _qa_check(action!=null and id>=6 and id<=32 and (fixture.away==0 or fixture.home==0),"distinct actual managed career fixture"):return []
+	var from:=_qa_pair()
+	action.pressed.emit()
+	await get_tree().process_frame
+	var lab: PitchBatLab=app.lab
+	var s: SeasonState=app.season
+	if not _qa_check(s!=null and is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and app._fixture_id==id and s.league_rules.get("league")=="dynasty" and _qa_pair()==from,"actual managed match launched without source write: "+app.notice):return []
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay():break
+		await get_tree().physics_frame
+	if not _qa_check(not lab._match_presentation_director.blocks_gameplay(),"normal match intro released"):return []
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=QAAdapter.fixtures("dynasty").seed_for(s,fixture)
+	lab._automation.presentation_enabled=true
+	lab._automation.begin(lab)
+	var started:=Time.get_ticks_msec()
+	for frame: int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:break
+	for frame: int in range(300):
+		if app._continue.visible and not app._continue.disabled:break
+		await get_tree().process_frame
+	if not _qa_check(lab._match_state.phase==MatchState.Phase.GAME_END and app._continue.visible and not app._continue.disabled,"actual result screen available"):return []
+	var managed: Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	print("COMMON_DYNASTY_CAMPAIGN_MANAGED_MS ",id," ",Time.get_ticks_msec()-started," score=",managed)
+	started=Time.get_ticks_msec()
+	app._continue.pressed.emit()
+	if not _qa_check(await _qa_idle(app),"actual result saved"):return []
+	v=app.installed_dugout_d1_draft
+	if not _qa_check(_qa_pair()[1]==from[0] and _qa_pair()[0]!=from[0] and v.state=="dynasty_pending" and v.cash==cash and v.reports==0 and QAStore.Codec.same(v.score,managed) and QAStore.Codec.same(_qa_score_rows(_qa_live()),prior) and _qa_pages()==pages,"exact new held result, prior results and funds unchanged: "+app.notice):return []
+	print("COMMON_DYNASTY_CAMPAIGN_HELD_MS ",id," ",Time.get_ticks_msec()-started)
+	if not await _qa_checkpoint(app,"campaign-f%d-held"%id,managed,{"fixture":id}):return []
+	return managed
+
+func _qa_campaign_settle(app: Variant,prior: Array,cash: int,managed: Array,fixture: Dictionary,pages: Dictionary) -> bool:
+	var v: Dictionary=app.installed_dugout_d1_draft
+	var id: int=int(fixture.id)
+	while not bool(v.settle_available):
+		var i: int=int(v.reports)
+		if not _qa_check(i>=0 and i<5 and v.cpu_total>=i+1,"bounded distinct CPU fixture count"):return false
+		var cpu:=_qa_button(app,"PLAY CPU GAME %d OF %d"%[i+1,int(v.cpu_total)])
+		if not _qa_check(cpu!=null,"actual next CPU control"):return false
+		var from:=_qa_pair()
+		var started:=Time.get_ticks_msec()
+		cpu.pressed.emit()
+		await get_tree().process_frame
+		if not _qa_check(await _qa_idle(app),"actual CPU game completed"):return false
+		v=app.installed_dugout_d1_draft
+		if not _qa_check(_qa_pair()[1]==from[0] and _qa_pair()[0]!=from[0] and v.state=="dynasty_pending" and v.reports==i+1 and v.cash==cash and QAStore.Codec.same(v.score,managed) and QAStore.Codec.same(_qa_score_rows(_qa_live()),prior) and _qa_pages()==pages,"actual next CPU saved, unpaid: "+app.notice):return false
+		print("COMMON_DYNASTY_CAMPAIGN_CPU_MS ",id," ",i+1," ",Time.get_ticks_msec()-started)
+		if not await _qa_checkpoint(app,"campaign-f%d-cpu%d"%[id,i+1],managed,{"fixture":id}):return false
+	var settle:=_qa_button(app,"SETTLE DYNASTY ROUND")
+	if not _qa_check(settle!=null,"actual complete held payout available"):return false
+	var s: SeasonState=_qa_live()
+	var pending: Dictionary=s.physical.pending
+	var additions: Array=[[id,managed[0],managed[1]]]
+	for row: Dictionary in pending.reports:
+		additions.append([int(row.fixture),int(row.report.physical.away_runs),int(row.report.physical.home_runs)])
+	var amount: int=18 if ((managed[0]>managed[1])==(fixture.away==0)) else 12
+	var from:=_qa_pair()
+	var started:=Time.get_ticks_msec()
+	settle.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual round paid"):return false
+	v=app.installed_dugout_d1_draft
+	s=_qa_live()
+	var paid:=_qa_pair()
+	var scores:=_qa_score_rows(s)
+	if not _qa_check(paid[1]==from[0] and paid[0]!=from[0] and v.state in ["dynasty_paid","dynasty_postseason_ready","dynasty_regular_done"] and v.cash==cash+amount and v.credits==1589 and scores.size()==prior.size()+additions.size() and QAStore.Codec.same(scores.slice(0,prior.size()),prior) and s.physical.pending.is_empty() and _qa_pages()==pages,"actual payout and exact prior scores: "+app.notice):return false
+	for row: Array in additions:
+		if not _qa_check(scores.slice(prior.size()).any(func(x: Array)->bool:return QAStore.Codec.same(row,x)),"all actual results preserved"):return false
+	app.settle_installed_dugout_d1(app.saved_bytes.duplicate())
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==paid and QAStore.Codec.same(_qa_score_rows(_qa_live()),scores),"duplicate payout inert"):return false
+	print("COMMON_DYNASTY_CAMPAIGN_SETTLE_MS ",id," ",Time.get_ticks_msec()-started," cash=",v.cash)
+	return await _qa_checkpoint(app,"campaign-f%d-paid"%id,managed,{"fixture":id})

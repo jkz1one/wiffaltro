@@ -149,3 +149,12 @@ verified. This visit offered abilities, a tactical item and mastery, not
 equipment. The test stopped normally without buying a made-up item.
 The guarded follow-up gear-sale-cold and gear-sold-cold modes require an
 actual purchased receipt and have not been positively exercised yet.
+
+The guarded campaign mode resumes from the exact backed earned Dynasty
+paid or held state using actual fixture seed, actual managed gameplay,
+native CPU controls and ordinary settlement. Each new held result, CPU
+report and paid revision pauses for separately audited private evidence;
+no previous game is replayed. First actual Round 3 managed game (fixture
+6, 10–4) was held with 18 Cash and all six prior paid scores unchanged;
+verified private backup retained before advancing. Full postseason,
+season close and rollover are still pending.
