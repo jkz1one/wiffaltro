@@ -104,3 +104,11 @@ launcher with line-buffered output (e.g. stdbuf -oL -eL) to preserve diagnostic
 markers if the cloud session is interrupted. Resume only a verified exact
 paid or held witness. No production source, rules, save schema or validation
 is changed.
+
+The ordinary CPU report-ready observer connects to the exact runner when its
+node enters the tree, before the real app connects its synchronous report
+writer. It logs only a monotonic timestamp, not report contents, and never
+stages or pays anything. Compare this marker with the corresponding committed
+revision timing to separate simulation/report generation from validation
+and writing. A round settlement action without a CPU runner has no such
+marker. Use the next distinct actual fixture, not a replay.
