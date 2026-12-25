@@ -601,16 +601,19 @@ static func _read_common_slot(flat: bool, recovery_expected: PackedByteArray=Pac
 		if bytes.is_empty():
 			last_error="This file is not a verified installed career. No files were changed."
 			return null
-	var d4_candidate: Dictionary={}
-	var d4_pins:=PackedStringArray()
+	var checkpoint_candidate: Dictionary={}
+	var checkpoint_pins:=PackedStringArray()
+	var d3_title: bool=false
 	if not flat and recovery_expected.is_empty() and _installed_dugout_d1_lane():
 		var parsed: Variant=Owner._bytes_value(bytes)
-		if _sponsor_d4_retry_paid_shape(parsed):
-			d4_candidate=parsed
-			d4_pins=_standard_scramble_snapshot_inventory()
+		d3_title=_sponsor_d3_closed_title_shape(parsed)
+		if d3_title or _sponsor_d4_retry_paid_shape(parsed):
+			checkpoint_candidate=parsed
+			checkpoint_pins=_standard_scramble_snapshot_inventory()
 	var season: RefCounted=null
-	if not d4_pins.is_empty():
-		season=_sponsor_d4_retry_paid_checkpoint(bytes,d4_candidate,d4_pins)
+	if not checkpoint_pins.is_empty():
+		season=_sponsor_d3_closed_title_checkpoint(bytes,checkpoint_candidate,checkpoint_pins) if d3_title \
+			else _sponsor_d4_retry_paid_checkpoint(bytes,checkpoint_candidate,checkpoint_pins)
 	var strict_read: bool=season==null
 	if strict_read:
 		season=_checked_common_candidate(flat,bytes,recovery_expected)
@@ -629,8 +632,9 @@ static func _read_common_slot(flat: bool, recovery_expected: PackedByteArray=Pac
 		# including its archive. The Linux child can be stopped on a large
 		# closed save; its serial fallback can establish the same proof.
 		_remember_strict_sponsorship_d1_close(season,bytes)
-		if strict_read and not d4_pins.is_empty():
-			_remember_sponsor_d4_retry_paid_checkpoint(season,bytes,d4_pins)
+		if strict_read and not checkpoint_pins.is_empty():
+			if d3_title: _remember_sponsor_d3_closed_title_checkpoint(season,bytes,checkpoint_pins)
+			else: _remember_sponsor_d4_retry_paid_checkpoint(season,bytes,checkpoint_pins)
 	return season
 
 # Exact revision only. These files are disposable proof, never save data.
@@ -681,6 +685,70 @@ static func _remember_sponsor_d4_retry_paid_checkpoint(
 			or not still_current.call(): return
 	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,
 		SPONSOR_D4_RETRY_PAID_DOMAIN,128,expected,pages,SPONSOR_D4_RETRY_PAID_MARKER.to_utf8_buffer(),
+		still_current)
+
+
+# Same disposable exact-slot proof as other career routes. The genuine
+# closed Sponsorship D3 title can lead to three separate earned leagues.
+# Avoid re-running the same immutable predecessor chain on every reopen.
+const SPONSOR_D3_CLOSED_TITLE_MARKER: String="sponsor-d3-closed-title-proof-v1"
+const SPONSOR_D3_CLOSED_TITLE_DOMAIN: String="wiffaltro:sponsor-d3-closed-title-checkpoint:v1"
+
+
+static func _sponsor_d3_closed_title_shape(value: Variant) -> bool:
+	if not value is Dictionary or value.get("active")!="ordinary" \
+			or not value.get("ordinary_state") is Dictionary or not value.get("ordinary") is Dictionary:
+		return false
+	var state: Dictionary=value.ordinary_state
+	var close: Variant=state.get("last_close")
+	if state.get("status")!="closed" or state.get("proposal")!={} or not close is Dictionary \
+			or close.get("reason")!="complete" or close.get("league")!="sponsorship" or close.get("tier")!=3 \
+			or not close.get("receipt") is Dictionary or close.receipt.get("finish")!="champion" \
+			or not Owner.Common.sponsorship_d3_archive_envelope(state.get("archive"),state.get("last_transition")):
+		return false
+	var ordinary: Dictionary=value.ordinary
+	var current: Variant=ordinary.get("state")
+	var physical: Variant=ordinary.get("physical")
+	return current is Dictionary and physical is Dictionary \
+		and current.get("phase")==SeasonState.Phase.COMPLETE and current.get("champion")==0 \
+		and current.get("round_index")==10 and Codec.same(current.get("league_rules"),LeagueRules.capture_tier("sponsorship",3)) \
+		and current.get("results") is Array and current.results.size()==33 \
+		and current.get("player_results") is Array and current.player_results.size()==12 \
+		and physical.get("pending")=={} and physical.get("needed")=={} and physical.get("error")=="" \
+		and physical.get("projecting")==false
+
+
+static func _sponsor_d3_closed_title_owner(owner: RefCounted) -> bool:
+	return owner!=null and Owner.Common.sponsorship_d3_opening_scope(owner) \
+		and owner.lifecycle_status()=="closed" and owner.lifecycle_reason()=="complete" \
+		and owner.session.champion==0 and owner.session.results.size()==33 \
+		and owner.session.player_results.size()==12 \
+		and owner.common.aggregate.titles.get("sponsorship:3",false)==true \
+		and owner.ordinary_state.get("last_close",{}).get("receipt",{}).get("finish")=="champion"
+
+
+static func _sponsor_d3_closed_title_checkpoint(
+		expected: PackedByteArray,value: Dictionary,pages: PackedStringArray) -> RefCounted:
+	if not _installed_dugout_d1_lane() or not _sponsor_d3_closed_title_shape(value): return null
+	var marker:=_read_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,
+		SPONSOR_D3_CLOSED_TITLE_DOMAIN,128,expected,pages)
+	if marker!=SPONSOR_D3_CLOSED_TITLE_MARKER.to_utf8_buffer(): return null
+	var native:=Owner._restore_canonical(value)
+	if native==null or not _sponsor_d3_closed_title_owner(native.owner) \
+			or not _starter_owner_allowed(native.owner) or not _matches(expected) \
+			or _standard_scramble_snapshot_inventory()!=pages: return null
+	return native.owner
+
+
+static func _remember_sponsor_d3_closed_title_checkpoint(
+		owner: RefCounted,expected: PackedByteArray,pages: PackedStringArray) -> void:
+	var still_current := func() -> bool:
+		return _installed_dugout_d1_lane() and _owner==owner and _owner_session==owner.session \
+			and expected==_owner_bytes and _matches(expected) \
+			and _standard_scramble_snapshot_inventory()==pages
+	if pages.is_empty() or not _sponsor_d3_closed_title_owner(owner) or not still_current.call(): return
+	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,
+		SPONSOR_D3_CLOSED_TITLE_DOMAIN,128,expected,pages,SPONSOR_D3_CLOSED_TITLE_MARKER.to_utf8_buffer(),
 		still_current)
 
 
