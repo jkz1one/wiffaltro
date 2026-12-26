@@ -1,0 +1,46 @@
+extends Node
+## Detached authored-vs-JSON fixture request proof. No match, save, or writer.
+const Owner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const Fixtures=preload("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+
+func _ready() -> void:
+	call_deferred("_probe")
+
+func _check(ok: bool,label: String) -> bool:
+	if not ok:
+		printerr("REQUEST_PARITY_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+func _fixture(season: SeasonState,id: int) -> Dictionary:
+	var rows: Array=season.schedule.filter(func(f: Dictionary)->bool:return f.id==id)
+	return rows[0] if rows.size()==1 else {}
+
+func _probe() -> void:
+	if not _check(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1","isolated fixture"): return
+	var live=Owner.create_ordinary(841736,"dugout")
+	if not _check(live!=null,"authored first Dugout season"):return
+	for i: int in range(4):
+		if not _check(live.session.choose_player(live.session.offers()[0]),"legal draft offer"):return
+	var image: Dictionary=Owner.capture(live)
+	var cold=Owner.restore(JSON.parse_string(JSON.stringify(image,"",true,true)))
+	if not _check(cold!=null,"strict JSON roundtrip"):return
+	var original_schedule: String=JSON.stringify(cold.session.schedule,"",true,true)
+	var rebuilt:=Npc._authored_dugout_opening_fork(cold.session)
+	if not _check(rebuilt!=null and rebuilt!=cold.session and JSON.stringify(cold.session.schedule,"",true,true)==original_schedule,"disposable exact schedule fork"):return
+	for id: int in [1,2]:
+		var original:=_fixture(live.session,id)
+		var hydrated:=_fixture(cold.session,id)
+		var replay:=_fixture(rebuilt,id)
+		var live_key:=Fixtures.request_key(live.session,original)
+		var cold_key:=Fixtures.request_key(cold.session,hydrated)
+		var rebuilt_key:=Fixtures.request_key(rebuilt,replay)
+		if not _check(not live_key.is_empty() and not cold_key.is_empty() and live_key!=cold_key and live_key==rebuilt_key,"exact authored CPU request parity %d"%id):return
+		print("REQUEST_PARITY_FIXTURE_PASS ",id," live_integer=",typeof(original.id)==TYPE_INT," cold_float=",typeof(hydrated.id)==TYPE_FLOAT)
+	var wrong: SeasonState=cold.session.fork_live()
+	if not _check(wrong!=null,"detached negative fixture"):return
+	wrong.schedule[0].away=99
+	if not _check(Npc._authored_dugout_opening_fork(wrong)==null and JSON.stringify(cold.session.schedule,"",true,true)==original_schedule,"changed schedule refused and cold source unchanged"):return
+	print("REQUEST_PARITY_PASS two exact opening CPU digests; changed schedule refused; no save")
+	get_tree().quit()

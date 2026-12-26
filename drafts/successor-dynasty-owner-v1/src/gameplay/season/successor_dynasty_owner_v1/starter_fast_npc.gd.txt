@@ -235,6 +235,39 @@ func _worker_failed(reason: String) -> void:
 		"Physical match exceeded its time or progress limit; no result was settled.": _worker_refuse(30)
 		_: _worker_refuse(31)
 
+# JSON restores the authored schedule's whole numbers as floats. The old
+# fixture request hashes typed JSON, so reconstruct the exact authored schedule
+# on a disposable fork when the native parent request uses its original ints.
+# The full projection and request digest must still match; nothing is written.
+static func _authored_dugout_opening_fork(session: SeasonState) -> SeasonState:
+	if session==null or session.career==null or session.career.current!=1 \
+		or session.career.start_basis.has("kind") or session.career.start_basis.get("target_run")!=1 \
+		or session.phase!=SeasonState.Phase.REGULAR or session.round_index!=0 \
+		or not session.league_live or not Store.Codec.same(session.league_rules,LeagueRules.capture("dugout",0)):
+		return null
+	var authored:=SeasonState.new()
+	authored._build_schedule()
+	if not Store.Codec.same(session.schedule,authored.schedule): return null
+	var detached: SeasonState=session.fork_live()
+	if detached==null: return null
+	detached.schedule.assign(authored.schedule.duplicate(true))
+	return detached
+
+static func _matching_worker_projection(session: SeasonState,job: Dictionary,allow_authored: bool) -> Dictionary:
+	var view: Dictionary=Store.Adapter.pending("ordinary").project(session)
+	if _projection_matches(view,job): return view
+	if not allow_authored: return {}
+	var detached:=_authored_dugout_opening_fork(session)
+	if detached==null: return {}
+	view=Store.Adapter.pending("ordinary").project(detached)
+	return view if _projection_matches(view,job) else {}
+
+static func _projection_matches(view: Dictionary,job: Dictionary) -> bool:
+	var fixture: Dictionary=view.get("fixture",{})
+	var candidate: SeasonState=view.get("candidate")
+	return not view.has("error") and not fixture.is_empty() and candidate!=null \
+		and str(int(fixture.id))==job.fixture and Store.Adapter.fixtures("ordinary").request_key(candidate,fixture)==job.request
+
 # Called only from the fixed Starter or installed bootstrap. No arbitrary paths/scenes,
 # no access to original saves, and no writer/ticket API used by the child.
 func worker(job: Dictionary) -> void:
@@ -262,13 +295,12 @@ func worker(job: Dictionary) -> void:
 	if str(_next_fixture(owner))!=job.fixture or _slot()!=bytes:
 		_worker_refuse(24)
 		return
-	var view: Dictionary=Store.Adapter.pending("ordinary").project(owner.session)
-	var fixture: Dictionary=view.get("fixture",{})
-	var candidate: SeasonState=view.get("candidate")
-	if fixture.is_empty() or candidate==null or str(int(fixture.id))!=job.fixture \
-		or Store.Adapter.fixtures("ordinary").request_key(candidate,fixture)!=job.request:
+	var view:=_matching_worker_projection(owner.session,job,installed and Store.LeagueAdmission.mac_career_profile())
+	if view.is_empty():
 		_worker_refuse(25)
 		return
+	var fixture: Dictionary=view.fixture
+	var candidate: SeasonState=view.candidate
 	var state: MatchState=Store.Adapter.fixtures("ordinary").match_for(candidate,fixture)
 	var field: FieldDefinition=Store.Adapter.runtime("ordinary").field_for_fixture(fixture,candidate)
 	if state==null or field==null:
