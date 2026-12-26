@@ -223,6 +223,18 @@ static func decode(bytes: PackedByteArray, job: Dictionary, code: int) -> Dictio
 		return {}
 	return report
 
+# Preserve the legacy refusal status, but distinguish native Mac child failures.
+# These exit codes carry no report or save authority; zero remains success only.
+func _worker_refuse(code: int) -> void:
+	get_tree().quit(code if Store.LeagueAdmission.mac_career_profile() else 3)
+
+func _worker_failed(reason: String) -> void:
+	match reason:
+		"Physical match initialization failed.": _worker_refuse(28)
+		"Physical match evidence did not balance.": _worker_refuse(29)
+		"Physical match exceeded its time or progress limit; no result was settled.": _worker_refuse(30)
+		_: _worker_refuse(31)
+
 # Called only from the fixed Starter or installed bootstrap. No arbitrary paths/scenes,
 # no access to original saves, and no writer/ticket API used by the child.
 func worker(job: Dictionary) -> void:
@@ -230,59 +242,59 @@ func worker(job: Dictionary) -> void:
 	if not _worker_profile() or not _package() or not _valid(job) or DisplayServer.get_name()!="headless" \
 		or not OS.get_cmdline_args().is_empty() or Engine.time_scale!=1.0 \
 		or Engine.physics_ticks_per_second!=60:
-		get_tree().quit(3)
+		_worker_refuse(21)
 		return
 	# Godot consumes its own --fixed-fps option before get_cmdline_args().
 	# Require the expected frame cadence as well as the engine simulation rate.
 	for frame: int in range(3):
 		await get_tree().process_frame
 		if absf(get_process_delta_time()-1.0/60.0)>0.000001:
-			get_tree().quit(3)
+			_worker_refuse(22)
 			return
 	var bytes: PackedByteArray=_slot()
 	if _hash(bytes)!=job.raw:
-		get_tree().quit(3)
+		_worker_refuse(23)
 		return
 	var installed: bool=Store.LeagueAdmission.installed_career_feature()
 	# The installed child can prove the bounded ordinary candidate, never enter
 	# Store.read() or inherit its in-process save ownership.
 	var owner: RefCounted=Store.Owner.restore(Store.Owner._bytes_value(bytes)) if installed else Store.read()
 	if str(_next_fixture(owner))!=job.fixture or _slot()!=bytes:
-		get_tree().quit(3)
+		_worker_refuse(24)
 		return
 	var view: Dictionary=Store.Adapter.pending("ordinary").project(owner.session)
 	var fixture: Dictionary=view.get("fixture",{})
 	var candidate: SeasonState=view.get("candidate")
 	if fixture.is_empty() or candidate==null or str(int(fixture.id))!=job.fixture \
 		or Store.Adapter.fixtures("ordinary").request_key(candidate,fixture)!=job.request:
-		get_tree().quit(3)
+		_worker_refuse(25)
 		return
 	var state: MatchState=Store.Adapter.fixtures("ordinary").match_for(candidate,fixture)
 	var field: FieldDefinition=Store.Adapter.runtime("ordinary").field_for_fixture(fixture,candidate)
 	if state==null or field==null:
-		get_tree().quit(3)
+		_worker_refuse(26)
 		return
 	if installed:
 		_child_watch=Time.get_ticks_msec()+250
 		set_process(true)
 	_runner=Store.Adapter.runner("ordinary").new()
 	add_child(_runner)
-	_runner.failed.connect(func(_reason: String) -> void: get_tree().quit(3))
+	_runner.failed.connect(_worker_failed)
 	_runner.finished.connect(_worker_report.bind(job))
-	if not _runner.start(state,Store.Adapter.fixtures("ordinary").seed_for(candidate,fixture),field.id): get_tree().quit(3)
+	if not _runner.start(state,Store.Adapter.fixtures("ordinary").seed_for(candidate,fixture),field.id): _worker_refuse(27)
 
 func _worker_report(report: Dictionary, job: Dictionary) -> void:
 	if report.is_empty() or _hash(_slot())!=job.raw:
-		get_tree().quit(3)
+		_worker_refuse(32)
 		return
 	var native: String=_canonical(report)
 	var length: int=native.to_utf8_buffer().size()
 	if length<1 or length>MAX_REPORT:
-		get_tree().quit(3)
+		_worker_refuse(33)
 		return
 	var frame: String=FRAME+_canonical({"job":job,"report_json":native,"report_bytes":str(length)})
 	if frame.to_utf8_buffer().size()>=MAX_FRAME-16384:
-		get_tree().quit(3)
+		_worker_refuse(34)
 		return
 	print(frame)
 	get_tree().quit(0)
