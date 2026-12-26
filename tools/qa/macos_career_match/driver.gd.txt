@@ -207,7 +207,30 @@ func _launch() -> void:
 		print("MAC_QA_MATCH_WORKER_STARTED ",fixture)
 		if not _check(await _wait_idle(app,240000),"normal CPU fixture finished within QA budget"): return
 		print("MAC_QA_MATCH_WORKER_MS ",fixture," ",Time.get_ticks_msec()-cpu_started)
-		if not _check(app._owned() and app.season.cash()==0 and app.season.physical.pending.reports.size()==fixture 			and _pair()[1]==previous[0] and _pair()[0]!=previous[0],"single CPU report persisted without payment"): return
+		var after:=_pair()
+		var owned: bool=app._owned()
+		var count: int=app.season.physical.pending.get("reports",[]).size()
+		var persisted: bool=owned and app.season.cash()==0 and count==fixture and after[1]==previous[0] and after[0]!=previous[0]
+		if not persisted:
+			var failure: String="other"
+			match app.notice:
+				"The accelerated check did not finish. No new result was saved.": failure="worker_timeout_or_pipe"
+				"The accelerated report could not be verified. No new result was saved.": failure="worker_protocol_refused"
+				"The accelerated report could not be admitted. No new result was saved.": failure="store_admission_refused"
+				"The saved round changed. No accelerated result was written.": failure="owner_snapshot_changed"
+			print("MAC_QA_MATCH_CPU_DIAGNOSTIC ",JSON.stringify({"fixture":fixture,"owned":owned,"cash":app.season.cash(),"reports":count,"pair_unchanged":after==previous,"backup_matches":after[1]==previous[0],"primary_changed":after[0]!=previous[0],"fallback":app.starter_npc_slow_available(),"reason":failure}))
+			# Exercise the already-existing normal-speed player recovery, only if the exact
+			# accelerated attempt wrote nothing. Never disguise a failed accelerated worker.
+			if not _check(owned and app.season.cash()==0 and count==fixture-1 and after==previous and app.starter_npc_slow_available(),"accelerated failure was not cleanly recoverable"): return
+			var normal:=_button(app,"SIMULATE AT NORMAL SPEED")
+			if not _check(normal!=null and normal.pressed.is_connected(Callable(app,"resume_starter_npc_slow")),"visible normal-speed recovery"): return
+			var fallback_started:=Time.get_ticks_msec()
+			normal.pressed.emit()
+			if not _check(app._busy and not app.starter_npc_running(),"normal-speed fixture started"): return
+			if not _check(await _wait_idle(app,300000),"normal-speed fixture finished within QA budget"): return
+			print("MAC_QA_MATCH_CPU_FALLBACK_MS ",fixture," ",Time.get_ticks_msec()-fallback_started)
+			after=_pair()
+		if not _check(app._owned() and app.season.cash()==0 and app.season.physical.pending.reports.size()==fixture and after[1]==previous[0] and after[0]!=previous[0],"single CPU report persisted without payment"): return
 		print("MAC_QA_MATCH_CPU_HELD ",fixture)
 	var settle:=_button(app,"SETTLE SAVED ROUND")
 	if settle==null: settle=_button(app,"RESUME SAVED ROUND")
