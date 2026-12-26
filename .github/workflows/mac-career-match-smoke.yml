@@ -89,6 +89,8 @@ jobs:
           }
           trap stop_qa EXIT
           log="$profile/logs/godot.log"
+          # Godot logging can contain NUL bytes; parse the generated QA log as text.
+          export LC_ALL=C
           launch_verify() {
             local goal=$1 budget=$2
             /usr/bin/open -n "$app" --args --verbose --resolution 960x540
@@ -96,24 +98,24 @@ jobs:
             while (( SECONDS - started < budget )); do
               if [[ -s "$log" ]]; then
                 local count
-                count=$(grep -cE '^MAC_QA_MATCH_' "$log" || true)
+                count=$(grep -acE '^MAC_QA_(MATCH|RENDER)_' "$log" || true)
                 if (( count > emitted )); then
-                  grep -E '^MAC_QA_MATCH_' "$log" | tail -n "$((count - emitted))"
+                  grep -aE '^MAC_QA_(MATCH|RENDER)_' "$log" | tail -n "$((count - emitted))"
                   emitted=$count
                 fi
-                if grep -q '^MAC_QA_MATCH_FAIL ' "$log"; then
-                  grep -E '^(ERROR:|SCRIPT ERROR:)' "$log" | tail -12 || true
+                if grep -aq '^MAC_QA_MATCH_FAIL ' "$log"; then
+                  grep -aE '^(ERROR:|SCRIPT ERROR:|MAC_QA_MATCH_FAIL )' "$log" | tail -12 || true
                   return 1
                 fi
-                if grep -q "^$goal " "$log" && ! "$w/owner" "$profile" "$exe" >/dev/null; then
-                  grep "^$goal " "$log" | tail -1
+                if grep -aq "^$goal " "$log" && ! "$w/owner" "$profile" "$exe" >/dev/null; then
+                  grep -a "^$goal " "$log" | tail -1
                   return 0
                 fi
               fi
               sleep 1
             done
             if [[ -s "$log" ]]; then
-              grep -E 'ERROR:|SCRIPT ERROR:|MAC_QA_MATCH_' "$log" | tail -25 || true
+              grep -aE '^(ERROR:|SCRIPT ERROR:|MAC_QA_(MATCH|RENDER)_)' "$log" | tail -25 || true
             fi
             return 1
           }
