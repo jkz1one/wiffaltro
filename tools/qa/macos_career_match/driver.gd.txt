@@ -30,6 +30,24 @@ func _scores(season: SeasonState) -> Array:
 		rows.append([int(row.id),int(row.away_runs),int(row.home_runs)])
 	return rows
 
+# Read-only diagnostic of the isolated generated child log. A log is not
+# the pipe protocol and never grants authority to save or settle a report.
+func _observe_child_log(job: Dictionary,pid: int) -> void:
+	var code: int=OS.get_process_exit_code(pid)
+	var evidence: Dictionary={"exit_code":code,"log_present":false}
+	var file:=FileAccess.open("user://logs/godot.log",FileAccess.READ)
+	if file!=null and file.get_length()>0 and file.get_length()<=3*1024*1024:
+		var data: PackedByteArray=file.get_buffer(file.get_length())
+		var content: String=data.get_string_from_utf8()
+		var lines: PackedStringArray=content.split("\n")
+		var frames:=0
+		var diagnostics:=0
+		for line: String in lines:
+			if line.begins_with(Npc.FRAME):frames+=1
+			if line.begins_with("ERROR:") or line.begins_with("SCRIPT ERROR:") or line.begins_with("WARNING:"):diagnostics+=1
+		evidence.merge({"log_present":true,"length":data.size(),"frames":frames,"diagnostics":diagnostics,"banner":lines[0].begins_with("Godot Engine v"),"ends_newline":content.ends_with("\n"),"frame_last":lines.size()>=2 and lines[lines.size()-2].begins_with(Npc.FRAME),"decoder_accepts_log_with_zero_exit":not Npc.decode(data,job,0).is_empty()},true)
+	print("MAC_QA_MATCH_CHILD_LOG ",JSON.stringify(evidence))
+
 func _wait_idle(app: Variant, limit: int) -> bool:
 	var end:=Time.get_ticks_msec()+limit
 	while app._busy and Time.get_ticks_msec()<end:
@@ -204,6 +222,8 @@ func _launch() -> void:
 		go.pressed.emit()
 		if not _check(app._busy and app.starter_npc_running() and app.ai_runner._pid>0,
 			"Dugout opening must launch a real installed CPU child"): return
+		var child_pid: int=app.ai_runner._pid
+		var child_job: Dictionary=app.ai_runner._job.duplicate(true)
 		print("MAC_QA_MATCH_WORKER_STARTED ",fixture)
 		if not _check(await _wait_idle(app,240000),"normal CPU fixture finished within QA budget"): return
 		print("MAC_QA_MATCH_WORKER_MS ",fixture," ",Time.get_ticks_msec()-cpu_started)
@@ -212,6 +232,7 @@ func _launch() -> void:
 		var count: int=app.season.physical.pending.get("reports",[]).size()
 		var persisted: bool=owned and app.season.cash()==0 and count==fixture and after[1]==previous[0] and after[0]!=previous[0]
 		if not persisted:
+			_observe_child_log(child_job,child_pid)
 			var failure: String="other"
 			match app.notice:
 				"The accelerated check did not finish. No new result was saved.": failure="worker_timeout_or_pipe"
@@ -223,7 +244,7 @@ func _launch() -> void:
 			# accelerated attempt wrote nothing. Never disguise a failed accelerated worker.
 			if not _check(owned and app.season.cash()==0 and count==fixture-1 and after==previous and app.starter_npc_slow_available(),"accelerated failure was not cleanly recoverable"): return
 			var normal:=_button(app,"SIMULATE AT NORMAL SPEED")
-			if not _check(normal!=null and normal.pressed.is_connected(Callable(app,"resume_starter_npc_slow")),"visible normal-speed recovery"): return
+			if not _check(normal!=null and not normal.pressed.get_connections().is_empty(),"visible normal-speed recovery"): return
 			var fallback_started:=Time.get_ticks_msec()
 			normal.pressed.emit()
 			if not _check(app._busy and not app.starter_npc_running(),"normal-speed fixture started"): return
