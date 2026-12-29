@@ -25,7 +25,7 @@ jobs:
   filesystem:
     if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116'
     runs-on: macos-15-intel
-    timeout-minutes: 14
+    timeout-minutes: 18
     steps:
       - name: Fetch exact public source
         shell: bash
@@ -121,6 +121,17 @@ jobs:
             exit 1
           fi
           echo "MAC_STAGED_CAREER_BRIDGE_LOAD_PASS"
+          # Qualify the archive separately from the graphical runner. Extract
+          # the actual ZIP and test that copy, not the staged original.
+          python3 -B tools/archive_successor_career_macos.py \
+            --staged "$w/staged" --output "$w/WiffaltroMacCareerQualification.zip"
+          test -s "$w/WiffaltroMacCareerQualification.zip"
+          mkdir -m 700 "$w/unpacked"
+          ditto -x -k "$w/WiffaltroMacCareerQualification.zip" "$w/unpacked"
+          APP="$w/unpacked/WiffaltroMacCareerQualification.app"
+          /usr/bin/codesign --verify --deep --strict "$APP"
+          test -x "$APP/Contents/MacOS/$exe_name"
+          echo "MAC_STAGED_PRIVATE_QA_ARCHIVE_PASS"
 
           # A runner may have no graphical login. Do not simulate launch
           # permissions or touch security settings to get past this boundary.
@@ -133,32 +144,49 @@ jobs:
           exe="$APP/Contents/MacOS/$exe_name"
           cc -std=c17 -Wall -Wextra -Werror -pedantic -Wconversion -O2 \
             tools/qa/career_record_lease/macos_observe_owner.c -o "$w/owner"
-          /usr/bin/open -n "$APP" --args --verbose
-          pid=''
-          for ((attempt=0; attempt<300; attempt++)); do
-            if pid=$("$w/owner" "$profile" "$exe") && [[ -s "$profile/logs/godot.log" ]] \
-              && grep -q WIFFALTRO_MAC_CAREER_SCENE_ADMITTED "$profile/logs/godot.log"; then break; fi
-            sleep .1
-          done
-          if [[ ! "$pid" =~ ^[0-9]+$ ]]; then
-            if [[ -s "$profile/logs/godot.log" ]]; then
-              grep -E 'ERROR:|SCRIPT ERROR:|WIFFALTRO_MAC_' "$profile/logs/godot.log" | head -20 || true
-            fi
+          # Use a unique generated log rather than depending on the default
+          # log, which can rotate or be delayed by another Godot invocation.
+          launch_log="$w/archive-launch.log"
+          if ! /usr/bin/open -n "$APP" --args --verbose --log-file "$launch_log"; then
+            echo "MAC_ARCHIVE_LAUNCH_FAILED_OPEN"
             exit 1
           fi
-          grep -q WIFFALTRO_MAC_CAREER_SCENE_ADMITTED "$profile/logs/godot.log"
-          test "$("$w/owner" "$profile" "$exe")" = "$pid"
+          echo "MAC_ARCHIVE_LAUNCH_REQUESTED"
+          pid=''
+          admitted=0
+          for ((attempt=0; attempt<900; attempt++)); do
+            if pid=$("$w/owner" "$profile" "$exe") && [[ -s "$launch_log" ]] \
+              && grep -aq WIFFALTRO_MAC_CAREER_SCENE_ADMITTED "$launch_log"; then
+              admitted=1
+              break
+            fi
+            sleep .1
+          done
+          if [[ "$admitted" != 1 || ! "$pid" =~ ^[0-9]+$ ]]; then
+            owned=no
+            logged=no
+            if "$w/owner" "$profile" "$exe" >/dev/null; then owned=yes; fi
+            if [[ -s "$launch_log" ]]; then logged=yes; fi
+            echo "MAC_ARCHIVE_LAUNCH_TIMEOUT owner=$owned log=$logged"
+            exit 1
+          fi
+          if [[ "$("$w/owner" "$profile" "$exe")" != "$pid" ]]; then
+            echo "MAC_ARCHIVE_LAUNCH_FAILED_OWNER_CHANGED"
+            exit 1
+          fi
+          echo "MAC_ARCHIVE_LAUNCH_OWNER_ADMITTED"
           kill -TERM "$pid"
-          for ((attempt=0; attempt<100; attempt++)); do
+          for ((attempt=0; attempt<300; attempt++)); do
             if ! "$w/owner" "$profile" "$exe" >/dev/null; then break; fi
             sleep .1
           done
-          ! "$w/owner" "$profile" "$exe" >/dev/null
-          test ! -e "$profile/wiffaltro-installed-career-v1.json"
+          if "$w/owner" "$profile" "$exe" >/dev/null; then
+            echo "MAC_ARCHIVE_LAUNCH_FAILED_OWNER_STILL_RUNNING"
+            exit 1
+          fi
+          if [[ -e "$profile/wiffaltro-installed-career-v1.json" ]]; then
+            echo "MAC_ARCHIVE_LAUNCH_FAILED_UNEXPECTED_SAVE"
+            exit 1
+          fi
           echo "MAC_LAUNCHSERVICES_REAL_CAREER_OWNER_BOOT_PASS"
-          # Exercise the exact archive for a private playtest, but keep it on
-          # the disposable runner. No artifact, profile or log is uploaded.
-          python3 -B tools/archive_successor_career_macos.py \
-            --staged "$w/staged" --output "$w/WiffaltroMacCareerQualification.zip"
-          test -s "$w/WiffaltroMacCareerQualification.zip"
-          echo "MAC_STAGED_PRIVATE_QA_ARCHIVE_PASS"
+          echo "MAC_ARCHIVE_EXTRACTED_OWNER_BOOT_PASS"
