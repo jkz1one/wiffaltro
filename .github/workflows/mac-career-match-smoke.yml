@@ -27,6 +27,8 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          proof="$RUNNER_TEMP/wiffaltro-paid-cold-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$proof"
           if [[ "$(/usr/bin/stat -f %Su /dev/console)" != "$(id -un)" ]]; then
             echo "MAC_QA_MATCH_SKIPPED_NO_GRAPHICAL_LOGIN"
             exit 0
@@ -96,9 +98,12 @@ jobs:
             local goal=$1 budget=$2
             local log="$w/$goal.log"
             test ! -e "$log"
-            local fixed=()
-            if [[ "$goal" == MAC_QA_MATCH_PAID_PASS ]]; then fixed=(--fixed-fps 60); fi
-            /usr/bin/open -n "$app" --args --verbose --resolution 960x540 --log-file "$log" "${fixed[@]}"
+            # System Bash 3.2 treats an empty array as unbound under set -u.
+            if [[ "$goal" == MAC_QA_MATCH_PAID_PASS ]]; then
+              /usr/bin/open -n "$app" --args --verbose --resolution 960x540 --log-file "$log" --fixed-fps 60
+            else
+              /usr/bin/open -n "$app" --args --verbose --resolution 960x540 --log-file "$log"
+            fi
             local started=$SECONDS emitted=0
             while (( SECONDS - started < budget )); do
               if [[ -s "$log" ]]; then
@@ -135,3 +140,11 @@ jobs:
           snapshot > "$w/reopened.pins"
           cmp -s "$w/paid.pins" "$w/reopened.pins"
           echo "MAC_QA_MATCH_REAL_PAID_AND_COLD_REOPEN_PASS"
+          printf '%s\n' "$GITHUB_SHA" > "$proof"
+      - name: Require paid and cold-reopen proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/wiffaltro-paid-cold-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -f "$proof"
+          test "$(cat "$proof")" = "$GITHUB_SHA"
