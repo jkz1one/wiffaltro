@@ -1,11 +1,11 @@
 # Wiffaltro beta acceptance: current evidence and remaining gates
 
-Updated 2026-12-30. Private Mac playtest candidate: recovery
-`6d91689`, containing the previously verified gameplay package plus the
-one-time encrypted transport workflow. Main remains untouched. The playtest
-was delivered privately; it is not the full-scope, polished beta or retail
-release. No planned league, difficulty, sponsor, equipment, Workshop or
-Dynasty feature has been intentionally removed to deliver this candidate.
+Updated 2026-12-30. Revised private Mac playtest candidate: recovery
+`1d9def9` (gameplay/presentation `c08cfca`); the separate Studio candidate
+is recovery `d023b97`. Both were delivered privately after native launch
+and independent exact archive verification. Main remains untouched. This
+is not the full-scope, polished beta or retail release. No planned league,
+difficulty, sponsor, equipment, Workshop or Dynasty feature has been intentionally removed to deliver this candidate.
 Open integration and visual gates remain release work. This checklist is
 deliberately narrower than the chronological development log. No title, save
 or new entitlement is embedded here.
@@ -155,10 +155,15 @@ satisfaction, physical Apple Silicon input, full-controller acceptance,
 season-close/Workshop visual acceptance, or a world-class aesthetic.
 The revised default game archive subsequently passed full native Intel
 Mac pack, bridge, archive-extraction and actual LaunchServices owner
-boot qualification (52730886157). The transfer step was skipped: only
-authorized private delivery and direct owner review can establish that
-the revised UI meets the owner's needs. The old delivered candidate has
-not been replaced.
+boot qualification (52730886157). Authorized transfer run 52790064466
+on `1d9def9` independently passed the same pack/bridge, signed eight-file
+archive, extracted strict signature and real LaunchServices owner boot.
+The 65,406,272-byte archive SHA-256 is
+`9d7c0af1a496091a6419529b779f304915097498f081332f218e820bce5f3119`.
+Only ciphertext was retained on the public runner; the private decrypted
+Drive copy was independently verified by size, SHA-256, MD5 and owner-only
+permissions. The old delivered candidate remains available; both game
+versions share the Career data namespace. Direct owner UI review is open.
 
 ### Parallel owner-facing Studio foundation
 
@@ -197,10 +202,15 @@ separate source targets, exact review regeneration, partial-review
 refusal and unchanged source. The actual stock LaunchServices launch
 and close passed; the isolated profile contained only 33 validated
 shader caches and one validated pipeline cache, no draft or Career
-save. Studio writes only its own draft namespace. Its separate native
-package is qualified for a private creator playtest, not yet delivered.
-Production content publishing, all-asset placement/effects and
-physical visual acceptance are not complete. See
+save. Studio writes only its own draft namespace. Apple Silicon transfer
+run 52811419378 on `d023b97` rebuilt the identical 3,143-resource PCK,
+passed the same real controls, signed and extracted the strict seven-file
+archive, and launched it via LaunchServices without draft or Career writes.
+The 65,125,975-byte archive SHA-256 is
+`a8875ad9b8326cb21939c037502da6f5c17bf7cb9230bc3e79631878ac311ac4`.
+Only ciphertext was retained on the public runner; the verified private
+Drive copy was delivered to the owner. Production content publishing,
+all-asset placement/effects and physical visual acceptance are not complete. See
 `WIFFALTRO_STUDIO_HANDOFF.md`. Studio changes do not alter the game runtime
 or existing player saves.
 
@@ -263,15 +273,14 @@ actual player-facing game rather than simply recoloring the stock controls.
    `BETA_UI_CAREER_HUB.md`. Result → settlement → Shop first, then Career hub,
    clear pair/season status and consistent focus at normal and compact
    sizes. Preserve callbacks, authored art, gameplay and input.
-3. Deliver the revised playable Mac candidate for direct owner UI/gameplay
-   review as soon as the authorized private package is verified. Continue
-   representative higher-league play/save/reopen, physical Finder launch
+3. The revised playable Mac candidate is delivered. Obtain direct owner
+   UI/gameplay feedback. Continue representative higher-league play/save/reopen, physical Finder launch
    and typical performance qualification without re-running passed paths
    solely to reproduce evidence. The delivered interim candidate and
    native paid/reopen proof are real, not full-beta or retail sign-off.
-4. Deliver the separately qualified Studio build and creator guide for
-   owner-operated draft/edit/test work. Preserve a deliberate reviewed
-   publish/rollback route, not an automatic patch to the installed game.
+4. The separately qualified Studio build is delivered. Use a representative
+   owner-chosen edit to exercise draft/edit/test work. Preserve a deliberate
+   reviewed publish/rollback route, not an automatic patch to the installed game.
    Finish premium audiovisual polish and full content tuning after actual
    play feedback; these remain separate from the usable development beta.
 

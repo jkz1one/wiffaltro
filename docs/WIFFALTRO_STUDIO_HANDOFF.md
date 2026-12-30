@@ -13,8 +13,11 @@ before premium cinematic/audio polish, detailed character art, or final balance.
 
 ### First creator session
 
-When the standalone Studio build is delivered, open it separately from the
-game. No Godot editor or code is required for the supported draft controls.
+The standalone Studio build was delivered privately on December 30. Unzip
+it and open it separately from the game. No Godot editor or code is required
+for the supported draft controls. Keep existing game and Studio apps; the
+two game versions share Career storage, but Studio has its own draft
+namespace. If an existing Career is refused, stop without overwriting it.
 
 1. **Roster:** find a player, adjust their four ratings, name, handedness,
    pitch repertoire/order, capacity or mastery. Test on the field, return,
@@ -309,8 +312,16 @@ exact 3,141 resources, six modules, universal engine and PCK, ad-hoc signed
 LaunchServices boot/exit, 33 valid shader caches and one checksummed
 pipeline cache, no Career file or draft. The earlier two jobs stopped at
 the clean-profile audit; neither was a full pass. The later construction
-browser was tested separately on Linux. A creator-tool distribution and
-production publishing workflow are separate from this source checkpoint.
+browser was tested separately on Linux. The latest Studio was rebuilt on
+Apple Silicon (run 52811419378, recovery `d023b97`) with the identical
+3,143-resource PCK and new seven-file signed archive, and the exact
+extracted archive passed LaunchServices and cache-only profile audit.
+The private decrypted ZIP (65,125,975 bytes; SHA-256
+`a8875ad9b8326cb21939c037502da6f5c17bf7cb9230bc3e79631878ac311ac4`)
+was delivered after checksum and owner-only permission verification.
+No raw app, save or profile was uploaded publicly. The separate game
+was also delivered after the Intel run 52790064466 passed; the Studio
+draft tools do not modify it. Production publishing is a separate gate.
 
 ### Five-domain workspace v2
 
@@ -520,7 +531,6 @@ No preview app, review or profile was uploaded.
 This proves a reversible first authoring-build slice, not a whole
 Career-enabled modified game, production saved-content compatibility,
 an automated owner-operated release button, all editing domains, or
-physical owner acceptance. The next step is to put the already
-qualified private game and Studio in the owner's hands and use one
-actual chosen edit to exercise the workflow rather than expanding the
-release surface in advance of feedback.
+physical owner acceptance. The qualified game and Studio are now in the
+owner's hands; use one actual chosen edit to exercise this workflow
+rather than expanding the release surface in advance of feedback.
