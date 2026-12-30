@@ -1,10 +1,17 @@
 extends "res://qa_workshop_yard/base.gd"
 const Candidate=preload("res://src/gameplay/stadium/stadium_compact_night_snapshot.gd")
+const Provider=preload("res://src/gameplay/pitching/working_pitch_catalog_v7.gd")
+var _day_optics: Dictionary={}
+var _native_pairs: int=0
 
 func _is_night_probe()->bool:return true
 
 func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictionary,orders: Array,
 		record: Dictionary,snapshot: Dictionary,pole_count: int,flag_count: int)->bool:
+	process_mode=Node.PROCESS_MODE_ALWAYS
+	Engine.max_fps=60
+	Engine.physics_ticks_per_second=60
+	get_window().size=Vector2i(1280,720)
 	var season:=SeasonState.new()
 	season.season_seed=7741;season.home_property=snapshot.duplicate(true)
 	var rows: Dictionary={}
@@ -72,7 +79,10 @@ func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictio
 	var other:=Apply.restore_yard_pole_placement(carrier,extra,sign,{}, {},base,orders,other_record)
 	if not must(StadiumLayoutSnapshot.valid(other) and other_record.get("version")==2 and not Candidate.qualified(other),"untested alternate flag composition remains day"):return false
 	if not must(ClubCareer.same(season.home_property,snapshot),"historical home unchanged"):return false
+	var optical: bool=DisplayServer.get_name()!="headless"
+	if not must(not optical or _native_pairs==2,"native actual pitch and contact optical witness"):return false
 	print("WORKSHOP_COMPACT_NIGHT_POLICY_PASS old_fixture_keys_preserved=true new_version_distinct=true paid_prefix_match=true installed=false")
+	print("WORKSHOP_COMPACT_NIGHT_RUNTIME_OPTICS rendered=",optical," pairs=",_native_pairs," installed_owner=false")
 	return true
 
 func _real_field(fixture: Dictionary,paid: ClubAssetLedger,night: bool)->bool:
@@ -98,6 +108,25 @@ func _real_field(fixture: Dictionary,paid: ClubAssetLedger,night: bool)->bool:
 	else:
 		if not must(pitch_visual.material_override is StandardMaterial3D,"day pitch material retained"):return false
 	PitchBatLabFeelSupport.skip_match_presentation(lab)
+	PitchBatLabPresentation.sync_players(lab)
+	lab._apply_role_camera()
+	lab._camera_director.snap(lab._camera)
+	var optical: bool=DisplayServer.get_name()!="headless"
+	if optical:
+		var actor: PitchFlightActor=lab._pitch_actor
+		actor.set_physics_process(false)
+		var recipe: PitchDefinition=Provider.get_recipe("pitch.overhand_four_seam")
+		var launch_pitch:=PitchAimSolver.solve(MatchLabSupport.rated_pitch(recipe,state.pitcher().definition,1.0),
+			ContentDB.get_ball_setup(&"ball_setup.fresh"),PitchBatLab.MOUND_ORIGIN,Vector3(0,1.05,0),false,41)
+		if not must(launch_pitch!=null,"actual Forward pitch solution"):return false
+		actor.start_pitch(launch_pitch)
+		for tick: int in range(1000):
+			actor._physics_process(1.0/240.0)
+			if actor.global_position.z<=4.0:break
+		if not must(actor.running and actor.global_position.z<=4.0,"actual pitch on registered field"):return false
+		if not await _actual_optical(lab,actor,"pitch",night):return false
+		actor.reset_pitch()
+		actor.set_physics_process(true)
 	lab._active_play_record=PlayRecord.new()
 	if not must(lab._match_state.begin_pitch(),"real pitch state before controlled contact"):return false
 	var launch:=BattedBallLaunch.new()
@@ -108,10 +137,50 @@ func _real_field(fixture: Dictionary,paid: ClubAssetLedger,night: bool)->bool:
 	var visual:=StadiumCompactNightVisual._visual(ball)
 	if not must(visual!=null and visual.material_override is StandardMaterial3D and visual.material_override.emission_enabled==night,"actual contacted visual bound"):return false
 	if night and not must(is_equal_approx(visual.material_override.emission_energy_multiplier,0.32),"verified batted fill mid treatment"):return false
+	var crossed: bool=false
 	for tick: int in range(60*7):
 		await get_tree().physics_frame
-		if lab._play_records.size()>0:break
-	if not must(lab._play_records.size()==1 and lab._play_records[0].result==&"home_run","real normal resolver scores HR once"):return false
+		if not crossed and is_instance_valid(ball) and ball.global_position.z>=lab._field_definition.back_wall_z_m-0.5:
+			if not must(not lab._home_run.wide_shot and lab._camera_director.shot==MatchCameraDirector.Shot.BALL_IN_PLAY,"actual registered deep-flight tracked before cut"):return false
+			if optical and not await _actual_optical(lab,ball,"contact",night):return false
+			crossed=true
+		if crossed and lab._play_records.size()>0:break
+	if not must(crossed and lab._play_records.size()==1 and lab._play_records[0].result==&"home_run","real normal resolver scores HR once"):return false
 	print("WORKSHOP_COMPACT_NIGHT_RUNTIME_FIELD_PASS night=",night," ledger=true actual_batted=true")
 	lab.queue_free();await get_tree().process_frame
+	return true
+
+func _actual_optical(lab: PitchBatLab,ball: Node3D,key: String,night: bool)->bool:
+	var camera: Camera3D=lab._camera
+	var prior: Node.ProcessMode=lab.process_mode
+	lab.process_mode=Node.PROCESS_MODE_PAUSABLE
+	get_tree().paused=true
+	await RenderingServer.frame_post_draw
+	var original:=ball.global_transform
+	var camera_pose:=camera.global_transform
+	var viewport:=camera.get_viewport()
+	var point:=camera.unproject_position(ball.global_position)
+	ball.visible=true;await RenderingServer.frame_post_draw
+	var present:=viewport.get_texture().get_image()
+	ball.visible=false;await RenderingServer.frame_post_draw
+	var absent:=viewport.get_texture().get_image()
+	ball.visible=true
+	var stable: bool=original==ball.global_transform and camera_pose==camera.global_transform
+	get_tree().paused=false
+	lab.process_mode=prior
+	if not must(stable and not present.is_empty() and not absent.is_empty() and present.get_size()==absent.get_size() and present.get_width()>=700,"actual native image pair and stationary observation"):return false
+	var screen:=Vector2i(point*Vector2(present.get_size())/viewport.get_visible_rect().size)
+	if not must(screen.x>=5 and screen.y>=5 and screen.x+5<present.get_width() and screen.y+5<present.get_height(),"actual ball projection on native view"):return false
+	var contrast: float=0.0
+	for x: int in range(screen.x-5,screen.x+6):
+		for y: int in range(screen.y-5,screen.y+6):
+			var a:=present.get_pixel(x,y);var b:=absent.get_pixel(x,y)
+			contrast=maxf(contrast,Vector3(a.r-b.r,a.g-b.g,a.b-b.b).length())
+	if not night:_day_optics[key]=contrast
+	else:
+		var day: float=_day_optics.get(key,-1.0)
+		var cutoff: float=maxf(0.03,day*0.65)
+		print("WORKSHOP_COMPACT_NIGHT_ACTUAL_OPTIC ",key," day=",day," night=",contrast," cutoff=",cutoff)
+		if not must(day>=0.0 and contrast>=cutoff,"actual registered treatment visibility "+key):return false
+		_native_pairs+=1
 	return true
