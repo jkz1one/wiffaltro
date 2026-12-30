@@ -3859,47 +3859,54 @@ func show_lineup() -> void:
 		"Edit freely before each game. Batting order locks when the game starts."
 	)
 	var roster: Array = app.season.teams[0]["roster"]
-	var grid: GridContainer = GridContainer.new()
-	var headings: Array = ["BATTING ORDER", "B / T"]
-	headings.append_array(SeasonPlayerCard.rating_names(app.season.player_definition(roster[0])))
-	headings.append_array(["", ""])
-	grid.columns = headings.size()
-	grid.add_theme_constant_override("h_separation", 8)
-	grid.add_theme_constant_override("v_separation", 12)
-	_body.add_child(grid)
-	for heading in headings:
-		_label(grid, heading, 18)
-	for index in range(4):
-		var player: PlayerDefinition = app.season.player_definition(roster[index])
-		var name_button: Button = SeasonPlayerCard.inspection_button(
-			grid, player, "%d. %s" % [index + 1, player.display_name]
-		)
-		name_button.custom_minimum_size.x = 190
-		_label(grid, SeasonPlayerCard.hands(player), 18)
-		for rating in SeasonPlayerCard.values(player):
-			_label(grid, str(rating), 22)
-		var up: Button = _bound_button(grid, "↑", Callable(app,"lineup_swap").bind(index,index-1,ticket))
-		up.set_meta("lineup_focus", String(player.id) + ":up")
-		up.set_meta("lineup_action","swap");up.set_meta("lineup_indices",[index,index-1])
-		up.custom_minimum_size = Vector2(40, 38)
-		up.disabled = index == 0
-		up.tooltip_text = "Move earlier in the batting order"
-		var down: Button = _bound_button(grid, "↓", Callable(app,"lineup_swap").bind(index,index+1,ticket))
-		down.set_meta("lineup_focus", String(player.id) + ":down")
-		down.set_meta("lineup_action","swap");down.set_meta("lineup_indices",[index,index+1])
-		down.custom_minimum_size = Vector2(40, 38)
-		down.disabled = index == 3
-		down.tooltip_text = "Move later in the batting order"
+	var card_layout: bool=app.starter_player() and app.season.player_definition(roster[0]).progression_test
+	if card_layout:
+		_starter_lineup_cards(roster,ticket)
+	else:
+		var grid: GridContainer = GridContainer.new()
+		var headings: Array = ["BATTING ORDER", "B / T"]
+		headings.append_array(SeasonPlayerCard.rating_names(app.season.player_definition(roster[0])))
+		headings.append_array(["", ""])
+		grid.columns = headings.size()
+		grid.add_theme_constant_override("h_separation", 8)
+		grid.add_theme_constant_override("v_separation", 12)
+		_body.add_child(grid)
+		for heading in headings:
+			_label(grid, heading, 18)
+		for index in range(4):
+			var player: PlayerDefinition = app.season.player_definition(roster[index])
+			var name_button: Button = SeasonPlayerCard.inspection_button(
+				grid, player, "%d. %s" % [index + 1, player.display_name]
+			)
+			name_button.custom_minimum_size.x = 190
+			_label(grid, SeasonPlayerCard.hands(player), 18)
+			for rating in SeasonPlayerCard.values(player):
+				_label(grid, str(rating), 22)
+			var up: Button = _bound_button(grid, "↑", Callable(app,"lineup_swap").bind(index,index-1,ticket))
+			up.set_meta("lineup_focus", String(player.id) + ":up")
+			up.set_meta("lineup_action","swap");up.set_meta("lineup_indices",[index,index-1])
+			up.custom_minimum_size = Vector2(40, 38)
+			up.disabled = index == 0
+			up.tooltip_text = "Move earlier in the batting order"
+			var down: Button = _bound_button(grid, "↓", Callable(app,"lineup_swap").bind(index,index+1,ticket))
+			down.set_meta("lineup_focus", String(player.id) + ":down")
+			down.set_meta("lineup_action","swap");down.set_meta("lineup_indices",[index,index+1])
+			down.custom_minimum_size = Vector2(40, 38)
+			down.disabled = index == 3
+			down.tooltip_text = "Move later in the batting order"
 	SeasonLeftRight.lineup(self)
 	_label(_body, "OPENING DEFENSE", 22)
 	for pitcher in [true, false]:
 		var row: HBoxContainer = HBoxContainer.new()
 		_body.add_child(row)
 		var label: Label = _label(row, "Pitcher" if pitcher else "Primary Fielder", 20)
-		label.custom_minimum_size.x = 175
+		label.custom_minimum_size.x = 136 if card_layout else 175
 		var choice: OptionButton = OptionButton.new()
 		choice.set_meta("lineup_focus", "pitcher" if pitcher else "fielder")
-		choice.custom_minimum_size = Vector2(360, 40)
+		choice.custom_minimum_size = Vector2(180 if card_layout else 360, 40)
+		if card_layout:
+			choice.fit_to_longest_item=false
+			choice.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 		for id: String in roster:
 			var player: PlayerDefinition = app.season.player_definition(id)
 			choice.add_item(
@@ -3914,16 +3921,68 @@ func show_lineup() -> void:
 	_label(
 		_body, "Field/Bullpen in game: change defenders between batters. Everyone still bats.", 18
 	)
-	for id: String in roster:
-		var player: PlayerDefinition = app.season.player_definition(id)
-		_label(_body, "%s: %s" % [player.display_name, _pitches(player).replace("\n", " • ")], 18)
+	if not card_layout:
+		for id: String in roster:
+			var player: PlayerDefinition = app.season.player_definition(id)
+			_label(_body, "%s: %s" % [player.display_name, _pitches(player).replace("\n", " • ")], 18)
 	_label(
 		_body,
 		"B / T = bats / throws. S = switch hitter. Fresh Stamina each game.",
-		18
+		16 if card_layout else 18
 	)
 	_bound_button(_footer,"PLAY GAME",Callable(app,"lineup_play").bind(ticket)).set_meta("lineup_action","play")
 	_bound_button(_footer,"SEASON HUB",Callable(app,"lineup_back").bind(ticket)).set_meta("lineup_action","back")
+
+
+# Four compact batting-order cards retain the original inspection scene,
+# ticketed swap actions, role selectors and real effective match ratings.
+func _starter_lineup_cards(roster: Array,ticket: RefCounted) -> void:
+	var grid:=GridContainer.new()
+	grid.name="LineupCards"
+	grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation",10)
+	grid.add_theme_constant_override("v_separation",10)
+	_body.add_child(grid)
+	var layout:=func()->void: grid.columns=2 if grid.size.x>=620 else 1
+	grid.resized.connect(layout)
+	layout.call()
+	for index in range(4):
+		var player: PlayerDefinition=app.season.player_definition(roster[index])
+		var is_pitcher: bool=index==app.season.starter_index
+		var is_fielder: bool=index==app.season.fielder_index
+		var card:=SeasonPlayerCard.panel(grid,is_pitcher or is_fielder)
+		card.get_parent().set_meta("lineup_id",String(player.id))
+		var role: String="  /  OPENING PITCHER" if is_pitcher else ("  /  PRIMARY FIELDER" if is_fielder else "")
+		_league_card_label(card,"BATTING %d%s"%[index+1,role],15,ClubhouseTheme.GOLD if not role.is_empty() else ClubhouseTheme.MUTED)
+		var name_button:=SeasonPlayerCard.inspection_button(card,player,"%d. %s"%[index+1,player.display_name])
+		name_button.custom_minimum_size.y=40
+		name_button.add_theme_font_size_override("font_size",20)
+		_league_card_label(card,"BATS / THROWS  "+SeasonPlayerCard.hands(player),14,ClubhouseTheme.MUTED)
+		var stats:=GridContainer.new()
+		stats.name="LineupRatings"
+		stats.columns=2
+		card.add_child(stats)
+		var values:=SeasonPlayerCard.values(player)
+		var labels:=SeasonPlayerCard.rating_names(player)
+		for i in range(values.size()):
+			var row:=HBoxContainer.new()
+			row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			row.set_meta("rating_name",labels[i]);row.set_meta("rating",values[i])
+			stats.add_child(row)
+			_league_card_label(row,labels[i],14,ClubhouseTheme.MUTED)
+			var number:=_label(row,str(values[i]),20)
+			number.add_theme_color_override("font_color",ClubhouseTheme.PAPER)
+		_draft_card_repertoire(card,player)
+		var buttons:=HBoxContainer.new()
+		card.add_child(buttons)
+		for delta: int in [-1,1]:
+			var move:=_bound_button(buttons,"↑" if delta<0 else "↓",Callable(app,"lineup_swap").bind(index,index+delta,ticket))
+			move.custom_minimum_size=Vector2(48,36)
+			move.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			move.disabled=index+delta<0 or index+delta>=4
+			move.set_meta("lineup_focus",String(player.id)+(":up" if delta<0 else ":down"))
+			move.set_meta("lineup_action","swap");move.set_meta("lineup_indices",[index,index+delta])
+			move.tooltip_text="Move earlier in the batting order" if delta<0 else "Move later in the batting order"
 
 
 func show_lineup_blocked() -> void:
