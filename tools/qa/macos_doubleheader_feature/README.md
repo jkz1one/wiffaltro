@@ -35,3 +35,10 @@ identity and byte-identical primary and backup slot hashes. There are no
 matches or real user files involved and no artifacts are uploaded. This
 is a narrow forward save check for the package flag, not a legacy
 migration, a later-league save, or release qualification by itself.
+
+Native Intel run 52830169825, job 163537583942, passed on 2026-12-30:
+MAC_DH_SAVE_DISTINCT_FEATURE_PACKS_PASS, MAC_QA_LINEUP_WRITE_PASS,
+MAC_QA_LINEUP_COLD_PASS elapsed_ms=1104 cash=0 roster_count=4,
+MAC_DH_PRIOR_DRAFT_COLD_EXACT_PASS. The two generated save-slot hashes
+were unchanged and the gameplay/player fingerprints matched exactly.
+No later-league or original player save was used.

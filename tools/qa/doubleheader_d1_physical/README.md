@@ -47,3 +47,9 @@ in an ephemeral build commit. The workflow reports only controlled test
 markers, checks both installed slots are absent, and uploads no app or
 raw report. The existing delivery is unchanged. A successful workflow
 would prove native detached gameplay, not the earned Career path.
+
+Native Apple Silicon run 52827781771, job 163529451310, passed on
+2026-12-30. Actual managed capture [0,12,8], both CPU captures and
+`DH_D1_PHYSICAL_PASS managed=[0, 12, 8] scores=3 cash=18 next=3 no_entitlement=true`.
+The separate proof step passed, no installed Career slots. This does
+not prove a real earned D1 save or change the delivered app.
