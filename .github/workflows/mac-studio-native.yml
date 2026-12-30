@@ -49,6 +49,12 @@ jobs:
           test -d "$app" && test ! -L "$app"
           /usr/bin/codesign --force --deep --sign - "$app"
           /usr/bin/codesign --verify --deep --strict "$app"
+          # Archive only the auditable signed app, not the workspace or profile.
+          python3 -B tools/studio/archive_studio_macos.py --app "$app" --output "$w/WiffaltroStudio.zip"
+          mkdir -m 700 "$w/unpacked"
+          ditto -x -k "$w/WiffaltroStudio.zip" "$w/unpacked"
+          app="$w/unpacked/WiffaltroStudio.app"
+          /usr/bin/codesign --verify --deep --strict "$app"
           test "$(stat -f %Su /dev/console)" = "$(id -un)"
           profile="$HOME/Library/Application Support/WiffaltroStudio-v1"
           test ! -e "$profile" && test ! -L "$profile"
@@ -63,9 +69,34 @@ jobs:
           python3 -B tools/studio/test_stock_profile.py
           python3 -B tools/studio/check_stock_profile.py "$profile"
           echo "MAC_STUDIO_STOCK_LAUNCH_PASS"
+          echo "MAC_STUDIO_EXTRACTED_ARCHIVE_LAUNCH_PASS"
+          # One approved transfer from the exact frozen parent. Ciphertext only.
+          if [[ "${{ github.event_name }}" == push && "${{ github.event.before }}" == 8f9e5786f62d2c519f5e41993a2d2faab3d59daf ]]; then
+            curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+              https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-darwin-amd64.tar.gz \
+              -o "$w/age.tar.gz"
+            echo "2b233301ad21ab7b1eabd9ae1198a164005fa4928fcdd745d47c39f8593209d7  $w/age.tar.gz" | shasum -a 256 -c -
+            tar -xzf "$w/age.tar.gz" -C "$w" age/age
+            ciphertext="$RUNNER_TEMP/WiffaltroStudio.zip.age"
+            test ! -e "$ciphertext" && test ! -L "$ciphertext"
+            "$w/age/age" -r age1tzrmw5y9mlqvc2hv8vzl3888zs4g3vhv3eq6k8gyrrlc629rvqvs3c9rrf -o "$ciphertext" "$w/WiffaltroStudio.zip"
+            test -s "$ciphertext"
+            head -n 1 "$ciphertext" | grep -Fx 'age-encryption.org/v1'
+            shasum -a 256 "$ciphertext"
+            echo "MAC_STUDIO_PRIVATE_DELIVERY_CIPHERTEXT_PASS"
+          fi
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/wiffaltro-studio-stock-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
       - name: Require the stock package and LaunchServices proof
         shell: bash
         run: |
           set -euo pipefail
           test "$(cat "$RUNNER_TEMP/wiffaltro-studio-stock-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")" = "$GITHUB_SHA"
+      - name: Retain encrypted private Studio transfer for one day
+        if: github.event_name == 'push' && github.event.before == '8f9e5786f62d2c519f5e41993a2d2faab3d59daf'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Wiffaltro-private-mac-studio-age
+          path: ${{ runner.temp }}/WiffaltroStudio.zip.age
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
