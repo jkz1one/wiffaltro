@@ -53,3 +53,16 @@ consume the enabled stock preset. A local actual two-pack flag probe
 accepted both exact profiles and refused both swapped expectations and an
 invalid profile. This does not replace the native final archive check or
 the open earned progression tests.
+
+
+On 2026-12-30, the exact default packaging checkpoint
+`3f077f6cfa1b8d0e55f1e79e28597041d7b81afb` passed native run
+52840209191, job 163571645215: MAC_NATIVE_FULL_PACK_AUDIT_PASS,
+MAC_ARCHIVE_DOUBLEHEADER_FEATURE_PASS and
+MAC_ARCHIVE_EXTRACTED_OWNER_BOOT_PASS. The archive upload step was
+skipped. The separate compact-night opt-in package run 52840209139,
+job 163571644816 also passed MAC_COMPACT_NIGHT_EXACT_PROFILE_PASS,
+MAC_NATIVE_FULL_PACK_AUDIT_PASS and MAC_ARCHIVE_EXTRACTED_OWNER_BOOT_PASS.
+This qualifies the exact built profiles and owner launch, not a new
+earned Career title, physical compact-night Dynasty match, or transfer
+of a replacement app. The previously delivered app remains unchanged.
