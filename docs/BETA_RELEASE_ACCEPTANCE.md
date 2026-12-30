@@ -176,6 +176,15 @@ was played or new app transferred. This is native geometry/control
 qualification, not a visual art sign-off; the earlier delivered playtest
 remains unchanged.
 
+Recovery `593a2f1` also refines the fresh clubhouse title card, original
+vector sports mark, starter-league routes and distinct Draft Room header.
+Native Intel run 52844392419 (job 163585865155) passed executed normal
+1280×720 and compact 700×393 home frames, actual both starter selections
+without a saved slot, nine-league disclosure/collapse, and a new Standard
+draft through the real button with a native Draft Room frame. No game
+was paid or replacement app transferred. Native layout qualification
+is not direct owner visual feedback.
+
 ### Parallel owner-facing Studio foundation
 
 The separate Studio workbench wraps the existing Godot runtime rather than

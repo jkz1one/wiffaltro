@@ -37,3 +37,10 @@ unscrolled viewport, and all original admission/disclosure checks with
 zero failures and no save. The separate native home workflow tests both
 rendered sizes, the real starter selections, nine-league disclosure and
 fresh draft via actual controls, without playing a game or uploading data.
+
+Native Intel run 52844392419 (job 163585865155), recovery `593a2f1`,
+passed the executed `MAC_QA_UI_HOME_BOARD_PASS both_sizes=true
+two_starter_choices=true nine_leagues=true no_games=true` and overall
+`MAC_QA_UI_PASS native_home=true draft=true gameplay_paid=false`.
+Actual frames: home 1280×720 and 700×393, Draft Room 1280×720.
+No new app or image was transferred; prior owner download is unchanged.
