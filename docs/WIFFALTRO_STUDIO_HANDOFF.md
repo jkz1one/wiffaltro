@@ -245,3 +245,13 @@ game change. The document is bound to exact rule source hashes, rejects
 stale or negative-payout proposals and retains immutable separate
 Studio revisions. Controlled checks exercised all 45 win/loss profiles,
 Earnings, Sponsorship, Equipment capacity and Doubleheader bonus.
+
+The League Rules Lab exposes all 45 profiles through two actual selectors.
+It shows authored prerequisites, capacity, tier sponsor rule and pair
+bonus, compares actual base income versus proposed winner/loser deltas
+for a chosen legal score, and refuses ties and negative-payout edits.
+Undo, revert, immutable price-rule revisions and guarded return work
+with the independent Studio roster. Controlled actual UI tests passed
+Earnings D3 win and loss, stale invalid score, save/reopen and cancel.
+No production league rule was changed; actual earned admission,
+specialized payout/settlement, and balancing remain separate gates.
