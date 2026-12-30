@@ -30,7 +30,7 @@ STARTER_FEATURE = 'wiffaltro_starter_beta'
 CAREER_TITLE = 'Wiffaltro Mac Career Qualification'
 CAREER_BUNDLE_ID = 'com.example.wiffaltro-mac-career-qa'
 CAREER_USER_DIR = 'WiffaltroCareerMac-v1'
-CAREER_FEATURES = 'wiffaltro_macos_career_qualification,wiffaltro_catalog_forward_v1'
+CAREER_FEATURES = 'wiffaltro_macos_career_qualification,wiffaltro_catalog_forward_v1,wiffaltro_doubleheader_d1_compat_v1'
 CAREER_BOOTSTRAP = 'res://career_mac_bootstrap/entry.tscn'
 CAREER_MANIFEST_PATH = 'career_mac_native/lease.gdextension.txt'
 CAREER_LIBRARY = 'libwiffaltro_career_lease.dylib'
@@ -275,7 +275,8 @@ notarization/notarization=0
                 'compact night candidate overlay drift')
         inventory['res://'+CAREER_MANIFEST_PATH] = digest(project/CAREER_MANIFEST_PATH)
     expected = root/'expected.json'
-    expected.write_text(json.dumps({'source':inventory,'starter':starter,'career_preflight':career_preflight,'source_broad_sha256':profile['broad_sha256']},sort_keys=True))
+    expected.write_text(json.dumps({'source':inventory,'starter':starter,'career_preflight':career_preflight,'career_features':CAREER_FEATURES if career_preflight else '',
+                                    'source_broad_sha256':profile['broad_sha256']},sort_keys=True))
     package = root/'package'
     package.mkdir()
     app = package/('WiffaltroMacCareerQualification.app' if career_preflight else

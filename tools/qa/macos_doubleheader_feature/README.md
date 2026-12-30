@@ -42,3 +42,14 @@ MAC_QA_LINEUP_COLD_PASS elapsed_ms=1104 cash=0 roster_count=4,
 MAC_DH_PRIOR_DRAFT_COLD_EXACT_PASS. The two generated save-slot hashes
 were unchanged and the gameplay/player fingerprints matched exactly.
 No later-league or original player save was used.
+
+The production Mac export preset now includes the independently qualified
+feature. The full pack audit compares the actual mounted tag with the
+expected exact profile, and the native extracted-archive smoke checks the
+real launcher's flag before admitting a release candidate. The earlier
+stock-to-enabled regression reconstructs the earlier preset only in an
+ephemeral QA commit; the physical and structural regression workflows
+consume the enabled stock preset. A local actual two-pack flag probe
+accepted both exact profiles and refused both swapped expectations and an
+invalid profile. This does not replace the native final archive check or
+the open earned progression tests.

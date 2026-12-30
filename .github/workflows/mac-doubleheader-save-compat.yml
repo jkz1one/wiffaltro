@@ -4,7 +4,7 @@ on:
   push:
     branches: [backup/recovered-r6-source-20261116]
     paths:
-      - .github/workflows/mac-doubleheader-save-compat.yml
+      - tools/qa/macos_lineup_cold/driver.gd.txt
   workflow_dispatch:
 
 permissions:
@@ -70,10 +70,23 @@ jobs:
           driver = driver.replace(anchor,'"fielder":app.season.fielder_index,"game":Store.Codec.Catalog.game_signature(),"players":Store.Codec.Catalog.player_signature()}')
           boot.write_bytes(original.split(tail)[0] + b"\n" + driver.encode())
           PYTHON
-          git add -- "$boot"
+          builder=tools/build_successor_engineering_macos.py
+          # Explicitly reconstruct the earlier stock preset in this disposable
+          # commit only, to exercise a prior-save migration-free reopen.
+          python3 -B - "$builder" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          builder=Path(sys.argv[1])
+          old="CAREER_FEATURES = 'wiffaltro_macos_career_qualification,wiffaltro_catalog_forward_v1'"
+          new="CAREER_FEATURES = 'wiffaltro_macos_career_qualification,wiffaltro_catalog_forward_v1,wiffaltro_doubleheader_d1_compat_v1'"
+          code=builder.read_text()
+          assert code.count(new)==1 and code.count(old)==0
+          builder.write_text(code.replace(new,old))
+          PYTHON
+          git add -- "$boot" "$builder"
           git -c user.name='Wiffaltro ephemeral QA' -c user.email='qa@example.invalid' commit -q -m 'Local unshipped Mac cross-version lineup'
           test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
-          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = "$boot"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = "$(printf '%s\n' "$builder" "$boot")"
           python3 -B tools/build_successor_engineering_macos.py --career-preflight \
             --mac-editor-archive "$w/godot.zip" --templates "$w/templates.tpz" --output "$w/preflight" || {
               if [[ -s "$w/preflight/pack-audit.log" ]]; then
