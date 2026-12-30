@@ -150,3 +150,19 @@ The actual current material must meet the same contrast gate at the
 12 paired positions. This is a controlled contact test, not witnessed
 live swing timing, installed Career, permanent eligibility or title.
 No screenshots, raw saves or app are uploaded.
+
+The first native deep-flight run 52720899273/job163166126456 refused the
+first paired stationary observation before returning a contrast value.
+The eight headless real flight paths had already passed, with 24
+crossings and no early wide cut. Do not interpret the native refusal as
+a measured night contrast failure. Godot's
+[SceneTree documentation](https://docs.godotengine.org/en/4.6/classes/class_scenetree.html)
+defines the physics-frame signal before physics callbacks and scene-tree
+pause stopping physics. A local headless negative witness with that observation found the precise
+reason: the ball stayed fixed, but the camera advanced 0.264742 m during
+the supposed pause. The live lab's production _ready sets PROCESS_MODE_ALWAYS.
+The QA witness now temporarily changes only the detached lab process mode
+for the paired observation, waits for a completed paused frame, and restores
+the original mode immediately. It captures exact body/camera transforms. It reports
+settlement stability, missing sample, coordinate and viewport details
+on any refusal; the original flight and optical gates remain.
