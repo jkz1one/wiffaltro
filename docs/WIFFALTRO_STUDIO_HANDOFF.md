@@ -184,3 +184,18 @@ component identities are refused. This is a portable authoring handoff,
 not a runtime content-publishing package, migration or permission to
 apply balance changes. The user-facing workspace picker, diff and field
 preview are next.
+
+### Workspace review and practice controls
+
+The Workspace page selects actual saved roster, pitch and price revisions
+or the authored baseline/current roster draft, displays each domain/item
+field's before-and-after values, and supports immutable workspace save/open
+and validated import of a portable workspace JSON chosen by the owner.
+The saved-workspace folder is accessible from the editor. Combined field
+preview applies the selected roster and pitch drafts to the same real
+match runtime without wiring a season owner. Actual UI controls, three
+domain edits, real pitch launch, exact portable import/reopen and return
+to the unchanged independent roster passed. Compact main and workspace
+minimum sizes passed. This is a usable proposal handoff foundation;
+production content commit/export, migration, and native visual sign-off
+remain separately gated.

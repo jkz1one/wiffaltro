@@ -1,0 +1,60 @@
+extends Node
+const Editor=preload("res://studio/roster_editor.tscn")
+const Roster=preload("res://studio/roster_document.gd")
+const Pitch=preload("res://studio/pitch_document.gd")
+const Economy=preload("res://studio/economy_document.gd")
+const Workspace=preload("res://studio/workspace_document.gd")
+var failures:=0
+func need(ok: bool,label: String)->void:
+	if not ok:failures+=1;printerr("WORKSPACE_EDITOR_FAIL ",label)
+func _ready()->void:call_deferred("exercise")
+func exercise()->void:
+	var editor=Editor.instantiate();add_child(editor);await get_tree().process_frame
+	need(editor._shell.get_combined_minimum_size().x<=700,"compact main navigation width")
+	editor._search.text="Bailey";editor._search.text_changed.emit("Bailey")
+	editor._ratings.contact.value=10
+	var roster_before:=Roster.encode(editor.document)
+	var player:=Roster.preview_player(editor.document,editor.selected_id)
+	var id: String=String(player.starting_pitches[0].id)
+	var source:=Pitch.preview_recipe(Pitch.new_document(),id)
+	var pitch:=Pitch.set_value(Pitch.new_document(),id,"nominal_velocity_mps",source.nominal_velocity_mps+2)
+	var pitch_path:=Pitch.save_revision(pitch)
+	var price_path:=Economy.save_revision(Economy.set_price(Economy.new_document(),"BAT-CON-01",11))
+	need(not pitch_path.is_empty() and not price_path.is_empty(),"distinct actual draft revisions")
+	editor._open_workspace_editor();await get_tree().process_frame
+	var ui: Variant=editor._workspace_editor
+	if ui==null:get_tree().quit(1);return
+	need(ui._shell.get_combined_minimum_size().x<=700 and ui._shell.get_combined_minimum_size().y<=400,"compact workspace minimum")
+	for domain: String in ["pitch","economy"]:
+		var picker: OptionButton=ui._pickers[domain]
+		need(picker.item_count>=3,"actual saved component picker")
+		picker.select(2);picker.item_selected.emit(2)
+	need(Workspace.diff(ui.document).size()==3 and ui._diff.get_child_count()==3 and ui._dirty(),"combined actual visible diff")
+	var encoding:=Workspace.encode(ui.document)
+	ui._preview.pressed.emit();await get_tree().process_frame;await get_tree().physics_frame
+	var field: PitchBatLab=ui._lab
+	need(is_instance_valid(field) and not ui._shell.visible,"actual combined detached field")
+	if is_instance_valid(field):
+		var actual: PlayerDefinition=field._match_state.home_team.current_pitcher().definition
+		need(actual.contact==10 and actual.starting_pitches[0].nominal_velocity_mps>player.starting_pitches[0].nominal_velocity_mps+1.8,"combined roster and edited pitch in actual live state")
+		var advance:=InputEventAction.new();advance.action=&"match_advance";advance.pressed=true
+		if field._match_presentation_director.blocks_gameplay():field._unhandled_input(advance)
+		await get_tree().process_frame
+		var press:=InputEventAction.new();press.action=&"pitch_release";press.pressed=true;field._unhandled_input(press)
+		await get_tree().create_timer(0.18).timeout
+		var release:=InputEventAction.new();release.action=&"pitch_release";release.pressed=false;field._unhandled_input(release)
+		need(field._pitch_actor.running and String(field._pitch_actor.parameters.pitch_id)==id,"actual combined pitch launch")
+		ui.request_return();await get_tree().process_frame
+		need(ui._lab==null and Workspace.encode(ui.document)==encoding,"return retains workspace")
+	ui._save();need(not ui._dirty() and ui._revisions.item_count==2,"save portable workspace")
+	var saved_id: String=str(ui._revisions.get_item_metadata(1))
+	ui._pickers.pitch.select(1);ui._pickers.pitch.item_selected.emit(1)
+	need(Workspace.diff(ui.document).size()==2 and ui._dirty(),"component selection removes only selected draft")
+	ui._import_path(ProjectSettings.globalize_path(Workspace.ROOT+"/"+saved_id+".json"))
+	need(Workspace.encode(ui.document)==encoding,"validated portable import exact")
+	ui._revisions.select(1);ui._open_saved();need(not ui._dirty(),"open saved exact workspace")
+	ui.request_return();await get_tree().process_frame
+	need(editor._workspace_editor==null and Roster.encode(editor.document)==roster_before,"return retains original roster draft")
+	need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"),"no installed Career save")
+	print("WORKSPACE_EDITOR_CONTROLLED failures=",failures," visual_render=false")
+	get_tree().quit(0 if failures==0 else 1)
