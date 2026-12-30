@@ -3,6 +3,8 @@ extends Node
 const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 const V7=preload("res://src/gameplay/season/successor_league_general_v2/match_adapter.gd")
 const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+class ResultApp extends App:
+	func _ready()->void: set_process(false)
 var failures:=0
 func need(ok: bool,label: String) -> void:
 	if not ok:
@@ -70,6 +72,33 @@ func exercise() -> void:
 	state.top_half=false
 	wrapper._refresh_player_hud(lab)
 	need("BAT" in wrapper._help.text and "T Timeout" in wrapper._help.text,"short batting help")
+	# A controlled terminal view, not an earned result or payment. Reuse
+	# actual presentation director's outro and the same live state.
+	state.phase=MatchState.Phase.GAME_END
+	state.away_team.runs=6;state.home_team.runs=7
+	state.winner_name=state.home_team.display_name
+	PitchBatLabPresentation.show_match_outro(lab,true)
+	wrapper._refresh_player_hud(lab)
+	need(wrapper._result_card.visible and wrapper._result_title.text=="FINAL  /  WIN"
+		and wrapper._result_away.text=="Visiting Rivets" and wrapper._result_home.text=="Home Club"
+		and wrapper._result_away_score.text=="6" and wrapper._result_home_score.text=="7","exact terminal score and team names")
+	need(wrapper._result_hint.text.contains("Save completed game") and not wrapper._result_hint.text.contains("Cash"),"no premature reward")
+	need(lab._presentation_title.text=="WIN" and lab._presentation_title.self_modulate.a==0.0,"original presentation preserved behind new card")
+	var result_app:=ResultApp.new()
+	add_child(result_app)
+	result_app._continue=Button.new()
+	result_app._continue.size=Vector2(272,48)
+	result_app.add_child(result_app._continue)
+	for size: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		get_tree().root.size=size
+		await get_tree().process_frame
+		result_app._place_starter_result_action()
+		need(lab.get_viewport().get_visible_rect().encloses(wrapper._result_card.get_global_rect()),"scorecard fits viewport")
+		need(lab.get_viewport().get_visible_rect().encloses(result_app._continue.get_global_rect()),"save action fits viewport")
+		need(not wrapper._result_card.get_global_rect().intersects(result_app._continue.get_global_rect()),"action and scorecard do not collide")
+	PitchBatLabPresentation.hide_match_presentation(lab);wrapper._refresh_player_hud(lab)
+	need(not wrapper._result_card.visible and lab._presentation_title.self_modulate.a==1.0,"native presentation restored")
+	result_app.queue_free()
 	lab.queue_free();await get_tree().process_frame
 	need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"),"no installed career save")
 	print("PLAYER_HUD_CONTROLLED failures=",failures," visual_render=false")
