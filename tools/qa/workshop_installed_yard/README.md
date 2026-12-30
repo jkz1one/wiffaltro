@@ -104,3 +104,21 @@ and the measured worst ratios/contrasts. Completion of the scan does not
 mean a candidate passed. A passing variant is a visual candidate, not
 permission to alter the live game, change historical fixtures, or declare
 a rendered earned night game. No raw images or profile data leave the runner.
+
+The completed combined native scan (52718143213, job 163156878674)
+produced all 24 measured locations per material: baseline had six misses,
+and each of the three rim candidates had three. All three mound-side
+fastball misses were corrected. The remaining distant left-handed batting
+fastball was 0.708079 against 0.822307; the two close mound-side curveballs
+with rim and center fill were 0.690697/0.691071 and 0.686846/0.692410.
+The maximum-difference pixel was bright-on-dark at all three residual
+locations. No candidate passed every point.
+
+The next scan keeps the corrected dark rim and compares three bounded
+diagnostic fill levels: whole-ball fill from the batting side and
+center-only fill from the mound side, so the contrasting dark rim remains.
+It still measures the original baseline and every candidate over all 24
+same points at the unchanged standard. The minimum passing fill, if any,
+is a candidate for a later versioned visual rule. Actual night admission
+and the published game's shader remain unchanged; no batted-ball or
+historical property proof is implied.
