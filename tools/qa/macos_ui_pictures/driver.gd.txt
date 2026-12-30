@@ -1,0 +1,199 @@
+# Disposable native UI qualification only. No gameplay payouts or original saves.
+const MatchApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const MatchStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Shop=preload("res://src/presentation/season/successor_dynasty_owner_v1/shop_window.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+const ALLOW:="user://qa-mac-ephemeral-runner"
+
+class ReadOnlyShopApp extends MatchApp:
+	func starter_player()->bool:return true
+	func commit_shop(_command: Dictionary)->bool:return false
+
+func _check(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("MAC_QA_UI_FAIL ",label)
+		get_tree().quit(5)
+	return ok
+
+func _pair() -> Array[String]:
+	return [FileAccess.get_sha256(MatchStore.INSTALLED_PATH),FileAccess.get_sha256(MatchStore.INSTALLED_PATH+".bak")]
+
+func _button(root: Node, caption: String) -> Button:
+	if root is Button and root.text==caption and root.is_visible_in_tree() and not root.disabled:
+		return root
+	for child: Node in root.get_children():
+		var match_button:=_button(child,caption)
+		if match_button!=null: return match_button
+	return null
+
+# Menu palettes are intentionally restrained. A coarse 18x32 color
+# sample can entirely miss glyphs. Measure dense native pixel evidence;
+# on the primary button separately require dark text against gold fill.
+func _frame_metrics(img: Image) -> Dictionary:
+	if img==null or img.is_empty():return {}
+	var colors: Dictionary={}
+	var low:=1.0
+	var high:=0.0
+	var dark:=0
+	var light:=0
+	var stride:=maxi(1,ceili(float(img.get_width())/640.0))
+	for y: int in range(0,img.get_height(),stride):
+		for x: int in range(0,img.get_width(),stride):
+			var pixel:=img.get_pixel(x,y)
+			var lum:=pixel.get_luminance()
+			colors[pixel.to_rgba32()]=true
+			low=minf(low,lum);high=maxf(high,lum)
+			if lum<0.18:dark+=1
+			if lum>0.38:light+=1
+	return {"colors":colors.size(),"low":low,"high":high,"dark":dark,"light":light}
+
+func _render_frame(label: String, viewport: Viewport=null) -> Image:
+	if viewport==null: viewport=get_viewport()
+	var img: Image
+	var metrics: Dictionary={}
+	# Native resize/show may require another drawn frame. Bound retries
+	# without modifying state; an actually blank readback still fails.
+	for attempt: int in range(4):
+		await RenderingServer.frame_post_draw
+		img=viewport.get_texture().get_image()
+		if not _check(DisplayServer.get_name()!="headless" and img!=null and not img.is_empty(),"rendered native frame "+label):return null
+		metrics=_frame_metrics(img)
+		print("MAC_QA_RENDER_DIAGNOSTIC ",label," attempt=",attempt+1," size=",img.get_size()," ",JSON.stringify(metrics))
+		if int(metrics.colors)>=3 and float(metrics.high)-float(metrics.low)>0.20 and int(metrics.dark)>=8 and int(metrics.light)>=8:break
+		await get_tree().process_frame
+	if not _check(int(metrics.colors)>=3 and float(metrics.high)-float(metrics.low)>0.20 and int(metrics.dark)>=8 and int(metrics.light)>=8,"contrasting nonblank native frame "+label):return null
+	var png: PackedByteArray=img.save_png_to_buffer()
+	if not _check(not png.is_empty(),"encoded rendered frame "+label):return null
+	var hash:=HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256);hash.update(png)
+	var digest:=hash.finish().hex_encode()
+	print("MAC_QA_RENDER_FRAME ",label," ",img.get_width(),"x",img.get_height()," sampled_colors=",metrics.colors," sha256=",digest)
+	if not _check(label in ["home","draft","lineup","field"],"only approved capture labels"):return null
+	var path: String="user://qa-mac-ui-captures/"+label+".png"
+	if not _check(not FileAccess.file_exists(path),"fresh exact PNG path"):return null
+	var output:=FileAccess.open(path,FileAccess.WRITE)
+	if not _check(output!=null,"fresh native frame writer"):return null
+	output.store_buffer(png)
+	output.flush()
+	var write_error:=output.get_error()
+	output.close()
+	if not _check(write_error==OK and FileAccess.get_sha256(path)==digest,"actual native frame saved"):return null
+	return img
+
+func _primary_ink(im: Image)->bool:
+	if im==null or im.get_width()<18 or im.get_height()<18:return false
+	# Exclude frame/focus border. Require both ink-colored glyph pixels
+	# and bright fill inside the actual primary control's own bounds.
+	var ink:=0
+	var gold:=0
+	for y: int in range(6,im.get_height()-6):
+		for x: int in range(6,im.get_width()-6):
+			var lum:=im.get_pixel(x,y).get_luminance()
+			if lum<0.18:ink+=1
+			if lum>0.38:gold+=1
+	print("MAC_QA_RENDER_PRIMARY_TEXT pixels_dark=",ink," pixels_light=",gold)
+	return ink>=8 and gold>=8
+
+func _focus_action(action: StringName) -> void:
+	var event:=InputEventAction.new()
+	event.action=action;event.pressed=true;event.strength=1.0
+	Input.parse_input_event(event)
+	await get_tree().process_frame
+	var up:=InputEventAction.new()
+	up.action=action;up.pressed=false
+	Input.parse_input_event(up)
+	await get_tree().process_frame
+
+func _button_frame(image: Image,button: Button) -> Image:
+	var visible: Rect2=get_viewport().get_visible_rect()
+	var scale:=Vector2(image.get_size())/visible.size
+	var transform: Transform2D=button.get_global_transform_with_canvas()
+	var a: Vector2=transform*Vector2.ZERO
+	var b: Vector2=transform*button.size
+	var rect:=Rect2i(Vector2i(a*scale),Vector2i((b-a)*scale))
+	if rect.size.x<6 or rect.size.y<6 or not Rect2i(Vector2i.ZERO,image.get_size()).encloses(rect):return null
+	return image.get_region(rect)
+
+func _frames() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+func _inside(control: Control, viewport: Viewport) -> bool:
+	return control!=null and control.visible and viewport.get_visible_rect().encloses(control.get_global_rect())
+
+func _draft_button(app: Node,id: String) -> Button:
+	for child: Node in app.find_children("*","Button",true,false):
+		if child.get_meta("draft_id","")==id and child.is_visible_in_tree() and not child.disabled: return child
+	return null
+
+func _launch() -> void:
+	if not _check(OS.get_name()=="macOS" and Admission.mac_career_profile() and Admission.installed_career_owned() and FileAccess.get_file_as_string(ALLOW)=="disposable github mac runner\n" and not MatchStore.occupied(),"isolated native owner"):return
+	if not _check(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","unchanged gameplay identity"): return
+	var app: Variant=MatchApp.new()
+	add_child(app);await _frames()
+	var root:=get_tree().root
+	root.size=Vector2i(1280,720);await _frames()
+	var before:=_pair()
+	var start:=_button(app,"NEW STANDARD BASE CAREER")
+	if not _check(start!=null and _inside(start,root) and _pair()==before,"native visible fresh entry"):return
+	if not _check(DirAccess.make_dir_absolute(ProjectSettings.globalize_path("user://qa-mac-ui-captures"))==OK,"fresh capture folder"):return
+	if await _render_frame("home")==null:return
+	app.select_league("standard");app.create_fresh(7741);await _frames()
+	if not _check(app.season!=null and app.season.picks.is_empty(),"native fresh Standard owner"):return
+	root.size=Vector2i(1280,720);await _frames()
+	if await _render_frame("draft")==null:return
+	for index: int in range(4):
+		var choices: Array[String]=app.season.offers()
+		if not _check(not choices.is_empty(),"actual draft offer"):return
+		var pick:=_draft_button(app,choices[0])
+		if not _check(pick!=null,"actual visible draft button"):return
+		pick.pressed.emit();await _frames()
+		if not _check(app.season.picks.size()==index+1,"actual saved draft pick"):return
+	var draft:=_pair()
+	if not _check(app._owned() and not draft.has(""),"native draft save"):return
+	# Do not press Play before lineup: the unlocked Workshop review is
+	# conditional. The actual native owner decides whether it is needed.
+	var lineup:=_button(app,"LINEUP & DEFENSE")
+	print("MAC_QA_UI_LINEUP_ADMISSION visible=",lineup!=null," allowed=",app.lineup_allowed()," owned=",app._owned())
+	if not _check(lineup!=null and app.lineup_allowed() and not is_instance_valid(app.lab),"normal native Standard lineup button"):return
+	lineup.pressed.emit();await _frames()
+	var swap: Button=null
+	for node: Node in app.menu.find_children("*","Button",true,false):
+		if node.get_meta("lineup_indices",[])==[0,1] and not node.disabled:swap=node;break
+	if not _check(swap!=null,"native bound first lineup swap"):return
+	var roster: Array=app.season.teams[0].roster.duplicate()
+	var swap_started:=Time.get_ticks_msec()
+	swap.pressed.emit();await _frames()
+	var swapped: Array=app.season.teams[0].roster
+	if not _check(swapped.size()==4 and swapped[0]==roster[1] and swapped[1]==roster[0] and swapped[2]==roster[2] and swapped[3]==roster[3] and app._owned() and _pair()!=draft,"actual native saved lineup swap"):return
+	print("MAC_QA_UI_LINEUP_SAVE exact_reorder=true elapsed_ms=",Time.get_ticks_msec()-swap_started)
+	for requested: Vector2i in [Vector2i(1280,720)]:
+		root.size=requested;await _frames()
+		var grid: GridContainer=app.menu.find_child("LineupCards",true,false)
+		var play:=_button(app,"PLAY GAME")
+		if not _check(grid!=null and grid.get_child_count()==4 and _inside(play,root),"native lineup and persistent play action"):return
+		if await _render_frame("lineup")==null:return
+	# Verify real managed field using the guarded lineup action; no full
+	# repeat of the previously qualified paid round.
+	var launch:=_button(app,"PLAY GAME")
+	if not _check(launch!=null,"actual lineup play"):return
+	launch.pressed.emit();await _frames()
+	if not is_instance_valid(app.lab):
+		var keep:=_button(app,"KEEP DEFAULT")
+		if not _check(keep!=null,"conditional opening review"):return
+		keep.pressed.emit();await _frames()
+		var next:=_button(app,"PLAY NEXT GAME")
+		if not _check(next!=null and not is_instance_valid(app.lab),"saved layout returns before launch"):return
+		next.pressed.emit();await _frames()
+	var lab: PitchBatLab=app.lab
+	if not _check(is_instance_valid(lab) and lab._match_state!=null,"native managed field"):return
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay():break
+		await get_tree().physics_frame
+	if not _check(not lab._match_presentation_director.blocks_gameplay(),"intro returns control"):return
+	for requested: Vector2i in [Vector2i(1280,720)]:
+		root.size=requested;await _frames()
+		if not _check(_inside(lab._scorebug,root),"native scorebug in viewport"):return
+		if await _render_frame("field")==null:return
+	print("MAC_QA_UI_CAPTURE_PASS home=true draft=true lineup=true field=true")
+	get_tree().quit()

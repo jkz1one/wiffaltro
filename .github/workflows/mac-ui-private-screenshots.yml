@@ -1,0 +1,171 @@
+name: Mac Career UI private screenshots
+
+on:
+  push:
+    branches: [backup/recovered-r6-source-20261116]
+    paths:
+      - .github/workflows/mac-ui-private-screenshots.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiffaltro-mac-ui-private-screenshots
+  cancel-in-progress: true
+
+jobs:
+  native-pictures:
+    if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116' && github.event_name == 'push' && github.event.before == 'b7b1a9688ebb6303905b294bc3c65fc680e695fa'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Generate a separate Mac QA package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          proof="$RUNNER_TEMP/wiffaltro-native-ui-pictures-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$proof"
+          if [[ "$(/usr/bin/stat -f %Su /dev/console)" != "$(id -un)" ]]; then
+            echo "MAC_QA_UI_NO_GRAPHICAL_LOGIN"
+            exit 1
+          fi
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          git init -q "$w/source"
+          cd "$w/source"
+          git remote add origin https://github.com/jkz1one/wiffaltro.git
+          git fetch --no-tags --depth 2 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_macos.universal.zip -o "$w/godot.zip"
+          echo "30630f3e9b11e10b35c1f90ba8814185dcec43fae1a48345159be7552c64bfe8  $w/godot.zip" | shasum -a 256 -c -
+          ditto -x -k "$w/godot.zip" "$w"
+          godot="$w/Godot.app/Contents/MacOS/Godot"
+          curl --fail --silent --show-error --location --retry 2 --max-time 240 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_export_templates.tpz -o "$w/templates.tpz"
+          boot=tools/successor_career_mac_bootstrap.gd.txt
+          # Only the disposable package gets a test driver, after the real
+          # bootstrap admits the owner. Worker/refusal paths stay identical.
+          python3 -B - "$boot" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          boot = Path(sys.argv[1])
+          original = boot.read_bytes()
+          tail = b"\nfunc _launch() -> void:\n"
+          assert original.count(tail) == 1
+          driver = Path("tools/qa/macos_ui_pictures/driver.gd.txt").read_bytes()
+          boot.write_bytes(original.split(tail)[0] + b"\n" + driver)
+          PYTHON
+          git add -- "$boot"
+          git -c user.name='Wiffaltro ephemeral QA' -c user.email='qa@example.invalid' commit -q -m 'Local disposable Mac UI screenshot capture'
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = "$boot"
+          python3 -B tools/build_successor_engineering_macos.py --career-preflight \
+            --mac-editor-archive "$w/godot.zip" --templates "$w/templates.tpz" --output "$w/preflight" || {
+              if [[ -s "$w/preflight/pack-audit.log" ]]; then
+                grep -E 'MAC PACKAGE AUDIT:|SCRIPT ERROR:|Parse Error:|Compile Error:' "$w/preflight/pack-audit.log" | head -20 || true
+              fi
+              exit 1
+            }
+          python3 -B tools/stage_successor_career_macos.py --adhoc-local-qa --godot "$godot" \
+            --preflight "$w/preflight" --output "$w/staged"
+          app="$w/staged/WiffaltroMacCareerQualification.app"
+          exe_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          exe="$app/Contents/MacOS/$exe_name"
+          profile="$HOME/Library/Application Support/WiffaltroCareerMac-v1"
+          test ! -e "$profile" && test ! -L "$profile"
+          mkdir -m 700 "$profile"
+          printf 'disposable github mac runner\n' > "$profile/qa-mac-ephemeral-runner"
+          cc -std=c17 -Wall -Wextra -Werror -pedantic -Wconversion -O2 \
+            tools/qa/career_record_lease/macos_observe_owner.c -o "$w/owner"
+          stop_qa() {
+            local pid
+            if pid=$("$w/owner" "$profile" "$exe") && [[ "$pid" =~ ^[0-9]+$ ]]; then
+              kill -TERM "$pid" || true
+            fi
+            rm -rf "$w"
+          }
+          trap stop_qa EXIT
+          # Godot logging can contain NUL bytes; parse the generated QA log as text.
+          export LC_ALL=C
+          log="$w/native-ui.log"
+          test ! -e "$log"
+          /usr/bin/open -n "$app" --args --verbose --resolution 1280x720 --log-file "$log"
+          started=$SECONDS
+          emitted=0
+          while (( SECONDS - started < 720 )); do
+            if [[ -s "$log" ]]; then
+              count=$(grep -acE '^MAC_QA_(UI|RENDER)_' "$log" || true)
+              if (( count > emitted )); then
+                grep -aE '^MAC_QA_(UI|RENDER)_' "$log" | tail -n "$((count - emitted))"
+                emitted=$count
+              fi
+              if grep -aq '^MAC_QA_UI_FAIL ' "$log"; then exit 1; fi
+              if grep -aq '^MAC_QA_UI_CAPTURE_PASS ' "$log" && ! "$w/owner" "$profile" "$exe" >/dev/null; then
+                test "$(grep -ac '^MAC_QA_RENDER_FRAME ' "$log")" -eq 4
+                grep -aq '^MAC_QA_UI_LINEUP_SAVE exact_reorder=true' "$log"
+                # Archive exactly the four native viewport PNGs, never the
+                # owner directory, saves, log files, executable or any keys.
+                python3 -B - "$profile/qa-mac-ui-captures" "$w/screens.zip" "$log" <<'PYTHON'
+          from pathlib import Path
+          import hashlib, re, stat, struct, sys, zipfile
+          root, target, log = map(Path, sys.argv[1:])
+          names = ["home", "draft", "lineup", "field"]
+          assert root.is_dir() and not root.is_symlink()
+          assert sorted(p.name for p in root.iterdir()) == sorted(n+".png" for n in names)
+          text=log.read_bytes().decode("utf-8", "replace").replace("\x00","")
+          with zipfile.ZipFile(target,"x",compression=zipfile.ZIP_DEFLATED) as out:
+              for n in names:
+                  path=root/(n+".png")
+                  assert not path.is_symlink() and stat.S_ISREG(path.stat().st_mode)
+                  assert 1024 < path.stat().st_size < 10_000_000
+                  data=path.read_bytes()
+                  assert data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16]==b"IHDR"
+                  width,height=struct.unpack(">II",data[16:24])
+                  digest=hashlib.sha256(data).hexdigest()
+                  assert re.search(r"(?m)^MAC_QA_RENDER_FRAME "+n+r" "+str(width)+"x"+str(height)+r" sampled_colors=\d+ sha256="+digest+r"$", text)
+                  assert 640<=width<=2560 and 360<=height<=1440
+                  out.writestr(n+".png",data)
+          with zipfile.ZipFile(target) as z:
+              assert sorted(z.namelist())==sorted(n+".png" for n in names) and z.testzip() is None
+          print("MAC_UI_PICTURES_EXACT_FOUR_PASS",target.stat().st_size,hashlib.sha256(target.read_bytes()).hexdigest())
+          PYTHON
+                curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+                  https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-darwin-arm64.tar.gz -o "$w/age.tar.gz"
+                echo "01120ea2cbf0463d4c6bd767f99f3271bbed1cdc8a9aa718a76ba1fe4f01998b  $w/age.tar.gz" | shasum -a 256 -c -
+                tar -xzf "$w/age.tar.gz" -C "$w" age/age
+                ciphertext="$RUNNER_TEMP/Wiffaltro-ui-pictures.zip.age"
+                test ! -e "$ciphertext" && test ! -L "$ciphertext"
+                "$w/age/age" -r age1flpcjxr5n0cl9ruje0qy9z3ylmvxf7axjehkydvrsnnhjqzumaaquvrx3a -o "$ciphertext" "$w/screens.zip"
+                test -s "$ciphertext"
+                head -n 1 "$ciphertext" | grep -Fx 'age-encryption.org/v1'
+                shasum -a 256 "$ciphertext"
+                echo "MAC_UI_PICTURES_CIPHERTEXT_PASS"
+                printf '%s\n' "$GITHUB_SHA" > "$proof"
+                exit 0
+              fi
+            fi
+            sleep 1
+          done
+          if [[ -s "$log" ]]; then
+            grep -aE '^(ERROR:|SCRIPT ERROR:|MAC_QA_(UI|RENDER)_)' "$log" | tail -25 || true
+          fi
+          exit 1
+      - name: Require native UI proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/wiffaltro-native-ui-pictures-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -f "$proof"
+          test "$(cat "$proof")" = "$GITHUB_SHA"
+      - name: Retain the approved encrypted screenshots for one day
+        if: github.event_name == 'push' && github.event.before == 'b7b1a9688ebb6303905b294bc3c65fc680e695fa'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Wiffaltro-private-ui-screenshots-age
+          path: ${{ runner.temp }}/Wiffaltro-ui-pictures.zip.age
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
