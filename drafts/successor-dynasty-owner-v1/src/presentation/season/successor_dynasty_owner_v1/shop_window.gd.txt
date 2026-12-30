@@ -75,7 +75,74 @@ func _refresh() -> void:
 			var explanation: Label=_label(rule)
 			_body.move_child(explanation,0)
 	if generation == _quote_generation:
+		if _starter_shop_style() and app.get("retained")==null:
+			_render_wallet_header(app.season.build.view())
+			_heading.text="CLUBHOUSE SHOP  /  VISIT %d"%int(app.season.build.view().shop.number)
+			_balance.text="%d SEASON CASH"%app.season.build.cash()
+			_arrange_starter_offers()
 		_clear_quote_scope()
+
+
+# Presentation only: retain the existing guarded commands and quote nodes.
+var _starter_offers: GridContainer
+func _starter_shop_style() -> bool:
+	return app!=null and app.starter_player() and not _scramble_style
+
+func _install_starter_shop_chrome() -> void:
+	_heading.add_theme_font_size_override("font_size",24)
+	var wallet: Control=_balance.get_parent()
+	var header: Control=wallet.get_parent()
+	var card:=PanelContainer.new()
+	card.name="ShopWallet"
+	card.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,8))
+	header.add_child(card)
+	wallet.reparent(card)
+	_balance.add_theme_font_size_override("font_size",22)
+	_balance.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+	# Keep the exact net Cash outside the long effect/receipt scroll, with
+	# Cancel still the default focus and both existing modal actions intact.
+	var layout:=VBoxContainer.new()
+	layout.name="ShopReview"
+	layout.add_theme_constant_override("separation",8)
+	_confirm.add_child(layout)
+	var receipt:=PanelContainer.new()
+	receipt.add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,8))
+	layout.add_child(receipt)
+	_review_summary=SeasonPlayerCard.line(receipt,"")
+	_review_summary.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	_review_summary.add_theme_font_size_override("font_size",18)
+	_review_summary.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+	_review_scroll.reparent(layout)
+	_review_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	_confirm.get_ok_button().text="CONFIRM & SAVE"
+	ClubhouseTheme.primary(_confirm.get_ok_button())
+	size_changed.connect(_layout_starter_offers)
+	_layout_starter_offers()
+
+func _arrange_starter_offers() -> void:
+	# Only full offer panels are moved. All prices, item effects, availability
+	# and exact action bindings remain the original controls.
+	var offers: Array[Control]=[]
+	for child: Node in _body.get_children():
+		if child is PanelContainer and child.has_meta("shop_offer"): offers.append(child)
+	if offers.is_empty(): return
+	var index:=offers[0].get_index()
+	_starter_offers=GridContainer.new()
+	_starter_offers.name="ShopOffers"
+	_starter_offers.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_starter_offers.add_theme_constant_override("h_separation",10)
+	_starter_offers.add_theme_constant_override("v_separation",10)
+	_body.add_child(_starter_offers)
+	_body.move_child(_starter_offers,index)
+	for offer: Control in offers:
+		offer.reparent(_starter_offers)
+		offer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_style_existing_sealed_pack()
+	_layout_starter_offers()
+
+func _layout_starter_offers() -> void:
+	if is_instance_valid(_starter_offers):
+		_starter_offers.columns=2 if size.x>=1000 else 1
 
 
 func _quote_scope_matches() -> bool:
@@ -113,6 +180,7 @@ const ManagedLoadout = preload("loadout_ui.gd")
 func _ready() -> void:
 	_bind_origin()
 	super._ready()
+	if _starter_shop_style(): _install_starter_shop_chrome()
 	if _base_archive_marked():
 		if _confirm.confirmed.is_connected(_commit): _confirm.confirmed.disconnect(_commit)
 		_confirm.confirmed.connect(_base_archive_confirm_signal)
@@ -148,6 +216,7 @@ func _origin_matches() -> bool:
 		and (_installed_d1_marked() if _origin_owner==null else _origin_owner.get("session")==_origin_session) \
 		and app.get("saved_bytes")==_origin_bytes
 func _clear() -> void:
+	_starter_offers=null
 	_view_generation+=1
 	_base_archive_cancel_quote()
 	super._clear()
@@ -171,7 +240,7 @@ func _preview(command: Dictionary,description: String) -> void:
 	if _mixed_career() and not Mixed.SHOP_OPS.has(str(command.get("op",""))): return
 	if _base_archive_marked() and _base_archive_action==null: return
 	super._preview(command,description)
-	if _scramble_style and _confirm.visible and not _pending.is_empty() and ClubCareer.same(_pending,command):
+	if (_scramble_style or _starter_shop_style()) and _confirm.visible and not _pending.is_empty() and ClubCareer.same(_pending,command):
 		# Read the same bound, current quote; no commit or save is triggered.
 		var quote: Dictionary=app.season.build.preview(_pending)
 		if quote.get("ok",false): _update_review_cash(quote)

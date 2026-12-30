@@ -1,0 +1,104 @@
+extends Node
+## Controlled actual Shop controls; synthetic funding, no installed save or rendered pixels.
+var failures:=0
+const SuccessorApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const SuccessorShop=preload("res://src/presentation/season/successor_dynasty_owner_v1/shop_window.gd")
+const CatalogContext=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+class StarterApp extends "res://src/presentation/season/successor_dynasty_owner_v1/app.gd":
+	func starter_player()->bool:return true
+const SuccessorItems=preload("res://src/gameplay/season/successor_league_general_v2/progression.gd")
+
+func need(ok: bool,label: String) -> void:
+	if not ok:
+		failures+=1
+		printerr("STARTER_SHOP_STYLE_FAIL ",label)
+
+func _ready() -> void:
+	call_deferred("exercise")
+
+func _frames() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+func _command(build: SeasonBuild,op: String,extra: Dictionary={}) -> Dictionary:
+	var result: Dictionary={"id":"style-probe:%d"%build.revision(),"rev":build.revision(),"op":op}
+	result.merge(extra)
+	return result
+
+func _button(root: Node,prefix: String) -> Button:
+	for node: Node in root.find_children("*","Button",true,false):
+		if node is Button and node.text.begins_with(prefix) and not node.disabled: return node
+	return null
+
+# Headless controls can prove bounds and focus ownership, not native pixels.
+func _compact_review(window: SeasonShopWindow,phase: String) -> void:
+	var dialog:=window._confirm
+	# Godot reports a zero-sized desktop under the headless driver and
+	# popup_centered clamps there to its 200 px fallback. Test the actual
+	# controls at the requested client size; native popup bounds remain open.
+	if DisplayServer.screen_get_size()==Vector2i.ZERO:
+		var requested:=Vector2i(window.size.x-32,window.size.y-48)
+		dialog.size=requested
+		await _frames()
+		dialog.size=requested
+		await _frames()
+	var receipt:=window._review_summary
+	var ok:=dialog.get_ok_button()
+	var cancel:=dialog.get_cancel_button()
+	var bounds:=Rect2(Vector2.ZERO,Vector2(dialog.size))
+	need(window.size==Vector2i(700,400) and dialog.size.x<=window.size.x and dialog.size.y<=window.size.y,phase+" compact modal fits shop")
+	var fixed: Array[Control]=[receipt,ok,cancel]
+	for control: Control in fixed:
+		need(control.is_visible_in_tree() and control.size.x>0 and control.size.y>0 and bounds.encloses(control.get_global_rect()),phase+" fixed control inside modal")
+	need(not receipt.get_global_rect().intersects(ok.get_global_rect()) and not receipt.get_global_rect().intersects(cancel.get_global_rect()) and not ok.get_global_rect().intersects(cancel.get_global_rect()),phase+" receipt and actions separate")
+	need(dialog.gui_get_focus_owner()==cancel,phase+" Cancel owns default focus")
+	var before: Array[Rect2]=[receipt.get_global_rect(),ok.get_global_rect(),cancel.get_global_rect()]
+	var bar:=window._review_scroll.get_v_scroll_bar()
+	window._review_scroll.scroll_vertical=int(maxf(0.0,bar.max_value-bar.page))
+	await _frames()
+	for i: int in range(fixed.size()):
+		need(fixed[i].get_global_rect()==before[i] and fixed[i].is_visible_in_tree(),phase+" fixed controls remain during scroll")
+	print("STARTER_SHOP_COMPACT ",phase," dialog=",dialog.size," visible_receipt=",receipt.get_global_rect()," actions=",ok.get_global_rect(),"/",cancel.get_global_rect()," scroll=",window._review_scroll.scroll_vertical)
+
+func exercise() -> void:
+	get_tree().root.size=Vector2i(1280,720)
+	await _frames()
+	need(CatalogContext.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","unchanged gameplay identity")
+	var owner: RefCounted=Store.Owner.create_ordinary(443,"standard")
+	if owner==null: need(false,"actual ordinary owner");get_tree().quit(1);return
+	for i: int in range(4): need(owner.session.choose_player(owner.session.offers()[0]),"real draft choice")
+	var app:=StarterApp.new()
+	app.career_owner=owner;app.season=owner.session
+	var drafted: SeasonBuild=app.season.build
+	var build:=SeasonBuild.new(4,drafted._initial_roster,drafted._pool,drafted._blocked)
+	print("STARTER_SHOP_FIXTURE_FORMAT ",build._format," roster=",build.roster().size())
+	if not build.commit(_command(build,"reward",{"game":0,"win":true})).get("ok",false) or not build.commit(_command(build,"open")).get("ok",false):
+		need(false,"controlled synthetic shop funding: "+build.last_error);app.free();get_tree().quit(1);return
+	app.season.build=build
+	print("STARTER_SHOP_SYNTHETIC_WALLET ",build.cash())
+	var window:=SuccessorShop.new();window.app=app
+	app.menu=SeasonMenu.new();add_child(app.menu);app.menu.add_child(window)
+	window.popup_centered();await _frames()
+	window.size=Vector2i(1000,650);await _frames()
+	var grid: GridContainer=window.find_child("ShopOffers",true,false)
+	need(grid!=null and grid.columns==2 and grid.get_child_count()==build.view().shop.offers.size(),"actual offer panels grouped normal")
+	need(window._balance.text=="%d SEASON CASH"%build.cash() and window.find_child("ShopWallet",true,false)!=null,"sticky real wallet")
+	window.size=Vector2i(700,400);await _frames()
+	need(grid!=null and grid.columns==1 and grid.get_global_rect().end.x<=window.size.x,"compact offers no overflow")
+	var snapshot:=build.to_data()
+	var pack:=_button(window._body,"Open fixed development pack")
+	if pack==null: need(false,"actual legal pack quote");window.queue_free();await _frames();app.free();get_tree().quit(1);return
+	var quote: Dictionary=pack.get_meta("shop_quote")
+	var command: Dictionary=pack.get_meta("shop_command")
+	var before:=build.cash()
+	pack.pressed.emit();await _frames()
+	need(window._confirm.visible and window._pending==command and window._review_summary.visible and not window._review_scroll.is_ancestor_of(window._review_summary),"exact pending quote and fixed summary")
+	need(window._review_summary.text.contains("%d → %d"%[before,int(quote.after.wallet.cash)]) and window._review_summary.text.contains("COST %d"%build.pack_price()),"exact cash cost and balance")
+	await _compact_review(window,"ordinary pack")
+	window._confirm.canceled.emit();window._confirm.hide();await _frames()
+	need(window._pending.is_empty() and build.to_data()==snapshot,"cancel no purchase")
+	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
+	window.queue_free();await _frames();app.menu.queue_free();await _frames();app.free()
+	print("STARTER_SHOP_CONTROLLED failures=",failures," visual_render=false installed_writer=false")
+	get_tree().quit(0 if failures==0 else 1)
