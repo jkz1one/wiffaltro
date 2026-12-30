@@ -60,7 +60,11 @@ func exercise() -> void:
 			if child.text=="NEW STANDARD BASE CAREER": action=child; break
 		need(action!=null and not action.disabled and action.get_theme_stylebox("focus").border_color==ClubhouseTheme.INK,
 			"selected new career is primary")
-		need(action.get_global_rect().end.y<=size.y+1,"fresh start action is visible in both requested sizes")
+		var board: GridContainer=menu.find_child("CareerStartBoard",true,false)
+		need(board!=null and board.columns==(2 if size.x>=920 else 1) and board.get_global_rect().end.x<=size.x+1,"fresh board responsive without overflow")
+		var scroll: ScrollContainer=menu._body.get_parent()
+		print("CLUBHOUSE_HOME_BOARD size=",size," board=",board.get_global_rect() if board!=null else Rect2()," scroll=",scroll.get_global_rect()," action=",action.get_global_rect() if action!=null else Rect2())
+		need(action!=null and scroll.get_global_rect().encloses(action.get_global_rect()),"fresh start action is inside its unscrolled viewport")
 		menu._toggle_league_directory()
 		await get_tree().process_frame
 		await get_tree().process_frame

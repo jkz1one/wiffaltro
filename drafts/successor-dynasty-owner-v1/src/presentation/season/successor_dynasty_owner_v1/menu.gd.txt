@@ -29,6 +29,34 @@ class PlayerResponsiveGrid extends GridContainer:
 		if columns!=count:columns=count
 
 
+# Original clubhouse mark, drawn with native vectors. It is decorative only
+# and never acquires focus or covers a control.
+class CareerMark extends Control:
+	func _ready()->void:
+		mouse_filter=Control.MOUSE_FILTER_IGNORE
+		resized.connect(queue_redraw)
+	func _draw()->void:
+		var radius: float=minf(size.x,size.y)*0.29
+		var center:=size*0.5
+		var gold: Color=ClubhouseTheme.GOLD
+		var ink: Color=ClubhouseTheme.INK
+		draw_arc(center,radius*1.35,-PI*0.85,PI*0.50,48,gold,2.0,true)
+		draw_arc(center,radius*1.48,PI*0.20,PI*0.82,32,gold,1.0,true)
+		draw_circle(center+Vector2(3,5),radius,ink,true,-1,true)
+		draw_circle(center,radius,ClubhouseTheme.PAPER,true,-1,true)
+		# Three rounded oblong perforations identify a plastic wiffle ball.
+		draw_set_transform(center,-0.53)
+		for offset: float in [-0.48,0.0,0.48]:
+			var x: float=offset*radius
+			var y: float=-0.20*radius+absf(offset)*0.20*radius
+			var half: float=(0.30-absf(offset)*0.13)*radius
+			var cap: float=0.095*radius
+			draw_rect(Rect2(Vector2(x-cap,y-half),Vector2(cap*2,half*2)),ink)
+			draw_circle(Vector2(x,y-half),cap,ink,true,-1,true)
+			draw_circle(Vector2(x,y+half),cap,ink,true,-1,true)
+		draw_set_transform(Vector2.ZERO)
+
+
 func _process(_delta: float) -> void:
 	if not is_instance_valid(_round_progress) or not is_visible_in_tree(): return
 	var now: int=Time.get_ticks_msec()
@@ -72,7 +100,8 @@ static func _round_two_pitch_label(id: String) -> String:
 	return pitch.display_name if pitch!=null else id
 
 func render() -> void:
-	_screen("home","WIFFALTRO","YOUR CLUB. YOUR SEASON.")
+	var drafting: bool=app.starter_player() and app.season!=null and app.season.phase==SeasonState.Phase.DRAFT
+	_screen("home","DRAFT ROOM" if drafting else "WIFFALTRO","Choose your four-player roster." if drafting else "YOUR CLUB. YOUR SEASON.")
 	if app.retained == null:
 		_bound_button(_footer,"QUIT GAME",Callable(app,"_request_quit"))
 	# The base header already carries the current notice; do not repeat it.
@@ -104,7 +133,20 @@ func render() -> void:
 	if app.season == null:
 		if app.starter_player():
 			var occupied: bool=Store.occupied()
-			var hero:=SeasonPlayerCard.panel(_body,true)
+			# A real saved career stays the single resume action. Fresh entry
+			# puts the title card and starter routes beside each other only
+			# when the actual window has enough width.
+			var entry_parent: Node=_body
+			if not occupied:
+				var board:=PlayerResponsiveGrid.new()
+				board.name="CareerStartBoard"
+				board.two_at=920
+				board.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+				board.add_theme_constant_override("h_separation",18)
+				board.add_theme_constant_override("v_separation",12)
+				_body.add_child(board)
+				entry_parent=board
+			var hero:=SeasonPlayerCard.panel(entry_parent,true)
 			hero.get_parent().name="CareerEntry"
 			if occupied:
 				_league_card_label(hero,"YOUR SAVED CAREER",26,ClubhouseTheme.PAPER)
@@ -123,23 +165,50 @@ func render() -> void:
 				_bound_button(_body,"HIDE LEAGUE PROGRESSION" if _league_directory_open else "VIEW LEAGUE PROGRESSION",Callable(self,"_toggle_league_directory"))
 				if _league_directory_open: _earned_leagues(false)
 			else:
-				_league_card_label(hero,"START A CAREER",26,ClubhouseTheme.PAPER)
-				_league_card_label(hero,"Draft four players, build your club, and play for the title.",18,ClubhouseTheme.MUTED)
+				hero.get_parent().add_theme_stylebox_override("panel",ClubhouseTheme.surface(true,12))
+				hero.add_theme_constant_override("separation",6)
+				var headline:=HBoxContainer.new()
+				headline.add_theme_constant_override("separation",12)
+				hero.add_child(headline)
+				var text:=VBoxContainer.new()
+				text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+				text.add_theme_constant_override("separation",6)
+				headline.add_child(text)
+				_league_card_label(text,"CAREER  /  BASE",14,ClubhouseTheme.GOLD)
+				_league_card_label(text,"BUILD YOUR CLUB.",34,ClubhouseTheme.PAPER)
+				_league_card_label(text,"Draft four players. Play for the title.",18,ClubhouseTheme.MUTED)
+				var mark:=CareerMark.new()
+				mark.custom_minimum_size=Vector2(84,84)
+				headline.add_child(mark)
 				# The existing policy and selected league remain the only authority.
+				var spacer:=Control.new()
+				spacer.size_flags_vertical=Control.SIZE_EXPAND_FILL
+				hero.add_child(spacer)
 				var new_button:=_bound_button(hero,"NEW "+app.selected_league.to_upper()+" BASE CAREER",Callable(app,"create_fresh"))
+				new_button.custom_minimum_size.y=48
 				ClubhouseTheme.primary(new_button)
 				new_button.disabled=app.league_entry_state(app.selected_league)!="playable"
-				var starters:=HBoxContainer.new()
+				var routes:=VBoxContainer.new()
+				routes.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+				routes.add_theme_constant_override("separation",8)
+				entry_parent.add_child(routes)
+				_league_card_label(routes,"CHOOSE YOUR STARTER LEAGUE",14,ClubhouseTheme.GOLD)
+				var starters:=VBoxContainer.new()
 				starters.name="StarterLeagues"
 				starters.add_theme_constant_override("separation",8)
-				_body.add_child(starters)
+				routes.add_child(starters)
 				for league: String in ["standard","dugout"]:
 					if app.league_entry_state(league)!="playable": continue
 					var card:=SeasonPlayerCard.panel(starters,app.selected_league==league)
 					card.get_parent().set_meta("league",league)
-					_league_card_label(card,league.to_upper(),20,ClubhouseTheme.PAPER)
+					card.get_parent().add_theme_stylebox_override("panel",ClubhouseTheme.surface(app.selected_league==league,12))
+					card.add_theme_constant_override("separation",4)
+					_league_card_label(card,league.to_upper(),22,ClubhouseTheme.PAPER)
+					var goal: String="Win the title to unlock Sponsorship." if league=="standard" else "Win the title to unlock Equipment."
+					_league_card_label(card,goal,14,ClubhouseTheme.MUTED)
 					var choice:=_bound_button(card,"SELECTED" if app.selected_league==league else "SELECT",
 						Callable(app,"select_league").bind(league))
+					choice.custom_minimum_size.y=38
 					choice.disabled=app.selected_league==league
 				_bound_button(_body,"HIDE LEAGUE PROGRESSION" if _league_directory_open else "VIEW LEAGUE PROGRESSION",Callable(self,"_toggle_league_directory"))
 				if _league_directory_open: _earned_leagues(true)

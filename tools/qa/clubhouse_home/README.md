@@ -20,3 +20,20 @@ focus style and disclosure: all nine league cards with five tier queries,
 correct selectable entries, collapse and no horizontal overflow. Original
 gameplay fingerprint c419abef... unchanged and no installed save created.
 Not a native rendered UI sign-off or a full UI pass.
+
+### Dec 30: matchday entry board
+
+Fresh Career uses a distinct title card with an original vector wiffle
+ball mark and two starter-route cards. The Standard/Sponsorship and
+Dugout/Equipment unlock descriptions derive from the authored title
+requirements. The normal window places the title card beside the routes;
+the compact window stacks them, keeping the primary action above the
+scroll fold. Unlocked directory, save recovery and all guarded actions
+remain unchanged. The actual draft header is now Draft Room.
+
+Controlled Forward probe passed exact gameplay fingerprint, 1280×720
+two-column and 700×400 one-column geometry, primary contained by the
+unscrolled viewport, and all original admission/disclosure checks with
+zero failures and no save. The separate native home workflow tests both
+rendered sizes, the real starter selections, nine-league disclosure and
+fresh draft via actual controls, without playing a game or uploading data.
