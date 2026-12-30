@@ -1,0 +1,65 @@
+# Wiffaltro Studio: developer handoff foundation
+
+## Product goal
+
+The owner should be able to finish, tune, test, and expand Wiffaltro without
+depending on direct source edits from an assistant for routine creative work.
+Godot remains the runtime, renderer, scene system, and export machinery. Studio
+is a game-specific authoring environment on that established engine, not a
+second simulation or a replacement rendering engine. The private December 30
+Mac playtest remains a separate, immutable candidate. A working development
+beta, a decent cohesive UI, safe creator tools and a repeatable export come
+before premium cinematic/audio polish, detailed character art, or final balance.
+
+### Invariants
+
+- The published game and Studio are separate entry points and save namespaces.
+  Studio does not install, load, patch, migrate, or write existing Career saves.
+- Use the real game definitions, physics, progression and validation. Do not
+  invent another version of the game, or make edits to one table silently
+  override another.
+- Preserve a stable authored ID and explicit source revision. Draft changes
+  are versioned and reversible; stale or invalid drafts are refused rather than
+  silently applied. A preview never grants earned access, wallet rewards, or a
+  real career result. Draft data is not a proof of save compatibility.
+- Publishing is deliberate: inspect a content diff, validate references and
+  rules, generate a reviewed source change, run tests, checkpoint remote
+  source, build a separate playtest, and retain the previous release. Historical
+  save readers and content signatures remain authoritative for their version.
+- A tool must be usable without touching code. Avoid a sprawling generic
+  engine editor: start with a complete workflow for one domain; expand the
+  same document/preview/validation conventions to other domains.
+
+## Work sequence and acceptance
+
+| Stage | Actual capability to deliver | Completion evidence |
+|---|---|---|
+| S0: foundation | Separate project assembly from verified production source; real authored roster, detached rating documents, immutable revisions, shared match adapter. | Pinned Godot run reads all 48 progression players; change rating, preserve original resource and authored source; reject invalid/stale records; save and cold-reopen same draft and create detached preview; ordinary game storage denied. |
+| S1: usable player editor | Searchable roster, effective four ratings (not retired legacy Velocity/Break), hands, repertoire, editable name/appearance/attributes in later schema, undo/revert, named revision browser and live preview. | Mouse/keyboard edit, save/reopen, preview a real at-bat or exhibition that consumes the edited rating, return and compare; no live Career data writes. A runnable authoring build, not a headless test alone. |
+| S2: pitch, player and asset authoring | Pitch identity/repertoire, mastery and delivery, actual trajectory lab; imported/custom art and character metadata, geometry and expected asset references. | Change legal pitch, observe real physical flight and rating behavior, validate limits and unavailable references, restore prior values. Reuse existing Godot scene/asset tooling rather than invent modeling software. |
+| S3: content tables and venue authoring | Equipment, sponsors, reward economics, league/difficulty and progression parameters, Workshop catalog and stadium layouts. Map each actual authority and expose guardrails before making editable. | Preview and validate cost/reward, league transition conditions and legal layouts with isolated scenarios. Never award real titles or currency in editor. |
+| S4: test bench and release workflow | Start a disposable match/round, preview relevant league mode, inspect logs and ratings; save draft, diff, validate, produce versioned content patch, audit and export on existing pipeline. | Change authored data in a disposable branch, run targeted native regression, validate manifest/source signatures and unaffected original saves, create preview build and roll it back. |
+| S5: handoff | Installer/launch instructions, a concise creator guide and documented recovery/versioning workflow, source and content ownership. | Owner can make a representative player/pitch/league change, test, save, export and return to prior content without an assistant or touching original Career saves. |
+
+The working-beta checklist stays separate and must continue: unresolved
+progression/Workshop acceptance, a decent game UI and Mac playtest feedback.
+Do not trade away already implemented leagues, modes, equipment or Dynasty
+scope to get an editor sooner. Premium presentation is deferred, not removed.
+Editor authoring is not the same task as finishing progression.
+
+## S0 implementation boundary
+
+The first slice lives only in `tools/studio/`. It takes the actual assembled
+game (including Forward catalog overlay) and adds an isolated Studio project.
+The model reads `SeasonPlayerCatalog.profile` plus `ContentDB.get_player` —
+the original PlayerDefinition contact/power may not equal the effective
+Career starting ratings. It uses `ProgressionMatchAdapter.from_profile` to
+materialize a detached real match player; legacy Velocity and Break are not
+editable progression stats. The 48-player authored projection is distinct
+from league-generated Scramble or Dynasty transforms, and the edit document
+is not a complete gameplay fingerprint.
+
+Initial editable fields are the four authored base ratings only (1–10).
+Identity, handedness, repertoire, capacity and mastery are visible read-only.
+S0 is a foundation and probe, not a finished graphical editor, runtime
+integration, release patch or permission to modify an existing save.
