@@ -131,3 +131,17 @@ Actual control and shared-physics probe passed, including the compact minimum,
 cancel and discard return, and exact revision reopen. Existing roster editor
 and real field pitch input regression also passed. Native graphical judgment,
 style/mastery-aware field authoring, asset editing and publishing remain open.
+
+### S2 style/mastery-aware field practice
+
+Pitch Lab now uses the selected roster draft player's actual style, a
+practice mastery level and a handedness override for the chart and a
+disposable single-pitch match. The exact existing V7 materializer supplies
+mastery/style effects; the tuned authored velocity is scaled by its actual
+materialized/authored ratio, without duplicating the runtime formulas.
+Other edited fields are accepted only when unchanged by that materializer;
+an unexpected future transform is refused. Normal pitch input, real launch
+actor, selected pitcher, recipe, mastery, hand, and exact pace projection
+passed in the controlled field probe. Return preserves both documents and
+never grants a pitch or Career reward. These are testable creative controls,
+not a content publication or real-career balance pass.

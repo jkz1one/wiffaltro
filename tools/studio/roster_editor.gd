@@ -560,6 +560,8 @@ func _open_pitch_editor() -> void:
 	if is_instance_valid(_pitch_editor) or is_instance_valid(_lab) or not Roster.studio_storage_admitted():return
 	_shell.hide()
 	_pitch_editor=PitchEditor.new()
+	_pitch_editor.roster_draft=document.duplicate(true)
+	_pitch_editor.player_id=selected_id
 	_pitch_editor.return_requested.connect(_close_pitch_editor)
 	add_child(_pitch_editor)
 

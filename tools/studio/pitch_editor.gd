@@ -51,6 +51,14 @@ class TraceChart extends Control:
 			draw_polyline(points,ClubhouseTheme.MUTED if index==0 else ClubhouseTheme.GOLD,2.0 if index==0 else 3.0,true)
 
 var document: Dictionary={}
+var roster_draft: Dictionary={}
+var player_id: String=""
+var _player_style:=0
+var _player_name: String=""
+var _player_left:=false
+var _mastery: SpinBox
+var _lab: PitchBatLab
+var _test_field: Button
 var selected_id: String=""
 var _rows: Dictionary={}
 var _saved: String=""
@@ -74,6 +82,11 @@ func _ready()->void:
 	theme=ClubhouseTheme.create()
 	_rows=Tuning.catalog()
 	document=Tuning.new_document()
+	var player:=Roster.preview_player(roster_draft,player_id)
+	if player!=null:
+		_player_style=int(player.pitching_style)
+		_player_name=player.display_name
+		_player_left=player.throws==PlayerDefinition.Handedness.LEFT
 	_saved=Tuning.encode(document)
 	_build()
 	_refresh_picker()
@@ -119,9 +132,14 @@ func _build()->void:
 	var controls:=HBoxContainer.new();content.add_child(controls)
 	_undo=_button(controls,"Undo",_undo_edit)
 	_button(controls,"Revert pitch",_revert_pitch)
-	_left=CheckButton.new();_left.text="Left-handed";_left.toggled.connect(func(_value: bool)->void:_clear_comparison())
+	_left=CheckButton.new();_left.text="Left-handed";_left.button_pressed=_player_left;_left.toggled.connect(func(_value: bool)->void:_clear_comparison())
 	controls.add_child(_left)
+	var context:=HBoxContainer.new();content.add_child(context)
+	_label(context,"Mastery / "+Tuning.Style.STYLE_NAMES[_player_style],16)
+	_mastery=SpinBox.new();_mastery.min_value=1;_mastery.max_value=SeasonDevelopment.PITCH_CAP;_mastery.step=1
+	_mastery.value_changed.connect(func(_value: float)->void:_clear_comparison());context.add_child(_mastery)
 	_compare=_button(content,"Compare real flight",_compare_flight);ClubhouseTheme.primary(_compare)
+	_test_field=_button(content,"Test pitch on field  /  "+_player_name,_open_field)
 	_comparison=_label(content,"Select Compare to run the shared flight solver.",14)
 	_chart=TraceChart.new();_chart.custom_minimum_size=Vector2(260,156);content.add_child(_chart)
 	var revision_row:=HBoxContainer.new();layout.add_child(revision_row)
@@ -184,6 +202,7 @@ func _refresh_fields()->void:
 			spin.set_value_no_signal(document.changes.get(selected_id,{}).get(field,base))
 			spin.tooltip_text="Authored: %s"%str(base)
 	_compare.disabled=not valid
+	_test_field.disabled=not valid or _player_name.is_empty()
 	_updating=previous
 	_refresh_status()
 
@@ -211,12 +230,12 @@ func _clear_comparison()->void:
 	_comparison.text="Draft or selection changed. Compare to refresh the real flight."
 
 func _compare_flight()->void:
-	var original:=Tuning.flight(Tuning.new_document(),selected_id,_left.button_pressed)
-	var edited:=Tuning.flight(document,selected_id,_left.button_pressed)
+	var original:=Tuning.styled_flight(Tuning.new_document(),selected_id,int(_mastery.value),_player_style,_left.button_pressed)
+	var edited:=Tuning.styled_flight(document,selected_id,int(_mastery.value),_player_style,_left.button_pressed)
 	if original.is_empty() or edited.is_empty():
 		_clear_comparison();_comparison.text="The solver did not cross the plate for this draft. Review the tuning.";return
 	_chart.show_traces(original.points,edited.points)
-	_comparison.text="GRAY authored %.3fs, %.1fm/s at plate  |  GOLD draft %.3fs, %.1fm/s at plate\nFixed center aim, seed 41. Nominal flight; command and stamina tune match behavior, not this chart."%[original.seconds,original.speed_mps,edited.seconds,edited.speed_mps]
+	_comparison.text="GRAY authored %.3fs, %.1fm/s at plate  |  GOLD draft %.3fs, %.1fm/s at plate\nSame player style and practice mastery; fixed center aim and seed 41. Command and stamina tune match behavior, not this chart."%[original.seconds,original.speed_mps,edited.seconds,edited.speed_mps]
 
 func _refresh_revisions()->void:
 	_revisions.clear();_revisions.add_item("Choose pitch revision")
@@ -241,7 +260,29 @@ func _open_saved()->void:
 	_apply(candidate);_saved=Tuning.encode(document);_refresh_status()
 	_message("Opened pitch revision. Undo restores the previous draft.")
 
+func _open_field()->void:
+	if is_instance_valid(_lab) or _test_field.disabled:return
+	var state:=Tuning.preview_exhibition(document,roster_draft,player_id,selected_id,int(_mastery.value),_left.button_pressed)
+	if state==null:_message("Could not create isolated field practice. Draft unchanged.");return
+	_shell.hide()
+	_lab=PitchBatLab.new()
+	_lab._configured_match=state;_lab._player_home=true;_lab._managed_match=true
+	_lab.menu_exit_requested.connect(_close_field)
+	_lab.match_return_requested.connect(_close_field)
+	add_child(_lab)
+	if _lab._match_state!=state:
+		_close_field();_message("Field practice could not start.");return
+	var overlay:=CanvasLayer.new();overlay.layer=20;_lab.add_child(overlay)
+	var back:=Button.new();back.text="Return to Pitch Lab";back.position=Vector2(12,12);back.theme=theme
+	back.pressed.connect(_close_field);overlay.add_child(back)
+
+func _close_field()->void:
+	if not is_instance_valid(_lab):return
+	remove_child(_lab);_lab.queue_free();_lab=null
+	_shell.show();_message("Returned from practice. Pitch and roster drafts retained.")
+
 func request_return()->void:
+	if is_instance_valid(_lab):_close_field();return
 	if _return_dialog.visible:return
 	if _dirty():_return_dialog.popup_centered(Vector2i(470,195))
 	else:return_requested.emit()

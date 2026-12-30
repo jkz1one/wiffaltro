@@ -3,6 +3,7 @@ extends RefCounted
 ## is shared; recipes and live Career identity never change here.
 const Provider=preload("res://src/gameplay/pitching/working_pitch_catalog_v7.gd")
 const Roster=preload("res://studio/roster_document.gd")
+const Style=preload("res://src/gameplay/pitching/successor_v7/pitch_style_materializer.gd")
 const SCHEMA="wiffaltro-studio-pitch-v1"
 const ROOT="user://studio_pitch_drafts"
 const MAX_BYTES=65536
@@ -78,8 +79,46 @@ static func preview_recipe(document: Variant,id: String) -> PitchDefinition:
 		recipe.set(field,candidate.changes[id][field])
 	return recipe
 
+# Reuse the exact live materializer rather than recreating its mastery/style
+# formulas. Of the eight fields, only pace is scaled by those authorities
+# today. Fail closed if a future materializer alters another edited field.
+static func materialized_recipe(document: Variant,id: String,level: int,style: int)->PitchDefinition:
+	var edited:=preview_recipe(document,id)
+	if edited==null:return null
+	var base: PitchDefinition=Provider.get_recipe(id)
+	var result: PitchDefinition=Style.materialize(id,level,style)
+	if base==null or result==null or base.nominal_velocity_mps<=0:return null
+	for field: String in FIELDS:
+		var authored: float=base.get(field)
+		var draft: float=edited.get(field)
+		if authored==draft:continue
+		if field=="nominal_velocity_mps":
+			result.nominal_velocity_mps=draft*(result.nominal_velocity_mps/authored)
+		elif float(result.get(field))==authored:
+			result.set(field,draft)
+		else:return null
+	return result
+
+static func preview_exhibition(pitch_draft: Variant,roster_draft: Variant,player_id: String,pitch_id: String,level: int,left_handed: bool)->MatchState:
+	var match_state:=Roster.exhibition(roster_draft,player_id)
+	if match_state==null:return null
+	var player: PlayerDefinition=match_state.home_team.current_pitcher().definition
+	var recipe:=materialized_recipe(pitch_draft,pitch_id,level,int(player.pitching_style))
+	if recipe==null:return null
+	# A deliberate single-pitch practice setup. The source roster and selected
+	# player's authored repertoire/hand/mastery are not modified.
+	player.starting_pitches=[recipe]
+	player.signature_pitch_index=0
+	player.throws=PlayerDefinition.Handedness.LEFT if left_handed else PlayerDefinition.Handedness.RIGHT
+	return match_state
+
 static func flight(document: Variant,id: String,left_handed: bool=false,seed_value: int=41) -> Dictionary:
-	var recipe:=preview_recipe(document,id)
+	return _flight(preview_recipe(document,id),left_handed,seed_value)
+
+static func styled_flight(document: Variant,id: String,level: int,style: int,left_handed: bool=false,seed_value: int=41)->Dictionary:
+	return _flight(materialized_recipe(document,id,level,style),left_handed,seed_value)
+
+static func _flight(recipe: PitchDefinition,left_handed: bool,seed_value: int)->Dictionary:
 	if recipe==null:return {}
 	var ball: BallSetupDefinition=ContentDB.get_ball_setup(&"ball_setup.fresh")
 	var target:=Vector3(0,1.05,0)
