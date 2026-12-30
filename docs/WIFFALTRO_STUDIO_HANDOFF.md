@@ -159,3 +159,14 @@ does not claim actual availability or earned eligibility, or evaluate sponsor
 performance effects. The original catalog is unchanged. Price revisions are
 content-addressed and isolated; Studio has no Career wallet or save access.
 Graphical price controls and later distinct rule/venue authorship remain.
+
+### S3 price creator controls
+
+Economy is a separate Studio page with all 60 actual Gear/Sponsor
+identities, category and name search, original effect text, and bounded
+integer price edits. The native disposable ledger compares original and
+proposed purchase cost, remaining Cash, receipt and allowed resale against
+a chosen hypothetical Base budget. A changed selection clears stale trial
+output. Undo/revert, immutable revision browsing, and guarded return retain
+the independent roster. This is controlled practice pricing, not a grant
+of actual Shop eligibility or editable production sponsor effects.

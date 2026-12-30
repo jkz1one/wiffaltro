@@ -2,6 +2,7 @@ extends Control
 ## Studio's own entry point. No SeasonApp, owner, shop or settlement callback.
 const Roster = preload("res://studio/roster_document.gd")
 const PitchEditor = preload("res://studio/pitch_editor.gd")
+const EconomyEditor = preload("res://studio/economy_editor.gd")
 
 var document: Dictionary
 var baseline: Dictionary
@@ -37,6 +38,7 @@ var _history: Array[Dictionary] = []
 var _shell: PanelContainer
 var _lab: PitchBatLab
 var _pitch_editor: Control
+var _economy_editor: Control
 var _draft_status: Label
 var _close_dialog: ConfirmationDialog
 var _prior_auto_quit := true
@@ -104,6 +106,7 @@ func _build() -> void:
 	main.add_child(header)
 	_label(header, "WIFFALTRO  /  STUDIO", 30)
 	_button(header, "Pitch Lab", _open_pitch_editor)
+	_button(header, "Economy", _open_economy_editor)
 	_draft_status = _label(main, "", 16)
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -253,6 +256,9 @@ func _update_draft_status() -> void:
 
 
 func _request_close() -> void:
+	if is_instance_valid(_economy_editor):
+		_economy_editor.request_return()
+		return
 	if is_instance_valid(_pitch_editor):
 		_pitch_editor.request_return()
 		return
@@ -557,7 +563,7 @@ func _open_saved() -> void:
 
 
 func _open_pitch_editor() -> void:
-	if is_instance_valid(_pitch_editor) or is_instance_valid(_lab) or not Roster.studio_storage_admitted():return
+	if is_instance_valid(_economy_editor) or is_instance_valid(_pitch_editor) or is_instance_valid(_lab) or not Roster.studio_storage_admitted():return
 	_shell.hide()
 	_pitch_editor=PitchEditor.new()
 	_pitch_editor.roster_draft=document.duplicate(true)
@@ -571,6 +577,19 @@ func _close_pitch_editor()->void:
 	_pitch_editor=null
 	_shell.show()
 	_message("Returned from Pitch Lab. Roster draft unchanged.")
+
+
+func _open_economy_editor()->void:
+	if is_instance_valid(_economy_editor) or is_instance_valid(_pitch_editor) or is_instance_valid(_lab) or not Roster.studio_storage_admitted():return
+	_shell.hide()
+	_economy_editor=EconomyEditor.new()
+	_economy_editor.return_requested.connect(_close_economy_editor)
+	add_child(_economy_editor)
+
+func _close_economy_editor()->void:
+	if not is_instance_valid(_economy_editor):return
+	_economy_editor.queue_free();_economy_editor=null
+	_shell.show();_message("Returned from Price Lab. Roster draft unchanged.")
 
 
 func _open_preview() -> void:
