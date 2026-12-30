@@ -1,0 +1,27 @@
+extends SceneTree
+## Deliberately run only on a disposable source-candidate assembly.
+func _initialize()->void:
+	call_deferred("_check")
+
+func _check()->void:
+	var args:=OS.get_cmdline_user_args()
+	if OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" or args.size()!=2:
+		printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: isolated candidate and original workspace required");quit(1);return
+	var candidate=JSON.parse_string(FileAccess.get_file_as_string(args[0]))
+	var prior=JSON.parse_string(FileAccess.get_file_as_string(args[1]))
+	var roster=load("res://studio/roster_document.gd")
+	var workspace=load("res://studio/workspace_document.gd")
+	var catalog=load("res://src/gameplay/season/season_player_catalog.gd")
+	if not candidate is Dictionary or candidate.target!="src/gameplay/season/season_player_catalog.gd" or FileAccess.get_sha256("res://"+candidate.target)!=candidate.after_sha256 or catalog.ids().size()!=48:
+		printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: actual patched source");quit(1);return
+	if workspace.validate(prior).size()!=0:
+		printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: stale workspace accepted");quit(1);return
+	var doc: Dictionary=roster.new_document()
+	for change: Dictionary in candidate.changes:
+		var player: PlayerDefinition=roster.preview_player(doc,change.id)
+		if player==null or catalog.profile(change.id).stats[change.field]!=change.after or player.get(change.field)!=change.after:
+			printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: actual detached player did not consume new value");quit(1);return
+	if FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"):
+		printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: Career write");quit(1);return
+	print("STUDIO_SOURCE_CANDIDATE_ASSEMBLED_PASS actual_roster=",catalog.ids().size()," changed_fields=",candidate.changes.size()," stale_workspace_refused=true")
+	quit()

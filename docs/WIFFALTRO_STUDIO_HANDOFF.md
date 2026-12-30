@@ -351,3 +351,35 @@ starter yard field and pitch tests remained passing. This is a cost and
 requirement workbench, not a completed all-asset placement or publishing
 feature. Individual specialized fixture-kit components still require
 their authoring tools.
+
+### First source-review compiler (not a publisher)
+
+Workspace now has **Export roster source review** and **Show source reviews**.
+The first supported compile domain is the four authored base ratings. An
+entire workspace with any unsupported names, repertoire, pitch, price, yard
+or league change is refused, never silently reduced to the supported subset.
+The export binds the full workspace revision, exact authoritative source
+path, prior and candidate SHA-256 hashes, before/after field changes and
+the proposed source text in one immutable review-only JSON in the Studio
+namespace. The existing source and game remain untouched. A changed or
+ambiguous source row is refused rather than rewritten approximately.
+
+A release integration must still verify that exact original source hash,
+validate every generated changed field in a separate assembly, review the
+gameplay identity and historical save-reading policy, regenerate only
+reviewed content manifests, audit and verify the recovery-branch checkpoint,
+and export a distinct playable candidate. Never automatically apply such
+a proposal to the installed game. Prior builds/saves remain available;
+publishing the other domains and a complete developer-operated release
+and rollback workflow remain separate work.
+
+Pinned Godot controlled evidence: actual Workspace control exported a
+single Bailey Quinn Contact change (2 to 10, test-only), refused the mixed
+five-domain draft without partial output, and left the original source bytes
+unchanged. The immutable source-review hash was checked; applying its exact
+one-row delta only to a fresh disposable assembled project imported without
+script errors. A separate process read the real catalog's 48 profiles and
+the actual detached player consumed the new Contact value, while the old
+workspace was correctly refused by the new authored identity. No Career
+file was created. This validates the first source-review compiler, not a
+published content version or a production-compatible save migration.

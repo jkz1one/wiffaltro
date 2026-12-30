@@ -1,6 +1,7 @@
 extends Control
 signal return_requested
 const Workspace=preload("res://studio/workspace_document.gd")
+const SourceCandidate=preload("res://studio/source_candidate.gd")
 const Roster=preload("res://studio/roster_document.gd")
 const Pitch=preload("res://studio/pitch_document.gd")
 const Economy=preload("res://studio/economy_document.gd")
@@ -59,6 +60,10 @@ func _build()->void:
 	var actions:=HBoxContainer.new();content.add_child(actions)
 	_button(actions,"Undo",_undo)
 	_preview=_button(actions,"Preview combined field",_open_field);ClubhouseTheme.primary(_preview)
+	var release:=HBoxContainer.new();content.add_child(release)
+	_button(release,"Export roster source review",_compile_source_review)
+	_button(release,"Show source reviews",_show_source_reviews)
+	_label(content,"Source review supports roster base ratings only. Mixed drafts are refused, never partially published.",14)
 	_label(content,"CHANGE REVIEW",18)
 	_diff=VBoxContainer.new();content.add_child(_diff)
 	var revisions:=HBoxContainer.new();layout.add_child(revisions)
@@ -191,6 +196,19 @@ func _import_path(path: String)->void:
 	var candidate:=Workspace.decode(content)
 	if candidate.is_empty():_notice.text="Not a compatible Studio workspace proposal.";return
 	_apply(candidate);_notice.text="Imported validated proposal. Save to retain it."
+
+func _compile_source_review()->void:
+	var candidate:=SourceCandidate.compile(document)
+	if not candidate.ok:_notice.text=candidate.error;return
+	var path:=SourceCandidate.save(document)
+	if path.is_empty():_notice.text="Source review refused; Workspace unchanged.";return
+	_notice.text="Saved source review "+path.get_file().get_basename().substr(0,12)+". Nothing was published."
+
+func _show_source_reviews()->void:
+	if not Roster.studio_storage_admitted():return
+	var path:=ProjectSettings.globalize_path(SourceCandidate.ROOT)
+	if not DirAccess.dir_exists_absolute(path):_notice.text="Export a roster source review first.";return
+	if OS.shell_open(path)!=OK:_notice.text="Could not open source review folder."
 
 func _show_folder()->void:
 	if not Roster.studio_storage_admitted():return

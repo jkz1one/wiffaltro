@@ -4,6 +4,7 @@ const Roster=preload("res://studio/roster_document.gd")
 const Pitch=preload("res://studio/pitch_document.gd")
 const Economy=preload("res://studio/economy_document.gd")
 const Workspace=preload("res://studio/workspace_document.gd")
+const SourceCandidate=preload("res://studio/source_candidate.gd")
 const Venue=preload("res://studio/venue_document.gd")
 const League=preload("res://studio/league_document.gd")
 var failures:=0
@@ -29,12 +30,23 @@ func exercise()->void:
 	var ui: Variant=editor._workspace_editor
 	if ui==null:get_tree().quit(1);return
 	need(ui._shell.get_combined_minimum_size().x<=700 and ui._shell.get_combined_minimum_size().y<=400,"compact workspace minimum")
+	var real_before:=FileAccess.get_sha256(SourceCandidate.TARGET)
+	var review:=SourceCandidate.compile(ui.document)
+	need(review.ok and review.candidate.changes.size()==1 and review.candidate.before_sha256==real_before and review.candidate.after_sha256!=real_before,"actual roster source candidate")
+	ui._compile_source_review()
+	need("Saved source review" in ui._notice.text,"actual source review control")
+	var source_path:=SourceCandidate.save(ui.document)
+	need(not source_path.is_empty() and FileAccess.file_exists(source_path) and FileAccess.get_sha256(SourceCandidate.TARGET)==real_before,"immutable output, original source unchanged")
+	print("STUDIO_SOURCE_REVIEW ",source_path)
+
 	for domain: String in ["pitch","economy","venue","league"]:
 		var picker: OptionButton=ui._pickers[domain]
 		need(picker.item_count>=3,"actual saved component picker")
 		picker.select(2);picker.item_selected.emit(2)
 	need(Workspace.diff(ui.document).size()==10 and ui._diff.get_child_count()==10 and ui._dirty(),"combined actual visible diff")
 	var encoding:=Workspace.encode(ui.document)
+	ui._compile_source_review()
+	need("only supports roster base ratings" in ui._notice.text and SourceCandidate.save(ui.document).is_empty() and Workspace.encode(ui.document)==encoding,"mixed draft refused without partial compilation")
 	ui._preview.pressed.emit();await get_tree().process_frame;await get_tree().physics_frame
 	var field: PitchBatLab=ui._lab
 	need(is_instance_valid(field) and not ui._shell.visible,"actual combined detached field")
