@@ -36,3 +36,24 @@ The stock dense installed-light probe additionally passed 15,360 geometric
 tracking samples (zero outside/blocked), 2,420 open beam samples (zero unlit)
 and 13,208 actual pitch flight samples with unchanged day/night paths.
 Rendered contrast was not measured in headless mode.
+
+### Installed route handoff candidate
+
+The carried yard's layout version requires a matching paid ledger during
+normal home-field launch. The compact earned-Dynasty Workshop journal
+records these orders outside the generic ClubCareer asset history; the
+carried-season constructor deliberately preserves the prior Career assets.
+Using the unrelated generic ledger would therefore refuse the later home
+field. The candidate restores the selected order prefix only from the
+already-bound installed compact source and its hash-checked predecessor,
+validates the paid snapshot and matching ledger, and supplies it for one
+synchronous app/season/state/fixture/saved-byte-bound launch. No other
+field, save format, replay identity, ownership rule or price changes.
+
+The controlled probe now uses the new exact ledger helper and actual app
+handoff, checking altered order and wrong home refusal, no unbound access,
+away and changed-byte rejection, one-use consumption and the real full
+and stored-copy daylight pitch launches. Pinned Godot 4.6.3 Forward source
+assembly/import and all 1,246 reviewed pins passed unchanged. A genuine
+earned later-yard installed owner, paid home game and cold reopen are
+still required; no synthetic career entitlement was installed.

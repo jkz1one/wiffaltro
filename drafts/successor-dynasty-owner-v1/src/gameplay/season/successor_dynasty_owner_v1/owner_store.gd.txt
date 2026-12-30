@@ -162,6 +162,9 @@ static var _academy_d2_match: Dictionary={}
 static var _academy_d2_cpu: Dictionary={}
 static var _dugout_d4_verified_carried_basis: Dictionary={}
 static var _installed_dugout_d1_play: Dictionary={}
+# One synchronous opening, never persisted and never a substitute for a
+# verified predecessor or a paid ledger. Cleared before returning from open.
+static var _installed_dynasty_yard_opening: Dictionary={}
 static var _installed_dugout_d1_cpu: Dictionary={}
 static var _base_archive_source_pair: Dictionary = {}
 static var _base_archive_draft_pin: Dictionary = {}
@@ -26796,6 +26799,48 @@ static func _installed_active_dynasty_image(source: Dictionary) -> Dictionary:
 	if not source.dynasty_third.is_empty(): return source.dynasty_third.season
 	return source.dynasty_next.season if not source.dynasty_next.is_empty() else source.dynasty
 
+# The compact Workshop journal owns later-yard purchases separately from
+# ClubCareer._assets. Reconstitute the selected historical order prefix from
+# the already-bound compact source, rather than asking the unrelated generic
+# career asset ledger to claim ownership of the carried Workshop snapshot.
+static func _installed_earned_dynasty_yard_match_ledger(source: Dictionary,live: SeasonState,state: MatchState) -> ClubAssetLedger:
+	if source.is_empty() or live==null or state==null or live.pending_fixture().get("home")!=0 \
+			or not Owner.WorkshopApply._yard_home_shape(live.home_property): return null
+	var history: Array=source.get("dynasty_compact_history",[])
+	var record: Dictionary=source.get("dynasty_inherited_yard_placement",{})
+	var orders: Array=source.get("dynasty_inherited_yard_orders",[])
+	if history.is_empty() or not Codec.whole(record.get("count"),1,orders.size()): return null
+	var archived:=_earned_dynasty_archived_compact(history.back(),source.head)
+	if archived.is_empty(): return null
+	var wire:=_earned_dynasty_compact_wire(archived)
+	var previous:=Adapter.restore("dynasty",wire.season)
+	if not _earned_dynasty_close_boundary(previous) or not Codec.same(Adapter.capture("dynasty",previous),wire.season): return null
+	var first: SeasonState=_installed_dugout_d1_bound.get("dynasty")
+	if first==null: return null
+	var carrier:=_earned_dynasty_workshop_owner(wire.close,int(first.career.start_basis.genesis.genesis.seed),previous)
+	if carrier==null: return null
+	carrier.workshop_chair_purchase=source.get("dynasty_inherited_chair",{})
+	carrier.workshop_applied=source.get("dynasty_inherited_application",{})
+	return Owner.WorkshopApply.restore_yard_match_ledger(carrier,source.get("dynasty_inherited_extra",{}),
+		source.get("dynasty_inherited_sign",{}),source.get("dynasty_inherited_stored",{}),
+		source.get("dynasty_inherited_flag_site",{}),carrier.workshop_applied,
+		orders.slice(0,int(record.count)),record.placement,live.home_property,state.stadium)
+
+
+static func installed_dynasty_yard_opening_pending() -> bool:
+	return not _installed_dynasty_yard_opening.is_empty()
+
+
+static func take_installed_dynasty_yard_opening(app: Variant,state: MatchState,player_home: bool,season_game: bool) -> ClubAssetLedger:
+	var opening: Dictionary=_installed_dynasty_yard_opening
+	_installed_dynasty_yard_opening={}
+	if opening.is_empty() or not is_instance_valid(app) or not player_home or not season_game \
+			or opening.app.get_ref()!=app or opening.state!=state or opening.season!=app.season \
+			or opening.bytes!=app.saved_bytes or opening.fixture!=app._fixture_id \
+			or not StadiumLayoutSnapshot.matches(state.stadium,opening.ledger): return null
+	return opening.ledger
+
+
 static func _open_installed_earned_dynasty(app: Variant,source: Dictionary,expected: PackedByteArray) -> bool:
 	var carried: bool=not source.dynasty_next.is_empty()
 	var third: bool=not source.dynasty_third.is_empty()
@@ -26817,12 +26862,23 @@ static func _open_installed_earned_dynasty(app: Variant,source: Dictionary,expec
 	var field: FieldDefinition=SeasonState.field_for_fixture(fixture,live)
 	if state==null or field==null or not Codec.same(state.stadium,Owner.WorkshopApply.fixture(live,fixture)) \
 		or not state.sure_shot.enable_current_evidence(): return false
+	# No other fixture uses the Workshop paid-prefix handoff.
+	_installed_dynasty_yard_opening={}
+	var yard: ClubAssetLedger=null
+	if int(fixture.home)==0 and not state.stadium.is_empty() and Owner.WorkshopApply._yard_home_shape(live.home_property):
+		yard=_installed_earned_dynasty_yard_match_ledger(source,live,state)
+		if yard==null: return false
 	app.season=live
 	app._fixture_id=int(fixture.id)
 	app._result_recorded=false
 	app._result_saved=false
+	if yard!=null:
+		_installed_dynasty_yard_opening={"app":weakref(app),"bytes":expected.duplicate(),"season":live,
+			"state":state,"fixture":int(fixture.id),"ledger":yard}
 	app._open_match(state,int(fixture.home)==0,true,field.id)
+	_installed_dynasty_yard_opening={}
 	if not is_instance_valid(app.lab) or app.lab._match_state!=state or app.season!=live: return false
+	if yard!=null and (app.lab._stadium_ledger!=yard or not Codec.same(app.lab.get_meta("stadium_snapshot",{}),state.stadium)): return false
 	_installed_dugout_d1_play={"app":weakref(app),"bytes":expected.duplicate(),"season":live,"state":state,"lab":weakref(app.lab),
 		"field":field,"fixture":int(fixture.id),"dynasty":true}
 	return installed_earned_dynasty_match_bound(app)

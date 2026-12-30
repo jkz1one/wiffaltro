@@ -132,14 +132,8 @@ func run() -> void:
 	# A distinct controlled check of the actual restored Workshop geometry:
 	# mount the carried full and stored-copy snapshots through the production
 	# home-fixture projection and real PitchBatLab, without any Career owner.
-	var full_assets:=Purchase.yard_pole_ledger(later,extra,sign,{},orders)
-	var stored_assets:=Purchase.yard_pole_ledger(owner,extra,sign,{},orders)
-	if not must(full_assets!=null and stored_assets!=null
-			and ClubCareer.same(Apply._freeze_layout(full_assets,carried_snap.layout),carried_snap)
-			and ClubCareer.same(Apply._freeze_layout(stored_assets,stored_snapshot.layout),stored_snapshot),
-			"reconstructed controlled paid ledgers bind exact layouts"): return
-	if not await _mount_carried_yard(carried_snap,full_assets,4,1): return
-	if not await _mount_carried_yard(stored_snapshot,stored_assets,3,0): return
+	if not await _mount_carried_yard(later,extra,sign,base,orders,placed,carried_snap,4,1): return
+	if not await _mount_carried_yard(owner,extra,sign,base,orders,stored,stored_snapshot,3,0): return
 	if not must(ClubCareer.same(owner.workshop_applied,base)
 			and not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),
 			"no retroactive field change or installed write"): return
@@ -148,20 +142,48 @@ func run() -> void:
 	get_tree().quit(0)
 
 
-func _mount_carried_yard(snapshot: Dictionary, assets: ClubAssetLedger, pole_count: int, flag_count: int) -> bool:
+func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictionary,orders: Array,
+		record: Dictionary,snapshot: Dictionary,pole_count: int,flag_count: int) -> bool:
 	var synthetic := SeasonState.new()
 	synthetic.season_seed=7741
 	synthetic.home_property=snapshot.duplicate(true)
 	var fixture:= {"id":3,"away":1,"home":0,"neutral":false}
 	var mounted:=Apply.fixture(synthetic,fixture)
+	var assets:=Apply.restore_yard_match_ledger(carrier,extra,sign,{}, {},base,orders,record,snapshot,mounted)
+	var wrong_order:=orders.duplicate(true)
+	wrong_order[0].price+=1
+	if not must(assets!=null and Apply.restore_yard_match_ledger(carrier,extra,sign,{}, {},base,wrong_order,record,snapshot,mounted)==null
+			and Apply.restore_yard_match_ledger(carrier,extra,sign,{}, {},base,orders,record,{},mounted)==null,
+			"exact paid-prefix handoff refuses altered orders and home"): return false
 	if not must(StadiumLayoutSnapshot.valid(mounted)
 			and ClubCareer.same(mounted.layout,snapshot.layout)
 			and StadiumLayoutSnapshot.matches(mounted,assets),"exact controlled home-fixture projection and ledger"): return false
 	var state:=MatchLabSupport.create_match(PitchBatLab.DEBUG_PLAYER_ID,"Studio away","Studio home")
 	state.stadium=mounted
+	# Exercise the single-use app handoff without claiming an installed owner.
+	var app:=App.new()
+	app.season=synthetic;app._fixture_id=3;app.saved_bytes="CONTROLLED-QA".to_utf8_buffer()
+	var scope: Dictionary={"app":weakref(app),"bytes":app.saved_bytes.duplicate(),"season":synthetic,
+		"state":state,"fixture":3,"ledger":assets}
+	if not must(not Store.installed_dynasty_yard_opening_pending()
+			and Store.take_installed_dynasty_yard_opening(app,state,true,true)==null,"no unbound handoff"): return false
+	Store._installed_dynasty_yard_opening=scope.duplicate()
+	if not must(app._mounted_match_ledger(state,false,true)==null and not Store.installed_dynasty_yard_opening_pending(),
+			"away consumes and refuses scoped ledger"): return false
+	Store._installed_dynasty_yard_opening=scope.duplicate()
+	app.saved_bytes="WRONG-QA".to_utf8_buffer()
+	if not must(app._mounted_match_ledger(state,true,true)==null and not Store.installed_dynasty_yard_opening_pending(),
+			"changed source bytes refuse and clear handoff"): return false
+	app.saved_bytes=scope.bytes
+	Store._installed_dynasty_yard_opening=scope.duplicate()
+	var exact_assets:=app._mounted_match_ledger(state,true,true)
+	if not must(exact_assets==assets and not Store.installed_dynasty_yard_opening_pending()
+			and Store.take_installed_dynasty_yard_opening(app,state,true,true)==null,"exact scope consumed once"): return false
+	app.season=null
+	app.free()
 	var lab:=PitchBatLab.new()
 	lab._configured_match=state
-	lab._stadium_ledger=assets
+	lab._stadium_ledger=exact_assets
 	lab._player_home=true
 	lab._managed_match=true
 	add_child(lab)
