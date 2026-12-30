@@ -101,3 +101,18 @@ remains distinct. This is not a production content-publishing route, nor
 approval of changed character balance. Next: dedicated pitch authoring/lab,
 broader game content tables and validated export; retain the independent
 working-beta gates.
+
+### S2 first tuning model
+
+The separate Studio pitch document is bound to the exact authored Forward V7
+provider signature and 34 active conventional recipes. It preserves recipe IDs,
+delivery, acquisition, rarity, fictional shape, and the original live roster
+and Career data. The first eight bounded numeric fields include velocity,
+spin, perforation, instability, command/execution difficulty and stamina cost.
+An edited detached resource is fed to the existing aimed-flight solver, native
+flight integrator and crossing simulator; no alternate physics implementation.
+The immutable revisions use the separate Studio namespace and refuse stale,
+invalid, nonfinite and unsupported fields. The model is foundation only: a
+graphical tuning control and trajectory comparison, mastery/style-aware live
+preview, broader pitch/delivery authoring and deliberate content publication
+remain next. No new balance decisions are applied to the playable build.
