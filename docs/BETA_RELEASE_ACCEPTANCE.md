@@ -84,9 +84,17 @@ proof and its actual current two-season integration above.
   (52729472708); historical fixture keys and exact receipt prefix preserved.
   Isolated source enrollment passed the separately reviewed 1,251-pin
   gate and altered dependency refusal (`47b1b77`). The default game remains
-  unchanged; compact candidate package qualification and genuine later
-  earned home-game application and reopen remain open. Original daylight layout and first-season funded
-  Workshop remain available.
+  unchanged. The distinct compact opt-in package and revised default
+  package both passed native Intel Mac full-pack audit, bridge load,
+  signed QA ZIP extraction and real LaunchServices owner admission
+  (runs 52730888652 and 52730886157); no package was transferred.
+  Cross-version native run 52731330585 created a real unpaid Standard
+  draft with the default package, reordered its lineup, then opened both
+  exact unchanged save slots using the different compact package in
+  627 ms (four contracts, zero Cash). This is an earlier disposable
+  lineup, not the later earned Dynasty owner. Genuine funded placement,
+  earned home-game use and subsequent reopen remain open. Original
+  daylight layout and first-season funded Workshop remain available.
 - Shop equipped gear/sponsor handling stays in scope; actual own receipt
   purchase and sale are proven in the installed Shop. Outside-Shop equipped
   review/sale is an additional guarded UI route, not proof that Shop sale is
@@ -145,8 +153,12 @@ No gameplay fingerprint change or progress fabrication was necessary.
 Native automated render and control evidence does not establish owner
 satisfaction, physical Apple Silicon input, full-controller acceptance,
 season-close/Workshop visual acceptance, or a world-class aesthetic.
-The revised game archive still requires qualification and authorized
-private delivery before owner review.
+The revised default game archive subsequently passed full native Intel
+Mac pack, bridge, archive-extraction and actual LaunchServices owner
+boot qualification (52730886157). The transfer step was skipped: only
+authorized private delivery and direct owner review can establish that
+the revised UI meets the owner's needs. The old delivered candidate has
+not been replaced.
 
 ### Parallel owner-facing Studio foundation
 
@@ -176,9 +188,19 @@ staging passed 6 synthetic rating/identity changes across 3 exact sources;
 both earlier single-target v2 review hashes stayed identical, the old
 Workspace was refused and no Career file was created. This is a verified
 source proposal/staging tool, not a production publisher or a new content
-version. Studio writes only its own draft namespace. A private
-owner-deliverable Studio build, production content publishing, all-asset
-placement/effects and physical visual acceptance are not complete. See
+version. Native run 52734879718 on `f3458e6` then passed the latest
+universal Studio pack (3,143 exact resources, 48 players, 34 pitches,
+60 prices, 45 league profiles, six modules). The exported-pack audit
+enumerated all 112 construction entries and exercised the exact
+four-pole cost and repeat quote, two player identity edits plus a rating across three
+separate source targets, exact review regeneration, partial-review
+refusal and unchanged source. The actual stock LaunchServices launch
+and close passed; the isolated profile contained only 33 validated
+shader caches and one validated pipeline cache, no draft or Career
+save. Studio writes only its own draft namespace. Its separate native
+package is qualified for a private creator playtest, not yet delivered.
+Production content publishing, all-asset placement/effects and
+physical visual acceptance are not complete. See
 `WIFFALTRO_STUDIO_HANDOFF.md`. Studio changes do not alter the game runtime
 or existing player saves.
 
