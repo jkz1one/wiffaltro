@@ -1,0 +1,123 @@
+extends Node
+const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const QARuntime=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const QAStart=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Paired=preload("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
+const Runner=preload("res://src/gameplay/season/successor_league_general_v2/physical_runner.gd")
+
+func _ok(ok: bool,label: String)->bool:
+	if not ok:
+		printerr("DH_D1_PHYSICAL_FAIL ",label)
+		get_tree().quit(5)
+	return ok
+
+func _ready()->void:
+	if not _ok(OS.get_user_data_dir().contains("/wiffaltro-dh-d1-physical.") and OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and not QAStore.occupied(),"isolated candidate only"):return
+	var owner: RefCounted=QAOwner.create_ordinary(10909,"academy")
+	if not _ok(owner!=null,"detached owner context"):return
+	var original_titles: Dictionary=owner.common.aggregate.titles.duplicate(true)
+	var projection: Dictionary=QAOwner.Common.projection(owner)
+	var lineage: String=owner.ordinary_state.lineage
+	var base: Dictionary=QAStart.make(63501,lineage,4,3,QAOwner.Common.Life.digest(owner.common.aggregate),projection)
+	var pins: Array=[]
+	for n: int in range(3):pins.append(("controlled detached D1 pin %d"%n).sha256_text())
+	var basis: Dictionary=QAStart.bind_earned_doubleheader_d1(QAStart.bind_earned_doubleheader(base,pins,lineage+":3:close","controlled detached D1".sha256_text()))
+	var draft: SeasonState=QARuntime.create_earned_doubleheader_d1_draft(basis)
+	if not _ok(draft!=null and draft.cash()==0,"D1 draft"):return
+	for n: int in range(4):
+		if not _ok(not draft.offers().is_empty() and draft.replay_doubleheader_d1_draft_pick(draft.offers()[0]),"legal pick"):return
+	var opener: Dictionary=Paired.start(draft)
+	if not _ok(not opener.is_empty() and opener.fixture.id==0,"actual D1 legacy opener"):return
+	var human: Array=await _qa_capture_physical_club(draft,opener.state,opener.fixture)
+	if not _ok(human.size()==14,"real managed capture"):return
+	draft.physical.pending={"human":human,"reports":[],"binding":opener.binding}
+	if not _ok(Paired.verify_bound(draft),"bound managed verification"):return
+	for id: int in [1,2]:
+		var job: Dictionary=Paired.npc_job(draft,id)
+		if not _ok(not job.is_empty() and job.binding.fixture==id,"exact CPU fixture %d"%id):return
+		var runner: Node=Runner.new()
+		add_child(runner)
+		var result: Dictionary={}
+		runner.finished.connect(func(report: Dictionary):result.report=report,CONNECT_ONE_SHOT)
+		runner.failed.connect(func(error: String):result.error=error,CONNECT_ONE_SHOT)
+		if not _ok(runner.start(job.state,int(job.seed),job.field.id),"start CPU %d"%id):return
+		print("DH_D1_CPU_START ",id)
+		var since:=Time.get_ticks_msec()
+		while result.is_empty() and Time.get_ticks_msec()-since<600000:
+			await get_tree().process_frame
+		if not _ok(result.has("report"),"actual CPU %d %s"%[id,result.get("error","deadline")]):return
+		var row: Dictionary=job.binding.duplicate(true)
+		row.report=result.report
+		draft.physical.pending.reports.append(row)
+		runner.queue_free()
+		await get_tree().process_frame
+		print("DH_D1_CPU_CAPTURE ",id)
+	var paid: SeasonState=Paired.materialize_settlement(draft)
+	var win: bool=(human[2]>human[1])==(opener.fixture.home==0)
+	var expected:=LeagueRules.game_income(draft.league_rules,win)
+	if not _ok(paid!=null and paid.round_index==1 and paid.results.size()==3 and paid.cash()==expected and draft.cash()==0 and draft.results.is_empty(),"exact detached settlement"):return
+	var capture: Dictionary=QAStore.EarnedNamedBase._capture_doubleheader_d1_opening_paid(paid)
+	var next: Dictionary=Paired.start(paid)
+	if not _ok(not capture.is_empty() and not next.is_empty() and next.fixture.id==3 and ClubCareer.same(owner.common.aggregate.titles,original_titles) and not QAStore.occupied(),"paid capture next leg and no entitlement"):return
+	print("DH_D1_PHYSICAL_PASS managed=",human.slice(0,3)," scores=",paid.results.size()," cash=",paid.cash()," next=",next.fixture.id," no_entitlement=true")
+	get_tree().quit()
+
+func _qa_capture_physical_club(draft: SeasonState,state: MatchState,fixture: Dictionary) -> Array:
+	var field: FieldDefinition=QARuntime.field_for_fixture(fixture,draft)
+	var batting_side: TeamMatchState=state.home_team if fixture.home==0 else state.away_team
+	if not _ok(field!=null and not state.sure_shot.evidence_current(batting_side).is_empty(),
+			"authored opening field and fresh native pitching evidence"): return []
+	var app:=QAApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	app.season=draft
+	app._fixture_id=int(fixture.id)
+	app._open_match(state,fixture.home==0,true,field.id)
+	await get_tree().process_frame
+	var lab: PitchBatLab=app.lab
+	if not _ok(is_instance_valid(lab) and lab._match_state==state and lab._field_definition==field,"actual D2 managed lab"): return []
+	var started:=Time.get_ticks_msec()
+	while lab._match_presentation_director.blocks_gameplay():
+		if not _ok(Time.get_ticks_msec()-started<180000,"managed intro deadline"): return []
+		await get_tree().physics_frame
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=QAAdapter.OrdinaryFixtures.seed_for(draft,fixture)
+	lab._automation.presentation_enabled=false
+	lab._automation.begin(lab)
+	printerr("ACADEMY_D2_PHYSICAL_MANAGED_START")
+	var next_log:=Time.get_ticks_msec()+60000
+	while lab._match_presentation_director.mode!=MatchPresentationDirector.Mode.OUTRO_HOLD:
+		if not _ok(Time.get_ticks_msec()-started<750000,"managed physical deadline"): return []
+		await get_tree().physics_frame
+		if state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null
+			PitchBatLabFeelSupport.begin_match_outro(lab)
+		if Time.get_ticks_msec()>=next_log:
+			printerr("ACADEMY_D2_PHYSICAL_MANAGED_LIVE inning=",state.inning," pa=",state.plate_appearance_number)
+			next_log+=60000
+	var exact:=func() -> bool:
+		return is_instance_valid(app.lab) and app.lab==lab and lab._match_state==state and lab._field_definition==field \
+			and app.season==draft and lab._player_home==(fixture.home==0) and app._fixture_id==fixture.id \
+			and ClubCareer.same(draft.pending_fixture(),fixture) and ClubCareer.same(state.league_rules,draft.league_rules)
+	await get_tree().process_frame
+	var human: Array=QAAdapter.OrdinaryCapture._capture_bound(app,exact)
+	if human.is_empty() or (human.size()>2 and human[1]==human[2]):
+		var team: TeamMatchState=state.home_team if lab._player_home else state.away_team
+		var called:=preload("res://src/gameplay/season/successor_league_general_v2/called_proof.gd")
+		var called_proof: Dictionary=state.sure_shot.evidence_current(team)
+		printerr("ACADEMY_D2_CAPTURE_CONTEXT ",JSON.stringify({"phase":state.phase,"outro":lab._match_presentation_director.mode,
+			"exact":exact.call(),"fixture":app._fixture_id,"pending":not draft.physical.pending.is_empty(),
+			"away":state.away_team.runs,"home":state.home_team.runs,"human_fields":human.size(),
+			"hr_pending":lab._home_run.presentation_pending(lab),"called_enabled":called.enabled(draft.build),
+			"called_fields":called_proof.size(),"called_valid":called.accepts(draft.build,called_proof),
+			"manual_qc_installed":lab._ac02_issued_history}))
+
+	if not _ok(not human.is_empty() and human[0]==fixture.id and human[1]!=human[2],"normal physical managed capture"): return []
+	printerr("ACADEMY_D2_PHYSICAL_MANAGED_CAPTURE ",JSON.stringify(human.slice(0,3)))
+	app.queue_free()
+	await get_tree().process_frame
+	return human
+
