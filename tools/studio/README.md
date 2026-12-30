@@ -26,3 +26,12 @@ launch; returns without a committed Career result. The current editor probe
 is headless. Native rendered visual, physical Mac and user-operated acceptance
 are separate. Next: extend identity/repertoire editing and versioned authoring
 workflow; no production content patch is published by this tool.
+
+The editor visibly distinguishes unsaved changes, and window-close with a
+dirty draft offers Save & close, Cancel (safe default), or an explicit
+Discard draft & close. Failed saves keep both the draft and application
+open; Cancel does not change the draft. Revision choices display changed
+player names and a short immutable ID rather than requiring memorized
+hashes. Current tests exercise actual dialog button signals and refusal of
+an interrupted-write path in an isolated profile. Native mouse/controller
+and visual acceptance remain separate; no mutable revision index was added.

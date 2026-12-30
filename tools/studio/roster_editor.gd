@@ -21,6 +21,24 @@ var _catalog_rows: Dictionary = {}
 var _history: Array[Dictionary] = []
 var _shell: PanelContainer
 var _lab: PitchBatLab
+var _draft_status: Label
+var _close_dialog: ConfirmationDialog
+var _prior_auto_quit := true
+
+
+func _enter_tree() -> void:
+	_prior_auto_quit = get_tree().auto_accept_quit
+	get_tree().auto_accept_quit = false
+
+
+func _exit_tree() -> void:
+	if is_inside_tree():
+		get_tree().auto_accept_quit = _prior_auto_quit
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_instance_valid(_close_dialog):
+		_request_close()
 
 
 func _ready() -> void:
@@ -66,7 +84,7 @@ func _build() -> void:
 	main.add_theme_constant_override("separation", 10)
 	_shell.add_child(main)
 	_label(main, "WIFFALTRO  /  STUDIO", 30)
-	_label(main, "ROSTER  •  Authoring draft  /  Career saves are separate", 16)
+	_draft_status = _label(main, "", 16)
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	main.add_child(body)
@@ -122,11 +140,65 @@ func _build() -> void:
 	revision_row.add_child(_revisions)
 	_button(revision_row, "Open revision", _open_saved)
 	_notice = _label(main, "", 16)
+	_close_dialog = ConfirmationDialog.new()
+	_close_dialog.process_mode = Node.PROCESS_MODE_ALWAYS
+	_close_dialog.title = "Unsaved Studio draft"
+	_close_dialog.dialog_text = "Save this draft before closing? Your Career saves are separate."
+	_close_dialog.ok_button_text = "Save & close"
+	_close_dialog.cancel_button_text = "Cancel"
+	_close_dialog.add_button("Discard draft & close", false, &"discard")
+	_close_dialog.confirmed.connect(_save_and_close)
+	_close_dialog.custom_action.connect(_close_action)
+	_close_dialog.about_to_popup.connect(func() -> void:
+		_close_dialog.get_cancel_button().grab_focus.call_deferred())
+	add_child(_close_dialog)
+	_update_draft_status()
 	_message("Select a player. Edits are isolated until you intentionally save a Studio revision.")
 
 
 func _message(text: String) -> void:
 	_notice.text = text
+
+
+func _dirty() -> bool:
+	return not document.is_empty() and Roster.encode(document) != _saved_fingerprint
+
+
+func _update_draft_status() -> void:
+	_draft_status.text = "ROSTER  /  %s  /  Career saves are separate" % (
+		"UNSAVED CHANGES" if _dirty() else "NO UNSAVED CHANGES")
+	_draft_status.add_theme_color_override("font_color",
+		ClubhouseTheme.GOLD if _dirty() else ClubhouseTheme.PAPER)
+
+
+func _request_close() -> void:
+	if _close_dialog.visible:
+		return
+	if _dirty():
+		_close_dialog.popup_centered(Vector2i(470, 195))
+		return
+	_finish_close()
+
+
+func _save_and_close() -> void:
+	if _save_revision():
+		_finish_close()
+	else:
+		# Failed writes must not discard authoring work, even after pressing OK.
+		if is_instance_valid(_lab):
+			_close_preview()
+		_close_dialog.popup_centered.call_deferred(Vector2i(470, 195))
+
+
+func _close_action(action: StringName) -> void:
+	if action == &"discard" and _close_dialog.visible:
+		_finish_close()
+
+
+func _finish_close() -> void:
+	if is_instance_valid(_lab):
+		_close_preview()
+	get_tree().quit()
 
 
 func _refresh_players() -> void:
@@ -184,6 +256,7 @@ func _refresh_details() -> void:
 		_identity.text = "No matching player"
 		_pitch_list.text = ""
 	_updating = false
+	_update_draft_status()
 
 
 func _apply(next: Dictionary) -> void:
@@ -225,18 +298,33 @@ func _refresh_revisions() -> void:
 	_revisions.clear()
 	_revisions.add_item("Choose saved revision")
 	for id: String in Roster.revisions():
-		_revisions.add_item("Revision " + id.substr(0, 12))
+		var saved := Roster.open_revision(id)
+		var names: PackedStringArray = []
+		var changed_ids: Array = saved.changes.keys()
+		changed_ids.sort()
+		for player_id: String in changed_ids.slice(0, 2):
+			names.append(_catalog_rows[player_id].name)
+		var label_text := "Authored baseline" if names.is_empty() else ", ".join(names)
+		if changed_ids.size() > 2:
+			label_text += " +%d" % (changed_ids.size() - 2)
+		_revisions.add_item(label_text + "  /  " + id.substr(0, 8))
 		_revisions.set_item_metadata(_revisions.item_count - 1, id)
 
 
 func _save() -> void:
+	_save_revision()
+
+
+func _save_revision() -> bool:
 	var path := Roster.save_revision(document)
 	if path.is_empty():
 		_message("Save refused. Existing revisions and Career saves are unchanged.")
-		return
+		return false
 	_saved_fingerprint = Roster.encode(document)
 	_refresh_revisions()
+	_update_draft_status()
 	_message("Saved immutable Studio revision " + path.get_file().get_basename().substr(0, 12))
+	return true
 
 
 func _open_saved() -> void:
@@ -248,6 +336,7 @@ func _open_saved() -> void:
 		return
 	_apply(candidate)
 	_saved_fingerprint = Roster.encode(candidate)
+	_update_draft_status()
 	_message("Opened saved Studio revision. Undo returns to your previous draft.")
 
 
