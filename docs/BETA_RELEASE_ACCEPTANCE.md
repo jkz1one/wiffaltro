@@ -1,8 +1,12 @@
 # Wiffaltro beta acceptance: current evidence and remaining gates
 
-Updated 2026-12-24, recovery code `934a4e4`. Latest player-facing
-source `6f71bb9`; the subsequent change adds Mac QA only. Main is not a release branch for
-this work. This checklist is deliberately narrower than the chronological
+Updated 2026-12-30. Private Mac playtest candidate: recovery
+`6d91689`, containing the previously verified gameplay package plus the
+one-time encrypted transport workflow. Main remains untouched. The playtest
+was delivered privately; it is not the full-scope, polished beta or retail
+release. No planned league, difficulty, sponsor, equipment, Workshop or
+Dynasty feature has been intentionally removed to deliver this candidate.
+Open integration and visual gates remain release work. This checklist is deliberately narrower than the chronological
 development log. No title, save or new entitlement is embedded here.
 
 **Evidence vocabulary.** Current native means an actual generated, disposable
@@ -18,7 +22,7 @@ qualified for release.
 
 | League | Evidence already obtained | Distinct remaining acceptance |
 |---|---|---|
-| Standard | Actual native Mac Base managed game, two CPU games, once-only +18 payout and cold reopen; earlier Standard native progression and five-tier model coverage. | Native Mac visual/Finder launch, and representative current higher-tier Career resume (not every date). |
+| Standard | Actual native Mac Base managed game, two CPU games, once-only +18 payout and cold reopen; earlier Standard native progression and five-tier model coverage. | Physical Mac Finder/visual play, and representative current higher-tier Career resume (not every date). |
 | Dugout | Actual current Base championship after retry → D1 draft/paid opening; D1 regular loss and same-tier retry (all 99 earlier scores retained), ordinary Continue 0.98–2.6s on Linux. | Positive current D1 championship→D2 representative handoff and remaining relevant title gates, using an already earned compatible source. |
 | Sponsorship | Actual Base→Academy entry; D2 title→D3, D3 title→D4 and earned alternative leagues; D4 opener, purchase, postseason loss and retry. | Final UI/polish and representative Mac player flow; don't re-run the same title, paid round or loss. |
 | Academy | Actual current Base earned entry, played regular season/playoff losses, close/retry. D2–D4 isolated openings and D2 second round/lesson; direct upper title/receipt model. | Current genuine Academy title→higher-tier native handoff, upper-tier paid close and retry, and corresponding reopen. Existing current closed Base archives are losses, not titles. |
@@ -76,17 +80,55 @@ replaying already-paid matches or mutating saved progress:
   payloads remained unchanged. The earlier controlled pending/abandoned
   cases forbid displaying an uncommitted award.
 
-These are actual installed UI control and data checks, not rendered visual
-approval. The Mac package's reviewed source gate initially refused two
-changed UI resources. A narrow explicit review (`6f71bb9`) preserves the
-other 1,244 pins, passes all 1,246 exact resource checks and still rejects a
-deliberately changed staged Theme. The native stock Mac package run
-51687169304 and distinct real Dugout paid-round/rendered-input run
-51688136035 are queued as of this checkpoint. The latter is QA-only
-(`934a4e4`) and does not alter the stock build. Rendered focus at both
-target sizes, real visual review, native higher-league paid round/reopen,
-private delivery of a verified distributable, and signing/notarization
-(where required) remain separate gates.
+These are actual installed UI control and data checks, not art-direction
+approval. The reviewed source gate was updated narrowly at `6f71bb9`.
+Native Intel Mac paid-round run 52558658495 (attempt 2) independently
+proved accelerated CPU settlement without fallback, all three scores and
+12 Cash once, both slots byte-identical after separate-process Continue
+(2.603s), real field/result render and visible keyboard focus at normal
+and compact requested sizes. This does not prove controller or all-screen
+visual acceptance.
+
+Native stock archive run 52691886425 passed universal executable/bridge,
+full pack audit, exact ZIP inventory, extracted strict code signature,
+actual LaunchServices owner admission and proper closure. The private
+playtest ZIP (65,399,122 bytes) was independently verified after authorized
+encrypted transport and private Drive delivery. The physical Mac and
+production signing/notarization remain distinct from that native Intel
+qualification. No repeated stock build or paid round is needed merely
+to reproduce this evidence.
+
+## Premium visual release gate — NOT PASSED
+
+Functional color, hierarchy, focus and data improvements do not constitute
+the requested world-class pass. The private playtest lets the owner assess
+gameplay now, while the full release checklist remains intact. Improve the
+actual player-facing game rather than simply recoloring the stock controls.
+
+- **Art direction:** One original ballpark identity across title, clubhouse,
+  broadcast scorebug, scorecard, shop and Workshop: field green, warm
+  scorecard paper, ink, restrained gold, intentional typography and
+  original team-neutral baseball graphic motifs. Retain authored art.
+- **Presentation rhythm:** strong screen entry and payoff hierarchy,
+  readable score and earned receipt, meaningful transitions and feedback,
+  no distracting motion over live ball or controls; ordinary repeated
+  actions stay quick. New celebration and sound only after persisted
+  receipt; mute and reduced-motion behavior remain respected.
+- **Player paths:** native screenshots at 1280×720 and 700×400 of title,
+  draft, clubhouse, live pitching/batting, result/settlement, Shop review,
+  season close and Workshop. Verify visible focus, sensible keyboard/
+  controller navigation, text/critical status readability and no clipped
+  controls. Compare actual before/after captures; a mockup or headless
+  assertion alone cannot pass this visual gate.
+- **Research:** use original [Balatro screenshots](https://www.playbalatro.com/press-kit/)
+  for reward/score emphasis; [Rockstar's official GTA VI media](https://www.rockstargames.com/VI/media/screenshots)
+  for cohesive setting/art direction rather than menu imitation; [Super
+  Mega Baseball presentation](https://forums.ea.com/discussions/other-ea-games-en/ballpark-notes---presentation/10925193)
+  for sports presentation grounded in its own identity; [Xbox accessibility
+  contrast guidance](https://learn.microsoft.com/en-us/xbox/accessibility/xbox-accessibility-guidelines/102)
+  and [focus guidance](https://learn.microsoft.com/en-us/xbox/accessibility/xbox-accessibility-guidelines/113)
+  for concrete readability and input feedback criteria. These references
+  guide design, not copied assets or claims of certification.
 
 ## Release work order
 
@@ -102,11 +144,12 @@ private delivery of a verified distributable, and signing/notarization
    `BETA_UI_CAREER_HUB.md`. Result → settlement → Shop first, then Career hub,
    clear pair/season status and consistent focus at normal and compact
    sizes. Preserve callbacks, authored art, gameplay and input.
-3. Export and qualify native Mac distribution, Finder launch, actual
-   visual play, save/reopen and typical performance. Standard native Mac
-   paid/reopen proof is real; higher-league infrastructure interruption is
-   not a game failure or an implicit Mac pass. Do not ship before a
-   distributable build is independently verified.
+3. After the progression and premium visual gates, export the updated
+   native Mac beta and qualify physical Finder launch, actual visual play,
+   representative higher-league play/save/reopen and typical performance.
+   The delivered interim candidate and native paid/reopen proof are real,
+   not full-beta or retail sign-off. Do not repeat identical passed paths
+   except when a relevant player-facing or persistence change requires it.
 
 Do not tune player profiles or remove planned leagues, tiers, sponsors,
 equipment, progression, Dynasty or Workshop to meet a date. Character design
