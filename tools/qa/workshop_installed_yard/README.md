@@ -289,3 +289,46 @@ payout, or player save is claimed. Native rendered integration and
 explicit source-profile enrollment remain open; the existing default
 Mac build must not select this overlay until those checks and the real
 earned placement path are qualified.
+
+### Native registered candidate and exact source enrollment
+
+Native Intel Mac candidate run 52729472708/job163195057370 passed the
+actual registered scratch day/night field, both real physical HRs, exact
+versioned placement and paid-prefix identity, and the two representative
+native paired actual rendered observations. Pitch measured 0.850339
+against cutoff 0.449965; contacted flight 1.116959 against 0.906656.
+The old fixture keys stayed unchanged. This is the actual registered
+candidate in a detached real field, not an installed earned owner.
+
+The exact prior 1,246-source trust inventory remains frozen for the
+existing default candidate. The new compact isolated-source inventory
+contains 1,251 entries: 1,243 exact retained prior pins, three explicit
+changed pins (snapshot registry, lighting binding, owned property
+admission), two new compact snapshot/visual classes and three unchanged
+prior UI source dependencies. The latter's exact bytes were independently
+fetched from their prior reviewed commits (Doubleheader 1aa07f5, Scramble
+7d4d6e4, Season Close 1d23ee6). No pin was discarded. The review record
+`drafts/successor-compact-night-v1/PROFILE_REVIEW.json` identifies exact
+changed/added source rationale and every retained replacement.
+
+The established renderer v12 correctly refused the larger candidate at
+its existing 1,000-line boundary. Separate v13 renderer (v12 unchanged)
+uses the longest literal prefix shared by a previously covered group,
+without selecting or dropping any path/hash and without runtime
+reconstruction. The independent grammar/native tests passed 48/48; the
+exact new profile is 990 lines, all <=100 characters. A new v13 review
+binds the candidate, generator, replacement rationales and dependency/
+fixture hashes. It cannot reuse a v12 approval. No existing line/file
+limit or source verification rule was relaxed.
+
+Run `tools/enroll_compact_night_candidate.py` only on an already exact
+opt-in scratch overlay with the authored raw project configuration.
+It independently regenerates the exact reviewed profile, verifies all
+1,251 actual assembled pins, and writes only into that disposable
+assembly. A rerun refuses the already enrolled anchor. Pinned Godot
+native raw-source audit passed all 1,251 and exact new digest
+`62860412b1f5d8d005a6a86a3f24024e1324b7ec21005eddcee45f662422ffeb`;
+an altered previously reviewed UI dependency refused before any
+positive audit receipt. Original default source, old profiles, and
+player saves were not modified. Packaging and genuine earned later
+Dynasty application/reopen are still separate tests.
