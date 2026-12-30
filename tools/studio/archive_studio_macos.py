@@ -38,7 +38,11 @@ def inventory(app):
         mode = path.lstat().st_mode
         require(not stat.S_ISLNK(mode), "linked Studio bundle entry")
         if stat.S_ISDIR(mode):
-            require(rel in parents, f"unexpected directory: {rel}")
+            # Godot's native export creates this empty directory even when
+            # the Studio has no native extensions. Never archive it or allow
+            # any contents; the extracted app still has to verify and launch.
+            empty_frameworks = rel == "Contents/Frameworks" and not any(path.iterdir())
+            require(rel in parents or empty_frameworks, f"unexpected directory: {rel}")
         else:
             require(stat.S_ISREG(mode) and rel in allowed, f"unexpected file: {rel}")
             files[rel] = path
