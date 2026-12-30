@@ -229,3 +229,19 @@ flight, save/reopen and return to the unchanged roster. No club purchase,
 currency, earned unlock, or production stadium change is made. Broader
 Workshop objects, stadium geometry/asset authoring and visual assessment
 remain independent follow-on work.
+
+### S3 league/difficulty policy authoring model
+
+The Studio League document exposes all nine leagues and five tiers
+(45 actual rule projections), current prerequisite, capacity,
+tier sponsor terms and pair-sweep bonus. The existing Standard build
+economy and named-League captures remain distinct. Legal score scenarios
+use the real base-income function (including Earnings margin bounds)
+without inventing a Career result or granting entitlement. The author
+can draft bounded winner/loser Cash deltas for each league/tier and
+compare current base income with proposed income; this is a proposal,
+not a modified payout table, sponsor/season settlement or published
+game change. The document is bound to exact rule source hashes, rejects
+stale or negative-payout proposals and retains immutable separate
+Studio revisions. Controlled checks exercised all 45 win/loss profiles,
+Earnings, Sponsorship, Equipment capacity and Doubleheader bonus.

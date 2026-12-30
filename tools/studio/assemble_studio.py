@@ -20,7 +20,8 @@ STUDIO_FILES = ("roster_document.gd", "roster_probe.gd", "roster_probe.tscn",
                 "workspace_document.gd", "workspace_probe.gd", "workspace_probe.tscn",
                 "workspace_editor.gd", "workspace_editor_probe.gd", "workspace_editor_probe.tscn",
                 "venue_document.gd", "venue_probe.gd", "venue_probe.tscn",
-                "venue_editor.gd", "venue_editor_probe.gd", "venue_editor_probe.tscn")
+                "venue_editor.gd", "venue_editor_probe.gd", "venue_editor_probe.tscn",
+                "league_document.gd", "league_probe.gd", "league_probe.tscn")
 
 
 def build(destination: Path) -> None:
