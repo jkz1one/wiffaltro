@@ -31,3 +31,11 @@ timing is not a measured later-career Continue time.
 
 Local controlled assembly and Godot script-load check passed, including
 unpackaged refusal. Actual native two-process qualification is separate.
+
+Native Intel run 52845967359 (job 163591246944) on `521b271`:
+executed MAC_QA_CHECKPOINT_CREATED exact_bundle=true lease=true
+no_career_slot=true, followed by MAC_QA_CHECKPOINT_COLD_PASS
+exact_bundle=true missing_and_changed_pages_refused=true
+body_order_domain_mode_and_image_refused=true no_career_slot=true
+transport_ms=904. Both native phases passed; synthetic files removed.
+No actual higher-league Career was opened or measured.

@@ -100,6 +100,20 @@ proof and its actual current two-season integration above.
   review/sale is an additional guarded UI route, not proof that Shop sale is
   missing; qualify it separately if exposed.
 
+## Mac later-career resume transport
+
+Recovery `521b271` corrected the shared authenticated local checkpoint
+binding's Linux-only package paths and full page inventory. Native Intel
+run 52845967359 (job 163591246944) created the disposable authenticated
+test image in one actual native owner process and read it in a separate
+fresh owner process. The executed proof reported transport 904 ms, exact
+bundle/lease, missing and changed page refusal and body/order/domain/mode
+and modified-image refusal, with no canonical Career slot. The Linux
+binding bytes and existing validators are unchanged. This is **transport
+timing, not a measured higher-league Career Continue**; relevant
+route-specific platform gates and representative actual earned resumes
+remain separate. No data was uploaded, and the owner download is unchanged.
+
 ## Current UI and Mac qualification
 
 Installed Linux control checks on existing genuine saved careers passed without
