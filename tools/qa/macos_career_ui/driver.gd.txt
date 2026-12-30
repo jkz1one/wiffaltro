@@ -26,22 +26,62 @@ func _button(root: Node, caption: String) -> Button:
 		if match_button!=null: return match_button
 	return null
 
-func _render_frame(label: String, viewport: Viewport=null) -> Image:
-	await RenderingServer.frame_post_draw
-	if viewport==null: viewport=get_viewport()
-	var img: Image=viewport.get_texture().get_image()
-	if not _check(DisplayServer.get_name()!="headless" and img!=null and not img.is_empty(),"rendered native frame "+label): return null
+# Menu palettes are intentionally restrained. A coarse 18x32 color
+# sample can entirely miss glyphs. Measure dense native pixel evidence;
+# on the primary button separately require dark text against gold fill.
+func _frame_metrics(img: Image) -> Dictionary:
+	if img==null or img.is_empty():return {}
 	var colors: Dictionary={}
-	for y: int in range(0,img.get_height(),maxi(1,img.get_height()/18)):
-		for x: int in range(0,img.get_width(),maxi(1,img.get_width()/32)):
-			colors[img.get_pixel(x,y).to_rgba32()]=true
-	if not _check(colors.size()>12,"nonblank native frame "+label):return null
+	var low:=1.0
+	var high:=0.0
+	var dark:=0
+	var light:=0
+	var stride:=maxi(1,ceili(float(img.get_width())/640.0))
+	for y: int in range(0,img.get_height(),stride):
+		for x: int in range(0,img.get_width(),stride):
+			var pixel:=img.get_pixel(x,y)
+			var lum:=pixel.get_luminance()
+			colors[pixel.to_rgba32()]=true
+			low=minf(low,lum);high=maxf(high,lum)
+			if lum<0.18:dark+=1
+			if lum>0.38:light+=1
+	return {"colors":colors.size(),"low":low,"high":high,"dark":dark,"light":light}
+
+func _render_frame(label: String, viewport: Viewport=null) -> Image:
+	if viewport==null: viewport=get_viewport()
+	var img: Image
+	var metrics: Dictionary={}
+	# Native resize/show may require another drawn frame. Bound retries
+	# without modifying state; an actually blank readback still fails.
+	for attempt: int in range(4):
+		await RenderingServer.frame_post_draw
+		img=viewport.get_texture().get_image()
+		if not _check(DisplayServer.get_name()!="headless" and img!=null and not img.is_empty(),"rendered native frame "+label):return null
+		metrics=_frame_metrics(img)
+		print("MAC_QA_RENDER_DIAGNOSTIC ",label," attempt=",attempt+1," size=",img.get_size()," ",JSON.stringify(metrics))
+		if int(metrics.colors)>=3 and float(metrics.high)-float(metrics.low)>0.20 and int(metrics.dark)>=8 and int(metrics.light)>=8:break
+		await get_tree().process_frame
+	if not _check(int(metrics.colors)>=3 and float(metrics.high)-float(metrics.low)>0.20 and int(metrics.dark)>=8 and int(metrics.light)>=8,"contrasting nonblank native frame "+label):return null
 	var png: PackedByteArray=img.save_png_to_buffer()
 	if not _check(not png.is_empty(),"encoded rendered frame "+label):return null
 	var hash:=HashingContext.new()
 	hash.start(HashingContext.HASH_SHA256);hash.update(png)
-	print("MAC_QA_RENDER_FRAME ",label," ",img.get_width(),"x",img.get_height()," sampled_colors=",colors.size()," sha256=",hash.finish().hex_encode())
+	print("MAC_QA_RENDER_FRAME ",label," ",img.get_width(),"x",img.get_height()," sampled_colors=",metrics.colors," sha256=",hash.finish().hex_encode())
 	return img
+
+func _primary_ink(im: Image)->bool:
+	if im==null or im.get_width()<18 or im.get_height()<18:return false
+	# Exclude frame/focus border. Require both ink-colored glyph pixels
+	# and bright fill inside the actual primary control's own bounds.
+	var ink:=0
+	var gold:=0
+	for y: int in range(6,im.get_height()-6):
+		for x: int in range(6,im.get_width()-6):
+			var lum:=im.get_pixel(x,y).get_luminance()
+			if lum<0.18:ink+=1
+			if lum>0.38:gold+=1
+	print("MAC_QA_RENDER_PRIMARY_TEXT pixels_dark=",ink," pixels_light=",gold)
+	return ink>=8 and gold>=8
 
 func _focus_action(action: StringName) -> void:
 	var event:=InputEventAction.new()
@@ -92,7 +132,7 @@ func _launch() -> void:
 		var focused:=await _render_frame("home-%dx%d"%[requested.x,requested.y])
 		if focused==null:return
 		var on:=_button_frame(focused,start)
-		if not _check(on!=null and start.has_focus(),"native primary focus"):return
+		if not _check(on!=null and start.has_focus() and _primary_ink(on),"native primary focus and contrasting label"):return
 		await _focus_action(&"ui_focus_next")
 		if not _check(not start.has_focus() and root.gui_get_focus_owner()!=null,"actual keyboard focus moved"):return
 		await RenderingServer.frame_post_draw
@@ -185,5 +225,36 @@ func _launch() -> void:
 	dialog.canceled.emit();dialog.hide();await _frames()
 	if not _check(shop._pending.is_empty() and build.to_data()==snapshot and _pair()==owned_before,"cancel and genuine save unchanged"):return
 	shop.queue_free();await _frames();detached_app.menu.queue_free();await _frames();detached_app.free()
-	print("MAC_QA_UI_PASS real_native_screen_flow=true detached_shop=true gameplay_paid=false")
+	# Close the genuine managed view WITHOUT settling. Build a wholly
+	# separate terminal presentation fixture. No installed result or title
+	# is made, and the actual generated owner bytes must remain identical.
+	app.queue_free();await _frames()
+	if not _check(_pair()==owned_before,"real generated Career retained after field close"):return
+	var adapter=preload("res://src/gameplay/season/successor_league_general_v2/match_adapter.gd")
+	var ids:=SeasonPlayerCatalog.ids()
+	var away: Array[PlayerDefinition]=[]
+	var home: Array[PlayerDefinition]=[]
+	for index: int in range(8):
+		var player: PlayerDefinition=adapter.from_profile(SeasonPlayerCatalog.profile(ids[index]),7)
+		if not _check(player!=null,"actual detached final profile"):return
+		if index<4:away.append(player)
+		else:home.append(player)
+	var state:=MatchState.create(TeamMatchState.create("Visiting Rivets",away),TeamMatchState.create("Home Club",home))
+	var terminal:=PitchBatLab.new()
+	terminal._configured_match=state;terminal._player_home=true;terminal._managed_match=true
+	add_child(terminal)
+	PitchBatLabFeelSupport.skip_match_presentation(terminal)
+	var wrapper:=MatchApp.StarterMatchControls.new()
+	wrapper.install(terminal);await _frames()
+	state.phase=MatchState.Phase.GAME_END
+	state.away_team.runs=6;state.home_team.runs=7
+	state.winner_name=state.home_team.display_name
+	PitchBatLabPresentation.show_match_outro(terminal,true)
+	wrapper._refresh_player_hud(terminal)
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		if not _check(_inside(wrapper._result_card,root) and wrapper._result_away_score.text=="6" and wrapper._result_home_score.text=="7" and wrapper._result_title.text=="FINAL  /  WIN","controlled final scorecard bounds and exact synthetic scores"):return
+		if await _render_frame("detached-final-%dx%d"%[requested.x,requested.y])==null:return
+	if not _check(_pair()==owned_before,"no fabricated installed result"):return
+	print("MAC_QA_UI_PASS real_native_screen_flow=true detached_shop=true detached_final=true gameplay_paid=false")
 	get_tree().quit()
