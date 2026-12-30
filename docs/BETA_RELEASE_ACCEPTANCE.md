@@ -114,6 +114,27 @@ timing, not a measured higher-league Career Continue**; relevant
 route-specific platform gates and representative actual earned resumes
 remain separate. No data was uploaded, and the owner download is unchanged.
 
+Recovery `e5cc3dc` connects eleven existing shared checkpoint format
+predicates to the qualified Mac platform without altering any route's
+shape, history, reward, title, save or current/recapture checks. Native
+Intel run 52847912858 (job 163597903105) created a genuine detached
+four-pick Standard model, authenticated its typed image, and in a
+separate process read and exactly recaptured it in 1,331 ms. Empty route
+sources, wrong admitted shape and wrong body were refused; no installed
+Career slot. This is not a higher-league earned save.
+
+Recovery `b04253f` uses the same real Mac bundle identity and separate
+Mac domain for the previously Linux-only local short proofs in
+Doubleheader, Scramble, Equipment D2, Dugout D4 and Dynasty D3. Native
+Intel run 52848654440 (job 163600461878) passed actual owner package
+pins, Mac framing, field-order/empty and missing-source refusals, with
+no Career slot or key. Legacy Linux framing is unchanged; no history,
+title or paid game was made. The positive actual earned Mac reopen
+cases and their end-to-end speed remain open. The stock package
+qualification workflow now retires the expired completed one-time
+delivery branch and retains no app artifact, pending separate owner
+authorization for a new transfer.
+
 ## Current UI and Mac qualification
 
 Installed Linux control checks on existing genuine saved careers passed without

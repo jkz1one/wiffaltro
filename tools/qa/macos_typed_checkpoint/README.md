@@ -27,3 +27,11 @@ Career writes, earned-title simulation, paid games or uploads. A passed
 typed transport result is not an actual earned later-tier Career or a
 measured end-to-end later-league Continue; those distinct positive
 fixtures remain open where not already verified.
+
+Native Intel run 52847912858 (job 163597903105), recovery `e5cc3dc`,
+passed actual MAC_QA_TYPED_CREATED four_legal_picks=true
+exact_typed_image=true no_career_slot=true and actual
+MAC_QA_TYPED_COLD_PASS four_picks=true exact_recapture=true
+empty_route_guards_refused=true wrong_shape_and_body_refused=true
+no_career_slot=true typed_ms=1331. No data uploaded. This is measured
+controlled typed cold read/recapture, not actual later Career Continue.

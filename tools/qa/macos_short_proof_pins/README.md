@@ -21,3 +21,9 @@ page, key, cache or Career slot and uploads nothing. This is a framing
 and fail-closed test, not a positive earned later-tier origin or a
 measured higher-league Continue. The prior native shared HMAC transport
 test and separate actual-model typed test are distinct evidence.
+
+Native Intel run 52848654440 (job 163600461878), recovery `b04253f`,
+passed the executed MAC_QA_SHORT_PROOF_PASS exact_bundle=true
+mac_domain=true order_and_empty_refused=true source_guards_refused=true
+no_career_slot=true. No key, checkpoint or paid Career created, no data
+uploaded. Positive actual earned short-proof sources remain separate.
