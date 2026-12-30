@@ -145,3 +145,17 @@ actor, selected pitcher, recipe, mastery, hand, and exact pace projection
 passed in the controlled field probe. Return preserves both documents and
 never grants a pitch or Career reward. These are testable creative controls,
 not a content publication or real-career balance pass.
+
+### S3 first economic authoring model
+
+The price-draft model reads the 60 Gear and Sponsor identities from the real
+ownership catalog and requires exact corresponding authored prices and
+identity descriptions. Prices are detached integer drafts (0–500 Cash);
+existing effect descriptions, category, rarity, resale and capacity rules
+remain the actual authored values. The trial uses the native SeasonOwnership
+ledger on a disposable empty ordinary loadout, with explicit hypothetical
+win/loss rewards, stock, purchase quote, receipt and actual resale rule. It
+does not claim actual availability or earned eligibility, or evaluate sponsor
+performance effects. The original catalog is unchanged. Price revisions are
+content-addressed and isolated; Studio has no Career wallet or save access.
+Graphical price controls and later distinct rule/venue authorship remain.
