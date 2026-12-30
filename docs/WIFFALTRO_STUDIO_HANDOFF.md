@@ -273,3 +273,23 @@ Mac Intel workflow verifies universal bundle and LaunchServices boot, without
 uploading an application, save, or screenshot. Native qualification is
 pending; a creator tool distribution and production publishing workflow are
 separate from this source checkpoint.
+
+### Five-domain workspace v2
+
+New workspaces can combine roster, pitch, shop prices, starter yard and league
+payout proposals. Existing v1 revisions retain their original serialized
+bytes, revision hash and three-component behavior. Selecting an additional
+venue or league component explicitly extends a detached v1 proposal without
+overwriting its saved revision. The combined field preview uses the actual
+yard ledger and mount with the edited roster and pitch recipes; shop price
+and league base reward trials are separate, and no season income is credited.
+The revision review includes the individual yard placement fields and league
+win/loss deltas. Existing independent revisions remain read-only inputs.
+
+Pinned isolated Godot tests confirmed ten changes across all five domains,
+three actual mounted starter objects, a live selected pitch release, combined
+edited player/recipe, independent price and Earnings D3 reward trials,
+stale-component refusal, immutable v1/v2 revisions and cold reopen of both.
+Actual Workspace controls, compact geometry, import/reopen, component removal
+and return to the unchanged independent roster all passed. Native visual
+qualification and production content publishing are not implied.

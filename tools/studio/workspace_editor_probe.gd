@@ -4,6 +4,8 @@ const Roster=preload("res://studio/roster_document.gd")
 const Pitch=preload("res://studio/pitch_document.gd")
 const Economy=preload("res://studio/economy_document.gd")
 const Workspace=preload("res://studio/workspace_document.gd")
+const Venue=preload("res://studio/venue_document.gd")
+const League=preload("res://studio/league_document.gd")
 var failures:=0
 func need(ok: bool,label: String)->void:
 	if not ok:failures+=1;printerr("WORKSPACE_EDITOR_FAIL ",label)
@@ -20,22 +22,28 @@ func exercise()->void:
 	var pitch:=Pitch.set_value(Pitch.new_document(),id,"nominal_velocity_mps",source.nominal_velocity_mps+2)
 	var pitch_path:=Pitch.save_revision(pitch)
 	var price_path:=Economy.save_revision(Economy.set_price(Economy.new_document(),"BAT-CON-01",11))
-	need(not pitch_path.is_empty() and not price_path.is_empty(),"distinct actual draft revisions")
+	var yard_path:=Venue.save_revision(Venue.set_placement(Venue.new_document(),true,"O-L1","O-R1",90,true))
+	var league_path:=League.save_revision(League.set_deltas(League.new_document(),"earnings:3",2,-3))
+	need(not pitch_path.is_empty() and not price_path.is_empty() and not yard_path.is_empty() and not league_path.is_empty(),"distinct actual draft revisions")
 	editor._open_workspace_editor();await get_tree().process_frame
 	var ui: Variant=editor._workspace_editor
 	if ui==null:get_tree().quit(1);return
 	need(ui._shell.get_combined_minimum_size().x<=700 and ui._shell.get_combined_minimum_size().y<=400,"compact workspace minimum")
-	for domain: String in ["pitch","economy"]:
+	for domain: String in ["pitch","economy","venue","league"]:
 		var picker: OptionButton=ui._pickers[domain]
 		need(picker.item_count>=3,"actual saved component picker")
 		picker.select(2);picker.item_selected.emit(2)
-	need(Workspace.diff(ui.document).size()==3 and ui._diff.get_child_count()==3 and ui._dirty(),"combined actual visible diff")
+	need(Workspace.diff(ui.document).size()==10 and ui._diff.get_child_count()==10 and ui._dirty(),"combined actual visible diff")
 	var encoding:=Workspace.encode(ui.document)
 	ui._preview.pressed.emit();await get_tree().process_frame;await get_tree().physics_frame
 	var field: PitchBatLab=ui._lab
 	need(is_instance_valid(field) and not ui._shell.visible,"actual combined detached field")
 	if is_instance_valid(field):
 		var actual: PlayerDefinition=field._match_state.home_team.current_pitcher().definition
+		need(field.has_meta("stadium_property"),"combined actual stadium")
+		if field.has_meta("stadium_property"):
+			var property: StadiumPropertyGeometry=field.get_meta("stadium_property")
+			need(property.objects.has("starter-v1:ST-001") and property.objects.has("starter-v1:ST-003") and property.objects.has("starter-v1:ST-079"),"combined exact mounted props")
 		need(actual.contact==10 and actual.starting_pitches[0].nominal_velocity_mps>player.starting_pitches[0].nominal_velocity_mps+1.8,"combined roster and edited pitch in actual live state")
 		var advance:=InputEventAction.new();advance.action=&"match_advance";advance.pressed=true
 		if field._match_presentation_director.blocks_gameplay():field._unhandled_input(advance)
@@ -49,7 +57,7 @@ func exercise()->void:
 	ui._save();need(not ui._dirty() and ui._revisions.item_count==2,"save portable workspace")
 	var saved_id: String=str(ui._revisions.get_item_metadata(1))
 	ui._pickers.pitch.select(1);ui._pickers.pitch.item_selected.emit(1)
-	need(Workspace.diff(ui.document).size()==2 and ui._dirty(),"component selection removes only selected draft")
+	need(Workspace.diff(ui.document).size()==9 and ui._dirty(),"component selection removes only selected draft")
 	ui._import_path(ProjectSettings.globalize_path(Workspace.ROOT+"/"+saved_id+".json"))
 	need(Workspace.encode(ui.document)==encoding,"validated portable import exact")
 	ui._revisions.select(1);ui._open_saved();need(not ui._dirty(),"open saved exact workspace")

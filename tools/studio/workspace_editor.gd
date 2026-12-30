@@ -4,7 +4,9 @@ const Workspace=preload("res://studio/workspace_document.gd")
 const Roster=preload("res://studio/roster_document.gd")
 const Pitch=preload("res://studio/pitch_document.gd")
 const Economy=preload("res://studio/economy_document.gd")
-const DOMAINS=["roster","pitch","economy"]
+const Venue=preload("res://studio/venue_document.gd")
+const League=preload("res://studio/league_document.gd")
+const DOMAINS=["roster","pitch","economy","venue","league"]
 var current_roster: Dictionary={}
 var player_id: String=""
 var document: Dictionary={}
@@ -26,7 +28,7 @@ var _lab: PitchBatLab
 func _ready()->void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);theme=ClubhouseTheme.create()
 	var baseline:=Workspace.baseline()
-	document=Workspace.create(current_roster,baseline.get("pitch"),baseline.get("economy"))
+	document=Workspace.create_v2(current_roster,baseline.get("pitch"),baseline.get("economy"),baseline.get("venue"),baseline.get("league"))
 	if document.is_empty():document=baseline
 	_saved=Workspace.encode(baseline)
 	_build();_refresh_selectors();_refresh_diff();_refresh_revisions()
@@ -48,7 +50,7 @@ func _build()->void:
 	_status=_label(layout,"",14)
 	var scroll:=ScrollContainer.new();scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED;scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL;layout.add_child(scroll)
 	var content:=VBoxContainer.new();content.size_flags_horizontal=Control.SIZE_EXPAND_FILL;scroll.add_child(content)
-	_label(content,"Choose authored baselines or saved draft revisions. This creates a portable proposal; no production content is published.",15)
+	_label(content,"Choose baselines or saved draft revisions. Field preview applies roster, pitch and yard changes. Price and payout proposals stay separate from gameplay. Nothing is published.",15)
 	var fields:=GridContainer.new();fields.columns=2;content.add_child(fields)
 	for domain: String in DOMAINS:
 		_label(fields,domain.capitalize(),16)
@@ -84,11 +86,15 @@ func _build()->void:
 func _domain_revisions(domain: String)->Array[String]:
 	if domain=="roster":return Roster.revisions()
 	if domain=="pitch":return Pitch.revisions()
+	if domain=="venue":return Venue.revisions()
+	if domain=="league":return League.revisions()
 	return Economy.revisions()
 
 func _domain_open(domain: String,id: String)->Dictionary:
 	if domain=="roster":return Roster.open_revision(id)
 	if domain=="pitch":return Pitch.open_revision(id)
+	if domain=="venue":return Venue.open_revision(id)
+	if domain=="league":return League.open_revision(id)
 	return Economy.open_revision(id)
 
 func _refresh_selectors()->void:
@@ -108,7 +114,7 @@ func _refresh_selectors()->void:
 			if saved.is_empty():continue
 			picker.add_item("%s / %s"%[domain.capitalize(),id.substr(0,10)])
 			picker.set_item_metadata(picker.item_count-1,id)
-		picker.select(1 if document.get(domain)==base.get(domain) else 0)
+		picker.select(1 if not document.has(domain) or document.get(domain)==base.get(domain) else 0)
 	_updating=false
 
 func _select_component(index: int,domain: String)->void:
@@ -120,7 +126,9 @@ func _select_component(index: int,domain: String)->void:
 	elif choice=="current" and domain=="roster":component=current_roster
 	else:component=_domain_open(domain,choice)
 	if component.is_empty():_notice.text="Missing or stale component.";_refresh_selectors();return
-	var candidate:=document.duplicate(true);candidate[domain]=component
+	var candidate:=document.duplicate(true) if document.has(domain) else Workspace.extend(document)
+	if candidate.is_empty():_notice.text="Workspace upgrade refused.";return
+	candidate[domain]=component
 	_apply(Workspace.validate(candidate))
 
 func _dirty()->bool:
@@ -192,12 +200,13 @@ func _show_folder()->void:
 
 func _open_field()->void:
 	if is_instance_valid(_lab) or _preview.disabled:return
-	var state:=Workspace.exhibition(document,player_id)
+	var trial:=Workspace.field_trial(document,player_id)
+	var state: MatchState=trial.get("state")
 	if state==null:_notice.text="Combined field preview could not be created.";return
-	_shell.hide();_lab=PitchBatLab.new();_lab._configured_match=state;_lab._player_home=true;_lab._managed_match=true
+	_shell.hide();_lab=PitchBatLab.new();_lab._configured_match=state;_lab._stadium_ledger=trial.get("ledger");_lab._player_home=true;_lab._managed_match=true
 	_lab.menu_exit_requested.connect(_close_field);_lab.match_return_requested.connect(_close_field)
 	add_child(_lab)
-	if _lab._match_state!=state:_close_field();_notice.text="Field preview refused.";return
+	if _lab._match_state!=state or trial.has("ledger") and not _lab.has_meta("stadium_property"):_close_field();_notice.text="Field preview refused.";return
 	var layer:=CanvasLayer.new();layer.layer=20;_lab.add_child(layer)
 	var back:=Button.new();back.text="Return to Workspace";back.position=Vector2(12,12);back.theme=theme
 	back.pressed.connect(_close_field);layer.add_child(back)
