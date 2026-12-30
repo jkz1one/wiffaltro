@@ -122,3 +122,31 @@ same points at the unchanged standard. The minimum passing fill, if any,
 is a candidate for a later versioned visual rule. Actual night admission
 and the published game's shader remain unchanged; no batted-ball or
 historical property proof is implied.
+
+### Complete balanced pitch result and distinct flight witness
+
+Native run 52719289155 (job 163160697433, source ae475de) passed the
+unchanged optical gate: 24 points per treatment, 96 pairs. In this run
+the baseline missed seven, low fill missed one, and both balanced_mid
+and balanced_broad missed zero. Their minimum ratios were 0.663205 and
+0.687315 respectively (threshold 0.65, plus the existing absolute
+minimum). The minimum passing fill is balanced_mid; broad provides a
+larger measured margin. Neither changes the original production shader
+or the existing day-only compact fixture qualification.
+
+Deep flight is separate. The current batted ball uses its own authored
+standard material, not the pitch shader. The native deep-flight witness
+uses exactly the same restored compact property and legal daylight
+identity, including the diagnostic four-lamp night presentation. It
+launches controlled contact through the ordinary real batted-body,
+resolver and tracking camera at the normal 60 physics ticks/s, in both
+batter hands and both camera roles. It observes at deep-air distance,
+just before the wall, and just beyond it. It requires the camera to
+remain on the physical ball before any wide cut, and exactly one real
+HR result. At each deliberate optical observation, the simulation is
+paused only for the ball-present/absent image pair, verifies that body
+and camera transforms remain unchanged, and resumes ordinary flight.
+The actual current material must meet the same contrast gate at the
+12 paired positions. This is a controlled contact test, not witnessed
+live swing timing, installed Career, permanent eligibility or title.
+No screenshots, raw saves or app are uploaded.
