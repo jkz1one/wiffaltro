@@ -7040,15 +7040,23 @@ static func _installed_named_base_source(body: PackedByteArray,value: Dictionary
 # anti-cheat key. The existing canonical save and its event history remain
 # authoritative. A missing, copied, stale, partial or damaged cache is a miss.
 static func _doubleheader_proof_input(source: Dictionary) -> PackedByteArray:
-	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+	if not _local_checkpoint_platform_supported() or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
 			or _installed_paths_blocked() or not source.has("named_base") \
 			or EarnedNamedBase.target(source.named_base)!="doubleheader" \
 			or source.named_base.get("rounds",[]).is_empty(): return PackedByteArray()
-	var pack: String=FileAccess.get_sha256(OS.get_executable_path().get_basename()+".pck")
 	var revision: String=Owner._hash(source.bytes)
 	var pages: Array=EarnedNamedBase.page_ids(source.named_base)
-	if not BaseArchive._digest(pack) or not BaseArchive._digest(revision) \
-			or pages.size()!=2 or not BaseArchive._digest(pages[0]) or not BaseArchive._digest(pages[1]): return PackedByteArray()
+	if not BaseArchive._digest(revision) or pages.size()!=2 or not BaseArchive._digest(pages[0]) or not BaseArchive._digest(pages[1]): return PackedByteArray()
+	if OS.get_name()=="macOS":
+		var bundle:=_local_checkpoint_package_pins()
+		if bundle.size()!=3 or not source.get("pages") is Array or source.pages.size()!=2: return PackedByteArray()
+		for i: int in 2:
+			if not source.pages[i] is PackedByteArray or BaseArchive._hash(source.pages[i])!=pages[i]: return PackedByteArray()
+		bundle.append_array(PackedStringArray([OS.get_user_data_dir().sha256_text(),revision,pages[0],pages[1]]))
+		return _local_checkpoint_wire("wiffaltro:local-verified-doubleheader:v1",bundle)
+	# Preserve the earlier Linux proof bytes and its single-pack pin exactly.
+	var pack: String=FileAccess.get_sha256(OS.get_executable_path().get_basename()+".pck")
+	if not BaseArchive._digest(pack): return PackedByteArray()
 	return ("wiffaltro:local-verified-doubleheader:v1\n%s\n%s\n%s\n%s"%[pack,revision,pages[0],pages[1]]).to_utf8_buffer()
 
 static func _doubleheader_private_file(path: String) -> bool:
@@ -7111,26 +7119,24 @@ static func _remember_verified_doubleheader(source: Dictionary) -> void:
 # Separate exact-revision local Continue proof. Never part of a saved game,
 # and never published merely because the materialized current state parses.
 static func _scramble_proof_parts(source: Dictionary) -> PackedStringArray:
-	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+	if not _local_checkpoint_platform_supported() or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
 			or _installed_paths_blocked() or not source.has("named_base") \
 			or EarnedNamedBase.target(source.named_base)!="scramble" \
 			or source.named_base.get("rounds",[]).is_empty(): return PackedStringArray()
-	var executable:=OS.get_executable_path()
-	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
-	var game:=FileAccess.get_sha256(executable)
-	var launch:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
+	var bundle:=_local_checkpoint_package_pins()
 	var local_root:=OS.get_user_data_dir().sha256_text()
 	var revision:=Owner._hash(source.bytes)
 	var pages: Array=EarnedNamedBase.page_ids(source.named_base)
-	if not BaseArchive._digest(pack) or not BaseArchive._digest(revision) or not BaseArchive._digest(game) or not BaseArchive._digest(launch) \
+	if bundle.size()!=3 or not BaseArchive._digest(revision) \
 			or pages.size()!=3 or source.pages.size()!=3: return PackedStringArray()
 	for i: int in range(3):
 		if not BaseArchive._digest(pages[i]) or BaseArchive._hash(source.pages[i])!=pages[i]: return PackedStringArray()
-	return PackedStringArray([pack,game,launch,local_root,revision,pages[0],pages[1],pages[2]])
+	# Scramble's established field order was pack, executable, launcher.
+	return PackedStringArray([bundle[1],bundle[0],bundle[2],local_root,revision,pages[0],pages[1],pages[2]])
 
 static func _scramble_proof_input(source: Dictionary) -> PackedByteArray:
 	var parts:=_scramble_proof_parts(source)
-	return ("wiffaltro:local-verified-scramble:v1\n"+"\n".join(parts)).to_utf8_buffer() if not parts.is_empty() else PackedByteArray()
+	return _local_checkpoint_wire("wiffaltro:local-verified-scramble:v1",parts)
 
 static func _scramble_origin_message(source: Dictionary, wire: String) -> PackedByteArray:
 	var parts:=_scramble_proof_parts(source)
@@ -7138,7 +7144,8 @@ static func _scramble_origin_message(source: Dictionary, wire: String) -> Packed
 	parts.remove_at(4) # Only the current revision is absent from the origin proof.
 	var head: String=source.named_base.offer.get("head_sha256","")
 	if not BaseArchive._digest(head): return PackedByteArray()
-	return ("wiffaltro:local-verified-scramble-origin:v1\n"+"\n".join(parts)+"\n"+head+"\n"+wire.sha256_text()).to_utf8_buffer()
+	parts.append_array(PackedStringArray([head,wire.sha256_text()]))
+	return _local_checkpoint_wire("wiffaltro:local-verified-scramble-origin:v1",parts)
 
 static func _scramble_origin_record(source: Dictionary) -> Dictionary:
 	var path: String=SCRAMBLE_ORIGIN_RECORD
@@ -7211,17 +7218,13 @@ static func _remember_verified_scramble(source: Dictionary) -> void:
 # current exact installed read completion can publish it. Later D2 rounds
 # and closes are deliberately outside this trust boundary.
 static func _equipment_d2_origin_message(chain: Dictionary,wire: String) -> PackedByteArray:
-	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+	if not _local_checkpoint_platform_supported() or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
 			or not OS.has_feature("wiffaltro_catalog_forward_v1") or _installed_paths_blocked() \
 			or chain.is_empty() or wire.is_empty() or wire.to_utf8_buffer().size()>EQUIPMENT_D2_ORIGIN_MAX: return PackedByteArray()
-	var executable:=OS.get_executable_path()
-	var engine:=FileAccess.get_sha256(executable)
-	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
-	var launcher:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
-	if not BaseArchive._digest(engine) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
-	var payload: PackedStringArray=[engine,pack,launcher,OS.get_user_data_dir().sha256_text(),
-		BaseArchive._hash(BaseArchive._wire(chain.title)),wire.sha256_text()]
-	return ("wiffaltro:local-verified-equipment-d2-origin:v2\n"+"\n".join(payload)).to_utf8_buffer()
+	var payload:=_local_checkpoint_package_pins()
+	if payload.size()!=3: return PackedByteArray()
+	payload.append_array(PackedStringArray([OS.get_user_data_dir().sha256_text(),BaseArchive._hash(BaseArchive._wire(chain.title)),wire.sha256_text()]))
+	return _local_checkpoint_wire("wiffaltro:local-verified-equipment-d2-origin:v2",payload)
 
 static func _equipment_d2_origin_aggregate(chain: Dictionary,wire: String) -> Dictionary:
 	if chain.is_empty() or wire.is_empty() or wire.to_utf8_buffer().size()>EQUIPMENT_D2_ORIGIN_MAX: return {}
@@ -8143,7 +8146,7 @@ static func _dugout_d4_dated_value(source: Dictionary,date: int,row: Dictionary)
 # A marker attests the stable held draft and its immutable title ancestry,
 # never later game, payout or shop data. The fixed child only reads it.
 static func _dugout_d4_ancestry_input(source: Dictionary) -> PackedByteArray:
-	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+	if not _local_checkpoint_platform_supported() or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
 		or not OS.has_feature("wiffaltro_catalog_forward_v1") \
 		or source.get("tier")!=4 or source.get("closed")!=false or not source.get("d4_opening_held",false) \
 		or source.get("d4_dated",[]).is_empty() or not source.get("current") is Dictionary: return PackedByteArray()
@@ -8156,13 +8159,10 @@ static func _dugout_d4_ancestry_input(source: Dictionary) -> PackedByteArray:
 			or BaseArchive._hash(source.pages[i])!=checked.pages[i]: return PackedByteArray()
 	var current:=_standard_scramble_draft_wire(source.current)
 	if current.is_empty() or current.size()>INSTALLED_DUGOUT_D4_OPENING_CPU_LIMIT: return PackedByteArray()
-	var executable:=OS.get_executable_path()
-	var exe:=FileAccess.get_sha256(executable)
-	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
-	var launcher:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
-	if not BaseArchive._digest(exe) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
-	var pins:=PackedStringArray([exe,pack,launcher,OS.get_user_data_dir().sha256_text(),source.pin,Owner._hash(current)])
-	return ("wiffaltro:dugout-d4-local-ancestry:v1\n"+"\n".join(pins)).to_utf8_buffer()
+	var pins:=_local_checkpoint_package_pins()
+	if pins.size()!=3: return PackedByteArray()
+	pins.append_array(PackedStringArray([OS.get_user_data_dir().sha256_text(),source.pin,Owner._hash(current)]))
+	return _local_checkpoint_wire("wiffaltro:dugout-d4-local-ancestry:v1",pins)
 
 static func _dugout_d4_ancestry_verified(source: Dictionary) -> bool:
 	if not _installed_dugout_d1_read_worker(): return false
@@ -8197,7 +8197,7 @@ static func _remember_dugout_d4_ancestry(source: Dictionary,expected: PackedByte
 # The closed ordinary career is an immutable input to carried Dynasty, not
 # the active Dynasty save. A warm marker cannot certify any Dynasty receipt.
 static func _dynasty_d3_ancestry_input(source: Dictionary) -> PackedByteArray:
-	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+	if not _local_checkpoint_platform_supported() or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
 			or not OS.has_feature("wiffaltro_catalog_forward_v1") or source.get("tier")!=3 \
 			or source.get("closed")!=true or source.get("dynasty_compact_ordinal",0)<4 \
 			or source.get("dynasty_third",{}).is_empty() or source.get("dynasty_compact_history",[]).is_empty() \
@@ -8211,13 +8211,10 @@ static func _dynasty_d3_ancestry_input(source: Dictionary) -> PackedByteArray:
 				or BaseArchive._hash(source.pages[i])!=checked.pages[i]: return PackedByteArray()
 	var current:=_standard_scramble_draft_wire(source.current)
 	if current.is_empty() or current.size()>MAX_BYTES: return PackedByteArray()
-	var executable:=OS.get_executable_path()
-	var exe:=FileAccess.get_sha256(executable)
-	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
-	var launcher:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
-	if not BaseArchive._digest(exe) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
-	var pins:=PackedStringArray([exe,pack,launcher,OS.get_user_data_dir().sha256_text(),source.pin,Owner._hash(current)])
-	return ("wiffaltro:dynasty-d3-local-ancestry:v1\n"+"\n".join(pins)).to_utf8_buffer()
+	var pins:=_local_checkpoint_package_pins()
+	if pins.size()!=3: return PackedByteArray()
+	pins.append_array(PackedStringArray([OS.get_user_data_dir().sha256_text(),source.pin,Owner._hash(current)]))
+	return _local_checkpoint_wire("wiffaltro:dynasty-d3-local-ancestry:v1",pins)
 
 static func _dynasty_d3_ancestry_verified(source: Dictionary) -> bool:
 	if not _installed_dugout_d1_read_worker(): return false
@@ -13741,6 +13738,14 @@ static func _local_checkpoint_package_pins() -> PackedStringArray:
 		if not BaseArchive._digest(pin): return PackedStringArray()
 	return pins
 
+# Exact local-only message framing. Linux's historic byte sequence is
+# unchanged; Mac proof formats are separated even if a digest coincides.
+# This helper has no key and confers no authority.
+static func _local_checkpoint_wire(domain: String,parts: PackedStringArray) -> PackedByteArray:
+	if domain.is_empty() or domain.contains("\n") or parts.is_empty(): return PackedByteArray()
+	var scoped_domain: String=domain+":macos-native-v1" if OS.get_name()=="macOS" else domain
+	return (scoped_domain+"\n"+"\n".join(parts)).to_utf8_buffer()
+
 # Shared authenticated storage for disposable career checkpoints. It owns
 # no save lease and never decides what season state is admissible. Callers
 # must supply an exact binding and recheck their own lease before rename.
@@ -13749,8 +13754,7 @@ static func _local_checkpoint_binding(domain: String,body: PackedByteArray,files
 	var pins:=_local_checkpoint_package_pins()
 	if pins.size()!=3: return PackedByteArray()
 	pins.append_array(PackedStringArray([OS.get_user_data_dir().sha256_text(),Owner._hash(body),"\n".join(files).sha256_text(),Owner._hash(image)]))
-	var scoped_domain: String=domain+":macos-native-v1" if OS.get_name()=="macOS" else domain
-	return (scoped_domain+"\n"+"\n".join(pins)).to_utf8_buffer()
+	return _local_checkpoint_wire(domain,pins)
 
 static func _read_local_checkpoint(path: String,key_path: String,domain: String,limit: int,body: PackedByteArray,files: PackedStringArray) -> PackedByteArray:
 	if files.is_empty() or not _doubleheader_private_file(path) or not FileAccess.file_exists(path) \
