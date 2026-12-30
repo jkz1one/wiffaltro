@@ -1,0 +1,65 @@
+extends "res://qa_workshop_yard/base.gd"
+const Candidate=preload("res://qa_workshop_yard/compact_night_policy.gd")
+
+func _is_night_probe()->bool:return true
+
+func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictionary,orders: Array,
+		record: Dictionary,snapshot: Dictionary,pole_count: int,flag_count: int)->bool:
+	var season:=SeasonState.new()
+	season.season_seed=7741;season.home_property=snapshot.duplicate(true)
+	var rows: Dictionary={}
+	var old_keys: Dictionary={}
+	for id: int in range(30):
+		var row: Dictionary={"id":id,"away":1,"home":0,"neutral":false}
+		var night:=StadiumFixtureEnvironment.is_night_seed(SeasonPhysicalFixtures.seed_for(season,row))
+		if not rows.has(night):
+			rows[night]=row
+			var historical:=Apply.fixture(season,row)
+			if not must(StadiumLayoutSnapshot.valid(historical) and historical.version==9 and historical.environment.mode=="day","legacy fixture admitted daylight before candidate"):return false
+			old_keys[night]=StadiumLayoutSnapshot.key(historical)
+		if rows.size()==2:break
+	if not must(rows.size()==2 and pole_count==4 and flag_count==1,"real carried daylight layout, distinct seed kinds"):return false
+	var original:=Apply.fixture(season,rows[true])
+	var paid:=Apply.restore_yard_match_ledger(carrier,extra,sign,{}, {},base,orders,record,snapshot,original)
+	if not must(paid!=null and Candidate.qualified(snapshot),"exact optical composition and independently restored paid prefix"):return false
+	var issued:=Candidate.issue(snapshot,paid)
+	if not must(not issued.is_empty() and issued.version==Candidate.ENTRY and Candidate.matches(issued,paid)
+			and ClubCareer.same(Candidate.base_entry(issued),snapshot) and not StadiumLayoutSnapshot.valid(issued)
+			and Candidate.issue(snapshot,null).is_empty(),"distinct versioned candidate (NOT registered), same exact underlying paid geometry"):return false
+	var encoded:=JSON.stringify(issued,"",true,true)
+	if not must(Candidate.key(issued)==Candidate.key(JSON.parse_string(encoded)) and ClubCareer.same(Candidate.normalized(JSON.parse_string(encoded)),issued),"versioned entry JSON normalization exact"):return false
+	var modern:=SeasonState.new()
+	modern.season_seed=season.season_seed;modern.home_property=issued
+	for night: bool in [false,true]:
+		var row: Dictionary=rows[night]
+		var fixture:=Candidate.for_fixture(modern,row)
+		if not must(Candidate.valid(fixture) and Candidate.matches(fixture,paid) and fixture.version==Candidate.FIXTURE
+				and fixture.environment.mode==("night" if night else "day") and fixture.environment.profile==Candidate.PROFILE
+				and Candidate.key(fixture)!=old_keys[night] and ClubCareer.same(Candidate.base_entry(fixture),snapshot)
+				and Candidate.key(JSON.parse_string(JSON.stringify(fixture,"",true,true)))==Candidate.key(fixture),"new fixture profile and distinct key; same old physical property"):return false
+		var legacy:=Apply.fixture(season,row)
+		if not must(StadiumLayoutSnapshot.key(legacy)==old_keys[night] and legacy.environment.mode=="day","old request property digest unchanged exactly"):return false
+		var changed:=fixture.duplicate(true);changed.environment.profile="unqualified"
+		if not must(not Candidate.valid(changed) and Candidate.key(changed).is_empty(),"foreign profile denied"):return false
+		changed=fixture.duplicate(true);changed.environment.mode="day" if night else "night"
+		if not must(not Candidate.valid(changed),"caller selected mode refused"):return false
+		changed=fixture.duplicate(true);changed.layout.lights.pop_back()
+		if not must(not Candidate.valid(changed),"missing placed lamp denied"):return false
+		changed=fixture.duplicate(true);changed.inventory.copies.erase(changed.layout.lights[0].copy)
+		if not must(not Candidate.valid(changed),"missing owned lamp denied"):return false
+		var away:=row.duplicate(true);away.home=1
+		var neutral:=row.duplicate(true);neutral.neutral=true
+		if not must(Candidate.for_fixture(modern,away).is_empty() and Candidate.for_fixture(modern,neutral).is_empty(),"away and neutral don't receive compact profile"):return false
+	var stored_record:=Apply.yard_pole_placement(carrier,extra,sign,{}, {},base,orders,record.lights.slice(0,3),record.modern_flag_site)
+	var stored:=Apply.restore_yard_pole_placement(carrier,extra,sign,{}, {},base,orders,stored_record)
+	var stored_state:=SeasonState.new();stored_state.season_seed=7741;stored_state.home_property=stored
+	var stored_fixture:=Apply.fixture(stored_state,rows[true])
+	var stored_paid:=Apply.restore_yard_match_ledger(carrier,extra,sign,{}, {},base,orders,stored_record,stored,stored_fixture)
+	if not must(stored_paid!=null and not Candidate.qualified(stored) and Candidate.issue(stored,stored_paid).is_empty()
+			and stored_fixture.environment.mode=="day","actual three placed poles stay day although four owned"):return false
+	var other_record:=Apply.yard_pole_placement(carrier,extra,sign,{}, {},base,orders,record.lights,"FLAG-GROUND-R")
+	var other:=Apply.restore_yard_pole_placement(carrier,extra,sign,{}, {},base,orders,other_record)
+	if not must(StadiumLayoutSnapshot.valid(other) and not Candidate.qualified(other),"untested alternate flag composition remains day"):return false
+	if not must(ClubCareer.same(season.home_property,snapshot),"historical home unchanged"):return false
+	print("WORKSHOP_COMPACT_NIGHT_POLICY_PASS old_fixture_keys_preserved=true new_version_distinct=true paid_prefix_match=true installed=false")
+	return true

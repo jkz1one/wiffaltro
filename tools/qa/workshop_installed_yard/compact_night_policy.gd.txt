@@ -1,0 +1,95 @@
+extends RefCounted
+## Candidate for a DISTINCT compact entry/fixture family. Not registered
+## in StadiumLayoutSnapshot, the installed owner or production renderer yet.
+## The existing v8/v9 reader and paid ledger are the only base authority.
+
+const ENTRY:=37
+const FIXTURE:=38
+const PROFILE: String="compact-four-pole-night-v1"
+const ENV_VERSION:=2
+const OLD_ENTRY:=8
+const OLD_FIXTURE:=9
+
+static func qualified(base: Dictionary)->bool:
+	if base.get("version")!=OLD_ENTRY or base.get("tier")!="backyard" or not StadiumLayoutSnapshot.valid(base):
+		return false
+	if not ClubCareer.same(base.surface_access,StadiumSurfaceProgression.INITIAL_LEGACY):return false
+	var layout: Dictionary=base.layout
+	if not StadiumSalvageCarItems.is_family(layout) or not layout.get("flags") is Array or layout.flags.size()!=1:return false
+	var stock:=StadiumLayoutSnapshot.ownership(base)
+	if stock==null:return false
+	var lights:=StadiumYardLightSites.validate(layout.get("lights"),stock,"backyard")
+	if not lights.ok or not lights.complete:return false
+	var flag: Dictionary=layout.flags[0]
+	if flag.get("site")!="FLAG-GROUND-L" or stock.copies.get(flag.get("copy",""),{}).get("item","")!="ST-043":
+		return false
+	# Narrow first qualification: the exact reviewed physical composition.
+	# Other authored layouts still keep their ordinary daylight admission.
+	var root:=StadiumStarterLayout.empty()
+	root.receiver="purchase:stadium-buy:0:0"
+	root.obstacles=[
+		{"copy":"starter-v1:ST-003","site":"O-L1","yaw":90},
+		{"copy":"starter-v1:ST-001","site":"O-L2","yaw":0},
+		{"copy":"purchase:stadium-buy:1:0","site":"O-R2","yaw":0}]
+	root=StadiumClubItems.upgrade(root)
+	root.displays=[{"copy":"purchase:stadium-buy:2:0","site":"SIGN-GROUND-L"}]
+	var expected:=StadiumSalvageCarItems.upgrade(root,StadiumSurfaceProgression.INITIAL_LEGACY)
+	expected.lights=layout.lights.duplicate(true)
+	expected.flags=layout.flags.duplicate(true)
+	return ClubCareer.same(layout,expected)
+
+static func issue(base: Dictionary,paid: ClubAssetLedger)->Dictionary:
+	# This is only called after an explicit new placement has been approved
+	# by the compact Store; shape alone cannot authorize a purchase.
+	if paid==null or not qualified(base) or not StadiumLayoutSnapshot.matches(base,paid):return {}
+	var result:=StadiumLayoutSnapshot.normalized(base)
+	result.version=ENTRY
+	return result
+
+static func base_entry(value: Dictionary)->Dictionary:
+	if not SeasonOwnership._whole(value.get("version"),ENTRY,FIXTURE):return {}
+	var result:=value.duplicate(true)
+	result.version=OLD_ENTRY
+	result.erase("environment")
+	return StadiumLayoutSnapshot.normalized(result) if qualified(result) else {}
+
+static func _environment(seed: int,fixture: int)->Dictionary:
+	return {"version":ENV_VERSION,"seed":seed,"fixture":fixture,
+		"mode":"night" if StadiumFixtureEnvironment.is_night_seed(seed) else "day","profile":PROFILE}
+
+static func fixture_for(entry: Dictionary,seed: int,fixture: int)->Dictionary:
+	if not SeasonOwnership._whole(entry.get("version"),ENTRY,ENTRY) or not valid(entry) or not SeasonOwnership._whole(seed,0,2147483647) or not SeasonOwnership._whole(fixture,0,32):return {}
+	var result:=normalized(entry)
+	result.version=FIXTURE
+	result.environment=_environment(seed,fixture)
+	return result
+
+static func for_fixture(season: SeasonState,row: Dictionary)->Dictionary:
+	if season==null or row.get("home",-1)!=0 or row.get("neutral",false) or not SeasonOwnership._whole(row.get("id"),0,32):return {}
+	return fixture_for(season.home_property,SeasonPhysicalFixtures.seed_for(season,row),int(row.id))
+
+static func valid(value: Dictionary)->bool:
+	var base:=base_entry(value)
+	if base.is_empty():return false
+	var expected:=base.duplicate(true)
+	expected.version=ENTRY
+	if value.version==FIXTURE:
+		var env: Variant=value.get("environment")
+		if not env is Dictionary or not SeasonOwnership._whole(env.get("seed"),0,2147483647) or not SeasonOwnership._whole(env.get("fixture"),0,32):return false
+		expected.version=FIXTURE
+		expected.environment=_environment(int(env.seed),int(env.fixture))
+	return ClubCareer.same(value,expected)
+
+static func normalized(value: Dictionary)->Dictionary:
+	if not valid(value):return {}
+	var result:=base_entry(value)
+	result.version=int(value.version)
+	if result.version==FIXTURE:result.environment=_environment(int(value.environment.seed),int(value.environment.fixture))
+	return result
+
+static func key(value: Dictionary)->String:
+	var canonical:=normalized(value)
+	return JSON.stringify(canonical,"",true,true).sha256_text() if not canonical.is_empty() else ""
+
+static func matches(value: Dictionary,paid: ClubAssetLedger)->bool:
+	return paid!=null and valid(value) and StadiumLayoutSnapshot.matches(base_entry(value),paid)

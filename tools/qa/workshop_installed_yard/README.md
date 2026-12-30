@@ -233,3 +233,19 @@ application, paid game and cold reopen remain separate. No backward
 development-save rewrite or synthetic championship. Keep the existing
 working daylight admission until that integration is qualified; it need
 not delay review of the revised owner Mac UI candidate.
+
+First policy isolation: `compact_night_policy.gd.txt` is a candidate new
+v37 entry/v38 fixture family with a v2 compact environment profile. It is
+deliberately not registered in the runtime, so the original reader still
+refuses its new version. The explicit new-entry constructor requires the
+same real paid ledger and exact tested composition (fixed receiver, three
+obstacles, left sign, left flag, all four fixed lamp sockets, legacy
+surface). The old normalized entry is its sole geometry/inventory
+authority. The new profile has deterministic seed/mode and separate key;
+it cannot grant a purchase. The controlled probe reconstructs the paid
+prefix, issues the candidate, round-trips JSON, verifies both old v9
+property keys remain identical, verifies the new keys are distinct and
+same underlying ledger, and refuses altered mode/profile/ownership, three
+placed poles with four owned, away/neutral and unqualified alternate flag.
+Pinned Godot headless PASS; no installed Career, no renderer integration,
+and no existing application or save changed.
