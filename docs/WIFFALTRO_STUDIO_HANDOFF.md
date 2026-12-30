@@ -451,3 +451,33 @@ The engine imported both; all 48 authored profiles remained readable, each
 changed field reached the actual detached player, stale workspace refused,
 and neither stage wrote an installed Career. These test-only changes were
 not published.
+
+### Whole-roster review (v3)
+
+For practical roster-building, the compiler now supports one atomic review
+with any combination of the four authored ratings and the four supported
+identity fields across the actual starting-roster players. One-target
+reviews retain the exact v2 format. Multi-target reviews use v3: a single
+canonical Workspace, one complete field diff, and a sorted set of unique
+source patches (prior hash, candidate hash and source text per target).
+The independent staging tool regenerates the entire review byte-for-byte,
+verifies every target and hash before writing any candidate source in its
+disposable assembly, then imports once and checks the actual detached
+players against each reviewed field. A qualification receipt records all
+targets only if they all qualify. Unsupported repertoire, capacity, pitch,
+economy, venue and league edits still refuse the whole review rather than
+silently applying a subset. The source review is not a release or a
+production save migration; the separate content-versioning and rollback
+prerequisites remain.
+
+Pinned control and staging evidence: the previous rating and identity v2
+review hashes remained byte-identical. The new synthetic mixed Workspace
+produced six changed fields across the authoritative rating table and two
+direct PlayerDefinition resources. The actual editor refused removal of a
+target, an unrelated target path, and changed secondary source text. A
+separate clean checkout regenerated the exact v3 review, imported all three
+candidate sources, verified the actual 48-player catalog and both detached
+players, and refused the stale Workspace without a Career write. The
+historical identity v2 review was separately staged and passed the same
+actual-resource and stale-workspace gate. Original roster and game source
+were unchanged; these test values are not tuning recommendations.

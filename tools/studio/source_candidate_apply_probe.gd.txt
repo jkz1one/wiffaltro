@@ -12,9 +12,14 @@ func _check()->void:
 	var roster=load("res://studio/roster_document.gd")
 	var workspace=load("res://studio/workspace_document.gd")
 	var catalog=load("res://src/gameplay/season/season_player_catalog.gd")
-	if not candidate is Dictionary or not candidate.get("target") is String or FileAccess.get_sha256("res://"+candidate.target)!=candidate.after_sha256 or catalog.ids().size()!=48:
+	if not candidate is Dictionary or catalog.ids().size()!=48:
 		printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: actual patched source");quit(1);return
-	var rating: bool=candidate.target=="src/gameplay/season/season_player_catalog.gd"
+	var patches: Array=[candidate] if candidate.get("schema")=="wiffaltro-studio-source-candidate-v2" else candidate.get("targets",[])
+	var paths: Dictionary={}
+	for patch: Dictionary in patches:
+		if not patch.get("target") is String or paths.has(patch.target) or FileAccess.get_sha256("res://"+patch.target)!=patch.after_sha256:
+			printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: actual patched source");quit(1);return
+		paths[patch.target]=false
 	var identity_fields={"name":"display_name","bats":"bats","throws":"throws","switch_hitter":"switch_hitter"}
 	if workspace.validate(prior).size()!=0:
 		printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: stale workspace accepted");quit(1);return
@@ -23,14 +28,20 @@ func _check()->void:
 		var player: PlayerDefinition=roster.preview_player(doc,change.id)
 		if player==null or change.domain!="Roster":
 			printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: actual detached player unavailable");quit(1);return
-		if rating:
-			if not catalog.STATS.has(change.field) or catalog.profile(change.id).stats[change.field]!=change.after or player.get(change.field)!=change.after:
+		if catalog.STATS.has(change.field):
+			var target: String="src/gameplay/season/season_player_catalog.gd"
+			if not paths.has(target) or catalog.profile(change.id).stats[change.field]!=change.after or player.get(change.field)!=change.after:
 				printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: actual rating not consumed");quit(1);return
+			paths[target]=true
 		else:
 			var db:=root.get_node_or_null("ContentDB")
 			var authored: PlayerDefinition=db.get_player(StringName(change.id)) if db!=null else null
-			if not identity_fields.has(change.field) or authored==null or authored.resource_path!="res://"+candidate.target or player.get(identity_fields[change.field])!=change.after or authored.get(identity_fields[change.field])!=change.after:
+			var target: String=authored.resource_path.trim_prefix("res://") if authored!=null else ""
+			if not identity_fields.has(change.field) or authored==null or not paths.has(target) or player.get(identity_fields[change.field])!=change.after or authored.get(identity_fields[change.field])!=change.after:
 				printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: actual authored identity not consumed");quit(1);return
+			paths[target]=true
+	if paths.is_empty() or paths.values().has(false):
+		printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: unused target");quit(1);return
 	if FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"):
 		printerr("STUDIO_SOURCE_CANDIDATE_REFUSED: Career write");quit(1);return
 	print("STUDIO_SOURCE_CANDIDATE_ASSEMBLED_PASS actual_roster=",catalog.ids().size()," changed_fields=",candidate.changes.size()," stale_workspace_refused=true")

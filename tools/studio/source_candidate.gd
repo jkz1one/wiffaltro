@@ -1,5 +1,5 @@
 extends RefCounted
-## First compile boundaries: roster ratings or one authored identity resource. This
+## Roster ratings and direct authored identity resources, atomically. This
 ## never writes a project file, changes a game profile or publishes content.
 ## Unsupported workspace fields are refused as a unit, not silently dropped.
 const Workspace=preload("res://studio/workspace_document.gd")
@@ -8,21 +8,48 @@ const TARGET="res://src/gameplay/season/season_player_catalog.gd"
 const ROOT="user://studio_source_candidates"
 const IDENTITY_FIELDS={"name":"display_name","bats":"bats","throws":"throws","switch_hitter":"switch_hitter"}
 const SCHEMA="wiffaltro-studio-source-candidate-v2"
+const SCHEMA_V3="wiffaltro-studio-source-candidate-v3"
 
 static func compile(value: Variant)->Dictionary:
 	var doc:=Workspace.validate(value)
 	var changes:=Workspace.diff(doc)
 	if doc.is_empty() or changes.is_empty():return {"ok":false,"error":"No valid changes to compile."}
-	var family: String=""
+	var ratings: Array[Dictionary]=[]
+	var identities: Dictionary={}
 	for change: Dictionary in changes:
-		var key: String=""
-		if change.domain=="Roster":
-			if SeasonPlayerCatalog.STATS.has(change.field):key="rating"
-			elif IDENTITY_FIELDS.has(change.field):key="identity"
-		if key.is_empty() or not family.is_empty() and key!=family:
-			return {"ok":false,"error":"This compiler supports a ratings-only or single-player identity review. Mixed or unsupported drafts stay in Workspace; nothing was compiled."}
-		family=key
-	if family=="identity":return _identity_review(doc,changes)
+		if change.domain!="Roster":
+			return {"ok":false,"error":"Mixed or unsupported draft domains stay in Workspace; nothing was compiled."}
+		if SeasonPlayerCatalog.STATS.has(change.field):ratings.append(change)
+		elif IDENTITY_FIELDS.has(change.field):
+			if not identities.has(change.id):identities[change.id]=[]
+			identities[change.id].append(change)
+		else:return {"ok":false,"error":"Unsupported roster field stays in Workspace; nothing was compiled."}
+	var patches: Array[Dictionary]=[]
+	if not ratings.is_empty():
+		var result:=_rating_patch(doc)
+		if not result.ok:return result
+		patches.append(result.patch)
+	var ids: Array=identities.keys();ids.sort()
+	for id: String in ids:
+		var result:=_identity_patch(id,identities[id])
+		if not result.ok:return result
+		patches.append(result.patch)
+	patches.sort_custom(func(a: Dictionary,b: Dictionary)->bool:return a.target<b.target)
+	var seen: Dictionary={}
+	for patch: Dictionary in patches:
+		if seen.has(patch.target):return {"ok":false,"error":"Overlapping reviewed source target."}
+		seen[patch.target]=true
+	# Preserve exact historical v2 bytes when the review has one target.
+	var workspace_json:=Workspace.encode(doc)
+	if patches.size()==1:
+		var patch: Dictionary=patches[0]
+		return {"ok":true,"candidate":{"schema":SCHEMA,"workspace_revision":workspace_json.sha256_text(),"workspace_json":workspace_json,
+			"target":patch.target,"before_sha256":patch.before_sha256,"after_sha256":patch.after_sha256,
+			"changes":changes,"proposed_source":patch.proposed_source,"publication":"review_only"}}
+	return {"ok":true,"candidate":{"schema":SCHEMA_V3,"workspace_revision":workspace_json.sha256_text(),"workspace_json":workspace_json,
+		"targets":patches,"changes":changes,"publication":"review_only"}}
+
+static func _rating_patch(doc: Dictionary)->Dictionary:
 	var before:=FileAccess.get_file_as_string(TARGET)
 	if before.is_empty() or before.sha256_text()!=FileAccess.get_sha256(TARGET):
 		return {"ok":false,"error":"Exact source bytes unavailable."}
@@ -48,18 +75,13 @@ static func compile(value: Variant)->Dictionary:
 		if matches!=1:return {"ok":false,"error":"Expected exactly one authoritative roster row."}
 	var after: String="\n".join(lines)
 	if after==before:return {"ok":false,"error":"Candidate has no source change."}
-	return _make_review(doc,changes,TARGET,before,after)
+	return _make_patch(TARGET,before,after)
 
-static func _make_review(doc: Dictionary,changes: Array[Dictionary],target: String,before: String,after: String)->Dictionary:
-	var workspace_json:=Workspace.encode(doc)
-	return {"ok":true,"candidate":{"schema":SCHEMA,"workspace_revision":workspace_json.sha256_text(),"workspace_json":workspace_json,
-		"target":target.trim_prefix("res://"),"before_sha256":before.sha256_text(),"after_sha256":after.sha256_text(),
-		"changes":changes,"proposed_source":after,"publication":"review_only"}}
+static func _make_patch(target: String,before: String,after: String)->Dictionary:
+	return {"ok":true,"patch":{"target":target.trim_prefix("res://"),"before_sha256":before.sha256_text(),
+		"after_sha256":after.sha256_text(),"proposed_source":after}}
 
-static func _identity_review(doc: Dictionary,changes: Array[Dictionary])->Dictionary:
-	var id: String=changes[0].id
-	for change: Dictionary in changes:
-		if change.id!=id:return {"ok":false,"error":"Select one player identity per source review. No partial output."}
+static func _identity_patch(id: String,changes: Array)->Dictionary:
 	var player: PlayerDefinition=ContentDB.get_player(StringName(id))
 	if player==null:return {"ok":false,"error":"Authored player resource unavailable."}
 	var target: String=player.resource_path
@@ -84,7 +106,7 @@ static func _identity_review(doc: Dictionary,changes: Array[Dictionary])->Dictio
 		if matches!=1:return {"ok":false,"error":"Expected one explicit authored identity property."}
 	var after: String="\n".join(lines)
 	if before==after:return {"ok":false,"error":"Candidate has no source change."}
-	return _make_review(doc,changes,target,before,after)
+	return _make_patch(target,before,after)
 
 static func encode_review(candidate: Dictionary)->String:
 	return JSON.stringify(candidate,"",true)+"\n"
@@ -94,7 +116,7 @@ static func verify_review(raw: String)->Dictionary:
 	# externally supplied code text, diff, path or hashes are never trusted.
 	if raw.is_empty() or raw.to_utf8_buffer().size()>1048576:return {}
 	var parsed: Variant=JSON.parse_string(raw)
-	if not parsed is Dictionary or parsed.get("schema")!=SCHEMA or not parsed.get("workspace_json") is String:return {}
+	if not parsed is Dictionary or parsed.get("schema") not in [SCHEMA,SCHEMA_V3] or not parsed.get("workspace_json") is String:return {}
 	var workspace_json: String=parsed.workspace_json
 	if workspace_json.sha256_text()!=parsed.get("workspace_revision"):return {}
 	var doc:=Workspace.decode(workspace_json)

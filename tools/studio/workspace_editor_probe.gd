@@ -59,7 +59,23 @@ func exercise()->void:
 	print("STUDIO_IDENTITY_SOURCE_REVIEW ",identity_path)
 	var identity_mixed:=identity_doc.duplicate(true)
 	identity_mixed.roster.changes=ui.document.roster.changes.duplicate(true)
-	need(not SourceCandidate.compile(identity_mixed).ok,"mixed ratings and identity refuse atomic partial review")
+	var another:=Roster.details_for(identity_mixed.roster,"player.cal_mercer")
+	another.name="Studio Cal Review"
+	identity_mixed.roster=Roster.set_details(identity_mixed.roster,"player.cal_mercer",another)
+	var combined:=SourceCandidate.compile(identity_mixed)
+	need(combined.ok and combined.candidate.schema==SourceCandidate.SCHEMA_V3 and combined.candidate.targets.size()==3 and combined.candidate.changes.size()==6,"mixed identity and ratings compile all three source targets together")
+	var combined_path:=SourceCandidate.save(identity_mixed)
+	var combined_raw:=FileAccess.get_file_as_string(combined_path)
+	need(not combined_path.is_empty() and not SourceCandidate.verify_review(combined_raw).is_empty(),"exact self-contained multi-target review")
+	altered=JSON.parse_string(combined_raw);altered.targets.pop_back()
+	need(SourceCandidate.verify_review(SourceCandidate.encode_review(altered)).is_empty(),"partial multi-target review refused")
+	altered=JSON.parse_string(combined_raw);altered.targets[0].target="src/foreign.gd"
+	need(SourceCandidate.verify_review(SourceCandidate.encode_review(altered)).is_empty(),"foreign multi-target path refused")
+	altered=JSON.parse_string(combined_raw);altered.targets[1].proposed_source+="\n# changed"
+	need(SourceCandidate.verify_review(SourceCandidate.encode_review(altered)).is_empty(),"tampered secondary target refused")
+	for patch: Dictionary in combined.candidate.targets:
+		need(FileAccess.get_sha256("res://"+patch.target)==patch.before_sha256,"original target untouched")
+	print("STUDIO_MULTI_SOURCE_REVIEW ",combined_path)
 
 
 	for domain: String in ["pitch","economy","venue","league"]:
