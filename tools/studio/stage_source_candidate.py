@@ -8,6 +8,7 @@ may be applied, not source code or paths supplied by an imported file.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,7 +20,8 @@ from build_successor_engineering_linux import EDITOR_SHA, VERSION, digest, run
 from build_successor_engineering_macos import select_editor
 from test_successor_schedule_wiring import environment
 
-TARGET = "src/gameplay/season/season_player_catalog.gd"
+RATING_TARGET = "src/gameplay/season/season_player_catalog.gd"
+PLAYER_TARGET = re.compile(r"src/content/players/[a-z0-9_]+\.tres")
 SCHEMA = "wiffaltro-studio-source-candidate-v2"
 MAX_REVIEW = 1048576
 
@@ -77,11 +79,15 @@ def stage(root, editor, review_bytes, revision, tree):
     if regenerated != review_bytes:
         raise ValueError("Independent review regeneration did not match.")
     candidate = json.loads(regenerated)
-    if candidate["schema"] != SCHEMA or candidate["target"] != TARGET or candidate["publication"] != "review_only":
+    target_name = candidate["target"]
+    if candidate["schema"] != SCHEMA or not (target_name == RATING_TARGET or PLAYER_TARGET.fullmatch(target_name)) or candidate["publication"] != "review_only":
         raise ValueError("Unexpected verified review authority.")
     # Only the freshly generated verified object supplies bytes to the
-    # fixed target; the untrusted review can never choose a filename.
-    target = project / TARGET
+    # independently generated reviewed target; the untrusted review can
+    # never choose a filename.
+    target = project / target_name
+    if not target.is_file() or target.is_symlink() or not target.resolve().is_relative_to(project.resolve()):
+        raise ValueError("Reviewed target is not a regular source in the isolated assembly.")
     before = target.read_bytes()
     after = candidate["proposed_source"].encode("utf-8")
     old_workspace = candidate["workspace_json"].encode("utf-8")
@@ -100,9 +106,9 @@ def stage(root, editor, review_bytes, revision, tree):
         "scope": "isolated_reviewed_source_candidate_not_published",
         "source_revision": revision, "source_tree": tree,
         "review_sha256": sha(regenerated), "workspace_revision": candidate["workspace_revision"],
-        "target": TARGET, "before_sha256": candidate["before_sha256"],
+        "target": target_name, "before_sha256": candidate["before_sha256"],
         "after_sha256": candidate["after_sha256"], "changed_fields": len(candidate["changes"]),
-        "recompiled_exactly": True, "actual_detached_match_rating_verified": True,
+        "recompiled_exactly": True, "actual_detached_player_fields_verified": True,
         "old_workspace_refused": True, "career_write": False,
     }
     (root / "qualification.json").write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")

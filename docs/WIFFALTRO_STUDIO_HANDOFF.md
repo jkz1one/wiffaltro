@@ -420,3 +420,34 @@ detached PlayerDefinition. The prior workspace was refused. v1, dirty
 checkout and symlink input refused before creating an output. No original
 source, app, profile or saves were changed. These were synthetic ratings,
 not a proposal to retune the published roster.
+
+### Single-player identity source-review route
+
+The v2 review compiler also accepts one player's name, batting hand,
+throwing hand and switch-hitter flag as an identity-only review. It finds
+the actual authored PlayerDefinition resource through ContentDB, requires
+one explicit stable ID and one exact property line for every changed
+field, and writes a reviewed candidate with those fields only. Existing
+rating-only v2 reviews retain their byte-identical format. Unsupported
+repertoire/capacity changes, other domains, multiple identity resources
+or combined rating and identity proposals are refused as a unit; their
+workspace drafts remain intact.
+
+The staged test accepts the fixed roster table or the independently
+recompiled direct player resource, validates the path's exact source and
+candidate hashes, and checks the resource and the actual detached game
+player after a fresh import. No external review can pick an arbitrary
+path or inject source, and no existing app or saved Career is altered.
+This is still not a production publisher: player/pitch/price/catalog
+versioning and compatibility are separate release decisions.
+
+Pinned controlled verification: the actual Workspace test emitted the
+same previously verified rating-only review hash, and generated a
+separate four-field identity review (synthetic name with literal quotes,
+bats, throws and switch flag). The original resource remained unchanged;
+a combined rating/identity workspace was refused. Both exact reviews
+independently recompiled and staged in separate fresh isolated assemblies.
+The engine imported both; all 48 authored profiles remained readable, each
+changed field reached the actual detached player, stale workspace refused,
+and neither stage wrote an installed Career. These test-only changes were
+not published.

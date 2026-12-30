@@ -63,7 +63,7 @@ func _build()->void:
 	var release:=HBoxContainer.new();content.add_child(release)
 	_button(release,"Export roster source review",_compile_source_review)
 	_button(release,"Show source reviews",_show_source_reviews)
-	_label(content,"Source review supports roster base ratings only. Mixed drafts are refused, never partially published.",14)
+	_label(content,"Source review supports base ratings or a single player's name and hands. Mixed drafts are refused; nothing is published.",14)
 	_label(content,"CHANGE REVIEW",18)
 	_diff=VBoxContainer.new();content.add_child(_diff)
 	var revisions:=HBoxContainer.new();layout.add_child(revisions)

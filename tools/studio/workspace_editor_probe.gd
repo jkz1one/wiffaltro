@@ -47,6 +47,20 @@ func exercise()->void:
 	altered=JSON.parse_string(review_raw);altered.workspace_revision="0".repeat(64)
 	need(SourceCandidate.verify_review(SourceCandidate.encode_review(altered)).is_empty(),"foreign workspace identity refused")
 	print("STUDIO_SOURCE_REVIEW ",source_path)
+	var identity_doc:=Workspace.baseline()
+	var details:=Roster.details_for(identity_doc.roster,"player.bailey_quinn")
+	details.name='Studio "Review"';details.bats=1;details.throws=1;details.switch_hitter=true
+	identity_doc.roster=Roster.set_details(identity_doc.roster,"player.bailey_quinn",details)
+	var identity_review:=SourceCandidate.compile(identity_doc)
+	need(identity_review.ok and identity_review.candidate.target=="src/content/players/bailey_quinn.tres" and identity_review.candidate.changes.size()==4,"actual direct identity source review")
+	var identity_path:=SourceCandidate.save(identity_doc)
+	need(not identity_path.is_empty() and not SourceCandidate.verify_review(FileAccess.get_file_as_string(identity_path)).is_empty(),"self-contained identity review recompiles")
+	need(FileAccess.get_sha256("res://src/content/players/bailey_quinn.tres")==identity_review.candidate.before_sha256,"original player resource unchanged")
+	print("STUDIO_IDENTITY_SOURCE_REVIEW ",identity_path)
+	var identity_mixed:=identity_doc.duplicate(true)
+	identity_mixed.roster.changes=ui.document.roster.changes.duplicate(true)
+	need(not SourceCandidate.compile(identity_mixed).ok,"mixed ratings and identity refuse atomic partial review")
+
 
 	for domain: String in ["pitch","economy","venue","league"]:
 		var picker: OptionButton=ui._pickers[domain]
@@ -55,7 +69,7 @@ func exercise()->void:
 	need(Workspace.diff(ui.document).size()==10 and ui._diff.get_child_count()==10 and ui._dirty(),"combined actual visible diff")
 	var encoding:=Workspace.encode(ui.document)
 	ui._compile_source_review()
-	need("only supports roster base ratings" in ui._notice.text and SourceCandidate.save(ui.document).is_empty() and Workspace.encode(ui.document)==encoding,"mixed draft refused without partial compilation")
+	need("Mixed or unsupported" in ui._notice.text and SourceCandidate.save(ui.document).is_empty() and Workspace.encode(ui.document)==encoding,"mixed draft refused without partial compilation")
 	ui._preview.pressed.emit();await get_tree().process_frame;await get_tree().physics_frame
 	var field: PitchBatLab=ui._lab
 	need(is_instance_valid(field) and not ui._shell.visible,"actual combined detached field")
