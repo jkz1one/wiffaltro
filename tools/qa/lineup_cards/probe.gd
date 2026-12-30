@@ -58,7 +58,7 @@ func exercise() -> void:
 		need(grid!=null and grid.get_child_count()==4,"four cards")
 		if grid==null: continue
 		print("LINEUP_LAYOUT window=",get_tree().root.size," grid=",grid.size," rect=",grid.get_global_rect()," columns=",grid.columns)
-		need(grid.columns==2 and grid.get_global_rect().end.x<=size.x+1,"compact and normal card geometry")
+		need(grid.columns==(4 if size.x>=1120 else 2) and grid.get_global_rect().end.x<=size.x+1,"compact and normal card geometry")
 		var chosen: Array[String]=[]
 		for index in range(4):
 			var card: Node=grid.get_child(index)
@@ -96,6 +96,11 @@ func exercise() -> void:
 		need(pitcher!=null and fielder!=null and pitcher.selected==app.season.starter_index
 			and fielder.selected==app.season.fielder_index and fielder.is_item_disabled(app.season.starter_index),"distinct real defense choices")
 		need(play!=null and play.get_global_rect().end.y<=size.y+1,"footer Play remains visible")
+		if size.x>=1120 and pitcher!=null and fielder!=null:
+			var scroll: ScrollContainer=menu._body.get_parent()
+			var viewport_rect:=scroll.get_global_rect()
+			need(viewport_rect.encloses(grid.get_global_rect()),"all batting cards visible at normal size")
+			need(viewport_rect.encloses(pitcher.get_global_rect()) and viewport_rect.encloses(fielder.get_global_rect()),"both assignments visible at normal size")
 		if down!=null:
 			down.grab_focus()
 			need(down.has_focus(),"swap focus visible path")

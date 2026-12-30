@@ -15,6 +15,7 @@ var _league_directory_open: bool = false
 # resize. Connection targets this grid, so freeing a render disconnects it.
 class PlayerResponsiveGrid extends GridContainer:
 	var wide_at: float=INF
+	var wide_columns: int=3
 	var two_at: float=620.0
 	func _ready()->void:
 		resized.connect(_layout_columns)
@@ -24,7 +25,7 @@ class PlayerResponsiveGrid extends GridContainer:
 		if not is_inside_tree():return
 		var physical: float=float(get_window().size.x)
 		var width: float=minf(size.x,physical) if physical>0 else size.x
-		var count: int=3 if width>=wide_at else (2 if width>=two_at else 1)
+		var count: int=wide_columns if width>=wide_at else (2 if width>=two_at else 1)
 		if columns!=count:columns=count
 
 
@@ -3913,10 +3914,27 @@ func show_lineup() -> void:
 			down.disabled = index == 3
 			down.tooltip_text = "Move later in the batting order"
 	SeasonLeftRight.lineup(self)
-	_label(_body, "OPENING DEFENSE", 22)
+	# Keep both defensive assignments together below the batting order.
+	# On the normal viewport they share a row; narrow windows scroll/focus
+	# through stacked assignments rather than shrinking controls.
+	var defense: Node=_body
+	if card_layout:
+		var defense_card:=SeasonPlayerCard.panel(_body,false)
+		defense_card.get_parent().name="OpeningDefense"
+		_league_card_label(defense_card,"OPENING DEFENSE",18,ClubhouseTheme.GOLD)
+		var defense_grid:=PlayerResponsiveGrid.new()
+		defense_grid.two_at=880
+		defense_grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		defense_grid.add_theme_constant_override("h_separation",20)
+		defense_grid.add_theme_constant_override("v_separation",8)
+		defense_card.add_child(defense_grid)
+		defense=defense_grid
+	else:
+		_label(_body, "OPENING DEFENSE", 22)
 	for pitcher in [true, false]:
 		var row: HBoxContainer = HBoxContainer.new()
-		_body.add_child(row)
+		row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		defense.add_child(row)
 		var label: Label = _label(row, "Pitcher" if pitcher else "Primary Fielder", 20)
 		label.custom_minimum_size.x = 136 if card_layout else 175
 		var choice: OptionButton = OptionButton.new()
@@ -3956,6 +3974,8 @@ func show_lineup() -> void:
 # ticketed swap actions, role selectors and real effective match ratings.
 func _starter_lineup_cards(roster: Array,ticket: RefCounted) -> void:
 	var grid:=PlayerResponsiveGrid.new()
+	grid.wide_at=1120
+	grid.wide_columns=4
 	grid.two_at=620
 	grid.name="LineupCards"
 	grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
@@ -3968,8 +3988,15 @@ func _starter_lineup_cards(roster: Array,ticket: RefCounted) -> void:
 		var is_fielder: bool=index==app.season.fielder_index
 		var card:=SeasonPlayerCard.panel(grid,is_pitcher or is_fielder)
 		card.get_parent().set_meta("lineup_id",String(player.id))
-		var role: String="  /  OPENING PITCHER" if is_pitcher else ("  /  PRIMARY FIELDER" if is_fielder else "")
-		_league_card_label(card,"BATTING %d%s"%[index+1,role],15,ClubhouseTheme.GOLD if not role.is_empty() else ClubhouseTheme.MUTED)
+		card.get_parent().add_theme_stylebox_override("panel",ClubhouseTheme.surface(is_pitcher or is_fielder,12))
+		card.add_theme_constant_override("separation",6)
+		var marker:=HBoxContainer.new()
+		marker.add_theme_constant_override("separation",8)
+		card.add_child(marker)
+		var order:=_label(marker,"%02d"%(index+1),28)
+		order.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+		var role: String="OPENING PITCHER" if is_pitcher else ("PRIMARY FIELDER" if is_fielder else "BATTING ORDER")
+		_league_card_label(marker,role,14,ClubhouseTheme.GOLD if is_pitcher or is_fielder else ClubhouseTheme.MUTED)
 		var name_button:=SeasonPlayerCard.inspection_button(card,player,"%d. %s"%[index+1,player.display_name])
 		name_button.custom_minimum_size.y=40
 		name_button.add_theme_font_size_override("font_size",20)
@@ -3989,6 +4016,9 @@ func _starter_lineup_cards(roster: Array,ticket: RefCounted) -> void:
 			var number:=_label(row,str(values[i]),20)
 			number.add_theme_color_override("font_color",ClubhouseTheme.PAPER)
 		_draft_card_repertoire(card,player)
+		var spacer:=Control.new()
+		spacer.size_flags_vertical=Control.SIZE_EXPAND_FILL
+		card.add_child(spacer)
 		var buttons:=HBoxContainer.new()
 		card.add_child(buttons)
 		for delta: int in [-1,1]:
