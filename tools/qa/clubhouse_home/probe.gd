@@ -49,9 +49,24 @@ func exercise() -> void:
 		menu.render()
 		await get_tree().process_frame
 		await get_tree().process_frame
+		var entry: Control=menu.find_child("CareerEntry",true,false)
 		var grid: GridContainer=menu.find_child("LeagueDirectory",true,false)
-		need(is_instance_valid(grid) and grid.get_child_count()==9 and app.evaluated==45,"blank nine leagues and exactly one query per tier")
-		if not is_instance_valid(grid): continue
+		var starters: Control=menu.find_child("StarterLeagues",true,false)
+		need(is_instance_valid(entry) and is_instance_valid(starters) and starters.get_child_count()==2
+			and grid==null and app.evaluated==3,"focused fresh entry; two playable starters; progression collapsed")
+		if entry==null: continue
+		var action: Button=null
+		for child: Node in entry.find_children("*","Button",true,false):
+			if child.text=="NEW STANDARD BASE CAREER": action=child; break
+		need(action!=null and not action.disabled and action.get_theme_stylebox("focus").border_color==ClubhouseTheme.INK,
+			"selected new career is primary")
+		need(action.get_global_rect().end.y<=size.y+1,"fresh start action is visible in both requested sizes")
+		menu._toggle_league_directory()
+		await get_tree().process_frame
+		await get_tree().process_frame
+		grid=menu.find_child("LeagueDirectory",true,false)
+		need(is_instance_valid(grid) and grid.get_child_count()==9 and app.evaluated==51,"disclosure keeps all nine and every tier")
+		if grid==null: continue
 		var ids: Array=[]
 		for panel: Node in grid.get_children():
 			var league: String=panel.get_meta("league","")
@@ -61,10 +76,11 @@ func exercise() -> void:
 		need(ids==Unlocks.IDS,"all authored league IDs in order")
 		need(grid.columns==(2 if size.x>=1000 else 1),"responsive directory columns")
 		need(grid.get_global_rect().end.x<=size.x+1,"no horizontal overflow")
-		var action: Button=null
-		for node: Node in menu._body.get_children():
-			if node is Button and node.text=="NEW STANDARD BASE CAREER": action=node;break
-		need(action!=null and action.get_index()<grid.get_index() and action.get_theme_stylebox("focus").border_color==ClubhouseTheme.INK,"selected new career action sits above directory")
+		entry=menu.find_child("CareerEntry",true,false)
+		need(entry!=null and entry.get_index()<grid.get_index(),"selected career remains above directory")
+		menu._toggle_league_directory()
+		await get_tree().process_frame
+		need(menu.find_child("LeagueDirectory",true,false)==null,"closing disclosure removes long scroll")
 	# Unverified owned-save preview must show requirements, never call access
 	# checks or render a selection button; no fake title flags are introduced.
 	menu._screen("home","WIFFALTRO","YOUR CLUB. YOUR SEASON.")
