@@ -4010,6 +4010,73 @@ func _screen(key: String,title: String,subtitle: String) -> void:
 		compact.content_margin_left=24
 		compact.content_margin_right=24
 		add_theme_stylebox_override("panel",compact)
+		if key=="home": _arrange_starter_hub.call_deferred(_render_token)
+# Reparent existing actions after the current guarded render completes. No
+# new callbacks, rules or availability: the exact same Button objects move
+# above long standings/history/roster sections, with their signals retained.
+func _arrange_starter_hub(token: RefCounted) -> void:
+	if token!=_render_token or page!="home" or not app.starter_player() or not is_visible_in_tree(): return
+	if app.season==null and app.installed_dugout_d1_draft.is_empty(): return
+	if app.season!=null and app.season.phase==SeasonState.Phase.DRAFT: return
+	var primary: Array[String]=["PLAY NEXT GAME","PLAY OPENING DAY","PLAY SEMIFINAL","PLAY FINAL",
+		"RESUME SAVED ROUND","SETTLE SAVED ROUND","CONTINUE SAVED ROUND","PLAY CPU GAME","SETTLE ROUND"]
+	var secondary: Array[String]=["LINEUP & DEFENSE","SHOP","OPEN SEASON SHOP","CANCEL NPC CHECK","CANCEL CPU GAME","SIMULATE AT NORMAL SPEED"]
+	var actions: Array[Button]=[]
+	var preferred: Button=null
+	for child: Node in _body.get_children():
+		if not child is Button: continue
+		if child.text in primary:
+			if preferred==null: preferred=child
+			actions.append(child)
+		elif child.text in secondary: actions.append(child)
+	if preferred==null: return
+	var hero:=SeasonPlayerCard.panel(_body,true)
+	hero.get_parent().name="CareerNextAction"
+	_body.move_child(hero.get_parent(),0)
+	_league_card_label(hero,"NEXT ACTION",22,ClubhouseTheme.PAPER)
+	if app.season!=null:
+		_starter_hub_scorecard(hero,app.season)
+		_league_card_label(hero,"SEASON CASH  /  %d"%app.season.cash(),18,ClubhouseTheme.GOLD)
+	elif app.installed_dugout_d1_draft.has("cash"):
+		_league_card_label(hero,"SEASON CASH  /  %d"%int(app.installed_dugout_d1_draft.cash),18,ClubhouseTheme.GOLD)
+	preferred.reparent(hero)
+	ClubhouseTheme.primary(preferred)
+	for action: Button in actions:
+		if action!=preferred: action.reparent(hero)
+	if not preferred.disabled: preferred.grab_focus()
+
+
+func _starter_hub_scorecard(hero: VBoxContainer,season: SeasonState) -> void:
+	if season.physical==null or season.teams.size()!=6: return
+	var row: Dictionary={}
+	var held: bool=not season.physical.pending.is_empty()
+	if held:
+		var human: Array=season.physical.pending.get("human",[])
+		if human.size()<3 or not SeasonOwnership._whole(human[0],0,32): return
+		row=SeasonVenues.fixture_for_id(season,int(human[0]))
+		if row.is_empty(): return
+		row=row.duplicate(true)
+		row.away_runs=human[1];row.home_runs=human[2]
+	elif not season.player_results.is_empty():
+		row=season.player_results.back()
+	if not SeasonOwnership._whole(row.get("away"),0,5) or not SeasonOwnership._whole(row.get("home"),0,5) \
+			or not SeasonOwnership._whole(row.get("away_runs"),0,9999) or not SeasonOwnership._whole(row.get("home_runs"),0,9999): return
+	# Report the exact recorded score and actual balance. Never estimate an
+	# earned payout from a score or show a pending round as paid.
+	_league_card_label(hero,"GAME SAVED  /  PAYOUT PENDING" if held else "LAST RECORDED GAME",14,
+		ClubhouseTheme.GOLD if held else ClubhouseTheme.MUTED)
+	var score:=HBoxContainer.new()
+	score.name="CareerRecentScore"
+	hero.add_child(score)
+	for side: String in ["away","home"]:
+		var col:=VBoxContainer.new()
+		col.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		score.add_child(col)
+		_league_card_label(col,side.to_upper()+"  /  "+str(season.teams[int(row[side])].get("name","")),16,ClubhouseTheme.PAPER)
+		var value:=_league_card_label(col,str(int(row[side+"_runs"])),30,ClubhouseTheme.GOLD)
+		value.set_meta("score_side",side)
+
+
 func _equipment_d3_pregame_actions(draft: Dictionary,later: bool) -> void:
 	if later and draft.get("can_play_later",false):
 		_bound_button(_body,"PLAY EQUIPMENT D3 GAME %d"%int(draft.scout_game),Callable(app,"play_installed_dugout_d1").bind(draft.bytes.duplicate()))
