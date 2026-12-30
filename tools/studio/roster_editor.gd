@@ -11,6 +11,20 @@ var _details: VBoxContainer
 var _ratings: Dictionary = {}
 var _identity: Label
 var _pitch_list: Label
+var _display_name: LineEdit
+var _bat_hand: OptionButton
+var _throw_hand: OptionButton
+var _switch: CheckButton
+var _capacity: SpinBox
+var _active_pitches: OptionButton
+var _available_pitches: OptionButton
+var _mastery: SpinBox
+var _remove_pitch: Button
+var _move_up: Button
+var _move_down: Button
+var _add_pitch: Button
+var _selected_recipe := ""
+var _pitch_options: Dictionary = {}
 var _notice: Label
 var _revisions: OptionButton
 var _undo: Button
@@ -44,6 +58,7 @@ func _notification(what: int) -> void:
 func _ready() -> void:
 	theme = ClubhouseTheme.create()
 	_catalog_rows = Roster.catalog()
+	_pitch_options = Roster.pitch_options()
 	baseline = Roster.new_document()
 	document = baseline.duplicate(true)
 	_saved_fingerprint = Roster.encode(document)
@@ -123,7 +138,58 @@ func _build() -> void:
 		spin.value_changed.connect(_edit)
 		_ratings[field] = spin
 		grid.add_child(spin)
+	_label(_details, "PLAYER IDENTITY", 16)
+	var identity_grid := GridContainer.new()
+	identity_grid.columns = 2
+	_details.add_child(identity_grid)
+	_label(identity_grid, "Display name")
+	_display_name = LineEdit.new()
+	_display_name.max_length = 40
+	_display_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_display_name.text_submitted.connect(func(_text: String) -> void: _edit_identity())
+	_display_name.focus_exited.connect(_edit_identity)
+	identity_grid.add_child(_display_name)
+	_label(identity_grid, "Bats")
+	_bat_hand = _hand_picker(identity_grid)
+	_label(identity_grid, "Throws")
+	_throw_hand = _hand_picker(identity_grid)
+	_label(identity_grid, "Switch hitting")
+	_switch = CheckButton.new()
+	_switch.toggled.connect(func(_value: bool) -> void: _edit_identity())
+	identity_grid.add_child(_switch)
+	_label(_details, "STARTING REPERTOIRE", 16)
 	_pitch_list = _label(_details, "", 16)
+	var capacity_row := HBoxContainer.new()
+	_details.add_child(capacity_row)
+	_label(capacity_row, "Pitch capacity")
+	_capacity = SpinBox.new()
+	_capacity.min_value = 1
+	_capacity.max_value = 8
+	_capacity.step = 1
+	_capacity.value_changed.connect(func(_value: float) -> void: _edit_identity())
+	capacity_row.add_child(_capacity)
+	_active_pitches = OptionButton.new()
+	_active_pitches.fit_to_longest_item = false
+	_active_pitches.item_selected.connect(_choose_recipe)
+	_details.add_child(_active_pitches)
+	var mastery_row := HBoxContainer.new()
+	_details.add_child(mastery_row)
+	_label(mastery_row, "Selected mastery")
+	_mastery = SpinBox.new()
+	_mastery.min_value = 1
+	_mastery.max_value = SeasonDevelopment.PITCH_CAP
+	_mastery.step = 1
+	_mastery.value_changed.connect(_edit_mastery)
+	mastery_row.add_child(_mastery)
+	var order_row := HBoxContainer.new()
+	_details.add_child(order_row)
+	_move_up = _button(order_row, "Move up", _move_recipe.bind(-1))
+	_move_down = _button(order_row, "Move down", _move_recipe.bind(1))
+	_remove_pitch = _button(order_row, "Remove", _remove_recipe)
+	_available_pitches = OptionButton.new()
+	_available_pitches.fit_to_longest_item = false
+	_details.add_child(_available_pitches)
+	_add_pitch = _button(_details, "Add selected conventional pitch", _add_recipe)
 	var actions := HBoxContainer.new()
 	_details.add_child(actions)
 	_undo = _button(actions, "Undo", _undo_edit)
@@ -154,6 +220,16 @@ func _build() -> void:
 	add_child(_close_dialog)
 	_update_draft_status()
 	_message("Select a player. Edits are isolated until you intentionally save a Studio revision.")
+
+
+func _hand_picker(parent: Node) -> OptionButton:
+	var picker := OptionButton.new()
+	picker.add_item("Right")
+	picker.add_item("Left")
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.item_selected.connect(func(_index: int) -> void: _edit_identity())
+	parent.add_child(picker)
+	return picker
 
 
 func _message(text: String) -> void:
@@ -209,9 +285,11 @@ func _refresh_players() -> void:
 		if not _catalog_rows.has(id):
 			continue
 		var row: Dictionary = _catalog_rows[id]
-		if not query.is_empty() and not (query in row.name.to_lower() or query in id):
+		var shown: String = document.get("details", {}).get(id, row).name
+		if not query.is_empty() and not (query in row.name.to_lower() or query in shown.to_lower() or query in id):
 			continue
-		_players.add_item(row.name + ("  *" if document.get("changes", {}).has(id) else ""))
+		var changed: bool = document.get("changes", {}).has(id) or document.get("details", {}).has(id)
+		_players.add_item(shown + ("  *" if changed else ""))
 		var index := _players.item_count - 1
 		_players.set_item_metadata(index, id)
 		if id == selected_id:
@@ -227,7 +305,10 @@ func _refresh_players() -> void:
 
 
 func _choose(index: int) -> void:
-	selected_id = str(_players.get_item_metadata(index))
+	var id := str(_players.get_item_metadata(index))
+	if id != selected_id:
+		_selected_recipe = ""
+	selected_id = id
 	_refresh_details()
 
 
@@ -242,21 +323,145 @@ func _refresh_details() -> void:
 		spin.editable = valid
 		if valid:
 			spin.value = profile.stats[field]
-	if valid:
-		var row: Dictionary = _catalog_rows[selected_id]
-		_identity.text = row.name + ("  /  Draft" if document.changes.has(selected_id) else "  /  Authored")
-		var lines: PackedStringArray = []
-		for id: String in profile.active:
-			lines.append(id.trim_prefix("pitch.").replace("_", " ").capitalize() + " · Lv " + str(profile.mastery[id]))
-		_pitch_list.text = "Bats: %s   Throws: %s   %s\nRepertoire %d / %d\n%s" % [
-			"Right" if row.bats == 0 else "Left", "Right" if row.throws == 0 else "Left",
-			"Switch hitter" if row.switch_hitter else row.delivery.trim_prefix("delivery.").capitalize(),
-			profile.active.size(), profile.capacity, "\n".join(lines)]
+	_display_name.editable = valid
+	_bat_hand.disabled = not valid
+	_throw_hand.disabled = not valid
+	_switch.disabled = not valid
+	_capacity.editable = valid
+	var details: Dictionary = Roster.details_for(document, selected_id) if valid else {}
+	if valid and not details.is_empty():
+		var changed: bool = document.changes.has(selected_id) or document.get("details", {}).has(selected_id)
+		_identity.text = details.name + ("  /  Draft" if changed else "  /  Authored")
+		_display_name.text = details.name
+		_bat_hand.select(details.bats)
+		_throw_hand.select(details.throws)
+		_switch.button_pressed = details.switch_hitter
+		_capacity.value = details.capacity
+		_pitch_list.text = "%d / %d pitches   •   Conventional starting catalog" % [details.active.size(),details.capacity]
 	else:
 		_identity.text = "No matching player"
+		_display_name.text = ""
 		_pitch_list.text = ""
+	_refresh_repertoire(details)
 	_updating = false
 	_update_draft_status()
+
+
+func _refresh_repertoire(details: Dictionary) -> void:
+	_active_pitches.clear()
+	_available_pitches.clear()
+	if details.is_empty():
+		_active_pitches.disabled = true
+		_available_pitches.disabled = true
+		_mastery.editable = false
+		_remove_pitch.disabled = true
+		_move_up.disabled = true
+		_move_down.disabled = true
+		_add_pitch.disabled = true
+		return
+	if not details.active.has(_selected_recipe):
+		_selected_recipe = details.active[0]
+	for recipe: String in details.active:
+		_active_pitches.add_item(_pitch_options[recipe] + "   Lv " + str(details.mastery[recipe]))
+		_active_pitches.set_item_metadata(_active_pitches.item_count - 1, recipe)
+	var active_index: int = details.active.find(_selected_recipe)
+	_active_pitches.select(active_index)
+	var ids: Array = _pitch_options.keys()
+	ids.sort()
+	for recipe: String in ids:
+		if details.active.has(recipe):
+			continue
+		_available_pitches.add_item(_pitch_options[recipe])
+		_available_pitches.set_item_metadata(_available_pitches.item_count - 1, recipe)
+	_active_pitches.disabled = false
+	_available_pitches.disabled = _available_pitches.item_count == 0 or details.active.size() >= details.capacity
+	_mastery.editable = true
+	_mastery.value = details.mastery[_selected_recipe]
+	_remove_pitch.disabled = details.active.size() <= 1
+	_move_up.disabled = active_index <= 0
+	_move_down.disabled = active_index >= details.active.size() - 1
+	_add_pitch.disabled = _available_pitches.disabled
+
+
+func _choose_recipe(index: int) -> void:
+	if _updating:
+		return
+	_selected_recipe = str(_active_pitches.get_item_metadata(index))
+	_refresh_details()
+
+
+func _edit_identity() -> void:
+	if _updating or selected_id.is_empty():
+		return
+	var details := Roster.details_for(document,selected_id)
+	if details.is_empty():
+		return
+	details.name = _display_name.text.strip_edges()
+	details.bats = _bat_hand.selected
+	details.throws = _throw_hand.selected
+	details.switch_hitter = _switch.button_pressed
+	details.capacity = int(_capacity.value)
+	_apply_details(details)
+
+
+func _apply_details(details: Dictionary) -> void:
+	if details == Roster.details_for(document,selected_id):
+		return
+	var next := Roster.set_details(document,selected_id,details)
+	if next.is_empty():
+		_refresh_details()
+		_message("Edit refused. Use a valid name, unique conventional pitches and sufficient capacity.")
+		return
+	_apply(next)
+	_message("Identity/repertoire draft updated. Authoring only; no Career grants.")
+
+
+func _edit_mastery(value: float) -> void:
+	if _updating or _selected_recipe.is_empty():
+		return
+	var details := Roster.details_for(document,selected_id)
+	if details.is_empty() or not details.mastery.has(_selected_recipe):
+		return
+	details.mastery[_selected_recipe] = int(value)
+	_apply_details(details)
+
+
+func _add_recipe() -> void:
+	if _available_pitches.selected < 0 or _available_pitches.disabled:
+		return
+	var details := Roster.details_for(document,selected_id)
+	if details.is_empty():
+		return
+	var id := str(_available_pitches.get_item_metadata(_available_pitches.selected))
+	details.active.append(id)
+	details.mastery[id] = 1
+	_selected_recipe = id
+	_apply_details(details)
+
+
+func _remove_recipe() -> void:
+	var details := Roster.details_for(document,selected_id)
+	if details.is_empty() or details.active.size() <= 1 or not details.active.has(_selected_recipe):
+		return
+	var index: int = details.active.find(_selected_recipe)
+	details.active.remove_at(index)
+	details.mastery.erase(_selected_recipe)
+	_selected_recipe = details.active[mini(index,details.active.size()-1)]
+	_apply_details(details)
+
+
+func _move_recipe(direction: int) -> void:
+	var details := Roster.details_for(document,selected_id)
+	if details.is_empty():
+		return
+	var index: int = details.active.find(_selected_recipe)
+	var other: int = index + direction
+	if index < 0 or other < 0 or other >= details.active.size():
+		return
+	var swap: String = details.active[other]
+	details.active[other] = _selected_recipe
+	details.active[index] = swap
+	_apply_details(details)
 
 
 func _apply(next: Dictionary) -> void:
@@ -290,8 +495,8 @@ func _undo_edit() -> void:
 func _revert() -> void:
 	if selected_id.is_empty():
 		return
-	_apply(Roster.set_stats(document, selected_id, _catalog_rows[selected_id].stats))
-	_message("Player reverted to authored starting ratings.")
+	_apply(Roster.revert_player(document, selected_id))
+	_message("Player reverted to all authored starting values.")
 
 
 func _refresh_revisions() -> void:
@@ -301,9 +506,12 @@ func _refresh_revisions() -> void:
 		var saved := Roster.open_revision(id)
 		var names: PackedStringArray = []
 		var changed_ids: Array = saved.changes.keys()
+		for changed_id: String in saved.get("details", {}):
+			if not changed_ids.has(changed_id):
+				changed_ids.append(changed_id)
 		changed_ids.sort()
 		for player_id: String in changed_ids.slice(0, 2):
-			names.append(_catalog_rows[player_id].name)
+			names.append(saved.get("details", {}).get(player_id,_catalog_rows[player_id]).name)
 		var label_text := "Authored baseline" if names.is_empty() else ", ".join(names)
 		if changed_ids.size() > 2:
 			label_text += " +%d" % (changed_ids.size() - 2)

@@ -84,3 +84,20 @@ geometry fits 700×400. This is actual game-path and control evidence, not
 rendered UI, mouse/controller or physical Mac approval. Identity/art and
 pitch editing, friendly named revision history, safe publishing and
 full creator handoff remain distinct open slices.
+
+### S1 identity/repertoire completion candidate (2026-12-30)
+
+The editable Studio document has a backward-compatible v2 schema. It adds
+draft name, handedness, switch hitting, capacity, ordered starting pitches
+and mastery, validates against the current Forward V7 provider and uses
+the current V7 match/style adapter rather than historical V5 materialization.
+The existing v1 rating draft ID remains exact; explicit details edits upgrade
+only the detached document. The graphical roster controls support add/remove/
+reorder and mastery, identity editing, undo/revert and saved revision lookup.
+Window-close guards unsaved draft data, including failed write refusal.
+Headless actual control tests, separate-process draft restore and real
+edited-pitch launch passed. Native rendered and user-operated coverage
+remains distinct. This is not a production content-publishing route, nor
+approval of changed character balance. Next: dedicated pitch authoring/lab,
+broader game content tables and validated export; retain the independent
+working-beta gates.

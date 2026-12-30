@@ -44,15 +44,48 @@ func exercise() -> void:
 	editor._undo.pressed.emit()
 	need(Roster.profile(editor.document, editor.selected_id).stats.pitching != 8, "undo via control")
 	editor._ratings.pitching.value = 8
+	editor._display_name.text = "Studio Bailey"
+	editor._display_name.text_submitted.emit("Studio Bailey")
+	editor._bat_hand.select(1)
+	editor._bat_hand.item_selected.emit(1)
+	editor._switch.button_pressed = true
+	var before_details := Roster.details_for(editor.document,editor.selected_id)
+	need(before_details.name == "Studio Bailey" and before_details.bats == 1 and before_details.switch_hitter,
+		"actual identity edit controls")
+	# Remove one conventional pitch and choose an actual V7 curveball.
+	editor._active_pitches.select(0)
+	editor._active_pitches.item_selected.emit(0)
+	var old_pitch: String = before_details.active[0]
+	editor._remove_pitch.pressed.emit()
+	var chosen := -1
+	for index in range(editor._available_pitches.item_count):
+		if editor._available_pitches.get_item_metadata(index) == "pitch.overhand_curveball":
+			chosen = index
+	need(chosen >= 0, "current Forward curveball option")
+	if chosen < 0:
+		get_tree().quit(1)
+		return
+	editor._available_pitches.select(chosen)
+	editor._add_pitch.pressed.emit()
+	editor._mastery.value = 2
+	for _index in range(8):
+		if editor._move_up.disabled:
+			break
+		editor._move_up.pressed.emit()
+	var details := Roster.details_for(editor.document,editor.selected_id)
+	need(details.active[0]=="pitch.overhand_curveball" and not details.active.has(old_pitch)
+		and details.mastery["pitch.overhand_curveball"]==2, "actual pitch order and mastery controls")
 	editor._save()
-	need(editor._revisions.item_count == 2 and "Bailey Quinn" in editor._revisions.get_item_text(1),
+	need(editor._revisions.item_count == 2 and "Studio Bailey" in editor._revisions.get_item_text(1),
 		"human-readable saved revision browser")
 	need(not editor._dirty() and "NO UNSAVED CHANGES" in editor._draft_status.text, "save clears dirty state")
 	editor._revert()
-	need(Roster.profile(editor.document, editor.selected_id) == SeasonPlayerCatalog.profile(editor.selected_id), "revert")
+	need(Roster.profile(editor.document, editor.selected_id) == SeasonPlayerCatalog.profile(editor.selected_id)
+		and Roster.details_for(editor.document,editor.selected_id).name=="Bailey Quinn","revert entire player")
 	editor._revisions.select(1)
 	editor._open_saved()
-	need(Roster.profile(editor.document, editor.selected_id).stats == edited.stats, "open exact draft")
+	need(Roster.profile(editor.document, editor.selected_id).stats == edited.stats
+		and Roster.details_for(editor.document,editor.selected_id)==details,"open exact identity and ratings draft")
 	var before: String = Roster.encode(editor.document)
 	editor._play.pressed.emit()
 	await get_tree().process_frame
@@ -61,8 +94,10 @@ func exercise() -> void:
 	need(is_instance_valid(lab) and not editor._shell.visible, "real field preview mounted")
 	if is_instance_valid(lab):
 		var player := lab._match_state.home_team.current_pitcher().definition
-		need(player.id == &"player.bailey_quinn" and player.contact == 9 and player.control == 8,
-			"real preview pitcher uses edited ratings")
+		need(player.id == &"player.bailey_quinn" and player.contact == 9 and player.control == 8
+			and player.display_name=="Studio Bailey" and player.bats==PlayerDefinition.Handedness.LEFT
+			and player.starting_pitches[0].id==&"pitch.overhand_curveball",
+			"real preview pitcher uses edited identity and Forward first pitch")
 		need(lab._player_is_pitching() and lab._pitch_actor != null, "real pitch actor ready")
 		# Use the normal lab action handler for intro dismissal and pitch release.
 		var advance := InputEventAction.new()

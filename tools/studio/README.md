@@ -55,7 +55,7 @@ ContentDB object. Catalog identity/options are cached for the lifetime of
 one immutable-source Studio session; relaunch after changing authored
 source. The publishing workflow will separately check source identity.
 Physical creative balancing remains unapproved; this schema is only draft
-authoring. V2 details controls are the next UI increment.
+authoring. V2 details controls are documented below.
 
 Godot 4.6.3 controlled evidence: all 48 actual fresh profiles, 34 conventional
 choices, exact v1 revision ID still valid, explicit upgrade preserves
@@ -64,3 +64,17 @@ level 2 materialized by the same V7 pitch-style adapter. Rejected reserved exoti
 duplicate, capacity, mastery and newline names.
 JSON save/load and separate-process v1/v2 details reopen passed, no authored
 resource or Career save modified.
+
+The v2 details controls are now wired into the default roster screen.
+Edit names, batting/throwing hand and switch hitting, choose the capacity,
+add/remove/reorder actual conventional pitch IDs, and change selected
+mastery. The revision browser includes name/repertoire-only edits; search
+matches authored and draft names, and Revert restores all player fields.
+The actual controlled editor probe changes the name, batting hand and
+switch flag, replaces a pitch with the current Forward overhand curveball,
+moves it to first position, sets mastery 2, saves, reverts and opens
+the exact revision. It then mounts the real field with this edited
+pitcher, launches the selected pitch via ordinary windup/release, returns
+with the same draft and no Career save. Pinned Godot 4.6.3 passes the
+compact minimum geometry and close protection checks. Native visual
+and human-operated input remain unqualified.
