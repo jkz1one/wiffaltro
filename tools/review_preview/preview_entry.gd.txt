@@ -1,0 +1,106 @@
+extends Control
+## A separately built, immutable roster-review exhibition. No Career
+## admission, draft editor, wallet, settlement, or update of another app.
+const Roster=preload("res://studio/roster_document.gd")
+const MANIFEST="res://review_preview/receipt.json"
+const TARGET="res://src/gameplay/season/season_player_catalog.gd"
+var receipt: Dictionary={}
+var _shell: PanelContainer
+var _play: Button
+var _notice: Label
+var _lab: PitchBatLab
+
+func _ready()->void:
+	theme=ClubhouseTheme.create()
+	_shell=PanelContainer.new()
+	_shell.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_shell.add_theme_stylebox_override("panel",ClubhouseTheme.surface(false,16))
+	add_child(_shell)
+	var stack:=VBoxContainer.new()
+	stack.alignment=BoxContainer.ALIGNMENT_CENTER
+	stack.add_theme_constant_override("separation",14)
+	_shell.add_child(stack)
+	var heading:=Label.new()
+	heading.text="WIFFALTRO / REVIEW PREVIEW"
+	heading.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size",28)
+	stack.add_child(heading)
+	_notice=Label.new()
+	_notice.horizontal_alignment=HORIZONTAL_ALIGNMENT_CENTER
+	_notice.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	stack.add_child(_notice)
+	_play=Button.new()
+	_play.text="Play reviewed exhibition"
+	_play.custom_minimum_size.y=44
+	_play.pressed.connect(_launch)
+	stack.add_child(_play)
+	var exit:=Button.new()
+	exit.text="Close preview and reopen your unchanged game or Studio"
+	exit.pressed.connect(func():get_tree().quit())
+	stack.add_child(exit)
+	var decoded: Variant=JSON.parse_string(FileAccess.get_file_as_string(MANIFEST))
+	if decoded is Dictionary and _valid(decoded):
+		receipt=decoded
+		var base: Dictionary=Roster.catalog()[receipt.player]
+		_notice.text="%s  •  %s: %d → %d\nReview %s\nDisposable exhibition only. Career and Studio drafts are not imported." % [base.name,receipt.field.capitalize(),receipt.before,receipt.after,receipt.review_sha256.substr(0,12)]
+		_play.grab_focus()
+	else:
+		_notice.text="This reviewed preview could not verify its authored data."
+		_play.disabled=true
+
+func _valid(value: Dictionary)->bool:
+	if value.keys().size()!=8 or value.get("schema")!="wiffaltro-rating-preview-v1":
+		return false
+	var hash: Variant=value.get("review_sha256")
+	var target_hash: Variant=value.get("after_sha256")
+	if not hash is String or hash.length()!=64 or not hash.is_valid_hex_number(false) or not target_hash is String or target_hash.length()!=64 or not target_hash.is_valid_hex_number(false):
+		return false
+	var identity: String="Wiffaltro Review "+hash.substr(0,12)
+	if ProjectSettings.get_setting("application/config/name")!=identity or ProjectSettings.get_setting("application/config/custom_user_dir_name")!="WiffaltroReview-"+hash.substr(0,12) or not ProjectSettings.get_setting("application/config/use_custom_user_dir"):
+		return false
+	if Roster.studio_storage_admitted() or FileAccess.get_sha256(TARGET)!=target_hash:
+		return false
+	if not value.get("field") in SeasonPlayerCatalog.STATS or not value.get("player") is String or not value.get("source_revision") is String:
+		return false
+	if not value.get("before") is float or not value.get("after") is float or int(value.before)!=value.before or int(value.after)!=value.after or value.before==value.after or value.before<1 or value.before>10 or value.after<1 or value.after>10:
+		return false
+	var base:=SeasonPlayerCatalog.profile(value.player)
+	return not base.is_empty() and base.stats[value.field]==int(value.after)
+
+func _launch()->void:
+	if receipt.is_empty() or is_instance_valid(_lab):
+		return
+	var match_state:=Roster.exhibition(Roster.new_document(),receipt.player)
+	if match_state==null or match_state.home_team.current_pitcher().definition.get(receipt.field)!=int(receipt.after):
+		_notice.text="The actual match roster refused the reviewed value."
+		return
+	_shell.hide()
+	_lab=PitchBatLab.new()
+	_lab._configured_match=match_state
+	_lab._player_home=true
+	_lab._managed_match=true
+	_lab.menu_exit_requested.connect(_return)
+	_lab.match_return_requested.connect(_return)
+	add_child(_lab)
+	if _lab._match_state!=match_state:
+		_return()
+		_notice.text="The actual field could not start."
+		return
+	var layer:=CanvasLayer.new()
+	layer.layer=20
+	_lab.add_child(layer)
+	var back:=Button.new()
+	back.text="Return to reviewed build"
+	back.position=Vector2(12,12)
+	back.theme=theme
+	back.pressed.connect(_return)
+	layer.add_child(back)
+
+func _return()->void:
+	if not is_instance_valid(_lab):
+		return
+	remove_child(_lab)
+	_lab.queue_free()
+	_lab=null
+	_shell.show()
+	_play.grab_focus()

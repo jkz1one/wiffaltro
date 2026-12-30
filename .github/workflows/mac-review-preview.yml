@@ -1,0 +1,100 @@
+name: Mac Studio reviewed exhibition preview
+
+on:
+  push:
+    branches: [backup/recovered-r6-source-20261116]
+    paths:
+      - .github/workflows/mac-review-preview.yml
+      - tools/review_preview/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiffaltro-mac-review-preview
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116'
+    runs-on: macos-15-intel
+    timeout-minutes: 32
+    steps:
+      - name: Generate one review in the stock exported creator, build and reopen a separate preview
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          git init -q "$w/source"
+          cd "$w/source"
+          git remote add origin https://github.com/jkz1one/wiffaltro.git
+          git fetch --no-tags --depth 2 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_macos.universal.zip -o "$w/godot.zip"
+          curl --fail --silent --show-error --location --retry 2 --max-time 240 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_export_templates.tpz -o "$w/templates.tpz"
+          python3 -B tools/studio/build_studio.py --mac-editor-archive "$w/godot.zip" \
+            --templates "$w/templates.tpz" --output "$w/baseline"
+          godot="$w/baseline/editor/Godot.app/Contents/MacOS/Godot"
+          original=$(find "$w/baseline/WiffaltroStudio.app/Contents/Resources" -maxdepth 1 -type f -name '*.pck')
+          test -f "$original"
+          shasum -a 256 "$original" > "$w/original.sha"
+          mkdir "$w/creator" "$w/creator-empty"
+          cp tools/review_preview/create_review.gd.txt "$w/create.gd"
+          cp tools/review_preview/baseline_audit.gd.txt "$w/baseline.gd"
+          env HOME="$w/creator" XDG_DATA_HOME="$w/creator/data" \
+            XDG_CONFIG_HOME="$w/creator/config" XDG_CACHE_HOME="$w/creator/cache" \
+            WIFFALTRO_ISOLATED_TEST=1 "$godot" --headless --audio-driver Dummy \
+            --path "$w/creator-empty" --main-pack "$original" --script "$w/create.gd" -- "$w/review.json" > "$w/create.log" 2>&1
+          grep -a '^REVIEW_CREATOR_PASS ' "$w/create.log"
+          if grep -aE '^(ERROR:|SCRIPT ERROR:|USER ERROR:)' "$w/create.log"; then exit 1; fi
+          shasum -a 256 "$w/review.json" > "$w/review.sha"
+          if ! python3 -B tools/review_preview/build_review_preview.py --review "$w/review.json" \
+            --mac-editor-archive "$w/godot.zip" --templates "$w/templates.tpz" --output "$w/preview"; then
+            for log in "$w/preview/"*.log "$w/preview/stage/"*.log; do
+              test -f "$log" || continue
+              grep -aE '^(ERROR:|SCRIPT ERROR:|REVIEW_PREVIEW_PACK_FAIL|STUDIO_SOURCE_CANDIDATE_REFUSED)' "$log" | head -12 || true
+            done
+            exit 1
+          fi
+          app=$(find "$w/preview" -maxdepth 1 -type d -name 'Wiffaltro Review *.app')
+          test -d "$app" && test ! -L "$app"
+          new_pack=$(find "$app/Contents/Resources" -maxdepth 1 -type f -name '*.pck')
+          test -f "$new_pack"
+          test "$(shasum -a 256 "$original" | cut -d ' ' -f 1)" != "$(shasum -a 256 "$new_pack" | cut -d ' ' -f 1)"
+          /usr/bin/codesign --force --deep --sign - "$app"
+          /usr/bin/codesign --verify --deep --strict "$app"
+          test "$(stat -f %Su /dev/console)" = "$(id -un)"
+          user_dir=$(python3 -B -c 'import json,sys,re; d=json.load(open(sys.argv[1])); n=d["user_dir"]; assert re.fullmatch(r"WiffaltroReview-[0-9a-f]{12}",n); print(n)' "$w/preview/preview-qualification.json")
+          profile="$HOME/Library/Application Support/$user_dir"
+          test ! -e "$profile" && test ! -L "$profile"
+          /usr/bin/open -W -n "$app" --args --verbose --resolution 1280x720 --quit-after 180 --log-file "$w/launch.log"
+          test -s "$w/launch.log"
+          grep -aq 'Godot Engine v4.6.3' "$w/launch.log"
+          if grep -aE '^(ERROR:|SCRIPT ERROR:|USER ERROR:)' "$w/launch.log"; then exit 1; fi
+          test -d "$profile"
+          python3 -B tools/studio/check_stock_profile.py "$profile"
+          echo "MAC_REVIEW_PREVIEW_LAUNCH_PASS"
+          env HOME="$w/creator" XDG_DATA_HOME="$w/creator/data" \
+            XDG_CONFIG_HOME="$w/creator/config" XDG_CACHE_HOME="$w/creator/cache" \
+            WIFFALTRO_ISOLATED_TEST=1 "$godot" --headless --audio-driver Dummy \
+            --path "$w/creator-empty" --main-pack "$original" --script "$w/baseline.gd" -- "$w/review.json" > "$w/rollback.log" 2>&1
+          grep -a '^REVIEW_BASELINE_DRAFT_UNCHANGED_PASS' "$w/rollback.log"
+          grep -a '^REVIEW_BASELINE_EXACT_PASS ' "$w/rollback.log"
+          if grep -aE '^(ERROR:|SCRIPT ERROR:|USER ERROR:)' "$w/rollback.log"; then exit 1; fi
+          shasum -a 256 -c "$w/original.sha"
+          shasum -a 256 -c "$w/review.sha"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          echo "MAC_REVIEW_PREVIEW_ROLLBACK_PASS"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/wiffaltro-review-preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Require the exact preview and baseline proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/wiffaltro-review-preview-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")" = "$GITHUB_SHA"

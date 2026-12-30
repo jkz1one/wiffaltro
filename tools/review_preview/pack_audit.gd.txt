@@ -1,0 +1,71 @@
+extends SceneTree
+## Audit actual exported data and use the real entry's controls, not the
+## source staging probe. Headless physics, no installed Career or claim.
+func _initialize()->void:
+	call_deferred("_check")
+
+func _fail(reason: String)->void:
+	printerr("REVIEW_PREVIEW_PACK_FAIL ",reason)
+	quit(1)
+
+func _paths(path: String)->Array[String]:
+	var result: Array[String]=[]
+	for name in DirAccess.get_files_at(path):result.append(path.path_join(name))
+	for child in DirAccess.get_directories_at(path):result.append_array(_paths(path.path_join(child)))
+	return result
+
+func _check()->void:
+	var args:=OS.get_cmdline_user_args()
+	if OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" or args.size()!=1:
+		_fail("isolated invocation");return
+	var expected: Variant=JSON.parse_string(FileAccess.get_file_as_string(args[0]))
+	if not expected is Dictionary or expected.is_empty():
+		_fail("inventory");return
+	for path: String in expected:
+		if FileAccess.get_sha256(path)!=expected[path]:
+			_fail("missing/changed source "+path);return
+	for path: String in _paths("res://"):
+		if ((path.begins_with("res://src/") or path.begins_with("res://studio/") or path.begins_with("res://review_preview/")) and not expected.has(path)) or path.begins_with("res://drafts/") or path.begins_with("res://tools/") or path.begins_with("res://career_mac_native/") or path.ends_with(".log") or path.ends_with(".bak") or path.ends_with(".pem") or "wiffaltro-installed-career" in path:
+			_fail("unexpected packed resource "+path);return
+	for feature in ["wiffaltro_macos_career_qualification","wiffaltro_linux_career_qualification","wiffaltro_starter_beta","wiffaltro_catalog_forward_v1","wiffaltro_doubleheader_d1_compat_v1"]:
+		if OS.has_feature(feature):
+			_fail("unexpected Career feature");return
+	if ProjectSettings.get_setting("application/run/main_scene")!="res://review_preview/entry.tscn" or FileAccess.file_exists("res://studio/roster_editor.tscn"):
+		_fail("separate preview route");return
+	var scene=load("res://review_preview/entry.tscn").instantiate()
+	root.add_child(scene)
+	await process_frame
+	var receipt: Dictionary=scene.receipt
+	if receipt.is_empty() or scene._play.disabled or OS.get_user_data_dir().get_file()!="WiffaltroReview-"+receipt.review_sha256.substr(0,12):
+		_fail("preview identity or receipt");return
+	var admission=load("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+	if admission.installed_career_owned() or admission.installed_career_worker():
+		_fail("Career writer admitted");return
+	scene._play.pressed.emit()
+	await process_frame
+	await physics_frame
+	var lab=scene._lab
+	if not is_instance_valid(lab) or scene._shell.visible or lab._match_state.home_team.current_pitcher().definition.get(receipt.field)!=int(receipt.after):
+		_fail("actual reviewed player was not mounted");return
+	var advance:=InputEventAction.new()
+	advance.action=&"match_advance";advance.pressed=true
+	if lab._match_presentation_director.blocks_gameplay():lab._unhandled_input(advance)
+	await process_frame
+	var press:=InputEventAction.new()
+	press.action=&"pitch_release";press.pressed=true
+	lab._unhandled_input(press)
+	await create_timer(0.18).timeout
+	var release:=InputEventAction.new()
+	release.action=&"pitch_release";release.pressed=false
+	lab._unhandled_input(release)
+	if not lab._pitch_actor.running:
+		_fail("actual pitch release did not start");return
+	scene._return()
+	await process_frame
+	if scene._lab!=null or not scene._shell.visible or scene.receipt!=receipt:
+		_fail("return to reviewed build");return
+	for path: String in _paths("user://"):
+		if not path.begins_with("user://logs/") or not path.ends_with(".log"):
+			_fail("unexpected player profile write");return
+	print("REVIEW_PREVIEW_PACK_PASS sources=",expected.size()," field=",receipt.field," before=",int(receipt.before)," after=",int(receipt.after)," actual_pitch=true no_career_write=true")
+	quit()

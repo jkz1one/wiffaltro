@@ -1,0 +1,68 @@
+extends SceneTree
+## Synthetic owner-path QA from the baseline exported Studio. No external
+## or real player review. Only this one known disposable rating is changed.
+func _initialize()->void:
+	call_deferred("_check")
+
+func _fail(reason: String)->void:
+	printerr("REVIEW_CREATOR_FAIL ",reason)
+	quit(1)
+
+func _check()->void:
+	var args:=OS.get_cmdline_user_args()
+	if OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" or args.size()!=1 or FileAccess.file_exists(args[0]):
+		_fail("isolated new output");return
+	var roster=load("res://studio/roster_document.gd")
+	var workspace=load("res://studio/workspace_document.gd")
+	var compiler=load("res://studio/source_candidate.gd")
+	var editor=load("res://studio/roster_editor.tscn").instantiate()
+	root.add_child(editor)
+	await process_frame
+	editor._search.text="Bailey"
+	editor._search.text_changed.emit("Bailey")
+	var player_id: String=editor.selected_id
+	if player_id!="player.bailey_quinn" or int(editor._ratings.contact.value)!=2:
+		_fail("original authored baseline");return
+	editor._ratings.contact.value=10
+	editor._play.pressed.emit()
+	await process_frame
+	await physics_frame
+	var lab=editor._lab
+	if not is_instance_valid(lab) or lab._match_state.home_team.current_pitcher().definition.contact!=10:
+		_fail("draft consumed by real field");return
+	editor._close_preview()
+	await process_frame
+	editor._save()
+	if editor._dirty() or editor._revisions.item_count!=2:
+		_fail("persisted revision");return
+	var encoded: String=roster.encode(editor.document)
+	editor._revert()
+	if int(editor._ratings.contact.value)!=2:
+		_fail("baseline revert");return
+	editor._revisions.select(1)
+	editor._open_saved()
+	if roster.encode(editor.document)!=encoded or int(editor._ratings.contact.value)!=10:
+		_fail("reopen same draft");return
+	editor._open_workspace_editor()
+	await process_frame
+	var ui=editor._workspace_editor
+	if not is_instance_valid(ui) or workspace.diff(ui.document).size()!=1 or ui._diff.get_child_count()!=1:
+		_fail("visible single-change review");return
+	ui._compile_source_review()
+	var result: Dictionary=compiler.compile(ui.document)
+	if not result.ok or result.candidate.changes.size()!=1 or not "Saved source review" in ui._notice.text:
+		_fail("actual source-review control");return
+	var raw: String=compiler.encode_review(result.candidate)
+	var stored: String=compiler.ROOT+"/"+raw.sha256_text()+".json"
+	if FileAccess.get_file_as_string(stored)!=raw or compiler.verify_review(raw).is_empty():
+		_fail("saved exact review");return
+	var output:=FileAccess.open(args[0],FileAccess.WRITE)
+	if output==null:
+		_fail("retain review");return
+	output.store_string(raw);output.flush()
+	var err:=output.get_error()
+	output.close()
+	if err!=OK or FileAccess.get_file_as_string(args[0])!=raw or FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"):
+		_fail("exact transfer or Career boundary");return
+	print("REVIEW_CREATOR_PASS contact=2→10 actual_field=true saved_reopen=true review_sha256=",raw.sha256_text())
+	quit()
