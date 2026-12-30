@@ -130,3 +130,15 @@ static func open_revision(id: String) -> Dictionary:
 	var parser:=JSON.new()
 	if parser.parse(encoded)!=OK:return {}
 	return validate(parser.data)
+
+static func revisions() -> Array[String]:
+	var result: Array[String]=[]
+	if not Roster.studio_storage_admitted():return result
+	var dir:=DirAccess.open(ROOT)
+	if dir==null:return result
+	for file: String in dir.get_files():
+		if file.get_extension()!="json":continue
+		var id:=file.get_basename()
+		if not open_revision(id).is_empty():result.append(id)
+	result.sort()
+	return result

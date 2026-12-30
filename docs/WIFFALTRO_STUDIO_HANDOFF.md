@@ -116,3 +116,18 @@ invalid, nonfinite and unsupported fields. The model is foundation only: a
 graphical tuning control and trajectory comparison, mastery/style-aware live
 preview, broader pitch/delivery authoring and deliberate content publication
 remain next. No new balance decisions are applied to the playable build.
+
+### S2 pitch creator controls
+
+Pitch Lab is a dedicated Studio page accessible from the roster editor.
+Select an authored recipe, tune eight fields, compare the original and
+draft trajectories in two actual-solver plots (side elevation and lateral
+movement), change handedness, and save or reopen immutable named-by-count
+revisions. The comparison shows nominal flight time and plate speed with
+fixed center aim and seed; command and stamina are separate match variables.
+An explicit comparison refresh avoids showing stale data when a value changes.
+Undo, revert, and guarded return preserve both independent draft documents.
+Actual control and shared-physics probe passed, including the compact minimum,
+cancel and discard return, and exact revision reopen. Existing roster editor
+and real field pitch input regression also passed. Native graphical judgment,
+style/mastery-aware field authoring, asset editing and publishing remain open.

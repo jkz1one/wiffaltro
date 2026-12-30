@@ -1,6 +1,7 @@
 extends Control
 ## Studio's own entry point. No SeasonApp, owner, shop or settlement callback.
 const Roster = preload("res://studio/roster_document.gd")
+const PitchEditor = preload("res://studio/pitch_editor.gd")
 
 var document: Dictionary
 var baseline: Dictionary
@@ -35,6 +36,7 @@ var _catalog_rows: Dictionary = {}
 var _history: Array[Dictionary] = []
 var _shell: PanelContainer
 var _lab: PitchBatLab
+var _pitch_editor: Control
 var _draft_status: Label
 var _close_dialog: ConfirmationDialog
 var _prior_auto_quit := true
@@ -98,7 +100,10 @@ func _build() -> void:
 	var main := VBoxContainer.new()
 	main.add_theme_constant_override("separation", 10)
 	_shell.add_child(main)
-	_label(main, "WIFFALTRO  /  STUDIO", 30)
+	var header := HBoxContainer.new()
+	main.add_child(header)
+	_label(header, "WIFFALTRO  /  STUDIO", 30)
+	_button(header, "Pitch Lab", _open_pitch_editor)
 	_draft_status = _label(main, "", 16)
 	var body := HSplitContainer.new()
 	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -248,6 +253,9 @@ func _update_draft_status() -> void:
 
 
 func _request_close() -> void:
+	if is_instance_valid(_pitch_editor):
+		_pitch_editor.request_return()
+		return
 	if _close_dialog.visible:
 		return
 	if _dirty():
@@ -546,6 +554,21 @@ func _open_saved() -> void:
 	_saved_fingerprint = Roster.encode(candidate)
 	_update_draft_status()
 	_message("Opened saved Studio revision. Undo returns to your previous draft.")
+
+
+func _open_pitch_editor() -> void:
+	if is_instance_valid(_pitch_editor) or is_instance_valid(_lab) or not Roster.studio_storage_admitted():return
+	_shell.hide()
+	_pitch_editor=PitchEditor.new()
+	_pitch_editor.return_requested.connect(_close_pitch_editor)
+	add_child(_pitch_editor)
+
+func _close_pitch_editor()->void:
+	if not is_instance_valid(_pitch_editor):return
+	_pitch_editor.queue_free()
+	_pitch_editor=null
+	_shell.show()
+	_message("Returned from Pitch Lab. Roster draft unchanged.")
 
 
 func _open_preview() -> void:
