@@ -249,3 +249,43 @@ same underlying ledger, and refuses altered mode/profile/ownership, three
 placed poles with four owned, away/neutral and unqualified alternate flag.
 Pinned Godot headless PASS; no installed Career, no renderer integration,
 and no existing application or save changed.
+
+### Runtime and paid-placement candidate, separate opt-in assembly
+
+The exact isolated runtime integration is preserved as eight narrowly
+scoped patches in `drafts/successor-compact-night-v1`. This is an inactive
+candidate overlay, not a change to the default game or its save/profile
+reader. `python3 -B tools/apply_compact_night_candidate.py <new-absolute-
+Forward-assembly>` verifies the full path and stock/patch hashes before
+any write, checks all patches together and verifies every resulting byte.
+A fresh assembled application of the overlay matched the actual tested
+scratch sources byte-for-byte. A changed stock source refused before
+either new class could be written; reapplication refused.
+
+The overlay registers v37/v38 canonical snapshots via the shared
+validator/normalized/key/paid-ledger/fixture APIs, with the old versions
+delegated unchanged. A new explicit compatible four-pole application can
+issue placement v3, carrying the profile; the original v1/v2 restore
+branches still produce the original v8 entry and v9 day fixture.
+Other compositions and fewer placed poles keep their existing day
+behavior. The compact match ledger requires matching new entry and new
+fixture and the same paid prefix. Only a real new fixture invokes
+the separately versioned pitch shader (balanced broad) and contacted
+standard material (0.32 fill); the existing night shader/model signature
+is not changed. Accepted normal day fixtures still use the original
+material and lamps-off state. Unbound new fixtures fail closed.
+The candidate owner/app patch selects v3 only on the normal new placement
+action; it never rewrites an earlier application or alters a prior paid
+score.
+
+Pinned headless controlled actual `compact_night_runtime_probe.gd.txt`
+passed v3 issue/restore, old-record exact equivalence, JSON round-trip,
+unchanged old property keys, distinct new keys, new exact paid-prefix
+handoff with old-fixture refusal, tampered profile, stored/alternate
+composition, real new day/night field admission, exact pitch material
+and actual batted-body treatment, two normal physical HR results,
+idempotent night visual binding. No actual installed owner, title,
+payout, or player save is claimed. Native rendered integration and
+explicit source-profile enrollment remain open; the existing default
+Mac build must not select this overlay until those checks and the real
+earned placement path are qualified.

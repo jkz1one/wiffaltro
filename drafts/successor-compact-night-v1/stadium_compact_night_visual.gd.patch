@@ -1,0 +1,86 @@
+--- /dev/null
++++ b/src/presentation/stadium/stadium_compact_night_visual.gd
+@@ -0,0 +1,83 @@
++class_name StadiumCompactNightVisual
++extends RefCounted
++## Only for the separately versioned qualified compact night fixture.
++## Geometry, collision radius, motion and original historical shader stay unchanged.
++const PITCH_SOURCE: String = """shader_type spatial;
++uniform vec4 ball_color : source_color = vec4(0.95, 0.95, 0.90, 1.0);
++uniform float ball_roughness = 0.85;
++void fragment() {
++	float facing = max(dot(normalize(NORMAL), normalize(VIEW)), 0.0);
++	float center = smoothstep(0.58, 0.84, facing);
++	float mound_side = step(NODE_POSITION_WORLD.z, CAMERA_POSITION_WORLD.z);
++	ALBEDO = mix(ball_color.rgb, mix(vec3(0.0), ball_color.rgb, center), mound_side);
++	ROUGHNESS = ball_roughness;
++	EMISSION = ball_color.rgb * mix(0.28, 0.16 * center, mound_side);
++}
++"""
++const BATTED_FILL: float = 0.32
++
++
++static func _visual(ball: Node3D) -> WiffleBallVisual:
++	if not is_instance_valid(ball):return null
++	for child: Node in ball.get_children():
++		if child is WiffleBallVisual and child.authored_mesh():return child
++	return null
++
++
++static func bind(lab: PitchBatLab, snapshot: Dictionary) -> bool:
++	if not is_instance_valid(lab) or not StadiumCompactNightSnapshot.valid(snapshot) \
++			or snapshot.version != StadiumCompactNightSnapshot.FIXTURE \
++			or snapshot.environment.mode != "night" \
++			or not StadiumLayoutSnapshot.matches(snapshot,lab._stadium_ledger) \
++			or lab._match_state==null or not ClubCareer.same(lab._match_state.stadium,snapshot):
++		return false
++	var visual:=_visual(lab._pitch_actor)
++	if visual==null:return false
++	var key:=StadiumCompactNightSnapshot.key(snapshot)
++	var prior: Variant=lab.get_meta("compact_night_child_binding",{})
++	if prior is Dictionary and not prior.is_empty():
++		return prior.get("key")==key and prior.get("callback") is Callable \
++			and lab.child_entered_tree.is_connected(prior.callback) \
++			and lab._pitch_actor.get_meta("compact_night_visual","")==StadiumCompactNightSnapshot.PROFILE \
++			and visual.material_override==prior.get("material") and visual.material_override.shader.code==PITCH_SOURCE
++	if not visual.material_override is StandardMaterial3D:return false
++	var authored: StandardMaterial3D=visual.material_override
++	var shader:=Shader.new()
++	shader.code=PITCH_SOURCE
++	var candidate:=ShaderMaterial.new()
++	candidate.shader=shader
++	candidate.set_shader_parameter("ball_color",authored.albedo_color)
++	candidate.set_shader_parameter("ball_roughness",authored.roughness)
++	visual.material_override=candidate
++	lab._pitch_actor.set_meta("compact_night_visual",StadiumCompactNightSnapshot.PROFILE)
++	# A body is added before it is launched. Its ready callback has already
++	# constructed the authored visual when the ready signal fires.
++	var callback:=_child_entered.bind(weakref(lab),key)
++	lab.child_entered_tree.connect(callback)
++	lab.set_meta("compact_night_child_binding",{"key":key,"callback":callback,"material":candidate})
++	return true
++
++
++static func _child_entered(child: Node, owner: WeakRef, key: String) -> void:
++	if not child is BattedBallBody:return
++	child.ready.connect(_style_batted.bind(weakref(child),owner,key),CONNECT_ONE_SHOT)
++
++
++static func _style_batted(body_ref: WeakRef, owner: WeakRef, key: String) -> void:
++	var body: BattedBallBody=body_ref.get_ref()
++	var lab: PitchBatLab=owner.get_ref()
++	if not is_instance_valid(body) or not is_instance_valid(lab) or lab._batted_ball!=body \
++			or lab._match_state==null or StadiumCompactNightSnapshot.key(lab._match_state.stadium)!=key:
++		push_error("Compact night batted visual: owner or fixture changed.")
++		return
++	var visual:=_visual(body)
++	if visual==null or not visual.material_override is StandardMaterial3D:
++		push_error("Compact night batted visual: authored material unavailable.")
++		return
++	var authored: StandardMaterial3D=visual.material_override
++	var candidate: StandardMaterial3D=authored.duplicate()
++	candidate.emission_enabled=true
++	candidate.emission=authored.albedo_color
++	candidate.emission_energy_multiplier=BATTED_FILL
++	visual.material_override=candidate
++	body.set_meta("compact_night_visual",StadiumCompactNightSnapshot.PROFILE)

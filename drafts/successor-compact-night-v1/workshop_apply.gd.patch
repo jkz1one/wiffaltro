@@ -1,0 +1,63 @@
+--- a/src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd
++++ b/src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd
+@@ -334,7 +334,7 @@
+ # the authenticated base application and the paid order prefix before saving.
+ static func yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
+ 		flag_placement: Dictionary, applied: Dictionary, orders: Array, rows: Array,
+-		modern_flag_site: String="") -> Dictionary:
++		modern_flag_site: String="",enable_compact_night: bool=false) -> Dictionary:
+ 	if owner == null or owner.active != "dynasty" or owner.status != "closed" \
+ 		or not SeasonOwnership._whole(owner.ordinal, 1, ClubCareer.MAX_RUNS - 1):
+ 		return {}
+@@ -344,6 +344,12 @@
+ 	if not modern_flag_site.is_empty():
+ 		record.version=2
+ 		record.modern_flag_site=modern_flag_site
++	if enable_compact_night and record.version==2 and rows.size()==4 and modern_flag_site=="FLAG-GROUND-L":
++		var modern:=record.duplicate(true)
++		modern.version=3
++		modern["night_profile"]=StadiumCompactNightSnapshot.PROFILE
++		if not restore_yard_pole_placement(owner,extra,sign,flag,flag_placement,applied,orders,modern).is_empty():
++			return modern
+ 	return record if not restore_yard_pole_placement(owner, extra, sign, flag, flag_placement,
+ 		applied, orders, record).is_empty() else {}
+ 
+@@ -351,11 +357,14 @@
+ static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
+ 		flag_placement: Dictionary, applied: Dictionary, orders: Array, record: Dictionary) -> Dictionary:
+ 	var fields: Array=["version","lineage","closed_ordinal","base","flag","orders","lights"]
+-	var modern: bool=SeasonOwnership._whole(record.get("version"),2,2)
++	var modern: bool=SeasonOwnership._whole(record.get("version"),2,3)
++	var night: bool=SeasonOwnership._whole(record.get("version"),3,3)
+ 	if modern: fields.append("modern_flag_site")
++	if night:fields.append("night_profile")
+ 	if owner == null or owner.active != "dynasty" or not ClubCareer.same(owner.workshop_applied, applied) \
+ 		or not SeasonOwnership._keys(record,fields) \
+-		or not SeasonOwnership._whole(record.version,1,2) or record.lineage != Life.lineage(owner) \
++		or not SeasonOwnership._whole(record.version,1,3) or record.lineage != Life.lineage(owner) \
++		or (night and record.get("night_profile")!=StadiumCompactNightSnapshot.PROFILE) \
+ 		or not SeasonOwnership._whole(record.closed_ordinal, 1, mini(ClubCareer.MAX_RUNS - 1, int(owner.ledger.get("closed", 0)))) \
+ 		or not SeasonOwnership._whole(applied.get("closed_ordinal"), 1, int(record.closed_ordinal)) \
+ 		or not Life.digest_matches(record.base, applied) or not Life.digest_matches(record.flag, flag_placement) \
+@@ -396,7 +405,8 @@
+ 				modern_copy=purchase.copy
+ 		if modern_copy.is_empty(): return {}
+ 		layout.flags=[{"copy":modern_copy,"site":record.modern_flag_site}]
+-	return _freeze_layout(ledger, layout)
++	var frozen:=_freeze_layout(ledger,layout)
++	return StadiumCompactNightSnapshot.issue(frozen,ledger) if night else frozen
+ 
+ 
+ # Runtime-only proof of the exact already-selected paid prefix, never an
+@@ -409,6 +419,10 @@
+ 	if checked.is_empty() or not ClubCareer.same(checked,home) or not StadiumLayoutSnapshot.valid(fixture) \
+ 			or not ClubCareer.same(fixture.layout,checked.layout): return null
+ 	var ledger:=Purchase.yard_pole_ledger(owner,extra,sign,flag,orders)
+-	if ledger==null or not ClubCareer.same(_freeze_layout(ledger,checked.layout),checked) \
++	var compact: bool=checked.get("version")==StadiumCompactNightSnapshot.ENTRY
++	if compact and (fixture.get("version")!=StadiumCompactNightSnapshot.FIXTURE or not ClubCareer.same(StadiumCompactNightSnapshot.base_entry(fixture),StadiumCompactNightSnapshot.base_entry(checked))):return null
++	if not compact and fixture.get("version")==StadiumCompactNightSnapshot.FIXTURE:return null
++	var underlying:=StadiumCompactNightSnapshot.base_entry(checked) if compact else checked
++	if ledger==null or not ClubCareer.same(_freeze_layout(ledger,checked.layout),underlying) \
+ 			or not StadiumLayoutSnapshot.matches(fixture,ledger): return null
+ 	return ledger
