@@ -24,3 +24,14 @@ On 2026-12-30, native GitHub Actions run 52818309749 attempt 2, job
 The candidate did not change the delivered app. The exact final shipped
 package must still verify offer/admission agreement; real earned and
 physical gameplay remain separate acceptance gates.
+
+The separate mac-doubleheader-save-compat workflow uses the already
+qualified native lineup driver and builds a stock and opt-in app with
+identical reviewed gameplay source. It writes a generated Standard draft
+through normal draft/lineup controls in the stock app, then cold Continues
+from the opt-in app. The driver requires both exact feature states,
+unchanged nonempty gameplay and player fingerprints, reordered lineup
+identity and byte-identical primary and backup slot hashes. There are no
+matches or real user files involved and no artifacts are uploaded. This
+is a narrow forward save check for the package flag, not a legacy
+migration, a later-league save, or release qualification by itself.
