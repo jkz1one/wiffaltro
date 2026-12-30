@@ -1,0 +1,189 @@
+# Disposable native UI qualification only. No gameplay payouts or original saves.
+const MatchApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const MatchStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Shop=preload("res://src/presentation/season/successor_dynasty_owner_v1/shop_window.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+const ALLOW:="user://qa-mac-ephemeral-runner"
+
+class ReadOnlyShopApp extends MatchApp:
+	func starter_player()->bool:return true
+	func commit_shop(_command: Dictionary)->bool:return false
+
+func _check(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("MAC_QA_UI_FAIL ",label)
+		get_tree().quit(5)
+	return ok
+
+func _pair() -> Array[String]:
+	return [FileAccess.get_sha256(MatchStore.INSTALLED_PATH),FileAccess.get_sha256(MatchStore.INSTALLED_PATH+".bak")]
+
+func _button(root: Node, caption: String) -> Button:
+	if root is Button and root.text==caption and root.is_visible_in_tree() and not root.disabled:
+		return root
+	for child: Node in root.get_children():
+		var match_button:=_button(child,caption)
+		if match_button!=null: return match_button
+	return null
+
+func _render_frame(label: String, viewport: Viewport=null) -> Image:
+	await RenderingServer.frame_post_draw
+	if viewport==null: viewport=get_viewport()
+	var img: Image=viewport.get_texture().get_image()
+	if not _check(DisplayServer.get_name()!="headless" and img!=null and not img.is_empty(),"rendered native frame "+label): return null
+	var colors: Dictionary={}
+	for y: int in range(0,img.get_height(),maxi(1,img.get_height()/18)):
+		for x: int in range(0,img.get_width(),maxi(1,img.get_width()/32)):
+			colors[img.get_pixel(x,y).to_rgba32()]=true
+	if not _check(colors.size()>12,"nonblank native frame "+label):return null
+	var png: PackedByteArray=img.save_png_to_buffer()
+	if not _check(not png.is_empty(),"encoded rendered frame "+label):return null
+	var hash:=HashingContext.new()
+	hash.start(HashingContext.HASH_SHA256);hash.update(png)
+	print("MAC_QA_RENDER_FRAME ",label," ",img.get_width(),"x",img.get_height()," sampled_colors=",colors.size()," sha256=",hash.finish().hex_encode())
+	return img
+
+func _focus_action(action: StringName) -> void:
+	var event:=InputEventAction.new()
+	event.action=action;event.pressed=true;event.strength=1.0
+	Input.parse_input_event(event)
+	await get_tree().process_frame
+	var up:=InputEventAction.new()
+	up.action=action;up.pressed=false
+	Input.parse_input_event(up)
+	await get_tree().process_frame
+
+func _button_frame(image: Image,button: Button) -> Image:
+	var visible: Rect2=get_viewport().get_visible_rect()
+	var scale:=Vector2(image.get_size())/visible.size
+	var transform: Transform2D=button.get_global_transform_with_canvas()
+	var a: Vector2=transform*Vector2.ZERO
+	var b: Vector2=transform*button.size
+	var rect:=Rect2i(Vector2i(a*scale),Vector2i((b-a)*scale))
+	if rect.size.x<6 or rect.size.y<6 or not Rect2i(Vector2i.ZERO,image.get_size()).encloses(rect):return null
+	return image.get_region(rect)
+
+func _frames() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+func _inside(control: Control, viewport: Viewport) -> bool:
+	return control!=null and control.visible and viewport.get_visible_rect().encloses(control.get_global_rect())
+
+func _draft_button(app: Node,id: String) -> Button:
+	for child: Node in app.find_children("*","Button",true,false):
+		if child.get_meta("draft_id","")==id and child.is_visible_in_tree() and not child.disabled: return child
+	return null
+
+func _launch() -> void:
+	if not _check(OS.get_name()=="macOS" and Admission.mac_career_profile() and Admission.installed_career_owned() and FileAccess.get_file_as_string(ALLOW)=="disposable github mac runner\n" and not MatchStore.occupied(),"isolated native owner"):return
+	if not _check(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","unchanged gameplay identity"): return
+	var app: Variant=MatchApp.new()
+	add_child(app);await _frames()
+	var root:=get_tree().root
+	root.size=Vector2i(1280,720);await _frames()
+	var before:=_pair()
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		var start:=_button(app,"NEW STANDARD BASE CAREER")
+		if not _check(start!=null and _inside(start,root),"visible native fresh start"):return
+		root.warp_mouse(Vector2(8,8))
+		start.grab_focus()
+		var focused:=await _render_frame("home-%dx%d"%[requested.x,requested.y])
+		if focused==null:return
+		var on:=_button_frame(focused,start)
+		if not _check(on!=null and start.has_focus(),"native primary focus"):return
+		await _focus_action(&"ui_focus_next")
+		if not _check(not start.has_focus() and root.gui_get_focus_owner()!=null,"actual keyboard focus moved"):return
+		await RenderingServer.frame_post_draw
+		var off:=_button_frame(root.get_texture().get_image(),start)
+		if not _check(off!=null and off.get_size()==on.get_size(),"native primary focus bounds"):return
+		var changed:=0
+		for x: int in range(on.get_width()):
+			for y: int in [1,2,on.get_height()-3,on.get_height()-2]:
+				if absf(on.get_pixel(x,y).get_luminance()-off.get_pixel(x,y).get_luminance())>0.2:changed+=1
+		if not _check(changed>8,"visible primary focus boundary"):return
+		start.grab_focus()
+		print("MAC_QA_RENDER_FOCUS_PASS ",requested," changed_edge_pixels=",changed)
+	if not _check(_pair()==before,"fresh home did not write"):return
+	app.select_league("standard");app.create_fresh(7741);await _frames()
+	if not _check(app.season!=null and app.season.picks.is_empty(),"native fresh Standard owner"):return
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		var grid: GridContainer=app.menu.find_child("DraftOffers",true,false)
+		if not _check(grid!=null and grid.get_child_count()==app.season.offers().size() and grid.columns==(3 if requested.x>=1000 else 2),"native responsive draft"):return
+		if await _render_frame("draft-%dx%d"%[requested.x,requested.y])==null:return
+	root.size=Vector2i(1280,720);await _frames()
+	for index: int in range(4):
+		var choices: Array[String]=app.season.offers()
+		if not _check(not choices.is_empty(),"actual draft offer"):return
+		var pick:=_draft_button(app,choices[0])
+		if not _check(pick!=null,"actual visible draft button"):return
+		pick.pressed.emit();await _frames()
+		if not _check(app.season.picks.size()==index+1,"actual saved draft pick"):return
+	var draft:=_pair()
+	if not _check(app._owned() and not draft.has(""),"native draft save"):return
+	# Standard opening decision is intentionally reached through the native menu.
+	var keep: Button=null
+	var next:=_button(app,"PLAY NEXT GAME")
+	if not _check(next!=null,"normal next game"):return
+	next.pressed.emit();await _frames()
+	keep=_button(app,"KEEP DEFAULT")
+	if keep!=null: keep.pressed.emit();await _frames()
+	if not _check(not is_instance_valid(app.lab),"opening layout returns to clubhouse"):return
+	var lineup:=_button(app,"LINEUP & DEFENSE")
+	if not _check(lineup!=null,"normal lineup button"):return
+	lineup.pressed.emit();await _frames()
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		var grid: GridContainer=app.menu.find_child("LineupCards",true,false)
+		var play:=_button(app,"PLAY GAME")
+		if not _check(grid!=null and grid.get_child_count()==4 and _inside(play,root),"native lineup and persistent play action"):return
+		if await _render_frame("lineup-%dx%d"%[requested.x,requested.y])==null:return
+	# Verify real managed field using the guarded lineup action; no full
+	# repeat of the previously qualified paid round.
+	var launch:=_button(app,"PLAY GAME")
+	launch.pressed.emit();await _frames()
+	var lab: PitchBatLab=app.lab
+	if not _check(is_instance_valid(lab) and lab._match_state!=null,"native managed field"):return
+	for frame: int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay():break
+		await get_tree().physics_frame
+	if not _check(not lab._match_presentation_director.blocks_gameplay(),"intro returns control"):return
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		if not _check(_inside(lab._scorebug,root),"native scorebug in viewport"):return
+		if await _render_frame("field-%dx%d"%[requested.x,requested.y])==null:return
+	# A detached, synthetic 18-Cash Shop is only a rendered presentation
+	# witness. It cannot dispatch purchases or write the genuine draft.
+	var owned_before:=_pair()
+	var detached: RefCounted=app.career_owner.fork()
+	if not _check(detached!=null,"detached shop owner"):return
+	var detached_app:=ReadOnlyShopApp.new()
+	detached_app.career_owner=detached;detached_app.season=detached.session
+	var drafted: SeasonBuild=detached.session.build
+	var build:=SeasonBuild.new(4,drafted._initial_roster,drafted._pool,drafted._blocked)
+	if not _check(build.commit({"id":"ui-reward","rev":0,"op":"reward","game":0,"win":true}).ok and build.commit({"id":"ui-open","rev":1,"op":"open"}).ok,"synthetic shop funding"):return
+	detached.session.build=build
+	detached_app.menu=SeasonMenu.new()
+	add_child(detached_app.menu)
+	var shop:=Shop.new();shop.app=detached_app;detached_app.menu.add_child(shop)
+	shop.popup_centered();await _frames()
+	shop.size=Vector2i(700,400);await _frames()
+	var offers: GridContainer=shop.find_child("ShopOffers",true,false)
+	if not _check(offers!=null and offers.columns==1 and shop._balance.text=="18 SEASON CASH","native compact shop"):return
+	if await _render_frame("shop-compact",shop)==null:return
+	var buy: Button=null
+	for node: Node in shop._body.find_children("*","Button",true,false):
+		if not node.disabled and node.text.begins_with("Open fixed development pack"):buy=node;break
+	if not _check(buy!=null,"exact purchase review action"):return
+	var snapshot:=build.to_data()
+	buy.pressed.emit();await _frames()
+	var dialog:=shop._confirm
+	if not _check(dialog.visible and _inside(shop._review_summary,dialog) and _inside(dialog.get_ok_button(),dialog) and _inside(dialog.get_cancel_button(),dialog) and dialog.gui_get_focus_owner()==dialog.get_cancel_button(),"native compact review controls"):return
+	if await _render_frame("shop-receipt",dialog)==null:return
+	dialog.canceled.emit();dialog.hide();await _frames()
+	if not _check(shop._pending.is_empty() and build.to_data()==snapshot and _pair()==owned_before,"cancel and genuine save unchanged"):return
+	shop.queue_free();await _frames();detached_app.menu.queue_free();await _frames();detached_app.free()
+	print("MAC_QA_UI_PASS real_native_screen_flow=true detached_shop=true gameplay_paid=false")
+	get_tree().quit()
