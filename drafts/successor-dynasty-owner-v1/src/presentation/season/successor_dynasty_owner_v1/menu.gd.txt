@@ -170,11 +170,14 @@ func render() -> void:
 			var tier: int=int(app.season.league_rules.get("tier",0))
 			_label(_body,"SPONSORSHIP D%d"%tier if tier>0 else "SPONSORSHIP BASE",24)
 			_note("Six sponsor slots · two held slots. Your Standard title remains banked.")
-		_label(_body,"DRAFT · %d / 4 selected"%app.season.picks.size(),24)
-		for id: String in app.season.offers():
-			var player: PlayerDefinition = app.season.build.definition(id)
-			_bound_button(_body,player.display_name,Callable(app,"draft").bind(id))
-			_player_summary(player)
+		if app.starter_player():
+			_starter_draft_cards()
+		else:
+			_label(_body,"DRAFT · %d / 4 selected"%app.season.picks.size(),24)
+			for id: String in app.season.offers():
+				var player: PlayerDefinition = app.season.build.definition(id)
+				_bound_button(_body,player.display_name,Callable(app,"draft").bind(id))
+				_player_summary(player)
 		return
 	if app.base_archive_qualification_view():
 		_label(_body,"DUGOUT BASE · SEASON %d"%app.career_owner.current_ordinal(),22)
@@ -580,6 +583,74 @@ func _workshop_draft() -> void:
 		_bound_button(_body,"BUY EXTRA BACKSTOP CHAIR · %d CLUB BUCKS"%purchase.PRICE,Callable(app,"buy_workshop_chair"))
 	else:
 		_note("An extra chair costs %d Club Bucks. Only recorded Dynasty completion awards can fund it."%purchase.PRICE)
+
+# Draft presentation only. Keep the bound player-ID callback and its
+# owner/season/bytes/render-token admission. No synthetic choices or ratings.
+func _starter_draft_cards() -> void:
+	var picked: VBoxContainer=SeasonPlayerCard.panel(_body,true)
+	picked.get_parent().name="DraftProgress"
+	_league_card_label(picked,"DRAFT  /  %d OF 4 SELECTED"%app.season.picks.size(),22,ClubhouseTheme.PAPER)
+	var names: Array[String]=[]
+	for id: String in app.season.picks:
+		var definition: PlayerDefinition=app.season.build.definition(id)
+		names.append(definition.display_name if definition!=null else id)
+	_league_card_label(picked,"YOUR CLUB  /  "+("  •  ".join(names) if not names.is_empty() else "Choose your first player"),16,ClubhouseTheme.PAPER)
+	_league_card_label(picked,"Choose a player to draft. Each pick saves immediately.",14,ClubhouseTheme.MUTED)
+	var grid:=GridContainer.new()
+	grid.name="DraftOffers"
+	grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	grid.add_theme_constant_override("h_separation",10)
+	grid.add_theme_constant_override("v_separation",10)
+	_body.add_child(grid)
+	var layout:=func()->void: grid.columns=3 if grid.size.x>=1000 else (2 if grid.size.x>=620 else 1)
+	grid.resized.connect(layout)
+	layout.call()
+	for id: String in app.season.offers():
+		var player: PlayerDefinition=app.season.build.definition(id)
+		if player==null: continue
+		var card:=SeasonPlayerCard.panel(grid,false)
+		card.get_parent().set_meta("draft_id",id)
+		var hand: String=SeasonPlayerCard.hands(player)
+		_league_card_label(card,"BATS / THROWS  "+hand,14,ClubhouseTheme.MUTED)
+		var choose:=_bound_button(card,player.display_name,Callable(app,"draft").bind(id))
+		choose.set_meta("draft_id",id)
+		choose.add_theme_font_size_override("font_size",20)
+		choose.custom_minimum_size.y=42
+		choose.tooltip_text="Draft "+player.display_name
+		_draft_card_ratings(card,player)
+		_draft_card_repertoire(card,player)
+
+
+func _draft_card_ratings(card: VBoxContainer,player: PlayerDefinition) -> void:
+	var stats: Dictionary=app.season.build.player(String(player.id)).get("stats",{})
+	var ratings:=GridContainer.new()
+	ratings.name="CareerRatings"
+	ratings.columns=2
+	ratings.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	ratings.add_theme_constant_override("h_separation",10)
+	card.add_child(ratings)
+	for stat: String in SeasonPlayerCatalog.STATS:
+		if not stats.has(stat): continue
+		var row:=HBoxContainer.new()
+		row.set_meta("stat",stat)
+		row.set_meta("rating",int(stats[stat]))
+		row.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		ratings.add_child(row)
+		_league_card_label(row,stat.capitalize(),14,ClubhouseTheme.MUTED)
+		var value:=_label(row,str(stats[stat]),20)
+		value.horizontal_alignment=HORIZONTAL_ALIGNMENT_RIGHT
+		value.add_theme_color_override("font_color",ClubhouseTheme.PAPER)
+
+
+func _draft_card_repertoire(card: VBoxContainer,player: PlayerDefinition) -> void:
+	var repertoire: Array[String]=[]
+	var pitch_ids: Array[String]=[]
+	for pitch: PitchDefinition in player.starting_pitches:
+		repertoire.append(pitch.display_name)
+		pitch_ids.append(String(pitch.id))
+	var pitch_label:=_league_card_label(card,"PITCHES  /  "+" · ".join(repertoire),15,ClubhouseTheme.PAPER)
+	pitch_label.set_meta("pitch_ids",pitch_ids)
+
 
 func _player_summary(player: PlayerDefinition) -> void:
 	var repertoire: Array[String] = []
