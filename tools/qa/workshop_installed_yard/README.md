@@ -57,3 +57,31 @@ and stored-copy daylight pitch launches. Pinned Godot 4.6.3 Forward source
 assembly/import and all 1,246 reviewed pins passed unchanged. A genuine
 earned later-yard installed owner, paid home game and cold reopen are
 still required; no synthetic career entitlement was installed.
+
+### Current full yard night admission and optical preview
+
+The restored compact Workshop's exact full home property is snapshot v8,
+layout v40, with four owned poles and one flag. Deterministic actual fixture
+projection produces a v9 **day** fixture even when its seed qualifies for
+night: the current modern layout passes the structural validator but has
+`night_qualified=false`. This is a real remaining admission gap, not a
+missing paid light. The existing surface/advanced-layout gates were
+deliberately left unchanged.
+
+A separate controlled night probe reuses the actual compact purchase/order
+fixture, reconstructed paid ledger, valid carried snapshot and real
+PitchBatLab. When night isn't admitted it keeps the actual daylight snapshot
+and metadata intact and applies the existing night presentation components
+only to an independent, disposable field for optical comparison. This is
+not an installed night match, title, earned owner or rule change. The pinned
+headless test passed both actual restored field mounts, four pole states,
+and identical sampled flight trajectories through three depths for two
+real Forward pitches, both batter hands and both camera views.
+
+The native Mac optical workflow measures 24 paired ball-present/absent
+frames using the existing relative/absolute night contrast thresholds. It
+prints only scalar checks and does not retain or upload raw images, saves,
+logs or an app. Native qualification is pending. Even a passing diagnostic
+requires a separately reviewed, versioned admission rule before actual
+night fixtures can be enabled for the layout; normal-speed contacted
+deep-ball/roof checks and genuine earned Career play remain distinct.

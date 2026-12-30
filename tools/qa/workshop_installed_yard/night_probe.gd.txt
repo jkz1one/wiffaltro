@@ -1,0 +1,147 @@
+extends "res://qa_workshop_yard/base.gd"
+## Distinct controlled native optical check on the exact restored compact
+## Workshop yard. No installed Career entitlement, title, payout or save.
+
+const Provider=preload("res://src/gameplay/pitching/working_pitch_catalog_v7.gd")
+const DEPTHS: Array[float]=[8.0,4.0,1.0]
+const PITCHES: Array[String]=["pitch.overhand_four_seam","pitch.overhand_curveball"]
+var _dark_samples: int=0
+var _lowest_ratio: float=1000.0
+var _lowest_night: float=1000.0
+
+func _is_night_probe() -> bool:
+	return true
+
+func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictionary,orders: Array,
+		record: Dictionary,snapshot: Dictionary,pole_count: int,flag_count: int) -> bool:
+	if not must(pole_count==4 and flag_count==1,"exact full carried Workshop fixture"): return false
+	var optical: bool=DisplayServer.get_name()!="headless"
+	if not must(optical or "--geometry-only" in OS.get_cmdline_user_args(),"native render unless local geometry-only is explicit"):return false
+	get_window().size=Vector2i(1280,720)
+	var season:=SeasonState.new()
+	season.season_seed=7741;season.home_property=snapshot.duplicate(true)
+	var fixtures: Dictionary={}
+	var seed_kinds: Dictionary={}
+	for id: int in range(30):
+		var row: Dictionary={"id":id,"away":1,"home":0,"neutral":false}
+		var seed_kind:=StadiumFixtureEnvironment.is_night_seed(SeasonPhysicalFixtures.seed_for(season,row))
+		if seed_kinds.has(seed_kind):continue
+		seed_kinds[seed_kind]=true
+		var actual:=Apply.fixture(season,row)
+		if StadiumLayoutSnapshot.valid(actual) and actual.has("environment"):
+			var mode: String=actual.environment.mode
+			if not fixtures.has(mode):fixtures[mode]=actual
+		if seed_kinds.size()==2:break
+	if not must(seed_kinds.size()==2 and fixtures.has("day"),"actual deterministic carried-property day and potential night seeds"):return false
+	var admitted_night: bool=fixtures.has("night")
+	if not admitted_night:
+		var check:=StadiumHomeLayout.validate(snapshot.layout,StadiumLayoutSnapshot.ownership(snapshot),snapshot.tier)
+		if not must(check.ok and not check.get("night_qualified",false),"current modern layout keeps existing daylight authority"):return false
+		print("WORKSHOP_NIGHT_NOT_ADMITTED snapshot=",snapshot.version," layout=",snapshot.layout.version," actual_day_only=true")
+		# Diagnostic night presentation on a separate detached copy of the
+		# legal daylight fixture, NOT a forged night snapshot or admission.
+		fixtures.night=fixtures.day.duplicate(true)
+	var daylight: Dictionary={}
+	var paths: Dictionary={}
+	for mode: String in ["day","night"]:
+		var mounted: Dictionary=fixtures[mode]
+		var assets:=Apply.restore_yard_match_ledger(carrier,extra,sign,{}, {},base,orders,record,snapshot,mounted)
+		if not must(assets!=null and StadiumLayoutSnapshot.matches(mounted,assets),"exact carried snapshot and matching paid ledger "+mode):return false
+		var state:=MatchLabSupport.create_match(PitchBatLab.DEBUG_PLAYER_ID,"Practice away","Practice home")
+		state.stadium=mounted
+		var lab:=PitchBatLab.new()
+		lab._configured_match=state;lab._stadium_ledger=assets;lab._player_home=true;lab._managed_match=true
+		add_child(lab);await get_tree().process_frame
+		if not must(lab._match_state==state and lab.has_meta("stadium_property") and lab.get_meta("stadium_environment","")==("day" if mode=="night" and not admitted_night else mode),"real controlled property admitted "+mode):return false
+		PitchBatLabFeelSupport.skip_match_presentation(lab)
+		lab.set_process(false);lab.set_physics_process(false)
+		lab._status_label.visible=false
+		var actor: PitchFlightActor=lab._pitch_actor
+		actor.set_physics_process(false)
+		var property: StadiumPropertyGeometry=lab.get_meta("stadium_property")
+		if mode=="night" and not admitted_night:
+			StadiumYardNightPrototype.apply(lab)
+			StadiumInfieldNightPresentation.apply(property)
+			StadiumNightBallStyle.apply(actor)
+			for model: Node3D in property.objects.values():
+				if model.get_meta("stadium_item","")=="ST-037":StadiumYardLightModels.night(model,true)
+			if not must(lab.get_meta("stadium_environment","")=="day" and state.stadium==mounted,"diagnostic lights did not change actual daylight admission"):return false
+		var lights: int=0
+		for copy: String in property.objects:
+			var model: Node3D=property.objects[copy]
+			if model.get_meta("stadium_item","")=="ST-037":
+				lights+=1
+				if not must(model.get_node("FieldLight").visible==(mode=="night"),"real lamp state "+mode):return false
+		if not must(lights==4 and actor.has_meta("night_ball_style")==(mode=="night"),"four actual lights and correct pitch-ball presentation"):return false
+		for left: bool in [false,true]:
+			state.batter().definition=state.batter().definition.duplicate(true)
+			state.batter().definition.bats=PlayerDefinition.Handedness.LEFT if left else PlayerDefinition.Handedness.RIGHT
+			PitchBatLabPresentation.sync_players(lab)
+			lab._camera_director.set_batter_handedness(left)
+			for defense: bool in [false,true]:
+				lab._camera_director.set_shot(MatchCameraDirector.Shot.PITCHING if defense else MatchCameraDirector.Shot.BATTING)
+				lab._camera_director.snap(lab._camera)
+				StadiumPropertyRuntime.refresh_receiver_visibility(lab)
+				for pitch_id: String in PITCHES:
+					var pitch: PitchDefinition=Provider.get_recipe(pitch_id)
+					if not must(pitch!=null and Provider.is_active(pitch_id),"current Forward pitch "+pitch_id):return false
+					var player: PlayerDefinition=state.pitcher().definition
+					var rated:=MatchLabSupport.rated_pitch(pitch,player,1.0)
+					var ball:=ContentDB.get_ball_setup(&"ball_setup.fresh")
+					var launch:=PitchAimSolver.solve(rated,ball,PitchBatLab.MOUND_ORIGIN,Vector3(0,1.05,0),left,41)
+					if not must(launch!=null,"real pitch solver"):return false
+					actor.start_pitch(launch)
+					var points: Array[Vector3]=[]
+					var index: int=0
+					var flight_key: String="%s:%s:%s"%[left,defense,pitch_id]
+					for step: int in range(1000):
+						actor._physics_process(1.0/240.0)
+						if not actor.running:break
+						points.append(actor.global_position)
+						if index<DEPTHS.size() and actor.global_position.z<=DEPTHS[index]:
+							var screen:=lab._camera.unproject_position(actor.global_position)
+							if not must(not lab._camera.is_position_behind(actor.global_position) and lab._camera.get_viewport().get_visible_rect().has_point(screen),"actual pitch sample on camera"):return false
+							if optical:
+								var contrast:=await _paired_contrast(lab._camera,actor)
+								if not must(contrast>=0.0,"native paired rendered frames"):return false
+								var key:=flight_key+":"+str(index)
+								if mode=="day":daylight[key]=contrast
+								else:
+									var day: float=daylight.get(key,-1.0)
+									var cutoff: float=maxf(0.03,day*0.65)
+									print("WORKSHOP_NIGHT_OPTIC ",key," day=",day," night=",contrast," cutoff=",cutoff)
+									if not must(day>=0.0 and contrast>=cutoff,"actual night pitch distinguishable at "+key):return false
+									_dark_samples+=1;_lowest_night=minf(_lowest_night,contrast)
+									if day>0.0:_lowest_ratio=minf(_lowest_ratio,contrast/day)
+							index+=1
+							if index==DEPTHS.size():break
+					if not must(index==DEPTHS.size(),"all three actual pitch depths reached"):return false
+					if mode=="day":paths[flight_key]=points
+					elif not must(points==paths.get(flight_key),"day/night physics identical"):return false
+					actor.reset_pitch()
+		lab.queue_free();await get_tree().process_frame
+	if not must(ClubCareer.same(season.home_property,snapshot),"exact carried property unchanged"):return false
+	if optical:
+		if not must(_dark_samples==24,"both hands, both views, two pitches, three real depths"):return false
+		print("WORKSHOP_CONTROLLED_NIGHT_RENDER_PASS pairs=",_dark_samples," min_night=",_lowest_night," min_day_ratio=",_lowest_ratio," night_admitted=",admitted_night," installed_owner=false")
+	else:
+		print("WORKSHOP_CONTROLLED_NIGHT_GEOMETRY_PASS actual_night_admitted=",admitted_night," diagnostic_exact_flights=true rendered=false")
+	return true
+
+func _paired_contrast(camera: Camera3D,ball: Node3D) -> float:
+	var viewport:=camera.get_viewport()
+	var point:=camera.unproject_position(ball.global_position)
+	ball.visible=true;await RenderingServer.frame_post_draw
+	var present:=viewport.get_texture().get_image()
+	ball.visible=false;await RenderingServer.frame_post_draw
+	var absent:=viewport.get_texture().get_image()
+	ball.visible=true
+	if present.is_empty() or absent.is_empty() or present.get_size()!=absent.get_size() or present.get_width()<700:return -1.0
+	var screen:=Vector2i(point*Vector2(present.get_size())/viewport.get_visible_rect().size)
+	if screen.x<5 or screen.y<5 or screen.x+5>=present.get_width() or screen.y+5>=present.get_height():return -1.0
+	var difference: float=0.0
+	for x: int in range(screen.x-5,screen.x+6):
+		for y: int in range(screen.y-5,screen.y+6):
+			var a:=present.get_pixel(x,y);var b:=absent.get_pixel(x,y)
+			difference=maxf(difference,Vector3(a.r-b.r,a.g-b.g,a.b-b.b).length())
+	return difference
