@@ -48,6 +48,7 @@ func exercise() -> void:
 	root.add_child(menu)
 	menu.build(app)
 	for size: Vector2 in [Vector2(1280,720),Vector2(700,400)]:
+		get_tree().root.size=Vector2i(size)
 		root.size=size
 		await get_tree().process_frame
 		menu.show_lineup()
@@ -56,6 +57,7 @@ func exercise() -> void:
 		var grid: GridContainer=menu.find_child("LineupCards",true,false)
 		need(grid!=null and grid.get_child_count()==4,"four cards")
 		if grid==null: continue
+		print("LINEUP_LAYOUT window=",get_tree().root.size," grid=",grid.size," rect=",grid.get_global_rect()," columns=",grid.columns)
 		need(grid.columns==2 and grid.get_global_rect().end.x<=size.x+1,"compact and normal card geometry")
 		var chosen: Array[String]=[]
 		for index in range(4):

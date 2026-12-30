@@ -37,6 +37,7 @@ func exercise() -> void:
 	app.menu=menu
 	var root:=Control.new()
 	add_child(root)
+	get_tree().root.size=Vector2i(1280,720)
 	root.size=Vector2(1280,720)
 	root.add_child(menu)
 	menu.build(app)
@@ -83,6 +84,20 @@ func exercise() -> void:
 			first.pressed.emit()
 			need(app.called.size()==received+1,"stale render callback refused")
 			await get_tree().process_frame
+	# Keep the full logical canvas while reducing the actual Window size,
+	# as the shipped canvas_items stretch does on the Mac.
+	root.size=Vector2(1280,720)
+	get_tree().root.size=Vector2i(1280,720)
+	menu.render();await get_tree().process_frame;await get_tree().process_frame
+	var responsive: GridContainer=menu.find_child("DraftOffers",true,false)
+	need(responsive!=null and responsive.columns==3,"full physical width")
+	get_tree().root.size=Vector2i(700,400)
+	await get_tree().process_frame;await get_tree().process_frame
+	need(responsive!=null and responsive.columns==2,"compact physical window uses two columns even on full logical canvas")
+	print("DRAFT_PHYSICAL_WIDTH window=",get_tree().root.size," grid_width=",responsive.size.x," columns=",responsive.columns)
+	get_tree().root.size=Vector2i(1280,720)
+	root.size=Vector2(700,400)
+	await get_tree().process_frame
 	need(app.season.picks.is_empty(),"bound callback witness does not mutate a save")
 	var chosen_name: String=app.season.build.definition(offers[0]).display_name
 	need(app.season.choose_player(offers[0]),"actual detached model pick")

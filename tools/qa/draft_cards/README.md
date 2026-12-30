@@ -19,3 +19,12 @@ model pick updates progress and removes that offer; no installed write
 is made. Unchanged gameplay fingerprint and all checks passed. This is
 headless geometry/data and callback evidence, not rendered visual or
 user-operated sign-off or a native owner save test.
+
+Physical-window regression: the shipped canvas-items scale keeps a full
+logical canvas even when the native window is compact. Use the narrower
+of logical grid and actual Window width, and observe Window resize as
+well as Control resize. The controlled probe keeps logical grid width
+1232 while changing its Window to 700×400, and verifies two columns;
+the normal and compact layout/model/callback tests remain required.
+See Godot 4.6 multiple resolutions and Window content scaling:
+https://docs.godotengine.org/en/4.6/tutorials/rendering/multiple_resolutions.html
