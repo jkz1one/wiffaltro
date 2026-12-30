@@ -383,3 +383,40 @@ the actual detached player consumed the new Contact value, while the old
 workspace was correctly refused by the new authored identity. No Career
 file was created. This validates the first source-review compiler, not a
 published content version or a production-compatible save migration.
+
+### Self-contained source review and staged test (v2)
+
+New source reviews include the exact canonical workspace document, not just
+its revision hash. The verifier rebuilds the entire candidate from that
+workspace and the actual clean source, then requires byte-for-byte equality.
+Changing the proposed text, destination or workspace ID refuses the review;
+a v1 review remains stored but must be re-exported from its original workspace
+before staging. No untrusted review can choose its write target.
+
+Developer-operated staging uses, for example, the pinned editor and a
+new directory outside the checkout:
+
+```sh
+python3 -B tools/studio/stage_source_candidate.py \
+  --review <exported-v2-review.json> --output <new-output-directory> \
+  --godot <pinned-linux-godot-4.6.3>
+```
+
+On Mac substitute `--mac-editor-archive <pinned-official-mac-editor.zip>`.
+The stage tool checks a clean source revision/tree, builds a new isolated
+Studio assembly, runs the real review verifier and compares regenerated
+bytes, modifies only the hard-coded candidate path in that scratch project,
+reimports the actual engine and checks the new authored rating and rejection
+of the old workspace. It writes a qualification receipt only after success.
+It does not commit, package an installed game, mutate any user's save,
+or approve a changed gameplay identity. Export and release are subsequent
+reviewed tasks.
+
+Controlled evidence: Workspace v2 exported an exact self-contained review,
+refused tampered code, target and workspace ID; actual staged CLI recompiled
+the review byte-exactly from a separate clean test checkout, imported the
+single verified rating change and read the real 48-player catalog and
+detached PlayerDefinition. The prior workspace was refused. v1, dirty
+checkout and symlink input refused before creating an output. No original
+source, app, profile or saves were changed. These were synthetic ratings,
+not a proposal to retune the published roster.

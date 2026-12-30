@@ -37,6 +37,15 @@ func exercise()->void:
 	need("Saved source review" in ui._notice.text,"actual source review control")
 	var source_path:=SourceCandidate.save(ui.document)
 	need(not source_path.is_empty() and FileAccess.file_exists(source_path) and FileAccess.get_sha256(SourceCandidate.TARGET)==real_before,"immutable output, original source unchanged")
+	var review_raw:=FileAccess.get_file_as_string(source_path)
+	need(not SourceCandidate.verify_review(review_raw).is_empty(),"review independently recompiles self-contained workspace")
+	var altered: Dictionary=JSON.parse_string(review_raw)
+	altered.proposed_source+="\n# changed review bytes"
+	need(SourceCandidate.verify_review(SourceCandidate.encode_review(altered)).is_empty(),"tampered candidate code refused")
+	altered=JSON.parse_string(review_raw);altered.target="src/foreign.gd"
+	need(SourceCandidate.verify_review(SourceCandidate.encode_review(altered)).is_empty(),"foreign path refused")
+	altered=JSON.parse_string(review_raw);altered.workspace_revision="0".repeat(64)
+	need(SourceCandidate.verify_review(SourceCandidate.encode_review(altered)).is_empty(),"foreign workspace identity refused")
 	print("STUDIO_SOURCE_REVIEW ",source_path)
 
 	for domain: String in ["pitch","economy","venue","league"]:
