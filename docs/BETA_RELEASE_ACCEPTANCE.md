@@ -6,8 +6,17 @@ one-time encrypted transport workflow. Main remains untouched. The playtest
 was delivered privately; it is not the full-scope, polished beta or retail
 release. No planned league, difficulty, sponsor, equipment, Workshop or
 Dynasty feature has been intentionally removed to deliver this candidate.
-Open integration and visual gates remain release work. This checklist is deliberately narrower than the chronological
-development log. No title, save or new entitlement is embedded here.
+Open integration and visual gates remain release work. This checklist is
+deliberately narrower than the chronological development log. No title, save
+or new entitlement is embedded here.
+
+**Owner's current release priority (December 30):** a working game with a
+cohesive, usable UI, and an owner-operated authoring foundation that supports
+finishing the game. Deliver and review successive playable development
+candidates; do not make premium audiovisual polish a prerequisite for the
+first owner development build. The full planned scope and premium final
+release gate are retained; distinguish the development beta, owner review,
+and a polished public release.
 
 **Evidence vocabulary.** Current native means an actual generated, disposable
 Career in the reviewed current gameplay rules. Historical native means a
@@ -55,8 +64,20 @@ proof and its actual current two-season integration above.
   existing later-closed paid writer and fixed site choices. Direct authored
   order, placement, storage, stale-quote refusal, spare and carried-layout
   checks passed. Installed funded purchase plus fresh reopen and admitted
-  next home fixture remains open. Night-game ball visibility is a distinct
-  acceptance check. Original daylight layout and first-season funded
+  next home fixture remains open. The later paid-prefix handoff correction
+  (`b043b91`) passed a controlled real daylight field and actual pitch
+  input on the same restored four-pole/flag layout; the stored three-pole
+  variant and wrong/unbound/order/tamper guards also passed. No earned
+  later-season installed owner was claimed. The actual compact snapshot v8,
+  layout v40, fixture v9 remains daylight-only. Controlled native pitch
+  scan 52719289155 passed all 24 optical points with two balanced material
+  candidates. Native controlled deep flight 52722862014 passed eight
+  physical HRs, 24 crossings before the wide cut and all paired capture
+  controls, but the original contacted-ball material missed nine of twelve
+  night contrast points. Separate diagnostic fill scan 52724458246 is
+  running. A candidate optical pass will not grant live night eligibility:
+  historical fixture identity and real earned home-game qualification
+  must remain intact. Original daylight layout and first-season funded
   Workshop remain available.
 - Shop equipped gear/sponsor handling stays in scope; actual own receipt
   purchase and sale are proven in the installed Shop. Outside-Shop equipped
@@ -141,13 +162,19 @@ audit found 33 valid pinned-engine shader caches and one checksummed
 graphics pipeline cache, with no Studio drafts or Career saves. The later
 `480d516` construction-register addition exposes 112 authored entries and
 passed real quote/control probes on Linux; it was not part of the above
-native archive. Studio writes only its own draft namespace. A private
+native archive. Later recovery `d849881` adds an atomic whole-roster
+multi-target source review. Its actual controls and independent clean
+staging passed 6 synthetic rating/identity changes across 3 exact sources;
+both earlier single-target v2 review hashes stayed identical, the old
+Workspace was refused and no Career file was created. This is a verified
+source proposal/staging tool, not a production publisher or a new content
+version. Studio writes only its own draft namespace. A private
 owner-deliverable Studio build, production content publishing, all-asset
 placement/effects and physical visual acceptance are not complete. See
 `WIFFALTRO_STUDIO_HANDOFF.md`. Studio changes do not alter the game runtime
 or existing player saves.
 
-## Premium visual release gate — NOT PASSED
+## Premium visual release gate — NOT PASSED; separate from development beta
 
 Functional color, hierarchy, focus and data improvements do not constitute
 the requested world-class pass. The private playtest lets the owner assess
@@ -193,12 +220,17 @@ actual player-facing game rather than simply recoloring the stock controls.
    `BETA_UI_CAREER_HUB.md`. Result → settlement → Shop first, then Career hub,
    clear pair/season status and consistent focus at normal and compact
    sizes. Preserve callbacks, authored art, gameplay and input.
-3. After the progression and premium visual gates, export the updated
-   native Mac beta and qualify physical Finder launch, actual visual play,
-   representative higher-league play/save/reopen and typical performance.
-   The delivered interim candidate and native paid/reopen proof are real,
-   not full-beta or retail sign-off. Do not repeat identical passed paths
-   except when a relevant player-facing or persistence change requires it.
+3. Deliver the revised playable Mac candidate for direct owner UI/gameplay
+   review as soon as the authorized private package is verified. Continue
+   representative higher-league play/save/reopen, physical Finder launch
+   and typical performance qualification without re-running passed paths
+   solely to reproduce evidence. The delivered interim candidate and
+   native paid/reopen proof are real, not full-beta or retail sign-off.
+4. Deliver the separately qualified Studio build and creator guide for
+   owner-operated draft/edit/test work. Preserve a deliberate reviewed
+   publish/rollback route, not an automatic patch to the installed game.
+   Finish premium audiovisual polish and full content tuning after actual
+   play feedback; these remain separate from the usable development beta.
 
 Do not tune player profiles or remove planned leagues, tiers, sponsors,
 equipment, progression, Dynasty or Workshop to meet a date. Character design
