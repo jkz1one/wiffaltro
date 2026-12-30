@@ -44,10 +44,20 @@ var _revisions: OptionButton
 var _return_dialog: ConfirmationDialog
 var _lab: PitchBatLab
 var _test: Button
+var _asset_toggle: Button
+var _asset_panel: VBoxContainer
+var _asset_search: LineEdit
+var _asset_picker: OptionButton
+var _asset_quantity: SpinBox
+var _asset_trial: CheckButton
+var _asset_details: Label
+var _asset_rows: Dictionary={}
+var _asset_id: String=""
 
 func _ready()->void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT);theme=ClubhouseTheme.create()
 	document=Venue.new_document();_saved=Venue.encode(document)
+	_asset_rows=Venue.asset_catalog()
 	_build();_refresh();_refresh_revisions()
 
 func _label(parent: Node,value: String,font_size: int=18)->Label:
@@ -89,6 +99,23 @@ func _build()->void:
 	var actions:=HBoxContainer.new();content.add_child(actions)
 	_button(actions,"Undo",_undo);_button(actions,"Reset yard",_reset)
 	_test=_button(content,"Test on actual field",_open_field);ClubhouseTheme.primary(_test)
+	_asset_toggle=_button(content,"Browse construction register",_toggle_assets)
+	_asset_panel=VBoxContainer.new();_asset_panel.hide();content.add_child(_asset_panel)
+	_label(_asset_panel,"CONSTRUCTION REGISTER  /  %d authored entries"%_asset_rows.size(),20)
+	_label(_asset_panel,"Inspect current costs and requirements. Hypothetical quotes never earn access, spend Credits, or grant physical placement.",14)
+	_asset_search=LineEdit.new();_asset_search.placeholder_text="Search name or item ID";_asset_panel.add_child(_asset_search)
+	_asset_search.text_changed.connect(func(_txt: String)->void:_refresh_assets())
+	_asset_picker=OptionButton.new();_asset_picker.fit_to_longest_item=false;_asset_panel.add_child(_asset_picker)
+	_asset_picker.item_selected.connect(func(index: int)->void:
+		_asset_id=str(_asset_picker.get_item_metadata(index));_refresh_asset_quote())
+	var quote_row:=HBoxContainer.new();_asset_panel.add_child(quote_row)
+	_label(quote_row,"Copies / entitlement",15)
+	_asset_quantity=SpinBox.new();_asset_quantity.min_value=1;_asset_quantity.max_value=20;_asset_quantity.value=1
+	_asset_quantity.value_changed.connect(func(_v: float)->void:_refresh_asset_quote());quote_row.add_child(_asset_quantity)
+	_asset_trial=CheckButton.new();_asset_trial.text="Assume authored requirement met (hypothetical)"
+	_asset_trial.toggled.connect(func(_v: bool)->void:_refresh_asset_quote());_asset_panel.add_child(_asset_trial)
+	_asset_details=_label(_asset_panel,"",15)
+	_refresh_assets()
 	var revisions:=HBoxContainer.new();layout.add_child(revisions)
 	var save:=_button(revisions,"Save yard revision",_save);ClubhouseTheme.primary(save)
 	_revisions=OptionButton.new();_revisions.fit_to_longest_item=false;_revisions.size_flags_horizontal=Control.SIZE_EXPAND_FILL;revisions.add_child(_revisions)
@@ -103,6 +130,47 @@ func _build()->void:
 		if action==&"discard" and _return_dialog.visible:return_requested.emit())
 	_return_dialog.about_to_popup.connect(func()->void:_return_dialog.get_cancel_button().grab_focus.call_deferred())
 	add_child(_return_dialog)
+
+func _toggle_assets()->void:
+	_asset_panel.visible=not _asset_panel.visible
+	_asset_toggle.text="Hide construction register" if _asset_panel.visible else "Browse construction register"
+	if _asset_panel.visible:_asset_search.grab_focus()
+
+func _refresh_assets()->void:
+	var query:=_asset_search.text.strip_edges().to_lower()
+	_asset_picker.clear()
+	var ids: Array=_asset_rows.keys();ids.sort()
+	var selected: int=-1
+	for id: String in ids:
+		var row: Dictionary=_asset_rows[id]
+		if not query.is_empty() and not (id+" "+str(row.name)+" "+str(row.kind)).to_lower().contains(query):continue
+		_asset_picker.add_item(id+"  /  "+str(row.name))
+		var index:=_asset_picker.item_count-1
+		_asset_picker.set_item_metadata(index,id)
+		if id==_asset_id:selected=index
+	if _asset_picker.item_count==0:
+		_asset_id="";_asset_picker.disabled=true
+	else:
+		_asset_picker.disabled=false;_asset_picker.select(maxi(0,selected))
+		_asset_id=str(_asset_picker.get_item_metadata(_asset_picker.selected))
+	_refresh_asset_quote()
+
+func _refresh_asset_quote()->void:
+	var row: Dictionary=_asset_rows.get(_asset_id,{})
+	if row.is_empty():
+		_asset_details.text="No matching authored entries."
+		return
+	var cost_text: String="Earned reward; not purchasable" if row.kind=="reward" else (
+		"Style entitlement: %d Credits"%row.blueprint_price if row.kind=="style" else
+		"Blueprint: %d  /  Copy: %d Credits"%[row.blueprint_price,row.copy_price])
+	var quote:=Venue.asset_quote(_asset_id,int(_asset_quantity.value),_asset_trial.button_pressed)
+	var text_value: String="%s\n%s\nAccess: %s\nRegister: %s"%[row.name,cost_text,row.requirement,row.authority]
+	if quote.ok:
+		text_value+="\nQuote: %d Credits; blueprint %d"%[quote.cost,quote.blueprint_cost]
+		if quote.repeat_cost>=0:text_value+="\nSame quantity after first hypothetical order: %d Credits"%quote.repeat_cost
+		else:text_value+="\nNo repeat entitlement."
+	else:text_value+="\nQuote refused: "+quote.error
+	_asset_details.text=text_value+"\nQuote only. No placement or Career entitlement."
 
 func _dirty()->bool:
 	return not document.is_empty() and Venue.encode(document)!=_saved

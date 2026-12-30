@@ -14,6 +14,21 @@ func exercise()->void:
 	if ui==null:get_tree().quit(1);return
 	need(ui._shell.get_combined_minimum_size().x<=700 and ui._shell.get_combined_minimum_size().y<=400,"compact venue page")
 	need(ui._cone.disabled and ui._chair.disabled and "4 / 4" in ui._summary.text,"fixed car and actual capacity")
+	var before_quote:=Venue.encode(ui.document)
+	ui._asset_toggle.pressed.emit()
+	need(ui._asset_panel.visible and ui._asset_picker.item_count==112,"all actual construction register entries visible through browse")
+	ui._asset_search.text="ST-037";ui._asset_search.text_changed.emit("ST-037")
+	need(ui._asset_picker.item_count==1 and ui._asset_id=="ST-037" and "Quote refused" in ui._asset_details.text,"locked native quantity quote reflected")
+	ui._asset_quantity.value=4
+	ui._asset_trial.button_pressed=true
+	need("Quote: 560 Credits" in ui._asset_details.text and "260 Credits" in ui._asset_details.text,"real first and repeat lights quote reflected")
+	ui._asset_search.text="ST-090";ui._asset_search.text_changed.emit("ST-090")
+	ui._asset_quantity.value=2
+	need("Quote: 860 Credits" in ui._asset_details.text and "320 Credits" in ui._asset_details.text,"electronic scoreboard authority reflected")
+	ui._asset_search.text="nonexistent";ui._asset_search.text_changed.emit("nonexistent")
+	need(ui._asset_picker.disabled and "No matching" in ui._asset_details.text,"empty search handled")
+	ui._asset_toggle.pressed.emit()
+	need(not ui._asset_panel.visible and Venue.encode(ui.document)==before_quote and not ui._dirty(),"quote search and toggle never modify yard draft")
 	ui._cleared.button_pressed=true
 	need(not ui._cone.disabled and not ui._chair.disabled,"explicit cleared practice enables props")
 	ui._receiver.button_pressed=true

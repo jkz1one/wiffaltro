@@ -293,3 +293,28 @@ stale-component refusal, immutable v1/v2 revisions and cold reopen of both.
 Actual Workspace controls, compact geometry, import/reopen, component removal
 and return to the unchanged independent roster all passed. Native visual
 qualification and production content publishing are not implied.
+
+### Construction register and detached cost review
+
+Venue Lab also exposes a searchable, collapsible construction register:
+the actual 101 standard rows, two standard extensions, the separately
+owned electronic scoreboard and eight exact low/tall wall-piece variants
+(112 rows). Authored requirements and blueprint/copy/style prices are
+visible. The owner can compare the exact fresh-club restriction against
+a clearly marked hypothetical requirement-met quote, from one to twenty
+copies. Repeat quotes use the actual detached proposed stock from the
+first quote, not arithmetic pretending a blueprint has been purchased.
+Trophies remain earned-only; style entitlements cannot be purchased twice.
+No draft layout, wallet, access or Career save is changed by this browser.
+
+Pinned Godot controlled verification: all 112 entries exercised through
+their real stock/scoreboard/wall-piece quote authority, with exact
+first/repeat or earned-only outcomes. Four yard light poles cost
+560 Credits including a 300-Credit blueprint, four more cost 260;
+electronic scoreboard pair 860 then 320; two low pieces 390 then 30.
+The real Venue Lab controls passed search, locked/requirement-met quote,
+quantity, no-results and collapse without modifying the yard; existing
+starter yard field and pitch tests remained passing. This is a cost and
+requirement workbench, not a completed all-asset placement or publishing
+feature. Individual specialized fixture-kit components still require
+their authoring tools.

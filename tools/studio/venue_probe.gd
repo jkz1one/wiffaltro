@@ -15,6 +15,35 @@ func exercise()->void:
 		need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"),"no actual Career save")
 		print("STUDIO_VENUE_COLD failures=",failures)
 		get_tree().quit(0 if failures==0 else 1);return
+	var assets:=Venue.asset_catalog()
+	need(assets.size()==StadiumCatalog.ROWS.size()+2+1+StadiumWallPieceCatalog.DATA.size(),"three actual ownership registers")
+	var q:=Venue.asset_quote("ST-037",4,true)
+	need(q.get("cost")==560 and q.get("blueprint_cost")==300 and q.get("repeat_cost")==260,"actual four light pole and repeat quote")
+	need(not Venue.asset_quote("ST-037",4,false).ok,"fresh club cannot order locked lights")
+	q=Venue.asset_quote("ST-001",1,false)
+	need(q.get("cost")==40 and q.get("blueprint_cost")==0 and q.get("repeat_cost")==40,"actual starter blueprint already owned")
+	q=Venue.asset_quote("ST-090",2,true)
+	need(q.get("cost")==860 and q.get("repeat_cost")==320,"actual electronic-board authority")
+	q=Venue.asset_quote("ST-024-L",2,true)
+	need(q.get("cost")==390 and q.get("repeat_cost")==30,"actual wall-piece variant quote")
+	q=Venue.asset_quote("ST-062a",1,true)
+	need(q.ok and q.cost==115 and q.repeat_cost==-1 and not Venue.asset_quote("ST-062a",2,true).ok,"one entitlement style cannot repeat")
+	var reward: String=""
+	for id: String in assets:
+		if assets[id].kind=="reward":reward=id;break
+	need(not reward.is_empty() and not Venue.asset_quote(reward,1,true).ok,"earned trophy never purchasable")
+	need(not Venue.asset_quote("ST-037",21,true).ok and not Venue.asset_quote("missing",1,true).ok,"bounded trial, unknown asset")
+	for id: String in assets:
+		var row: Dictionary=assets[id]
+		var one:=Venue.asset_quote(id,1,true)
+		if row.kind=="reward":
+			need(not one.ok,"earned asset refusal "+id)
+		elif row.kind=="style":
+			need(one.ok and one.get("cost")==row.blueprint_price and one.get("repeat_cost")==-1,"one style entitlement "+id)
+		else:
+			var expected: int=row.copy_price+(0 if row.starter else row.blueprint_price)
+			need(one.ok and one.get("cost")==expected and one.get("repeat_cost")==row.copy_price,"authored first/repeat quote "+id)
+	print("STUDIO_VENUE_ASSET_CATALOG ",assets.size()," exact registered rows; no Career changes")
 	var draft:=Venue.new_document()
 	var baseline:=Venue.preview(draft)
 	need(not baseline.is_empty(),"actual new yard ledger and snapshot")

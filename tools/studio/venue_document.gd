@@ -19,6 +19,68 @@ static func _new_ledger(cleared: bool=false)->ClubAssetLedger:
 		if not ledger.commit(command).ok or ledger.balance()!=0:return null
 	return ledger
 
+# Workbench inspection over the real three ownership registers. The
+# separate specialized fixture kits remain in their own authoring routes.
+static func asset_catalog()->Dictionary:
+	var result: Dictionary={}
+	var ids: Array=StadiumCatalog.ROWS.keys()
+	ids.append_array(["ST-111","ST-112"])
+	for id: String in ids:
+		var row:=StadiumCatalog.item(id)
+		if row.is_empty():return {}
+		row.authority="standard"
+		result[id]=row
+	var board:=StadiumScoreboardCatalog.item(StadiumScoreboardCatalog.ELECTRONIC)
+	board.authority="scoreboard"
+	result[board.id]=board
+	for id: String in StadiumWallPieceCatalog.DATA:
+		var piece:=StadiumWallPieceCatalog.item(id)
+		var parent:=StadiumCatalog.item(piece.material)
+		result[id]={"id":id,"name":piece.name,"kind":"copy","authority":"wall-piece",
+			"requires":parent.requires,"requirement":parent.requirement,"starter":false,
+			"blueprint_price":StadiumWallPieceOwnership.BLUEPRINT_PRICES[piece.material],
+			"copy_price":piece.copy_price,"live_units":0,"placement_verified":false,
+			"height_m":piece.height_m}
+	return result
+
+static func asset_quote(id: String,quantity: int,requirement_trial: bool)->Dictionary:
+	# At most twenty hypothetical copies per preview. No wallet, no
+	# constructed Career history, no ownership or activation is committed.
+	if quantity<1 or quantity>20:return {"ok":false,"error":"Choose 1–20 copies."}
+	var row: Dictionary=asset_catalog().get(id,{})
+	if row.is_empty():return {"ok":false,"error":"Unknown authored asset."}
+	var progress: Dictionary=row.requires.duplicate(true) if requirement_trial else {}
+	var ledger:=_new_ledger()
+	var stock:=ledger.construction()
+	var first: Dictionary={}
+	var repeat: Dictionary={}
+	match row.authority:
+		"wall-piece":
+			var pieces:=ledger.wall_pieces()
+			first=pieces.quote(id,quantity,"studio-quote-first",progress,stock.capacity_count())
+			if first.ok:
+				var after:=StadiumWallPieceOwnership.from_data(first.state,stock.capacity_count())
+				if after!=null:repeat=after.quote(id,quantity,"studio-quote-repeat",progress,stock.capacity_count())
+		"scoreboard":
+			var boards:=ledger.scoreboards()
+			first=boards.quote(quantity,"studio-quote-first",progress,stock.capacity_count())
+			if first.ok:
+				var after:=StadiumScoreboardOwnership.from_data(first.state,stock.capacity_count())
+				if after!=null:repeat=after.quote(quantity,"studio-quote-repeat",progress,stock.capacity_count())
+		_:
+			first=stock.quote(id,quantity,progress,"studio-quote-first")
+			if first.ok:
+				var after:=StadiumStock.from_data(first.state)
+				if after!=null:repeat=after.quote(id,quantity,progress,"studio-quote-repeat")
+	if not first.get("ok",false):return {"ok":false,"error":first.get("error","Quote unavailable.")}
+	# Only display real quote amounts; never expose the hypothetical stock
+	# state as a save, entitlement, or actual purchase receipt.
+	return {"ok":true,"cost":first.cost,"blueprint_cost":first.blueprint_cost,
+		"copy_cost":first.get("copy_cost",first.cost-first.blueprint_cost),
+		"style_cost":first.get("style_cost",0),
+		"repeat_cost":repeat.cost if repeat.get("ok",false) else -1,
+		"repeat_error":repeat.get("error",""),"requirement_trial":requirement_trial}
+
 static func base_id()->String:
 	if not _base.is_empty():return _base
 	var ledger:=_new_ledger()
