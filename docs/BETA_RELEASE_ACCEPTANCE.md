@@ -74,10 +74,12 @@ proof and its actual current two-season integration above.
   candidates. Native controlled deep flight 52722862014 passed eight
   physical HRs, 24 crossings before the wide cut and all paired capture
   controls, but the original contacted-ball material missed nine of twelve
-  night contrast points. Separate diagnostic fill scan 52724458246 is
-  running. A candidate optical pass will not grant live night eligibility:
-  historical fixture identity and real earned home-game qualification
-  must remain intact. Original daylight layout and first-season funded
+  night contrast points. Diagnostic fill scan 52724458246 subsequently
+  passed all 12 points with each of three bounded material levels; the
+  lowest passing energy was 0.18 and its worst day/night ratio was 0.6842
+  versus the unchanged 0.65 standard. Neither optical pass grants actual
+  night eligibility: historical fixture identity and genuine earned
+  home-game qualification still require a versioned integration. Original daylight layout and first-season funded
   Workshop remain available.
 - Shop equipped gear/sponsor handling stays in scope; actual own receipt
   purchase and sale are proven in the installed Shop. Outside-Shop equipped

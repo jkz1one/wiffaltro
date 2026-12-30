@@ -185,3 +185,51 @@ after each sample. Compare the unchanged baseline plus each treatment
 against the same actual day sample and original threshold; all twelve
 pairs must pass for at least one treatment. No new production eligibility
 or material, live Career, earned title, or persisted fixture is changed.
+
+
+### Qualified optical candidates and actual integration boundary
+
+Native run 52724458246 (job 163178127839, source 086ea24) passed the
+unchanged standard on all 12 points with each fill candidate. Baseline had
+seven misses in this run; minimum day/night ratios were 0.684168 (0.18
+fill), 0.786450 (0.32), and 0.901802 (0.50). The earlier pitch candidate
+scan passed all 24 with balanced_mid and balanced_broad. The minimum
+passing batted brightness and pitch treatment are candidates, not installed
+settings; a modest margin candidate can be evaluated in actual play. No
+new raw image, app or test profile was uploaded.
+
+**Do not simply enable night in StadiumHomeLayout.** Existing v8 layout
+snapshots and v9 fixture environments feed the physical report request
+digest; changing the inherited `night_qualified` result retroactively
+would change historical day fixtures (and invalidate their existing paid
+reports). The compact successor codec currently explicitly refuses the
+separate owned-surface-night policy. The existing expanded prepared-grass
+family is not the compact yard and must not be reused as if it were.
+
+The narrow integration should bind the exact qualified compact composition
+to a new, explicit application record, with a distinct entry/fixture
+version rather than an implicit v1 environment recomputation. Preserve
+all existing v1/v2 Workshop placement readers and original v8/v9 entries
+byte-for-byte; only a newly applied, compatible purchased four-pole layout
+may carry the new profile. Its fixture key must include the new version and
+profile, and the same verified paid ledger/order prefix must remain the
+authority for the original geometry and inventory. A stored pole or
+unqualified variation cannot authorize the new profile. Existing
+historical pitch shader and model signature remain frozen; a separate
+versioned visual material treatment applies only to the new legal fixture.
+The batted-ball visual must be bound before normal field presentation, not
+an alternative physics body or scoring path. Source review must account
+for the production NPC trust-anchor inventory which includes every
+production script, not merely the compact files. New source enrollment
+requires exact changed-file review, not an automatic hash refresh.
+
+Acceptance before enabling: historical entry/fixture canonical bytes
+and paid request keys unchanged; new exact application/fixture can
+normalize and reconstruct with the same independently verified receipt
+prefix; tampered profile/site, three poles, wrong inventory and away/
+neutral fixtures refuse; normal rendered day/night actual field and
+pitch/contact controls pass; an actual earned later owner's new
+application, paid game and cold reopen remain separate. No backward
+development-save rewrite or synthetic championship. Keep the existing
+working daylight admission until that integration is qualified; it need
+not delay review of the revised owner Mac UI candidate.
