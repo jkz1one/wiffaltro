@@ -1,0 +1,130 @@
+name: Mac higher Doubleheader feature candidate
+
+on:
+  push:
+    branches: [backup/recovered-r6-source-20261116]
+    paths:
+      - .github/workflows/mac-doubleheader-feature-candidate.yml
+      - tools/qa/macos_doubleheader_feature/driver.gd.txt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiffaltro-mac-doubleheader-feature
+  cancel-in-progress: true
+
+jobs:
+  native-feature:
+    if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - name: Generate a separate Mac QA package
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          proof="$RUNNER_TEMP/wiffaltro-native-doubleheader-feature-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test ! -e "$proof"
+          if [[ "$(/usr/bin/stat -f %Su /dev/console)" != "$(id -un)" ]]; then
+            echo "MAC_DH_FEATURE_NO_GRAPHICAL_LOGIN"
+            exit 1
+          fi
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          git init -q "$w/source"
+          cd "$w/source"
+          git remote add origin https://github.com/jkz1one/wiffaltro.git
+          git fetch --no-tags --depth 2 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_macos.universal.zip -o "$w/godot.zip"
+          echo "30630f3e9b11e10b35c1f90ba8814185dcec43fae1a48345159be7552c64bfe8  $w/godot.zip" | shasum -a 256 -c -
+          ditto -x -k "$w/godot.zip" "$w"
+          godot="$w/Godot.app/Contents/MacOS/Godot"
+          curl --fail --silent --show-error --location --retry 2 --max-time 240 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_export_templates.tpz -o "$w/templates.tpz"
+          boot=tools/successor_career_mac_bootstrap.gd.txt
+          builder=tools/build_successor_engineering_macos.py
+          # Only this ephemeral QA commit opts into the higher-tier feature.
+          # No packaged artifacts or original player saves leave the runner.
+          python3 -B - "$boot" "$builder" <<'PYTHON'
+          from pathlib import Path
+          import sys
+          boot, builder = map(Path, sys.argv[1:])
+          tail = b"\nfunc _launch() -> void:\n"
+          original = boot.read_bytes()
+          assert original.count(tail) == 1
+          boot.write_bytes(original.split(tail)[0] + b"\n" + Path("tools/qa/macos_doubleheader_feature/driver.gd.txt").read_bytes())
+          old = "CAREER_FEATURES = 'wiffaltro_macos_career_qualification,wiffaltro_catalog_forward_v1'"
+          new = "CAREER_FEATURES = 'wiffaltro_macos_career_qualification,wiffaltro_catalog_forward_v1,wiffaltro_doubleheader_d1_compat_v1'"
+          code = builder.read_text()
+          assert code.count(old) == 1
+          builder.write_text(code.replace(old, new))
+          PYTHON
+          git add -- "$boot" "$builder"
+          git -c user.name='Wiffaltro ephemeral QA' -c user.email='qa@example.invalid' commit -q -m 'Local unshipped Mac higher Doubleheader candidate'
+          test "$(git rev-parse HEAD^)" = "$GITHUB_SHA"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = "$(printf '%s\n' "$builder" "$boot")"
+          python3 -B tools/build_successor_engineering_macos.py --career-preflight \
+            --mac-editor-archive "$w/godot.zip" --templates "$w/templates.tpz" --output "$w/preflight" || {
+              if [[ -s "$w/preflight/pack-audit.log" ]]; then
+                grep -E 'MAC PACKAGE AUDIT:|SCRIPT ERROR:|Parse Error:|Compile Error:' "$w/preflight/pack-audit.log" | head -20 || true
+              fi
+              exit 1
+            }
+          python3 -B tools/stage_successor_career_macos.py --adhoc-local-qa --godot "$godot" \
+            --preflight "$w/preflight" --output "$w/staged"
+          app="$w/staged/WiffaltroMacCareerQualification.app"
+          exe_name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          exe="$app/Contents/MacOS/$exe_name"
+          profile="$HOME/Library/Application Support/WiffaltroCareerMac-v1"
+          test ! -e "$profile" && test ! -L "$profile"
+          mkdir -m 700 "$profile"
+          printf 'disposable github mac runner\n' > "$profile/qa-mac-ephemeral-runner"
+          cc -std=c17 -Wall -Wextra -Werror -pedantic -Wconversion -O2 \
+            tools/qa/career_record_lease/macos_observe_owner.c -o "$w/owner"
+          stop_qa() {
+            local pid
+            if pid=$("$w/owner" "$profile" "$exe") && [[ "$pid" =~ ^[0-9]+$ ]]; then
+              kill -TERM "$pid" || true
+            fi
+            rm -rf "$w"
+          }
+          trap stop_qa EXIT
+          # Godot logging can contain NUL bytes; parse the generated QA log as text.
+          export LC_ALL=C
+          log="$w/native-feature.log"
+          test ! -e "$log"
+          /usr/bin/open -n "$app" --args --verbose --resolution 960x540 --log-file "$log"
+          started=$SECONDS
+          while (( SECONDS - started < 120 )); do
+            if [[ -s "$log" ]]; then
+              if grep -aq '^MAC_DH_FEATURE_FAIL ' "$log"; then
+                grep -aE '^MAC_DH_FEATURE_FAIL ' "$log" | head -8
+                exit 1
+              fi
+              if grep -aq '^MAC_DH_FEATURE_PASS ' "$log" && ! "$w/owner" "$profile" "$exe" >/dev/null; then
+                grep -aE '^MAC_DH_FEATURE_PASS ' "$log"
+                test ! -e "$profile/wiffaltro-installed-career-v1.json"
+                test ! -e "$profile/wiffaltro-installed-career-v1.json.bak"
+                printf '%s\n' "$GITHUB_SHA" > "$proof"
+                exit 0
+              fi
+            fi
+            sleep 1
+          done
+          if [[ -s "$log" ]]; then
+            grep -aE '^(ERROR:|SCRIPT ERROR:|MAC_DH_FEATURE_)' "$log" | tail -20 || true
+          fi
+          exit 1
+      - name: Require native feature proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/wiffaltro-native-doubleheader-feature-proof-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          test -f "$proof"
+          test "$(cat "$proof")" = "$GITHUB_SHA"
