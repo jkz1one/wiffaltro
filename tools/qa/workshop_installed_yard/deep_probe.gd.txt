@@ -4,8 +4,9 @@ extends "res://qa_workshop_yard/night.gd"
 ## pitch shader is used after contact. Pause only for paired optical observations.
 
 var _day: Dictionary={}
-var _samples: int=0
-var _failures: int=0
+const DEEP_FILL={"fill_low":0.18,"fill_mid":0.32,"fill_high":0.50}
+var _deep_scores: Dictionary={}
+
 
 func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictionary,orders: Array,
 		record: Dictionary,snapshot: Dictionary,pole_count: int,flag_count: int) -> bool:
@@ -15,6 +16,8 @@ func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictio
 	Engine.max_fps=60
 	Engine.physics_ticks_per_second=60
 	get_window().size=Vector2i(1280,720)
+	for label: String in ["baseline"]+DEEP_FILL.keys():_deep_scores[label]={"samples":0,"failures":0,"min_ratio":1000.0}
+
 	var season:=SeasonState.new()
 	season.season_seed=7741;season.home_property=snapshot.duplicate(true)
 	var row: Dictionary={"id":3,"away":1,"home":0,"neutral":false}
@@ -53,8 +56,17 @@ func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictio
 				if not await _deep_case(lab,left,defense,night,optical):return false
 				lab.queue_free();await get_tree().process_frame
 	if not must(ClubCareer.same(season.home_property,snapshot),"unchanged carried home and no earned data"):return false
-	print("WORKSHOP_DEEP_FLIGHT_COMPLETE cases=8 samples=",_samples," failures=",_failures," rendered=",optical," installed_owner=false night_admitted=false")
-	return must(not optical or (_samples==12 and _failures==0),"deep-ball optical result must pass all twelve points")
+	if optical:
+		var winners: Array[String]=[]
+		for label: String in ["baseline"]+DEEP_FILL.keys():
+			var score: Dictionary=_deep_scores[label]
+			if not must(score.samples==12,"all twelve paired points per material"):return false
+			if score.failures==0:winners.append(label)
+			print("WORKSHOP_DEEP_SCAN_RESULT ",label," samples=",score.samples," failures=",score.failures," min_ratio=",score.min_ratio)
+		print("WORKSHOP_DEEP_FLIGHT_SCAN_COMPLETE cases=8 pairs_per_treatment=12 winners=",JSON.stringify(winners)," installed_owner=false night_admitted=false")
+		return must(not winners.is_empty(),"at least one treatment must pass all twelve unchanged cutoffs")
+	print("WORKSHOP_DEEP_GEOMETRY_PASS cases=8 rendered=false installed_owner=false night_admitted=false")
+	return true
 
 func _deep_case(lab: PitchBatLab,left: bool,defense: bool,night: bool,optical: bool) -> bool:
 	var prefix: String="%s:%s"%[left,defense]
@@ -102,8 +114,31 @@ func _deep_case(lab: PitchBatLab,left: bool,defense: bool,night: bool,optical: b
 			var sample_velocity:=ball.linear_velocity
 			var settled: bool=sample_position.distance_to(position)<0.65 and not lab._home_run.wide_shot
 			var sample: Dictionary={}
+			var variants: Dictionary={}
 			if optical:sample=await _paired_contrast(camera,ball)
 			else:await get_tree().process_frame
+			if night:
+				var visual: WiffleBallVisual
+				for child: Node in ball.get_children():
+					if child is WiffleBallVisual:visual=child
+				if not must(visual!=null and visual.authored_mesh() and visual.material_override is StandardMaterial3D,"actual authored contacted-ball material"):return false
+				var authored: StandardMaterial3D=visual.material_override
+				var mesh: Mesh=visual.mesh
+				if not must(not authored.emission_enabled,"original standard material unmodified"):return false
+				for label: String in DEEP_FILL:
+					# Duplicate only the real rendered material, not geometry,
+					# body, camera, fixture or authored source.
+					var candidate: StandardMaterial3D=authored.duplicate()
+					candidate.emission_enabled=true
+					candidate.emission=authored.albedo_color
+					candidate.emission_energy_multiplier=DEEP_FILL[label]
+					visual.material_override=candidate
+					if optical:variants[label]=await _paired_contrast(camera,ball)
+					else:await get_tree().process_frame
+					if not must(visual.material_override==candidate and visual.mesh==mesh,"only diagnostic fill changed"):return false
+					visual.material_override=authored
+					if optical:await RenderingServer.frame_post_draw
+				if not must(visual.material_override==authored and not authored.emission_enabled and visual.mesh==mesh,"exact authored contacted material restored"):return false
 			var stable: bool=original==ball.global_transform and camera_pose==camera.global_transform
 			get_tree().paused=false
 			lab.process_mode=prior_process
@@ -120,9 +155,10 @@ func _deep_case(lab: PitchBatLab,left: bool,defense: bool,night: bool,optical: b
 				if not must(not day.is_empty() and value.position.distance_to(day.position)<0.65
 						and value.velocity.distance_to(day.velocity)<0.65,"same actual controlled launch and crossing "+key):return false
 				if optical:
-					var threshold: float=maxf(0.03,day.contrast*0.65)
-					_samples+=1;_failures+=int(value.contrast<threshold)
-					print("WORKSHOP_DEEP_OPTIC ",key," day=",day.contrast," night=",value.contrast," cutoff=",threshold)
+					_score_deep("baseline",key,day.contrast,sample)
+					for label: String in DEEP_FILL:
+						if not must(not variants.get(label,{}).is_empty(),"complete stationary fill pair "+label):return false
+						_score_deep(label,key,day.contrast,variants[label])
 			print("WORKSHOP_DEEP_CROSS ",night," ",key," z=",position.z," y=",position.y," wide=",lab._home_run.wide_shot)
 			index+=1
 		prior_z=position.z
@@ -131,3 +167,11 @@ func _deep_case(lab: PitchBatLab,left: bool,defense: bool,night: bool,optical: b
 			and lab._play_records.size()==1 and lab._play_records[0].result==&"home_run"
 			and lab._match_state.away_team.runs+lab._match_state.home_team.runs==1,"physical flight cleared wall and scored exactly once "+prefix):return false
 	return true
+
+func _score_deep(label: String,key: String,day: float,sample: Dictionary)->void:
+	var threshold: float=maxf(0.03,day*0.65)
+	var score: Dictionary=_deep_scores[label]
+	score.samples+=1;score.failures+=int(sample.contrast<threshold)
+	if day>0.0:score.min_ratio=minf(score.min_ratio,sample.contrast/day)
+	print("WORKSHOP_DEEP_OPTIC ",label," ",key," day=",day," night=",sample.contrast," cutoff=",threshold,
+		" ball_luma=",sample.ball_luma," background_luma=",sample.background_luma)

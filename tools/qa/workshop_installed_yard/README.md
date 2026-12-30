@@ -166,3 +166,22 @@ for the paired observation, waits for a completed paused frame, and restores
 the original mode immediately. It captures exact body/camera transforms. It reports
 settlement stability, missing sample, coordinate and viewport details
 on any refusal; the original flight and optical gates remain.
+
+Native run 52722862014/job163172739918 then completed all eight real
+physical launches, 24 tracked crossings and 12 paired optical points.
+All crossings remained in the live tracking shot before the wide cut;
+nine of twelve actual standard batted-ball material points missed the
+unchanged night contrast threshold. In particular both handed defensive
+paths missed all three points (e.g. 0.765399 vs threshold 0.918970).
+This is now a measured visual problem, not the earlier capture refusal.
+
+The next bounded scan compares only three additional brightness levels
+on a duplicated instance of the existing authored batted-ball standard
+material. Godot's [BaseMaterial3D emission controls](https://docs.godotengine.org/en/4.6/classes/class_basematerial3d.html)
+provide a material-level alternative without increasing stadium lights
+or changing the physical ball. Use its original albedo as the emission
+color with energy 0.18, 0.32 or 0.50; restore the original exact material
+after each sample. Compare the unchanged baseline plus each treatment
+against the same actual day sample and original threshold; all twelve
+pairs must pass for at least one treatment. No new production eligibility
+or material, live Career, earned title, or persisted fixture is changed.
