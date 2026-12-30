@@ -11,7 +11,8 @@ from assemble_successor import assemble
 from build_successor_engineering_linux import apply_forward_catalog
 
 # Explicit allowlist: the shipping game has no Studio scene or write path.
-STUDIO_FILES = ("roster_document.gd", "roster_probe.gd", "roster_probe.tscn")
+STUDIO_FILES = ("roster_document.gd", "roster_probe.gd", "roster_probe.tscn",
+                "roster_editor.gd", "roster_editor.tscn", "editor_probe.gd", "editor_probe.tscn")
 
 
 def build(destination: Path) -> None:
@@ -34,9 +35,9 @@ def build(destination: Path) -> None:
     config = config.replace(name, 'config/name="Wiffaltro Studio"\n'
                             'config/use_custom_user_dir=true\n'
                             'config/custom_user_dir_name="WiffaltroStudio-v1"')
-    config = config.replace(launcher, 'run/main_scene="res://studio/roster_probe.tscn"')
+    config = config.replace(launcher, 'run/main_scene="res://studio/roster_editor.tscn"')
     project.write_text(config)
-    print("Studio assembled separately; no career data copied. S0 probe only.")
+    print("Studio assembled separately; no career data copied. Roster editor; QA remains explicit.")
 
 
 if __name__ == "__main__":

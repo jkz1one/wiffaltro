@@ -160,3 +160,44 @@ static func open_revision(id: String) -> Dictionary:
 	if encoded.sha256_text() != id:
 		return {}
 	return decode(encoded)
+
+
+static func revisions() -> Array[String]:
+	var result: Array[String] = []
+	if not studio_storage_admitted():
+		return result
+	var dir := DirAccess.open(DRAFT_ROOT)
+	if dir == null:
+		return result
+	for file: String in dir.get_files():
+		if file.get_extension() != "json":
+			continue
+		# The browser lists only immutable, valid drafts for this authored base.
+		var id := file.get_basename()
+		if not open_revision(id).is_empty():
+			result.append(id)
+	result.sort()
+	return result
+
+
+static func exhibition(document: Variant, selected_id: String) -> MatchState:
+	var candidate := validate(document)
+	if candidate.is_empty() or not catalog().has(selected_id):
+		return null
+	var ids := SeasonPlayerCatalog.ids()
+	ids.erase(selected_id)
+	ids.push_front(selected_id)
+	if ids.size() < 8:
+		return null
+	var own: Array[PlayerDefinition] = []
+	var rival: Array[PlayerDefinition] = []
+	for i in range(8):
+		var player := preview_player(candidate, ids[i])
+		if player == null:
+			return null
+		if i < 4:
+			own.append(player)
+		else:
+			rival.append(player)
+	return MatchState.create(TeamMatchState.create("Studio Rivals", rival),
+		TeamMatchState.create("Studio Club", own))

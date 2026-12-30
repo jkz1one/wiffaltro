@@ -63,3 +63,24 @@ Initial editable fields are the four authored base ratings only (1–10).
 Identity, handedness, repertoire, capacity and mastery are visible read-only.
 S0 is a foundation and probe, not a finished graphical editor, runtime
 integration, release patch or permission to modify an existing save.
+
+
+## S1 incremental implementation
+
+The Studio-only default scene is a searchable 48-player starting-roster
+editor. It exposes four Career base ratings via bounded controls, read-only
+handedness and actual repertoire/mastery, with undo/revert and immutable
+save/open revisions. The Test on field action builds an eight-player
+disposable `MatchState` from the same real adapter and mounts the existing
+`PitchBatLab` without the SeasonApp, owner, wallet or reward callbacks.
+A return control discards the test match, not the authoring draft.
+
+Pinned Godot 4.6.3 controlled headless evidence: actual controls search and
+edit Bailey Quinn, undo, save, revert and reopen, launch the real field with
+the edited player as the controlled pitcher, then invoke the actual match
+input handler for windup/release and observe a running pitch actor. Draft
+unchanged on return; no installed Career save. Compact combined minimum
+geometry fits 700×400. This is actual game-path and control evidence, not
+rendered UI, mouse/controller or physical Mac approval. Identity/art and
+pitch editing, friendly named revision history, safe publishing and
+full creator handoff remain distinct open slices.
