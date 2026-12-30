@@ -13680,7 +13680,7 @@ static var _standard_d3_pregame_pages: PackedStringArray
 # Include every immutable installed page, including the Standard closure's
 # transitive dependencies. An interruption or incomplete archive is a miss.
 static func _standard_scramble_snapshot_inventory() -> PackedStringArray:
-	if OS.get_name()!="Linux" or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
+	if not _local_checkpoint_platform_supported() or not OS.has_feature(LeagueAdmission.CAREER_FORWARD_FEATURE) \
 		or _installed_paths_blocked() or not _installed_dugout_d1_page_root(false): return PackedStringArray()
 	var dir:=DirAccess.open(INSTALLED_DUGOUT_D1_PAGES)
 	if dir==null: return PackedStringArray()
@@ -13709,19 +13709,48 @@ static func _standard_scramble_snapshot_inventory() -> PackedStringArray:
 static func _standard_scramble_snapshot_page_hash(files: PackedStringArray) -> String:
 	return "\n".join(files).sha256_text() if not files.is_empty() else ""
 
+# Local proof transport keeps the existing Linux package identity exact.
+# The Mac bundle has no Linux launcher or adjacent PCK: it binds the real
+# executable, Resources PCK and native lease bridge instead. Only the
+# already-admitted native owner or its fixed read-only worker is supported.
+# This never validates a history, grants a title or acquires a save lease.
+static func _local_checkpoint_platform_supported() -> bool:
+	return OS.get_name()=="Linux" or (LeagueAdmission.mac_career_profile() \
+		and (LeagueAdmission.installed_career_owned() or LeagueAdmission.installed_career_worker()))
+
+static func _local_checkpoint_package_pins() -> PackedStringArray:
+	if not _local_checkpoint_platform_supported(): return PackedStringArray()
+	var executable:=OS.get_executable_path()
+	var pack_path:=executable.get_basename()+".pck"
+	var role_path:=executable.get_base_dir().path_join("Wiffaltro")
+	if OS.get_name()=="macOS":
+		if not LeagueAdmission.installed_pack_present(): return PackedStringArray()
+		var bin:=executable.get_base_dir()
+		var contents:=bin.get_base_dir()
+		var root:=DirAccess.open(contents)
+		var binary:=DirAccess.open(bin)
+		if root==null or binary==null or root.is_link("MacOS") or binary.is_link(executable.get_file()) \
+				or root.is_link("Frameworks") or not root.dir_exists("Frameworks"): return PackedStringArray()
+		var frameworks:=DirAccess.open(contents.path_join("Frameworks"))
+		var bridge_name: String="libwiffaltro_career_lease.dylib"
+		if frameworks==null or frameworks.is_link(bridge_name) or not frameworks.file_exists(bridge_name): return PackedStringArray()
+		pack_path=contents.path_join("Resources").path_join(executable.get_file()+".pck")
+		role_path=contents.path_join("Frameworks").path_join(bridge_name)
+	var pins:=PackedStringArray([FileAccess.get_sha256(executable),FileAccess.get_sha256(pack_path),FileAccess.get_sha256(role_path)])
+	for pin: String in pins:
+		if not BaseArchive._digest(pin): return PackedStringArray()
+	return pins
+
 # Shared authenticated storage for disposable career checkpoints. It owns
 # no save lease and never decides what season state is admissible. Callers
 # must supply an exact binding and recheck their own lease before rename.
 static func _local_checkpoint_binding(domain: String,body: PackedByteArray,files: PackedStringArray,image: PackedByteArray) -> PackedByteArray:
 	if domain.is_empty() or domain.contains("\n") or body.is_empty() or files.is_empty() or image.is_empty(): return PackedByteArray()
-	var executable:=OS.get_executable_path()
-	var exe:=FileAccess.get_sha256(executable)
-	var pack:=FileAccess.get_sha256(executable.get_basename()+".pck")
-	var launcher:=FileAccess.get_sha256(executable.get_base_dir().path_join("Wiffaltro"))
-	if not BaseArchive._digest(exe) or not BaseArchive._digest(pack) or not BaseArchive._digest(launcher): return PackedByteArray()
-	var pins:=PackedStringArray([exe,pack,launcher,OS.get_user_data_dir().sha256_text(),
-		Owner._hash(body),"\n".join(files).sha256_text(),Owner._hash(image)])
-	return (domain+"\n"+"\n".join(pins)).to_utf8_buffer()
+	var pins:=_local_checkpoint_package_pins()
+	if pins.size()!=3: return PackedByteArray()
+	pins.append_array(PackedStringArray([OS.get_user_data_dir().sha256_text(),Owner._hash(body),"\n".join(files).sha256_text(),Owner._hash(image)]))
+	var scoped_domain: String=domain+":macos-native-v1" if OS.get_name()=="macOS" else domain
+	return (scoped_domain+"\n"+"\n".join(pins)).to_utf8_buffer()
 
 static func _read_local_checkpoint(path: String,key_path: String,domain: String,limit: int,body: PackedByteArray,files: PackedStringArray) -> PackedByteArray:
 	if files.is_empty() or not _doubleheader_private_file(path) or not FileAccess.file_exists(path) \
