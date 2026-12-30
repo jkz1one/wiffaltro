@@ -130,8 +130,12 @@ price and reward proposals use detached trials. Both v1 and v2 revisions
 reopened exactly. The prior stock Studio pack audited exact 3,141 resources
 and six controls; native Mac run 52711535316 exported the universal app,
 passed its exact pack audit and launched, but the clean-profile audit flagged
-an unexpected generated file. A narrower pinned-engine cache classifier
-and another launch are required; do not count the first job as passed. Studio writes
+a generated file. Native v2 run 52712490452 independently exported and
+launched again; the final audit identified the actual Godot Vulkan pipeline
+cache path. The pinned-engine classifier now validates its binary header,
+64-bit ABI, declared length and Murmur3 payload hash in addition to the
+shader cache. The final stock recheck is required; neither earlier job is
+a full pass. Studio writes
 only its own draft namespace. Production content publication, all stadium
 assets/effects and physical visual acceptance are not complete. See
 `WIFFALTRO_STUDIO_HANDOFF.md`. Studio changes do not alter the game runtime
