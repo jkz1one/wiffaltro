@@ -215,3 +215,17 @@ field mounting. Actual controlled probe passed all three placed copy
 IDs, real pitch launch, invalid site/yaw/duplicate rejection, exact
 saved draft. Broader Workshop catalog/design controls and custom
 assets remain next, rather than inventing an alternate stadium engine.
+
+### Venue Lab controls
+
+The Studio module selector keeps the main navigation compact and opens a
+starter Venue Lab. Choose the receiver, cone and chair authored sites and
+quarter-turn orientation, explicitly select the hypothetical cleared-yard
+practice scenario, see the live-unit budget and actual site diagram, save
+or restore a validated yard revision, and test the real mounted property
+in the existing field. The control probe passed exact placement IDs,
+invalid duplicate-site refusal without losing the draft, actual pitch
+flight, save/reopen and return to the unchanged roster. No club purchase,
+currency, earned unlock, or production stadium change is made. Broader
+Workshop objects, stadium geometry/asset authoring and visual assessment
+remain independent follow-on work.

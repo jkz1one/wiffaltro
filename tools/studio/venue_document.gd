@@ -126,3 +126,16 @@ static func revisions()->Array[String]:
 		if not open_revision(id).is_empty():result.append(id)
 	result.sort()
 	return result
+
+static func field_trial(value: Variant,roster: Variant,player_id: String)->Dictionary:
+	var trial:=preview(value)
+	if trial.is_empty():return {}
+	var state:=Roster.exhibition(roster,player_id)
+	if state==null:return {}
+	var season:=SeasonState.new()
+	season.season_seed=SEED;season.home_property=trial.snapshot
+	var fixture: Dictionary={"id":0,"away":1,"home":0,"neutral":false}
+	var mounted:=StadiumLayoutSnapshot.for_fixture(season,fixture)
+	if mounted.is_empty() or not StadiumLayoutSnapshot.valid(mounted) or not StadiumLayoutSnapshot.matches(mounted,trial.ledger):return {}
+	state.stadium=mounted
+	return {"state":state,"ledger":trial.ledger}
