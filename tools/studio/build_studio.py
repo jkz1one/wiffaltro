@@ -99,6 +99,7 @@ def stage(root, editor, templates=None):
     shutil.copyfile(ROOT / "tools/studio/pack_audit.gd.txt", probe)
     result = run([*engine, "--path", str(empty), "--main-pack", str(pack), "--script", str(probe),
                   "--", str(expected)], empty, env, root / "audit.log", "STUDIO_PACK_PASS")
+    print(next(line for line in result.splitlines() if line.startswith("STUDIO_PACK_CREATOR_PASS ")), flush=True)
     print(next(line for line in result.splitlines() if line.startswith("STUDIO_PACK_PASS ")), flush=True)
     print("STUDIO_PACK_SHA256", digest(pack), flush=True)
 
