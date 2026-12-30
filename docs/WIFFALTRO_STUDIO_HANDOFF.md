@@ -34,9 +34,14 @@ game. No Godot editor or code is required for the supported draft controls.
    revision. Use the saved revision folder/import controls to retain and
    share a proposal. Existing workspace v1 files still reopen unchanged.
 
-The current product edits drafts, not the installed game. There is deliberately
-no production Publish button until a versioned content compiler and tested
-release/rollback route exist. Keep playing the separate game candidate for
+The current product edits drafts, not the installed game. For a first
+reviewed-build path, use Workspace's source-review control for exactly one
+changed roster rating, then hand the exported review to the developer/build
+operator. A separately named exhibition app can be built from the reviewed
+source, without importing Career or the Studio profile; close it and reopen
+the unchanged earlier app to return to the old authored content. This is
+a developer-mediated preview, not an owner-operated build trigger or
+production Publish button. Keep playing the separate game candidate for
 Career/Dynasty progression; a Studio preview never uses that save.
 
 ### Invariants
@@ -481,3 +486,41 @@ players, and refused the stale Workspace without a Career write. The
 historical identity v2 review was separately staged and passed the same
 actual-resource and stale-workspace gate. Original roster and game source
 were unchanged; these test values are not tuning recommendations.
+
+
+### First reviewed exhibition build and rollback
+
+The bounded builder in `tools/review_preview/` packages exactly one
+independently regenerated roster-rating review into a uniquely named,
+revision-bound exhibition with its own app identity and data namespace.
+The actual reviewed source is applied before export, not patched into
+an installed app or substituted into a live Career. The built exhibition
+shows the before/after rating, mounts the actual match roster, plays on
+the real field, and returns to its own screen. Its profile cannot use
+the Studio draft writer or installed Career admission. A separate
+developer-operated build is still required; a stale, mixed, or
+unsupported review is refused without a partial release.
+
+Native Intel Mac qualification 52749113304 (source `39f78ea`) passed the
+full bounded sequence from the exported original Studio: Bailey's
+synthetic Contact 2→10 through the actual controls, real field, exact
+save/reopen and one-line source review; independent recompile and
+staging; a distinct universal 3,122-resource reviewed exhibition
+package, actual reviewed player and real pitch; real LaunchServices
+launch; and a cold return to the original exported Studio with Contact
+2, the exact saved draft, and unchanged original pack and review bytes.
+The exhibition profile held only the validated graphics caches, no
+Career or Studio draft. The baseline pack was
+`e23395498f11dce970885ad85f932fa476aaed888cd189660f1dc41550b73a0f`;
+preview pack was
+`2caafdee41a5ec51935b25d04955b8da9132f3745d309743f6317b0dd8b26fe4`.
+These synthetic QA changes are not recommendations for player balance.
+No preview app, review or profile was uploaded.
+
+This proves a reversible first authoring-build slice, not a whole
+Career-enabled modified game, production saved-content compatibility,
+an automated owner-operated release button, all editing domains, or
+physical owner acceptance. The next step is to put the already
+qualified private game and Studio in the owner's hands and use one
+actual chosen edit to exercise the workflow rather than expanding the
+release surface in advance of feedback.

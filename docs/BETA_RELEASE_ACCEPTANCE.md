@@ -204,6 +204,19 @@ physical visual acceptance are not complete. See
 `WIFFALTRO_STUDIO_HANDOFF.md`. Studio changes do not alter the game runtime
 or existing player saves.
 
+Native Mac run 52749113304 on `39f78ea` additionally passed the first
+bounded reviewed-build workflow: actual exported Studio controls
+changed one synthetic rating, played the field, saved/reopened a draft
+and created a one-line review. An independently recompiled distinct
+universal exhibition (3,122 exact resources) mounted the authored
+edited value and launched a pitch, passed real LaunchServices boot,
+and left its own profile free of drafts or Career writes. The cold
+original Studio retained its original rating and exact saved draft;
+the original pack and review hashes were unchanged. No package or
+review was transferred. This is a reversible separate exhibition,
+not an owner-operated publisher, Career migration or a complete
+production content release workflow.
+
 ## Premium visual release gate — NOT PASSED; separate from development beta
 
 Functional color, hierarchy, focus and data improvements do not constitute
