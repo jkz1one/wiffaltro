@@ -78,8 +78,14 @@ proof and its actual current two-season integration above.
   passed all 12 points with each of three bounded material levels; the
   lowest passing energy was 0.18 and its worst day/night ratio was 0.6842
   versus the unchanged 0.65 standard. Neither optical pass grants actual
-  night eligibility: historical fixture identity and genuine earned
-  home-game qualification still require a versioned integration. Original daylight layout and first-season funded
+  night eligibility by itself. The separately opt-in versioned v3 placement
+  and v37/v38 home/fixture candidate now passed native Mac actual mounted
+  field, physical HRs and two representative native optical pairs
+  (52729472708); historical fixture keys and exact receipt prefix preserved.
+  Isolated source enrollment passed the separately reviewed 1,251-pin
+  gate and altered dependency refusal (`47b1b77`). The default game remains
+  unchanged; compact candidate package qualification and genuine later
+  earned home-game application and reopen remain open. Original daylight layout and first-season funded
   Workshop remain available.
 - Shop equipped gear/sponsor handling stays in scope; actual own receipt
   purchase and sale are proven in the installed Shop. Outside-Shop equipped

@@ -121,8 +121,9 @@ def select_editor(root, host, editor, mac_archive, career_preflight):
 
 
 def build(repo, root, editor, templates, starter=False, forward_profile=False, career_preflight=False,
-          mac_editor_archive=None):
+          mac_editor_archive=None, compact_night_candidate=False):
     require(sum((starter, forward_profile, career_preflight)) <= 1, "choose one Mac export profile")
+    require(not compact_night_candidate or career_preflight, "compact night requires explicit Career candidate preflight")
     editor = select_editor(root, sys.platform, editor, mac_editor_archive, career_preflight)
     if starter or career_preflight:
         revision, tree, parent = clean_identity(repo)
@@ -163,6 +164,15 @@ def build(repo, root, editor, templates, starter=False, forward_profile=False, c
     original = (repo/'project.godot').read_bytes()
     require(hashlib.sha256(original).hexdigest() == PINNED_CONFIG_SHA, 'reviewed configuration changed')
     config.write_bytes(original)
+    compact_inventory = {}
+    compact_review = None
+    if compact_night_candidate:
+        from apply_compact_night_candidate import apply as apply_compact
+        from enroll_compact_night_candidate import enroll as enroll_compact
+        compact_inventory = apply_compact(project)
+        compact_review = enroll_compact(project)
+        compact_inventory['src/presentation/stadium/stadium_npc_current_source_profile.gd'] = compact_review['profile_sha256']
+        assembled['files'].update(compact_inventory)
     pinned = root/'authored-project.godot'
     pinned.write_bytes(original)
     env = isolated(root/'build-home')
@@ -179,13 +189,14 @@ def build(repo, root, editor, templates, starter=False, forward_profile=False, c
     command = [*engine,'--path',str(project)]
     run([*command,'--editor','--import'], empty, env, root/'source-import.log')
     pins = root/'reviewed.json'
+    reviewed_count = compact_review['count'] if compact_review else 1246
     run([*command,'--script',str(audit),'--','source',str(pins)],
-        empty, dict(env, WIFFALTRO_ISOLATED_TEST='1'), root/'source-probe.log','REVIEWED_SOURCE_PROFILE_PASS 1246')
+        empty, dict(env, WIFFALTRO_ISOLATED_TEST='1'), root/'source-probe.log',f'REVIEWED_SOURCE_PROFILE_PASS {reviewed_count}')
     profile = json.loads(pins.read_bytes())
     reviewed = profile['reviewed']
     rows = ''.join(f'{p}:{reviewed[p]}\n' for p in sorted(reviewed)).encode()
-    expected_profile_sha = FORWARD_PROFILE_SHA if (forward_profile or career_preflight) else PROFILE_SHA
-    require(len(reviewed) == 1246 and hashlib.sha256(rows).hexdigest() == expected_profile_sha,
+    expected_profile_sha = compact_review['digest'] if compact_review else (FORWARD_PROFILE_SHA if (forward_profile or career_preflight) else PROFILE_SHA)
+    require(len(reviewed) == reviewed_count and hashlib.sha256(rows).hexdigest() == expected_profile_sha,
             'reviewed source profile changed')
     # Only the reviewed resource pin differs; bundle and runtime safeguards stay identical.
     keep = prune_tests(project, reviewed)
@@ -260,6 +271,8 @@ notarization/notarization=0
     if career_preflight:
         require(all(inventory.get('res://'+path) == sha for path, sha in forward_inventory.items()),
                 'forward catalog overlay drift')
+        require(all(inventory.get('res://'+path) == sha for path, sha in compact_inventory.items()),
+                'compact night candidate overlay drift')
         inventory['res://'+CAREER_MANIFEST_PATH] = digest(project/CAREER_MANIFEST_PATH)
     expected = root/'expected.json'
     expected.write_text(json.dumps({'source':inventory,'starter':starter,'career_preflight':career_preflight,'source_broad_sha256':profile['broad_sha256']},sort_keys=True))
@@ -293,6 +306,8 @@ notarization/notarization=0
                         main_scene=entry, user_dir=user_dir, bundle_identifier=bundle_id, app=app.name,
                         bridge_library=CAREER_LIBRARY,
                         scope='offline Mac Career preflight; native bridge absent; not playable or signed')
+    if compact_night_candidate:
+        metadata.update(compact_night_candidate=True,compact_night_pins=reviewed_count)
     (root/'result.json').write_text(json.dumps(metadata,indent=2)+'\n')
     print(json.dumps(metadata))
 
@@ -310,7 +325,11 @@ if __name__ == '__main__':
                          help='Use the exact reviewed forward profile for the private engineering export')
     variant.add_argument('--career-preflight', action='store_true',
                          help='Audit the Mac Career bundle before adding its native bridge; not playable')
+    parser.add_argument('--compact-night-candidate', action='store_true',
+                        help='Explicit opt-in separately reviewed compact night Career candidate; not the default export')
     args = parser.parse_args()
+    if args.compact_night_candidate and not args.career_preflight:
+        parser.error('--compact-night-candidate requires --career-preflight')
     if sys.flags.optimize or not (sys.platform.startswith('linux') or sys.platform == 'darwin'):
         parser.error('use ordinary Python 3 on the pinned Linux or supported Mac build host')
     if (sys.platform == 'darwin') != bool(args.mac_editor_archive) or (args.mac_editor_archive and not args.career_preflight):
@@ -320,4 +339,5 @@ if __name__ == '__main__':
     build(Path(__file__).resolve().parents[1], output, args.godot.resolve() if args.godot else None,
           args.templates.resolve(), starter=args.starter_beta, forward_profile=args.forward_profile,
           career_preflight=args.career_preflight,
-          mac_editor_archive=args.mac_editor_archive.resolve() if args.mac_editor_archive else None)
+          mac_editor_archive=args.mac_editor_archive.resolve() if args.mac_editor_archive else None,
+          compact_night_candidate=args.compact_night_candidate)
