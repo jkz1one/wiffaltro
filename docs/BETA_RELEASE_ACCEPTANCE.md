@@ -134,10 +134,16 @@ a generated file. Native v2 run 52712490452 independently exported and
 launched again; the final audit identified the actual Godot Vulkan pipeline
 cache path. The pinned-engine classifier now validates its binary header,
 64-bit ABI, declared length and Murmur3 payload hash in addition to the
-shader cache. The final stock recheck is required; neither earlier job is
-a full pass. Studio writes
-only its own draft namespace. Production content publication, all stadium
-assets/effects and physical visual acceptance are not complete. See
+shader cache. Neither earlier job was a full pass. Native stock run 52713377167 on
+`45fbf76` passed the universal bundle, exact 3,141 resources, all six
+modules and actual LaunchServices launch and close. Its clean-profile
+audit found 33 valid pinned-engine shader caches and one checksummed
+graphics pipeline cache, with no Studio drafts or Career saves. The later
+`480d516` construction-register addition exposes 112 authored entries and
+passed real quote/control probes on Linux; it was not part of the above
+native archive. Studio writes only its own draft namespace. A private
+owner-deliverable Studio build, production content publishing, all-asset
+placement/effects and physical visual acceptance are not complete. See
 `WIFFALTRO_STUDIO_HANDOFF.md`. Studio changes do not alter the game runtime
 or existing player saves.
 

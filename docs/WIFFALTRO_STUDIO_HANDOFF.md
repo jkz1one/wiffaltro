@@ -11,6 +11,34 @@ Mac playtest remains a separate, immutable candidate. A working development
 beta, a decent cohesive UI, safe creator tools and a repeatable export come
 before premium cinematic/audio polish, detailed character art, or final balance.
 
+### First creator session
+
+When the standalone Studio build is delivered, open it separately from the
+game. No Godot editor or code is required for the supported draft controls.
+
+1. **Roster:** find a player, adjust their four ratings, name, handedness,
+   pitch repertoire/order, capacity or mastery. Test on the field, return,
+   then save a revision. Undo or reopen a saved revision if needed.
+2. **Pitch Lab:** choose an existing legal pitch and vary its authored flight
+   parameters. Compare the original and draft trajectories, then practice
+   with the selected player. Save the pitch draft separately.
+3. **Economy / Leagues:** choose a real Gear/Sponsor price or league/difficulty
+   reward proposal and compare the current rule with the proposed result.
+   These are detached cost and payout scenarios, not actual Career earnings.
+4. **Venue Lab:** place the starting cone, chair and receiver with the
+   real site/capacity rules. Browse the 112 construction-register entries
+   and compare their authored requirements and detached purchase quotes.
+   This is not yet an editor for every expanded stadium asset.
+5. **Workspace:** choose the saved components, inspect one before/after
+   change list, open the combined field preview and save a portable JSON
+   revision. Use the saved revision folder/import controls to retain and
+   share a proposal. Existing workspace v1 files still reopen unchanged.
+
+The current product edits drafts, not the installed game. There is deliberately
+no production Publish button until a versioned content compiler and tested
+release/rollback route exist. Keep playing the separate game candidate for
+Career/Dynasty progression; a Studio preview never uses that save.
+
 ### Invariants
 
 - The published game and Studio are separate entry points and save namespaces.
@@ -270,9 +298,14 @@ workspace baselines, and refusal of the installed Career writer features.
 Local isolated Linux stock pack audit passed with 3,141 source resources and
 48 players, 34 pitches, 60 prices and 45 league profiles. The dedicated
 Mac Intel workflow verifies universal bundle and LaunchServices boot, without
-uploading an application, save, or screenshot. Native qualification is
-pending; a creator tool distribution and production publishing workflow are
-separate from this source checkpoint.
+uploading an application, save, or screenshot. Native Intel launch and
+profile audit ultimately passed on recovery `45fbf76` (run 52713377167):
+exact 3,141 resources, six modules, universal engine and PCK, ad-hoc signed
+LaunchServices boot/exit, 33 valid shader caches and one checksummed
+pipeline cache, no Career file or draft. The earlier two jobs stopped at
+the clean-profile audit; neither was a full pass. The later construction
+browser was tested separately on Linux. A creator-tool distribution and
+production publishing workflow are separate from this source checkpoint.
 
 ### Five-domain workspace v2
 
