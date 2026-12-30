@@ -1,0 +1,71 @@
+name: Mac Studio stock package
+
+on:
+  push:
+    branches: [backup/recovered-r6-source-20261116]
+    paths:
+      - .github/workflows/mac-studio-native.yml
+      - tools/studio/build_studio.py
+      - tools/studio/pack_audit.gd.txt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wiffaltro-mac-studio-stock
+  cancel-in-progress: true
+
+jobs:
+  studio:
+    if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116'
+    runs-on: macos-15-intel
+    timeout-minutes: 18
+    steps:
+      - name: Build and inspect an isolated stock Studio
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          w=$(mktemp -d)
+          trap 'rm -rf "$w"' EXIT
+          git init -q "$w/source"
+          cd "$w/source"
+          git remote add origin https://github.com/jkz1one/wiffaltro.git
+          git fetch --no-tags --depth 2 origin "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_macos.universal.zip -o "$w/godot.zip"
+          curl --fail --silent --show-error --location --retry 2 --max-time 240 \
+            https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_export_templates.tpz -o "$w/templates.tpz"
+          if ! python3 -B tools/studio/build_studio.py --mac-editor-archive "$w/godot.zip" \
+            --templates "$w/templates.tpz" --output "$w/build"; then
+            for log in "$w/build/"*.log; do
+              grep -aE '^(ERROR:|SCRIPT ERROR:|STUDIO_PACK_FAIL)' "$log" | head -12 || true
+            done
+            exit 1
+          fi
+          app="$w/build/WiffaltroStudio.app"
+          test -d "$app" && test ! -L "$app"
+          /usr/bin/codesign --force --deep --sign - "$app"
+          /usr/bin/codesign --verify --deep --strict "$app"
+          test "$(stat -f %Su /dev/console)" = "$(id -un)"
+          profile="$HOME/Library/Application Support/WiffaltroStudio-v1"
+          test ! -e "$profile" && test ! -L "$profile"
+          /usr/bin/open -W -n "$app" --args --verbose --resolution 1280x720 --quit-after 180 --log-file "$w/launch.log"
+          test -s "$w/launch.log"
+          grep -aq 'Godot Engine v4.6.3' "$w/launch.log"
+          if grep -aE '^(ERROR:|SCRIPT ERROR:|USER ERROR:)' "$w/launch.log"; then exit 1; fi
+          test -d "$profile"
+          if find "$profile" -type f ! -name '*.log' | grep -q .; then
+            echo "STUDIO_UNEXPECTED_PROFILE_WRITE"
+            exit 1
+          fi
+          echo "MAC_STUDIO_STOCK_LAUNCH_PASS"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/wiffaltro-studio-stock-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+      - name: Require the stock package and LaunchServices proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/wiffaltro-studio-stock-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT")" = "$GITHUB_SHA"

@@ -255,3 +255,21 @@ with the independent Studio roster. Controlled actual UI tests passed
 Earnings D3 win and loss, stale invalid score, save/reopen and cancel.
 No production league rule was changed; actual earned admission,
 specialized payout/settlement, and balancing remain separate gates.
+
+### Separate stock package qualification
+
+`python3 -B tools/studio/build_studio.py --godot <the pinned Linux editor> --output <new directory>`
+builds a portable Studio resource pack. On macOS use the pinned
+`--mac-editor-archive` and `--templates` options to export a universal
+standalone application with its own bundle ID and Studio-only data directory.
+It uses the existing official Godot 4.6.3 toolchain, not a new engine.
+The build prunes Studio test scenes and historical tests not needed by source,
+does not include the assembly receipt, and verifies exact packed source bytes,
+the six actual module controls, all four real catalogs, the venue and combined
+workspace baselines, and refusal of the installed Career writer features.
+Local isolated Linux stock pack audit passed with 3,141 source resources and
+48 players, 34 pitches, 60 prices and 45 league profiles. The dedicated
+Mac Intel workflow verifies universal bundle and LaunchServices boot, without
+uploading an application, save, or screenshot. Native qualification is
+pending; a creator tool distribution and production publishing workflow are
+separate from this source checkpoint.
