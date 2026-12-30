@@ -12,12 +12,17 @@ func _ready() -> void:
 
 func exercise() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args.size() == 2 and args[0] == "--reopen":
+	if args.size() == 2 and args[0] in ["--reopen","--reopen-details"]:
 		var restored := Roster.open_revision(args[1])
 		need(not restored.is_empty(), "cold Studio revision reopen")
 		if not restored.is_empty():
 			var preview := Roster.preview_player(restored, "player.bailey_quinn")
 			need(preview != null and preview.contact == 9 and preview.control == 8, "cold preview bridge")
+			if args[0] == "--reopen-details":
+				need(preview != null and preview.display_name == "Studio Bailey"
+					and preview.bats == PlayerDefinition.Handedness.LEFT
+					and preview.starting_pitches[0].id == &"pitch.overhand_curveball",
+					"cold edited identity and Forward repertoire")
 		print("STUDIO_COLD_PROBE failures=", failures)
 		get_tree().quit(0 if failures == 0 else 1)
 		return
@@ -33,6 +38,10 @@ func exercise() -> void:
 	var original_contact := original_resource.contact
 	need(rows[id].stats.contact == original.stats.contact and original_contact != original.stats.contact,
 		"effective authored ratings not legacy resource ratings")
+	# The present Career starts still use exactly the real Forward fresh rows.
+	var fresh := Roster.Fresh.all_profiles()
+	need(fresh.size() == rows.size() and fresh[id] == original and Roster.pitch_options().size() == 34,
+		"current Forward fresh profiles and 34 conventional recipes")
 	var document := Roster.new_document()
 	var changed: Dictionary = original.stats.duplicate()
 	changed.contact = 9
@@ -95,6 +104,58 @@ func exercise() -> void:
 	pending.close()
 	need(Roster.save_revision(pending_candidate).is_empty() and FileAccess.get_file_as_string(pending_path) == "interrupted test",
 		"interrupted write preserved, never opened as committed")
+	# Exact v1 remains readable and its old bytes still name the same revision.
+	var legacy := {"schema":Roster.SCHEMA,"base_id":Roster._base_id(rows),"changes":{id:changed}}
+	var legacy_wire := Roster.encode(legacy)
+	need(legacy_wire.sha256_text() == "9eb38dd70daf4e1cc0047709fea231f5638014550916ecf2225a9ab3bdbac6b2",
+		"v1 exact revision identity retained")
+	need(Roster.decode(legacy_wire) == legacy and Roster.save_revision(legacy).get_file().get_basename() == legacy_wire.sha256_text(),
+		"v1 old revision still opens and saves")
+	var details := Roster.details_for(legacy,id)
+	details.name = "Studio Bailey"
+	details.bats = 1
+	details.switch_hitter = true
+	var former: String = details.active[0]
+	details.active[0] = "pitch.overhand_curveball"
+	details.mastery.erase(former)
+	details.mastery["pitch.overhand_curveball"] = 2
+	var edited := Roster.set_details(legacy,id,details)
+	need(not edited.is_empty() and edited.schema == Roster.SCHEMA_V2 and edited.changes == legacy.changes
+		and legacy.schema == Roster.SCHEMA and not legacy.has("details"), "explicit v1 upgrade retains rating edit")
+	var edited_player := Roster.preview_player(edited,id)
+	var expected_player := Roster.V7Adapter.from_profile(Roster.profile(edited,id),Roster.Provider.VERSION)
+	need(edited_player != null and expected_player != null and edited_player.display_name == details.name
+		and edited_player.bats == PlayerDefinition.Handedness.LEFT and edited_player.switch_hitter
+		and edited_player.starting_pitches[0].id == &"pitch.overhand_curveball"
+		and edited_player.starting_pitches[0].nominal_velocity_mps == expected_player.starting_pitches[0].nominal_velocity_mps,
+		"identity and exact Forward V7 pitch/style materializer")
+	need(original_resource.display_name == rows[id].name and int(original_resource.bats) == rows[id].bats
+		and SeasonPlayerCatalog.profile(id) == original, "authored identity and repertoire unchanged")
+	var wrong := details.duplicate(true)
+	wrong.name = "bad\nname"
+	need(Roster.set_details(edited,id,wrong).is_empty(),"control chars refused")
+	wrong = details.duplicate(true)
+	wrong.active.append(wrong.active[0])
+	need(Roster.set_details(edited,id,wrong).is_empty(),"duplicate pitch refused")
+	wrong = details.duplicate(true)
+	wrong.active[0]="pitch.super_curve"
+	wrong.mastery.erase("pitch.overhand_curveball")
+	wrong.mastery["pitch.super_curve"]=2
+	need(Roster.set_details(edited,id,wrong).is_empty(),"reserved exotic cannot start in authored draft")
+	wrong = details.duplicate(true)
+	wrong.capacity=1
+	need(Roster.set_details(edited,id,wrong).is_empty(),"capacity below repertoire refused")
+	wrong = details.duplicate(true)
+	wrong.mastery["pitch.overhand_curveball"]=6
+	need(Roster.set_details(edited,id,wrong).is_empty(),"invalid mastery refused")
+	need(Roster.decode(Roster.encode(edited))==edited,"v2 exact detached JSON roundtrip")
+	var edited_path := Roster.save_revision(edited)
+	need(not edited_path.is_empty() and Roster.open_revision(edited_path.get_file().get_basename()) == edited,
+		"v2 immutable revision")
+	if not edited_path.is_empty():
+		print("STUDIO_DETAILS_REVISION ",edited_path.get_file().get_basename())
+	var reverted := Roster.revert_player(edited,id)
+	need(not reverted.is_empty() and reverted.changes.is_empty() and reverted.details.is_empty(),"full player revert")
 	var reset := Roster.set_stats(draft, id, original.stats)
 	need(not reset.is_empty() and reset.changes.is_empty(), "undo to authored values")
 	need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"), "no career save")

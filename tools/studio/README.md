@@ -35,3 +35,32 @@ player names and a short immutable ID rather than requiring memorized
 hashes. Current tests exercise actual dialog button signals and refusal of
 an interrupted-write path in an isolated profile. Native mouse/controller
 and visual acceptance remain separate; no mutable revision index was added.
+
+### Authored identity/repertoire document v2
+
+The Studio data model now deliberately binds new drafts to the existing
+roster digest and current Forward V7 pitch-provider signature. It uses
+the actual successor V7 match adapter (including pitch-style materialization),
+not the older V5 progression adapter. V1 rating documents retain their
+exact stored bytes and revision identifiers; a details edit explicitly
+upgrades a detached v1 document to v2 without replacing the original.
+
+New draft details are name (1–40 printable characters), batting and
+throwing hand, switch hitting, pitch capacity (1–8), ordered active pitch
+IDs and mastery (1–5). Only the current active conventional recipe catalog
+is offered to authored starting profiles; retired IDs, aliases, reserved
+exotics, duplicate recipes, and invalid capacity/mastery are refused.
+The detached result updates the real match definition, not the authored
+ContentDB object. Catalog identity/options are cached for the lifetime of
+one immutable-source Studio session; relaunch after changing authored
+source. The publishing workflow will separately check source identity.
+Physical creative balancing remains unapproved; this schema is only draft
+authoring. V2 details controls are the next UI increment.
+
+Godot 4.6.3 controlled evidence: all 48 actual fresh profiles, 34 conventional
+choices, exact v1 revision ID still valid, explicit upgrade preserves
+ratings, revised name/left-handed batting and Forward overhand curveball
+level 2 materialized by the same V7 pitch-style adapter. Rejected reserved exotic and invalid
+duplicate, capacity, mastery and newline names.
+JSON save/load and separate-process v1/v2 details reopen passed, no authored
+resource or Career save modified.

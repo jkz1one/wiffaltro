@@ -1,12 +1,20 @@
 extends RefCounted
-## Wiffaltro Studio v1: detached authored base roster document.
+## Detached authored base roster documents. v1 rating drafts stay readable.
 ## No career, wallet, save reader, runtime registry edits or publishing.
 const SCHEMA := "wiffaltro-studio-roster-v1"
+const SCHEMA_V2 := "wiffaltro-studio-roster-v2"
+const Provider = preload("res://src/gameplay/pitching/working_pitch_catalog_v7.gd")
+const V7Adapter = preload("res://src/gameplay/season/successor_league_general_v2/match_adapter.gd")
+const Fresh = preload("res://src/gameplay/season/successor_league_general_v2/fresh_profiles.gd")
 const ValueContract = preload("res://src/gameplay/season/club_value_contract.gd")
 const MAX_BYTES := 262144
 const DRAFT_ROOT := "user://studio_roster_drafts"
 const STUDIO_NAME := "Wiffaltro Studio"
 const STUDIO_USER_DIR := "WiffaltroStudio-v1"
+# Studio does not hot-reload authored source. Cache the immutable runtime
+# provider inventory for this process; a new Studio launch rechecks it.
+static var _pitch_signature := ""
+static var _pitch_catalog: Dictionary = {}
 
 
 static func studio_storage_admitted() -> bool:
@@ -49,17 +57,89 @@ static func _base_id(rows: Dictionary) -> String:
 	return (SCHEMA + "\n" + SeasonPlayerCatalog.signature() + "\n" + JSON.stringify(rows, "", true)).sha256_text()
 
 
+static func _v2_base_id(rows: Dictionary) -> String:
+	var roster_id := _base_id(rows)
+	if _pitch_signature.is_empty():
+		_pitch_signature = Provider.signature()
+	var pitch_id: String = _pitch_signature
+	if roster_id.is_empty() or pitch_id.is_empty():
+		return ""
+	return (SCHEMA_V2 + "\n" + roster_id + "\n" + pitch_id).sha256_text()
+
+
 static func new_document() -> Dictionary:
-	var base_id := _base_id(catalog())
-	return {} if base_id.is_empty() else {"schema": SCHEMA, "base_id": base_id, "changes": {}}
+	var base_id := _v2_base_id(catalog())
+	return {} if base_id.is_empty() else {
+		"schema": SCHEMA_V2, "base_id": base_id, "changes": {}, "details": {}
+	}
+
+
+static func _base_details(row: Dictionary) -> Dictionary:
+	return {"name": row.name, "bats": row.bats, "throws": row.throws,
+		"switch_hitter": row.switch_hitter, "capacity": row.capacity,
+		"active": row.active.duplicate(), "mastery": row.mastery.duplicate()}
+
+
+static func _valid_name(value: Variant) -> bool:
+	if not value is String or value.length() < 1 or value.length() > 40 or value != value.strip_edges():
+		return false
+	for i in range(value.length()):
+		var point: int = value.unicode_at(i)
+		if point < 32 or (point >= 127 and point <= 159) or point in [8232, 8233]:
+			return false
+	return true
+
+
+static func pitch_options() -> Dictionary:
+	if not _pitch_catalog.is_empty():
+		return _pitch_catalog.duplicate()
+	var result: Dictionary = {}
+	for recipe: PitchDefinition in Provider.conventional_recipes():
+		if recipe == null:
+			return {}
+		var id := String(recipe.id)
+		if id.is_empty() or result.has(id):
+			return {}
+		result[id] = recipe.display_name
+	if result.is_empty():
+		return {}
+	_pitch_catalog = result.duplicate()
+	_pitch_catalog.make_read_only()
+	return result
+
+
+static func _normalize_details(value: Variant, options: Dictionary) -> Dictionary:
+	if not value is Dictionary or value.size() != 7 or not _valid_name(value.get("name")) \
+			or not ValueContract.whole(value.get("bats"), 0, 1) or not ValueContract.whole(value.get("throws"), 0, 1) \
+			or not value.get("switch_hitter") is bool or not ValueContract.whole(value.get("capacity"), 1, 8) \
+			or not value.get("active") is Array or not value.get("mastery") is Dictionary \
+			or value.active.is_empty() or value.active.size() > int(value.capacity) or value.mastery.size() != value.active.size():
+		return {}
+	var active: Array[String] = []
+	var mastery: Dictionary = {}
+	for id in value.active:
+		# Authored starting profiles cannot start with a reserved exotic, retired
+		# ID, display-name alias or duplicate. Practice lab is a separate lane.
+		if not id is String or not options.has(id) or active.has(id) \
+				or not ValueContract.whole(value.mastery.get(id), 1, SeasonDevelopment.PITCH_CAP):
+			return {}
+		active.append(id)
+		mastery[id] = int(value.mastery[id])
+	return {"name": value.name, "bats": int(value.bats), "throws": int(value.throws),
+		"switch_hitter": value.switch_hitter, "capacity": int(value.capacity),
+		"active": active, "mastery": mastery}
 
 
 static func validate(value: Variant) -> Dictionary:
 	# JSON numbers are deliberately normalized to exact bounded integers.
 	var rows := catalog()
-	if rows.is_empty() or not value is Dictionary or value.size() != 3:
+	if rows.is_empty() or not value is Dictionary:
 		return {}
-	if value.get("schema") != SCHEMA or value.get("base_id") != _base_id(rows) or not value.get("changes") is Dictionary:
+	var v2: bool = value.get("schema") == SCHEMA_V2
+	var expected := _v2_base_id(rows) if v2 else _base_id(rows)
+	if expected.is_empty() or (not v2 and value.get("schema") != SCHEMA) \
+			or value.size() != (4 if v2 else 3) or value.get("base_id") != expected \
+			or not value.get("changes") is Dictionary or (v2 and not value.get("details") is Dictionary):
 		return {}
 	var changes: Dictionary = {}
 	for id in value.changes:
@@ -70,7 +150,62 @@ static func validate(value: Variant) -> Dictionary:
 			stats[name] = int(value.changes[id][name])
 		if stats != rows[id].stats:
 			changes[id] = stats
-	return {"schema": SCHEMA, "base_id": value.base_id, "changes": changes}
+	var result := {"schema": value.schema, "base_id": expected, "changes": changes}
+	if v2:
+		var options := pitch_options()
+		if options.is_empty():
+			return {}
+		var details: Dictionary = {}
+		for id in value.details:
+			if not id is String or not rows.has(id):
+				return {}
+			var row := _normalize_details(value.details[id], options)
+			if row.is_empty():
+				return {}
+			if row != _base_details(rows[id]):
+				details[id] = row
+		result["details"] = details
+	return result
+
+
+static func upgrade_document(document: Variant) -> Dictionary:
+	var current := validate(document)
+	if current.is_empty() or current.schema == SCHEMA_V2:
+		return current
+	var upgraded := new_document()
+	if upgraded.is_empty():
+		return {}
+	upgraded.changes = current.changes.duplicate(true)
+	return validate(upgraded)
+
+
+static func details_for(document: Variant, id: String) -> Dictionary:
+	var current := validate(document)
+	var rows := catalog()
+	if current.is_empty() or not rows.has(id):
+		return {}
+	return current.get("details", {}).get(id, _base_details(rows[id])).duplicate(true)
+
+
+static func set_details(document: Variant, id: String, value: Variant) -> Dictionary:
+	var candidate := upgrade_document(document)
+	if candidate.is_empty() or not catalog().has(id):
+		return {}
+	var row := _normalize_details(value, pitch_options())
+	if row.is_empty():
+		return {}
+	candidate.details[id] = row
+	return validate(candidate)
+
+
+static func revert_player(document: Variant, id: String) -> Dictionary:
+	var candidate := validate(document)
+	if candidate.is_empty() or not catalog().has(id):
+		return {}
+	candidate.changes.erase(id)
+	if candidate.has("details"):
+		candidate.details.erase(id)
+	return validate(candidate)
 
 
 static func set_stats(document: Variant, id: String, stats: Variant) -> Dictionary:
@@ -89,6 +224,11 @@ static func profile(document: Variant, id: String) -> Dictionary:
 	if candidate.changes.has(id):
 		base.stats = candidate.changes[id].duplicate()
 		base.base = base.stats.duplicate()
+	if candidate.get("details", {}).has(id):
+		var edited: Dictionary = candidate.details[id]
+		base.capacity = edited.capacity
+		base.active = edited.active.duplicate()
+		base.mastery = edited.mastery.duplicate()
 	return base
 
 
@@ -96,9 +236,17 @@ static func preview_player(document: Variant, id: String) -> PlayerDefinition:
 	var draft := profile(document, id)
 	if draft.is_empty():
 		return null
-	# Reuse the real match adapter; this retains existing progression formulas and
-	# pitch mastery. The preview is detached and never registered with ContentDB.
-	return ProgressionMatchAdapter.from_profile(draft, WorkingPitchCatalog.VERSION)
+	# Use the exact current Forward V7 adapter, including detached recipe/style
+	# materialization. Never assign data to the authored ContentDB resource.
+	var result: PlayerDefinition = V7Adapter.from_profile(draft, Provider.VERSION)
+	var current := details_for(document, id)
+	if result == null or current.is_empty():
+		return null
+	result.display_name = current.name
+	result.bats = current.bats as PlayerDefinition.Handedness
+	result.throws = current.throws as PlayerDefinition.Handedness
+	result.switch_hitter = current.switch_hitter
+	return result
 
 
 static func encode(document: Variant) -> String:
