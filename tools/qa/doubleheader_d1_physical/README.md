@@ -38,3 +38,12 @@ This proves actual physical managed/CPU action and detached settlement on
 Linux. It is not actual earned Base title to D1 admission, persistence,
 Mac gameplay, or D1–D4 end-to-end qualification. Keep the already tested
 D4 detached pair separate; do not rerun it merely to reproduce evidence.
+
+The separate mac-doubleheader-d1-physical workflow reuses this exact driver,
+changing only the bootstrap entry point and disposable profile guard for
+the native installed Mac owner. The native owner bridge and actual packaged
+runtime stay active. The candidate opts into the higher-tier feature only
+in an ephemeral build commit. The workflow reports only controlled test
+markers, checks both installed slots are absent, and uploads no app or
+raw report. The existing delivery is unchanged. A successful workflow
+would prove native detached gameplay, not the earned Career path.
