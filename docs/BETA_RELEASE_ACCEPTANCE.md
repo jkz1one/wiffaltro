@@ -98,6 +98,45 @@ production signing/notarization remain distinct from that native Intel
 qualification. No repeated stock build or paid round is needed merely
 to reproduce this evidence.
 
+### Revised visual candidate after first owner playtest
+
+The owner's feedback on the delivered candidate was that its UI was poor.
+The recovery candidate at `c08cfca` changes presentation and the actual Mac
+Forward lineup compatibility guard; the prior private playtest remains
+available and has not been silently replaced. Native Intel runs 52706567627
+and 52709231835 prove the actual home, draft, lineup and managed field at
+normal 1280×720 and compact 700×393 windows; draft offers switch from three
+to two columns without loss, and primary focus is visible. Actual Standard
+four-contract reorder saves in 748 ms. Detached Shop review and final
+scorecard controls/render passed; these are not an additional paid game,
+real Shop purchase or a completed season. Native cold lineup run
+52710633390 separately confirms the exact real reorder, unchanged zero Cash
+and both slot hashes after an ordinary fresh-process Continue (711 ms).
+No gameplay fingerprint change or progress fabrication was necessary.
+Native automated render and control evidence does not establish owner
+satisfaction, physical Apple Silicon input, full-controller acceptance,
+season-close/Workshop visual acceptance, or a world-class aesthetic.
+The revised game archive still requires qualification and authorized
+private delivery before owner review.
+
+### Parallel owner-facing Studio foundation
+
+The separate Studio workbench wraps the existing Godot runtime rather than
+replacing it. Recovery `fa3bf4c` supports draft-only roster identity/stats/
+repertoire, pitch physics, 60 Gear/Sponsor prices, 45 league/tier profiles,
+starter yard, and a combined portable workspace. The actual five-domain
+workspace's field test mounted edited players, pitch and three yard props;
+price and reward proposals use detached trials. Both v1 and v2 revisions
+reopened exactly. The prior stock Studio pack audited exact 3,141 resources
+and six controls; native Mac run 52711535316 exported the universal app,
+passed its exact pack audit and launched, but the clean-profile audit flagged
+an unexpected generated file. A narrower pinned-engine cache classifier
+and another launch are required; do not count the first job as passed. Studio writes
+only its own draft namespace. Production content publication, all stadium
+assets/effects and physical visual acceptance are not complete. See
+`WIFFALTRO_STUDIO_HANDOFF.md`. Studio changes do not alter the game runtime
+or existing player saves.
+
 ## Premium visual release gate — NOT PASSED
 
 Functional color, hierarchy, focus and data improvements do not constitute
