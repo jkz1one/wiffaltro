@@ -16,7 +16,8 @@ STUDIO_FILES = ("roster_document.gd", "roster_probe.gd", "roster_probe.tscn",
                 "pitch_document.gd", "pitch_probe.gd", "pitch_probe.tscn",
                 "pitch_editor.gd", "pitch_editor_probe.gd", "pitch_editor_probe.tscn",
                 "economy_document.gd", "economy_probe.gd", "economy_probe.tscn",
-                "economy_editor.gd", "economy_editor_probe.gd", "economy_editor_probe.tscn")
+                "economy_editor.gd", "economy_editor_probe.gd", "economy_editor_probe.tscn",
+                "workspace_document.gd", "workspace_probe.gd", "workspace_probe.tscn")
 
 
 def build(destination: Path) -> None:

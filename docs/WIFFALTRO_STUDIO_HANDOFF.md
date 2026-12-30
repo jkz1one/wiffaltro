@@ -170,3 +170,17 @@ a chosen hypothetical Base budget. A changed selection clears stale trial
 output. Undo/revert, immutable revision browsing, and guarded return retain
 the independent roster. This is controlled practice pricing, not a grant
 of actual Shop eligibility or editable production sponsor effects.
+
+### Portable workspace foundation
+
+A workspace is a strictly validated, content-addressed JSON proposal
+combining the actual roster, pitch and price documents against each exact
+authored base. It contains no earned state or player-save data. A
+deterministic domain/item/field diff compares the current authored values
+with the draft. The combined detached match uses the real roster adapter
+and edited mastered pitch recipes for all affected players, while the
+price trial uses the independent actual ownership ledger. Stale
+component identities are refused. This is a portable authoring handoff,
+not a runtime content-publishing package, migration or permission to
+apply balance changes. The user-facing workspace picker, diff and field
+preview are next.
