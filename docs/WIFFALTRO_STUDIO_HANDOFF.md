@@ -199,3 +199,19 @@ to the unchanged independent roster passed. Compact main and workspace
 minimum sizes passed. This is a usable proposal handoff foundation;
 production content commit/export, migration, and native visual sign-off
 remain separately gated.
+
+### S3 venue model and real field practice
+
+The yard draft starts from the actual modern new-club ledger, including
+the rough property and fixed salvage car. Scope is three existing starter
+copies: backstop chair, cone and woven chair, on the original authored
+sites/orientations. The fixed car consumes all four live units, so
+placing additional live props before clearance is refused by the real
+ledger. Cleared-yard design uses an explicitly hypothetical 190-Credit
+trial; the actual clearance transaction consumes all of it, and no
+Career record or earned currency is produced. Draft/apply uses the
+existing native layout authority, exact captured snapshot and real
+field mounting. Actual controlled probe passed all three placed copy
+IDs, real pitch launch, invalid site/yaw/duplicate rejection, exact
+saved draft. Broader Workshop catalog/design controls and custom
+assets remain next, rather than inventing an alternate stadium engine.
