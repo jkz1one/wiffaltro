@@ -17,3 +17,10 @@ plus physical rule and leg-shape checks and negative cases, without
 writing a Career, playing a season or uploading an app. The default
 package is untouched. Passing this probe is not a gameplay, earned-title,
 save migration, legacy signed compatibility or D1–D4 release qualification.
+
+On 2026-12-30, native GitHub Actions run 52818309749 attempt 2, job
+163511335035, ran on macos-15-arm64 and returned the exact observed
+`MAC_DH_FEATURE_PASS five_tiers=true ten_leg_shapes=true wrong_inputs_refused=true no_entitlement=true` marker. The required proof step passed. Attempt 1 never acquired a runner.
+The candidate did not change the delivered app. The exact final shipped
+package must still verify offer/admission agreement; real earned and
+physical gameplay remain separate acceptance gates.
