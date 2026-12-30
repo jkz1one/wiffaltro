@@ -30,3 +30,10 @@ scroll viewport, and all prior callback guards with zero failures.
 This is a layout/guard check, not native rendering sign-off. The native
 UI driver additionally requires the full unscrolled matchday board and
 actual viewport captures without playing a round.
+
+Native Intel Mac run 52843480884 (job 163582769899) on recovery
+`8812eef` passed the executed `MAC_QA_UI_LINEUP_COMPLETE_BOARD_PASS
+columns=4 all_cards=true both_roles=true` marker, a real saved roster
+reorder in 928 ms, rendered 1280×720 and 700×393 frames and the overall
+`MAC_QA_UI_PASS`. No paid game or original profile was used; the rendered
+frames were witnessed by hash, not delivered as a replacement build.

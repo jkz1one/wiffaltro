@@ -165,6 +165,17 @@ Drive copy was independently verified by size, SHA-256, MD5 and owner-only
 permissions. The old delivered candidate remains available; both game
 versions share the Career data namespace. Direct owner UI review is open.
 
+After review of the four delivered native screenshots, recovery
+`8812eef` places all four numbered batting cards and opening-defense
+assignments inside the normal 1280×720 pregame viewport, while retaining
+two columns at compact width. Native Intel run 52843480884
+(job 163582769899) passed the exact full-board assertion, a real saved
+lineup reorder in 928 ms, the normal and compact native render frames,
+and the existing detached Shop/final and field UI checks. No paid round
+was played or new app transferred. This is native geometry/control
+qualification, not a visual art sign-off; the earlier delivered playtest
+remains unchanged.
+
 ### Parallel owner-facing Studio foundation
 
 The separate Studio workbench wraps the existing Godot runtime rather than
