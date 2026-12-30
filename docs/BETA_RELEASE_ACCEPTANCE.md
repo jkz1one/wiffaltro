@@ -135,6 +135,19 @@ qualification workflow now retires the expired completed one-time
 delivery branch and retains no app artifact, pending separate owner
 authorization for a new transfer.
 
+The integrated stock Mac candidate at recovery `f28704d` passed native
+Intel run 52849702969 (job 163603959490): universal Career core and
+bridge, exact full mounted PCK audit, signed eight-file QA ZIP, extracted
+LaunchServices owner boot and required higher Doubleheader feature.
+PCK SHA-256 `7e458e9325ec5e13b643ff4ba7bbb2195a756a8e2a827eceb3e0d5e2434bbe6f`;
+ZIP 65,408,082 bytes SHA-256
+`c355c4bae6c75976f7e733655c1c410370e358b1bda493e2b648ec1f9fad8f8a`.
+Executed MAC_ARCHIVE_QA_ONLY_NO_TRANSFER; independent artifact inventory
+empty. This package includes the native home/lineup refinements and
+Mac resume compatibility source changes, but was not transferred and
+does not establish an actual paid higher-tier Mac Career or physical
+Apple Silicon player acceptance.
+
 ## Current UI and Mac qualification
 
 Installed Linux control checks on existing genuine saved careers passed without
