@@ -85,3 +85,22 @@ logs or an app. Native qualification is pending. Even a passing diagnostic
 requires a separately reviewed, versioned admission rule before actual
 night fixtures can be enabled for the layout; normal-speed contacted
 deep-ball/roof checks and genuine earned Career play remain distinct.
+
+### Native first optical result and combined candidate scan
+
+Native Mac run 52716887392 (job 163152667817, source 20f5fca) rendered the
+real detached day property and the separate night presentation diagnostic.
+Six sampled pitch locations passed; the first mound-side four-seam sample
+was 0.836177 against the existing 0.855199 cutoff (daylight 1.315691).
+The run correctly stopped; night eligibility was not changed.
+
+To avoid another one-at-a-time test loop, the next optical run captures all
+24 unchanged baseline day/night pairs and three explicitly diagnostic-only
+ball material variants at each identical point. These adjust the existing
+mound-side rim width and darkness, and one adds a small center fill. The
+original shader/material is restored after every sample. Each variant must
+meet the same established cutoff at every point; report all failure counts
+and the measured worst ratios/contrasts. Completion of the scan does not
+mean a candidate passed. A passing variant is a visual candidate, not
+permission to alter the live game, change historical fixtures, or declare
+a rendered earned night game. No raw images or profile data leave the runner.

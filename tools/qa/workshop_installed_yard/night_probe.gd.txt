@@ -6,8 +6,10 @@ const Provider=preload("res://src/gameplay/pitching/working_pitch_catalog_v7.gd"
 const DEPTHS: Array[float]=[8.0,4.0,1.0]
 const PITCHES: Array[String]=["pitch.overhand_four_seam","pitch.overhand_curveball"]
 var _dark_samples: int=0
-var _lowest_ratio: float=1000.0
-var _lowest_night: float=1000.0
+const VARIANTS: Array[String]=["rim_subtle","rim_broad","rim_broad_fill"]
+var _scores: Dictionary={}
+var _adjustments: Dictionary={}
+
 
 func _is_night_probe() -> bool:
 	return true
@@ -43,6 +45,8 @@ func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictio
 		fixtures.night=fixtures.day.duplicate(true)
 	var daylight: Dictionary={}
 	var paths: Dictionary={}
+	for label: String in ["baseline"]+VARIANTS:
+		_scores[label]={"samples":0,"failures":0,"min_ratio":1000.0,"min_contrast":1000.0}
 	for mode: String in ["day","night"]:
 		var mounted: Dictionary=fixtures[mode]
 		var assets:=Apply.restore_yard_match_ledger(carrier,extra,sign,{}, {},base,orders,record,snapshot,mounted)
@@ -73,6 +77,13 @@ func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictio
 				lights+=1
 				if not must(model.get_node("FieldLight").visible==(mode=="night"),"real lamp state "+mode):return false
 		if not must(lights==4 and actor.has_meta("night_ball_style")==(mode=="night"),"four actual lights and correct pitch-ball presentation"):return false
+		if mode=="night":
+			_adjustments=_make_adjustments(actor)
+			if not must(_adjustments.size()==VARIANTS.size(),"prepared exact original and diagnostic-only material alternatives"):return false
+			if not optical:
+				for variant: String in VARIANTS:
+					if not must(_swap_variant(variant,true) and _swap_variant(variant,false),"private candidate material and exact restore"):return false
+
 		for left: bool in [false,true]:
 			state.batter().definition=state.batter().definition.duplicate(true)
 			state.batter().definition.bats=PlayerDefinition.Handedness.LEFT if left else PlayerDefinition.Handedness.RIGHT
@@ -102,17 +113,23 @@ func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictio
 							var screen:=lab._camera.unproject_position(actor.global_position)
 							if not must(not lab._camera.is_position_behind(actor.global_position) and lab._camera.get_viewport().get_visible_rect().has_point(screen),"actual pitch sample on camera"):return false
 							if optical:
-								var contrast:=await _paired_contrast(lab._camera,actor)
-								if not must(contrast>=0.0,"native paired rendered frames"):return false
+								var sample:=await _paired_contrast(lab._camera,actor)
+								if not must(not sample.is_empty(),"native paired rendered frames"):return false
 								var key:=flight_key+":"+str(index)
-								if mode=="day":daylight[key]=contrast
+								if mode=="day":daylight[key]=sample.contrast
 								else:
 									var day: float=daylight.get(key,-1.0)
-									var cutoff: float=maxf(0.03,day*0.65)
-									print("WORKSHOP_NIGHT_OPTIC ",key," day=",day," night=",contrast," cutoff=",cutoff)
-									if not must(day>=0.0 and contrast>=cutoff,"actual night pitch distinguishable at "+key):return false
-									_dark_samples+=1;_lowest_night=minf(_lowest_night,contrast)
-									if day>0.0:_lowest_ratio=minf(_lowest_ratio,contrast/day)
+									if not must(day>=0.0,"same actual daytime point available"):return false
+									_score_optical("baseline",key,day,sample)
+									for variant: String in VARIANTS:
+										if not must(_swap_variant(variant,true),"apply only private ball material variant"):return false
+										await RenderingServer.frame_post_draw
+										var alternative:=await _paired_contrast(lab._camera,actor)
+										if not must(_swap_variant(variant,false),"restore exact working ball material"):return false
+										await RenderingServer.frame_post_draw
+										if not must(not alternative.is_empty(),"native paired variant rendered frames"):return false
+										_score_optical(variant,key,day,alternative)
+									_dark_samples+=1
 							index+=1
 							if index==DEPTHS.size():break
 					if not must(index==DEPTHS.size(),"all three actual pitch depths reached"):return false
@@ -123,12 +140,70 @@ func _mount_carried_yard(carrier,extra: Dictionary,sign: Dictionary,base: Dictio
 	if not must(ClubCareer.same(season.home_property,snapshot),"exact carried property unchanged"):return false
 	if optical:
 		if not must(_dark_samples==24,"both hands, both views, two pitches, three real depths"):return false
-		print("WORKSHOP_CONTROLLED_NIGHT_RENDER_PASS pairs=",_dark_samples," min_night=",_lowest_night," min_day_ratio=",_lowest_ratio," night_admitted=",admitted_night," installed_owner=false")
+		var winners: Array[String]=[]
+		for label: String in ["baseline"]+VARIANTS:
+			var score: Dictionary=_scores[label]
+			if not must(score.samples==24,"complete paired scan "+label):return false
+			if score.failures==0:winners.append(label)
+			print("WORKSHOP_NIGHT_SCAN_RESULT ",label," samples=",score.samples," failures=",score.failures,
+				" min_contrast=",score.min_contrast," min_ratio=",score.min_ratio)
+		print("WORKSHOP_CONTROLLED_NIGHT_SCAN_COMPLETE pairs=",_dark_samples," winners=",JSON.stringify(winners),
+			" night_admitted=",admitted_night," installed_owner=false")
+		# Diagnostic scan completion is distinct from qualification. Keep
+		# the existing threshold and refuse any all-sample failure result.
+		if not must(not winners.is_empty(),"no candidate met the unchanged optical standard"):return false
 	else:
 		print("WORKSHOP_CONTROLLED_NIGHT_GEOMETRY_PASS actual_night_admitted=",admitted_night," diagnostic_exact_flights=true rendered=false")
 	return true
 
-func _paired_contrast(camera: Camera3D,ball: Node3D) -> float:
+func _make_adjustments(actor: PitchFlightActor) -> Dictionary:
+	var captured: Variant=actor.get_meta("night_ball_style_restore",[])
+	if not captured is Array or captured.is_empty():return {}
+	var result: Dictionary={}
+	for variant: String in VARIANTS:
+		var code:=StadiumNightBallStyle.SOURCE
+		# Keep the existing shader and geometry. Test small authored visual
+		# adjustments only: darken/widen the mound-side rim, with a third
+		# variant adding a modest center fill to counter deep night shadows.
+		if variant=="rim_subtle":
+			code=code.replace("smoothstep(0.40, 0.65, facing)","smoothstep(0.48, 0.72, facing)").replace("vec3(0.035)","vec3(0.005)")
+		else:
+			code=code.replace("smoothstep(0.40, 0.65, facing)","smoothstep(0.58, 0.84, facing)").replace("vec3(0.035)","vec3(0.0)")
+			if variant=="rim_broad_fill":
+				code=code.replace("ROUGHNESS = ball_roughness;","ROUGHNESS = ball_roughness;\nEMISSION = ball_color.rgb * 0.06 * center;")
+		if code==StadiumNightBallStyle.SOURCE:return {}
+		var shader:=Shader.new();shader.code=code
+		var rows: Array[Dictionary]=[]
+		for row: Dictionary in captured:
+			if not is_instance_valid(row.node) or row.node.get_parent()!=actor or row.node.material_override!=row.working:return {}
+			var material:=ShaderMaterial.new()
+			material.shader=shader
+			material.set_shader_parameter("ball_color",row.working.get_shader_parameter("ball_color"))
+			material.set_shader_parameter("ball_roughness",row.working.get_shader_parameter("ball_roughness"))
+			rows.append({"node":row.node,"original":row.working,"alternative":material})
+		result[variant]=rows
+	return result
+
+func _swap_variant(variant: String,apply: bool) -> bool:
+	var rows: Array=_adjustments.get(variant,[])
+	if rows.is_empty():return false
+	for row: Dictionary in rows:
+		if not is_instance_valid(row.node) or row.node.material_override!=(row.original if apply else row.alternative):return false
+	for row: Dictionary in rows:
+		row.node.material_override=row.alternative if apply else row.original
+	return true
+
+func _score_optical(label: String,key: String,day: float,sample: Dictionary) -> void:
+	var score: Dictionary=_scores[label]
+	var cutoff: float=maxf(0.03,day*0.65)
+	score.samples+=1
+	score.failures+=int(sample.contrast<cutoff)
+	score.min_contrast=minf(score.min_contrast,sample.contrast)
+	if day>0.0:score.min_ratio=minf(score.min_ratio,sample.contrast/day)
+	print("WORKSHOP_NIGHT_OPTIC ",label," ",key," day=",day," night=",sample.contrast," cutoff=",cutoff,
+		" ball_luma=",sample.ball_luma," background_luma=",sample.background_luma)
+
+func _paired_contrast(camera: Camera3D,ball: Node3D) -> Dictionary:
 	var viewport:=camera.get_viewport()
 	var point:=camera.unproject_position(ball.global_position)
 	ball.visible=true;await RenderingServer.frame_post_draw
@@ -136,12 +211,16 @@ func _paired_contrast(camera: Camera3D,ball: Node3D) -> float:
 	ball.visible=false;await RenderingServer.frame_post_draw
 	var absent:=viewport.get_texture().get_image()
 	ball.visible=true
-	if present.is_empty() or absent.is_empty() or present.get_size()!=absent.get_size() or present.get_width()<700:return -1.0
+	if present.is_empty() or absent.is_empty() or present.get_size()!=absent.get_size() or present.get_width()<700:return {}
 	var screen:=Vector2i(point*Vector2(present.get_size())/viewport.get_visible_rect().size)
-	if screen.x<5 or screen.y<5 or screen.x+5>=present.get_width() or screen.y+5>=present.get_height():return -1.0
+	if screen.x<5 or screen.y<5 or screen.x+5>=present.get_width() or screen.y+5>=present.get_height():return {}
 	var difference: float=0.0
+	var ball_luma: float=0.0
+	var background_luma: float=0.0
 	for x: int in range(screen.x-5,screen.x+6):
 		for y: int in range(screen.y-5,screen.y+6):
 			var a:=present.get_pixel(x,y);var b:=absent.get_pixel(x,y)
-			difference=maxf(difference,Vector3(a.r-b.r,a.g-b.g,a.b-b.b).length())
-	return difference
+			var delta: float=Vector3(a.r-b.r,a.g-b.g,a.b-b.b).length()
+			if delta>difference:
+				difference=delta;ball_luma=a.get_luminance();background_luma=b.get_luminance()
+	return {"contrast":difference,"ball_luma":ball_luma,"background_luma":background_luma}
