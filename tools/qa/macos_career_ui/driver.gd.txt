@@ -122,38 +122,15 @@ func _launch() -> void:
 	add_child(app);await _frames()
 	var root:=get_tree().root
 	root.size=Vector2i(1280,720);await _frames()
+	# Home normal/compact and draft normal/compact pixel proof is already
+	# retained at c974ca0 (same presentation source). Do not repeat the
+	# screenshots. Use the actual fresh draft controls to reach the
+	# newly qualified native lineup writer.
 	var before:=_pair()
-	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
-		root.size=requested;await _frames()
-		var start:=_button(app,"NEW STANDARD BASE CAREER")
-		if not _check(start!=null and _inside(start,root),"visible native fresh start"):return
-		root.warp_mouse(Vector2(8,8))
-		start.grab_focus()
-		var focused:=await _render_frame("home-%dx%d"%[requested.x,requested.y])
-		if focused==null:return
-		var on:=_button_frame(focused,start)
-		if not _check(on!=null and start.has_focus() and _primary_ink(on),"native primary focus and contrasting label"):return
-		await _focus_action(&"ui_focus_next")
-		if not _check(not start.has_focus() and root.gui_get_focus_owner()!=null,"actual keyboard focus moved"):return
-		await RenderingServer.frame_post_draw
-		var off:=_button_frame(root.get_texture().get_image(),start)
-		if not _check(off!=null and off.get_size()==on.get_size(),"native primary focus bounds"):return
-		var changed:=0
-		for x: int in range(on.get_width()):
-			for y: int in [1,2,on.get_height()-3,on.get_height()-2]:
-				if absf(on.get_pixel(x,y).get_luminance()-off.get_pixel(x,y).get_luminance())>0.2:changed+=1
-		if not _check(changed>8,"visible primary focus boundary"):return
-		start.grab_focus()
-		print("MAC_QA_RENDER_FOCUS_PASS ",requested," changed_edge_pixels=",changed)
-	if not _check(_pair()==before,"fresh home did not write"):return
+	var start:=_button(app,"NEW STANDARD BASE CAREER")
+	if not _check(start!=null and _inside(start,root) and _pair()==before,"native fresh entry"):return
 	app.select_league("standard");app.create_fresh(7741);await _frames()
 	if not _check(app.season!=null and app.season.picks.is_empty(),"native fresh Standard owner"):return
-	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
-		root.size=requested;await _frames()
-		var grid: GridContainer=app.menu.find_child("DraftOffers",true,false)
-		if grid!=null:print("MAC_QA_UI_DRAFT_LAYOUT requested=",requested," window=",root.size," logical_grid=",grid.size," columns=",grid.columns," offers=",grid.get_child_count())
-		if not _check(grid!=null and grid.get_child_count()==app.season.offers().size() and grid.columns==(3 if requested.x>=1000 else 2),"native responsive draft"):return
-		if await _render_frame("draft-%dx%d"%[requested.x,requested.y])==null:return
 	root.size=Vector2i(1280,720);await _frames()
 	for index: int in range(4):
 		var choices: Array[String]=app.season.offers()
@@ -164,17 +141,22 @@ func _launch() -> void:
 		if not _check(app.season.picks.size()==index+1,"actual saved draft pick"):return
 	var draft:=_pair()
 	if not _check(app._owned() and not draft.has(""),"native draft save"):return
-	# Standard opening decision is intentionally reached through the native menu.
-	var keep: Button=null
-	var next:=_button(app,"PLAY NEXT GAME")
-	if not _check(next!=null,"normal next game"):return
-	next.pressed.emit();await _frames()
-	keep=_button(app,"KEEP DEFAULT")
-	if keep!=null: keep.pressed.emit();await _frames()
-	if not _check(not is_instance_valid(app.lab),"opening layout returns to clubhouse"):return
+	# Do not press Play before lineup: the unlocked Workshop review is
+	# conditional. The actual native owner decides whether it is needed.
 	var lineup:=_button(app,"LINEUP & DEFENSE")
-	if not _check(lineup!=null,"normal lineup button"):return
+	print("MAC_QA_UI_LINEUP_ADMISSION visible=",lineup!=null," allowed=",app.lineup_allowed()," owned=",app._owned())
+	if not _check(lineup!=null and app.lineup_allowed() and not is_instance_valid(app.lab),"normal native Standard lineup button"):return
 	lineup.pressed.emit();await _frames()
+	var swap: Button=null
+	for node: Node in app.menu.find_children("*","Button",true,false):
+		if node.get_meta("lineup_indices",[])==[0,1] and not node.disabled:swap=node;break
+	if not _check(swap!=null,"native bound first lineup swap"):return
+	var roster: Array=app.season.teams[0].roster.duplicate()
+	var swap_started:=Time.get_ticks_msec()
+	swap.pressed.emit();await _frames()
+	var swapped: Array=app.season.teams[0].roster
+	if not _check(swapped.size()==4 and swapped[0]==roster[1] and swapped[1]==roster[0] and swapped[2]==roster[2] and swapped[3]==roster[3] and app._owned() and _pair()!=draft,"actual native saved lineup swap"):return
+	print("MAC_QA_UI_LINEUP_SAVE exact_reorder=true elapsed_ms=",Time.get_ticks_msec()-swap_started)
 	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
 		root.size=requested;await _frames()
 		var grid: GridContainer=app.menu.find_child("LineupCards",true,false)
@@ -184,7 +166,15 @@ func _launch() -> void:
 	# Verify real managed field using the guarded lineup action; no full
 	# repeat of the previously qualified paid round.
 	var launch:=_button(app,"PLAY GAME")
+	if not _check(launch!=null,"actual lineup play"):return
 	launch.pressed.emit();await _frames()
+	if not is_instance_valid(app.lab):
+		var keep:=_button(app,"KEEP DEFAULT")
+		if not _check(keep!=null,"conditional opening review"):return
+		keep.pressed.emit();await _frames()
+		var next:=_button(app,"PLAY NEXT GAME")
+		if not _check(next!=null and not is_instance_valid(app.lab),"saved layout returns before launch"):return
+		next.pressed.emit();await _frames()
 	var lab: PitchBatLab=app.lab
 	if not _check(is_instance_valid(lab) and lab._match_state!=null,"native managed field"):return
 	for frame: int in range(1800):
