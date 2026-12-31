@@ -1158,3 +1158,21 @@ absent physical progression, contribution and close authority. No
 physical game, installed slot, earned title or user Career was created.
 The Forward gameplay signature was unchanged. Actual paid-prefix replay,
 Store write, cold reopen, close payout and rollover must still be qualified.
+
+D4 player-facing connection: the installed reader now presents a dedicated
+missed-playoff view from the actual verified paid tenth-round prefix or
+replayed CPU journal. The existing native runner/lease binds the next
+chronological fixture and exact request, then the staged report is replayed
+before the bound writer compares the previous slot and appends one row.
+The managed-playoff lane is unchanged; the CPU-only lane cannot use the
+generic regular-round payout action. After all three reports, the existing
+close dialog invokes the strict missed receipt and the established D4
+retry path. No actual earned D4 missed-bracket fixture is available.
+
+The separate isolated menu probe passed 39 checks at normal and compact
+viewport sizes, covering each report count, the real next-action/cancel/
+close callbacks, no managed-game or extra settlement button, unchanged
+Forward signature, and refusal of native start/close from the deliberately
+unbound test app. This verifies controlled presentation/routing, not actual
+physical CPU play or an earned close/reopen. Historical D4 qualified
+semifinal-loss and retry remain separate proof, not a missed bracket.
