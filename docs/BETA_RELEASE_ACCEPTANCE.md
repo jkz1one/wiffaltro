@@ -950,3 +950,22 @@ stat-bearing receipt admission are still separate pending work.
   for the controlled seated, painted-baseline field. Cold record,
   missing stat context, and foreign copy refusal passed. Mounted
   scoreboard/wall and installed admission remain open.
+
+- General advanced native mounted fixture: existing complete14
+  right-shelf wall, electronic scoreboard, paired receiver/net and
+  exact paid independent inventories pass v11 cold apply and
+  fixture13; ordinary native lab installed and authenticated the
+  one board and complete boundary. Controlled earn history only.
+- Native Intel exact 0b15d61 (tree 60eef5b) stock run 52951732944,
+  job 163942793239 succeeded: universal core and bridge, full
+  pack audit, staged bridge, extracted archive, Doubleheader
+  feature and actual LaunchServices owner boot. Archive 65,445,583
+  bytes, SHA256 f3b40fb646bcede2ab8a2aa846b9e9e98e95391ba996442bb829c807030b6f63;
+  PCK SHA256 9d32af34fdbe038b3d836cb9ca7cc3c053102ef2fc73ed96c765925e737c1de8.
+  Focused actual Mac UI run 52951732970/job 163942793117 succeeded:
+  ten rendered frames at both sizes, including actual milestone gate
+  frames 1280x720 cf6cb9205dbd53573af1892d120e9c7ca035f8dbf5d6398697957207266dccfe
+  and 700x393 51e3a95e14061e7ba62ed48d5cc0b16580c027619d5a7c5649ae1a5a15a8d630.
+  Both runs exposed no artifacts. This qualifies the prior
+  stat-milestone menu and stock candidate, not the new advanced
+  installed editor, earned purchases, or an owner-machine launch.

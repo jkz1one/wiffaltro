@@ -564,3 +564,14 @@ seat and painted-baseline layout, cold record, exact home fixture,
 missing-stat and foreign-copy refusal. The purchased scoreboard and
 wall pieces remain in native storage; their actual mounted layout
 and installed reader/writer are separate next checks.
+
+The general advanced record also passes the existing native
+complete14 right-shelf wall, electronic scoreboard and paired
+target/net receiver. A controlled 65-Close history buys the exact
+native standard wall copies, low/tall pieces, board, receiver and
+land. The existing native manifest suggests the complete wall;
+the v11 application freezes exact entry12 and fixture13, and the
+actual Pitch/Bat Lab installs the native board, complete boundary
+and paired receiver. Bounded multi-wall purchases use the existing
+native quantity grammar. This is controlled proof only; installed
+Career receipt reading and the editor handoff remain to be connected.

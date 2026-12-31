@@ -117,6 +117,11 @@ func run()->void:
 		print("WORKSHOP_STAT_SOURCE_PROJECTION_PASS synthetic_three_seasons=true exact_order=true active_excluded=true altered_source_refused=true installed_write=false")
 		get_tree().quit(0)
 		return
+	if "--native-mounted" in OS.get_cmdline_user_args():
+		if not await _native_mounted_fixture(proof):return
+		print("WORKSHOP_NATIVE_MOUNTED_PASS wall_recipe=true board=true paired_receiver=true native_match_ledger=true installed_world=true cold=true installed_write=false")
+		get_tree().quit(0)
+		return
 	if "--native-gate" in OS.get_cmdline_user_args():
 		if not _native_gate_fixture(proof):return
 		print("WORKSHOP_NATIVE_GATE_PASS earned_balance=true native_early_gate=true existing_surface_refused=true unknown_op_refused=true installed_write=false")
@@ -517,3 +522,67 @@ func _native_gate_fixture(proof:Dictionary)->bool:
 	if not must(initial.surface_owned().has("ground_prep") and Purchase.native_quote(owner,{},{},{},[],"stadium_surface","ground_prep",1,stats).is_empty(),"legacy already owned surface not charged again"):return false
 	if not must(Purchase.native_quote(owner,{},{},{},[],"grant_cash","ST-080",1,stats).is_empty() and Purchase.native_quote(owner,{},{},{},[],"stadium_buy","ST-080",2,stats).is_empty(),"unsupported operation and quantity refused"):return false
 	return must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed write")
+
+# Use the established native complete14 layout and actual installation
+# helpers; compact purchase/application only provides the exact paid ledger.
+func _native_mounted_fixture(proof:Dictionary)->bool:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var stats:Array=[]
+	var cash:int=0
+	for ordinal:int in range(1,66):
+		var image:=_synthetic_image(proof,true);image.fixture_ordinal=ordinal
+		var close:=_row(proof,image,ordinal)
+		owner.workshop_close_history.rows.append(close);stats.append(History.stat_row_from_image(image,close));cash+=int(close.receipt.total)
+		owner.ordinal=ordinal;owner.last_close={"session_sha256":close.source}
+		owner.ledger={"closed":ordinal,"completed":ordinal,"currency":cash,"titles":{"dynasty":true}}
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	owner.workshop_draft=Apply.paid_draft(owner)
+	var applied:=Apply.issue(owner);owner.workshop_applied=applied
+	var orders:Array=[]
+	for tier:String in ["expanded","club","mogul"]:
+		var land:=Purchase.park_quote(owner,{},{},{},orders,"LAND:"+tier,stats)
+		if not must(land.get("version")==4,"actual native land "+tier):return false
+		orders.append(land)
+	for row:Array in [["stadium_buy","ST-024",20],["stadium_wall_piece","ST-024-L",8],["stadium_wall_piece","ST-024-T",1],["stadium_scoreboard","ST-090",1],["stadium_buy","ST-026",1],["stadium_buy","ST-025",1]]:
+		var quote:=Purchase.native_quote(owner,{},{},{},orders,row[0],row[1],row[2],stats)
+		if not must(quote.get("version")==9,"native mounted purchase "+str(row[1])):return false
+		orders.append(quote)
+	var ledger:=Purchase.park_order_ledger(owner,{},{},{},orders,stats)
+	if not must(ledger!=null and ledger.view().land=="mogul","complete mounted paid native ledger"):return false
+	var layout:=StadiumScoreboardLayout.upgrade(StadiumAdvancedWallLayout.upgrade(StadiumSurfaceLayout.upgrade(applied.snapshot.layout,ledger.surface_owned(),true)))
+	var proposal:=StadiumAdvancedWallManifest.suggest("right_shelf","ST-024",ledger.construction(),ledger.wall_pieces().stock)
+	if not must(proposal.ok,"existing native paid exact-height wall recipe"):return false
+	layout.advanced_back=proposal.manifest
+	var board:String=""
+	for copy:String in ledger.scoreboards().copies:
+		if ledger.scoreboards().copies[copy].item=="ST-090":board=copy;break
+	layout.scoreboards=[{"copy":board,"item":"ST-090","model":"electronic-v2","site":"BOARD-RIGHT-v2"}]
+	layout.receiver=""
+	for copy:String in ledger.construction().copies:
+		var item:String=ledger.construction().copies[copy].item
+		if item=="ST-026":layout.target=copy
+		elif item=="ST-025":layout.net=copy
+	var checked:=StadiumOwnedLayout.validate(layout,ledger.construction(),ledger.wall_pieces(),ledger.surface_owned(),ledger.view().land,ledger.scoreboards())
+	if not must(checked.ok,"native complete14 layout: "+str(checked.get("error",""))):return false
+	var record:=Apply.native_placement(owner,{},{},{},{},applied,orders,layout,stats)
+	var entry:=Apply.restore_native_placement(owner,{},{},{},{},applied,orders,record,stats)
+	if not must(record.get("version")==11 and entry.get("version")==12 and StadiumLayoutSnapshot.valid(entry),"v11 exact complete14 entry12"):return false
+	var cold:Dictionary=JSON.parse_string(JSON.stringify(record))
+	if not must(ClubCareer.same(Apply.restore_native_placement(owner,{},{},{},{},applied,orders,cold,stats),entry),"native complete14 cold exact"):return false
+	var season:=SeasonState.new();season.home_property=entry;season.season_seed=owner.birth_seed
+	var fixture:=Apply.fixture(season,{"id":0,"away":1,"home":0,"neutral":false})
+	var bound:=Apply.restore_native_match_ledger(owner,{},{},{},{},applied,orders,record,entry,fixture,stats)
+	if not must(bound!=null and fixture.get("version")==13 and StadiumLayoutSnapshot.matches(fixture,bound),"exact complete14 fixture13 and paid ledger"):return false
+	var lab:=PitchBatLab.new()
+	lab._automation=MatchAutomation.new()
+	lab._sky_backdrop_enabled=false
+	add_child(lab)
+	lab.set_process(false);lab.set_physics_process(false)
+	lab._match_state.stadium=fixture.duplicate(true)
+	lab._stadium_ledger=bound
+	if not must(StadiumPropertyRuntime.install_bound(lab) and StadiumScoreboardRuntime.installed(lab,fixture),"actual native complete14 installed world"):return false
+	var property:StadiumScoreboardPropertyGeometry=lab.get_meta("stadium_property")
+	if not must(property.board_objects.size()==1 and property.find_children("BoundaryGraph","",true,false).size()==1 and lab._pitch_actor.receiver_router.get_object() is StadiumPairedReceiver,"actual board, complete boundary and paired receiver"):return false
+	lab.queue_free();await get_tree().process_frame
+	return must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
