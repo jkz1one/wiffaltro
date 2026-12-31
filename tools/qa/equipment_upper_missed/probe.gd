@@ -62,6 +62,15 @@ func exercise()->void:
 	for tier:int in [2,3,4]:
 		need(Progress.fold_installed_equipment_cpu_missed({},null,"",tier).is_empty(),"no detached close entitlement")
 		if tier>2: need(not Ordinary._equipment_cpu_missed_counts_scope(null,tier),"no contribution capture without physical season")
+	need(Named.equipment_d3_cpu_playoff_next({},{"cpu_playoffs":rows.slice(0,1)}) and Named.equipment_d3_cpu_playoff_next({"cpu_playoffs":rows.slice(0,2)},{"cpu_playoffs":rows}),"D3 exact one-row append shape")
+	need(not Named.equipment_d3_cpu_playoff_next({"cpu_playoffs":rows.slice(0,1)},{"cpu_playoffs":rows}) and not Named.equipment_d3_cpu_playoff_next({"managed_semifinal":[]},{"managed_semifinal":[],"cpu_playoffs":rows.slice(0,1)}),"D3 skip or managed mixing refused")
+	need(Named.equipment_d3_cpu_playoff_plan({"cpu_playoffs":rows}).is_empty() and Named.stage_equipment_d3_cpu_playoff({},{},"",{}).is_empty(),"D3 no bound physical prefix")
+	need(not Named.equipment_d3_managed_close_ready({"cpu_playoffs":rows},null) and Named.seal_equipment_d3_managed_close({"cpu_playoffs":rows},null,{}).is_empty(),"D3 no absent close entitlement")
+	# Previously earned difficulty remains available; this is a pure choice
+	# predicate, not a title grant or a fabricated Career.
+	need(not Named.equipment_d4_choice_earned({"equipment:2":true}),"D3 miss with no title never grants D4")
+	need(Named.equipment_d4_choice_earned({"equipment:2":true,"equipment:3":true}),"D3 miss retains earned D4 access")
+	need(Named.equipment_d4_choice_earned({"equipment:2":true,"equipment:3":true,"equipment:4":true}),"D4 title does not hide already earned choice")
 	need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"),"no installed save")
 	print("EQUIPMENT_UPPER_MISSED_CONTROLLED checks=",checks," failures=",failures," physical=false installed=false")
 	get_tree().quit(0 if failures==0 else 1)

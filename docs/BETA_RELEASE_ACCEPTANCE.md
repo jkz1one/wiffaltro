@@ -1176,3 +1176,21 @@ Forward signature, and refusal of native start/close from the deliberately
 unbound test app. This verifies controlled presentation/routing, not actual
 physical CPU play or an earned close/reopen. Historical D4 qualified
 semifinal-loss and retry remain separate proof, not a missed bracket.
+
+D3 journal/close foundation now reuses the same native CPU-only projection:
+exact paid ten-round prefix, exclusive computer playoff rows, one verified
+native report appended at a time, strict 23-report terminal contribution,
+40 base Credits plus earned record bonus and zero first-title bonus.
+The existing D3 title remains in the authenticated aggregate on a later
+miss; the D4 choice predicate honors that title even if D4 also has an
+archived title. A miss without the existing D3 title cannot newly grant
+D4. The actual D4 entitlement still requires the verified D3 close,
+ordered page chain and exact aggregate; the choice predicate alone is not
+authority. The D3 Store and menu connections remain open.
+
+Extended isolated controlled probe: 54 checks passed, including D3 exact
+single-row append, skipped/mixed journal refusals, unbound projection and
+close refusal, and the three persistent difficulty-choice cases. Forward
+gameplay signature unchanged; no physical game, installed save or actual
+entitlement. Historical D2 CPU-only miss and D4 qualified-loss retry remain
+distinct regression controls, not current D3/D4 missed-playoff proof.

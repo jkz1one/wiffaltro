@@ -1246,6 +1246,8 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if final: keys.append("managed_final")
 	var final_paid: bool=value is Dictionary and value.has("final_paid")
 	if final_paid: keys.append("final_paid")
+	var missed: bool=value is Dictionary and value.has("cpu_playoffs")
+	if missed: keys.append("cpu_playoffs")
 	var closed: bool=value is Dictionary and value.has("managed_close")
 	if closed: keys.append("managed_close")
 	if not c.keys(value,keys) or value.kind!=EQUIPMENT_D3_DRAFT \
@@ -1263,6 +1265,9 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 	if second_cpu and (not second or not value.second_cpu is Array or value.second_cpu.is_empty() or value.second_cpu.size()>2): return []
 	if second_paid and (not second_cpu or not value.second_paid is bool or not value.second_paid or value.second_cpu.size()!=2): return []
 	if history and (not second_paid or not _equipment_d3_later_dates_shape(value.later_dates)): return []
+	if missed and (not history or later or semifinal or managed or replayed or semi_paid or final or final_paid \
+			or value.later_dates.size()!=EQUIPMENT_D3_LATER_LAST-1 or value.later_dates.back().get("paid")!=true \
+			or not equipment_cpu_playoff_rows_shape(value.cpu_playoffs)): return []
 	if later and (not second_paid or not _equipment_d3_later_pregame_shape(value.later_pregame,equipment_d3_later_ready_date(value))): return []
 	if semifinal:
 		var record: Variant=value.semifinal_scout
@@ -1302,6 +1307,16 @@ static func equipment_d3_draft_pins(value: Variant) -> Array:
 
 
 static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
+	if value.has("cpu_playoffs"):
+		if equipment_d3_draft_pins(value).is_empty(): return null
+		var terminal:=value.duplicate()
+		terminal.erase("managed_close")
+		var missed:=equipment_d3_cpu_playoff_plan(terminal)
+		var draft: SeasonState=missed.get("candidate")
+		if draft!=null and missed.has("fixture"):
+			draft.physical.projecting=false
+			draft.remove_meta("equipment_d3_cpu_playoff_projection")
+		return draft
 	if not value.has("opening_held"): return _equipment_d3_roster(value)
 	if equipment_d3_draft_pins(value).is_empty(): return null
 	var plan:=equipment_d3_opening_plan(value)
@@ -1331,7 +1346,7 @@ static func local_equipment_d3_draft(value: Dictionary) -> SeasonState:
 
 static func _equipment_d3_opening_roster_value(value: Dictionary) -> Dictionary:
 	var base:=value.duplicate()
-	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates","semifinal_scout","managed_semifinal","semifinal_reports","semifinal_paid","managed_final","final_paid","managed_close"]: base.erase(key)
+	for key: String in ["opening_held","opening_cpu","opening_paid","first_shop","second_scout","second_held","second_cpu","second_paid","later_pregame","later_dates","semifinal_scout","managed_semifinal","semifinal_reports","semifinal_paid","managed_final","final_paid","managed_close","cpu_playoffs"]: base.erase(key)
 	return base
 
 
@@ -1472,18 +1487,53 @@ static func settle_equipment_d3_managed_semifinal(value: Dictionary,plan: Dictio
 	return {"value":next,"draft":plan.candidate}
 
 
+static func equipment_d3_cpu_playoff_plan(value: Dictionary) -> Dictionary:
+	if equipment_d3_draft_pins(value).is_empty() or value.has("managed_close") or value.has("semifinal_scout") \
+			or value.has("managed_semifinal") or value.has("managed_final") or value.has("later_pregame") \
+			or value.get("later_dates",[]).size()!=EQUIPMENT_D3_LATER_LAST-1 or value.later_dates.back().get("paid")!=true: return {}
+	var prefix:=value.duplicate()
+	prefix.erase("cpu_playoffs")
+	return Equipment.project_equipment_cpu_playoffs(local_equipment_d3_draft(prefix),value.get("cpu_playoffs",[]),3)
+
+
+static func stage_equipment_d3_cpu_playoff(value: Dictionary,plan: Dictionary,request: String,report: Dictionary) -> Dictionary:
+	var fixture: Dictionary=plan.get("fixture",{})
+	if fixture.is_empty() or not Archive._digest(request) or not Archive.C.primitive(report): return {}
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	if fixtures.request_key(plan.candidate,fixture)!=request: return {}
+	var row: Variant=Archive._owner()._bytes_value(Archive._wire({"fixture":fixture.id,"request":request,"report":report}))
+	if not fixtures.envelope(row,fixtures.catalog_for(plan.candidate)): return {}
+	var staged:=value.duplicate()
+	var rows: Array=value.get("cpu_playoffs",[]).duplicate()
+	rows.append(row)
+	staged.cpu_playoffs=rows
+	var verified:=local_equipment_d3_draft(staged)
+	return {} if verified==null else {"value":staged,"draft":verified}
+
+
+static func equipment_d3_cpu_playoff_next(prior: Dictionary,value: Dictionary) -> bool:
+	if prior.has("managed_close") or prior.has("semifinal_scout") or prior.has("managed_semifinal") or prior.has("managed_final") \
+			or not equipment_cpu_playoff_rows_shape(value.get("cpu_playoffs")) or not _equipment_d4_same_except(prior,value,"cpu_playoffs"): return false
+	var old: Array=prior.get("cpu_playoffs",[])
+	var rows: Array=value.cpu_playoffs
+	return rows.size()==old.size()+1 and Archive.C.same(rows.slice(0,-1),old)
+
+
 static func _equipment_d3_managed_close_shape(value: Dictionary) -> bool:
 	var close: Variant=value.get("managed_close")
 	var d: Dictionary=value.descriptor
-	if not value.has("semifinal_paid") or (value.has("managed_final") and not value.has("final_paid")) \
-			or not Archive.C.keys(close,["version","id","terminal_sha256","aggregate","award"]) \
+	var missed: bool=value.has("cpu_playoffs")
+	if missed:
+		if not equipment_cpu_playoff_rows_shape(value.cpu_playoffs) or value.cpu_playoffs.size()!=3 or value.has("semifinal_scout") or value.has("managed_semifinal") or value.has("managed_final"): return false
+	elif not value.has("semifinal_paid") or (value.has("managed_final") and not value.has("final_paid")): return false
+	if not Archive.C.keys(close,["version","id","terminal_sha256","aggregate","award"]) \
 			or not Archive.C.whole(close.version,1,1) or not Archive._digest(close.terminal_sha256) or not Progress.valid(close.aggregate): return false
 	var basis: Dictionary=d.basis
 	if close.id!="%s:%d:close"%[basis.lineage,int(basis.ordinal)] or close.aggregate.closed!=basis.ordinal: return false
 	var a: Variant=close.award
 	if not Archive.C.keys(a,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
-			or a.version!=4 or a.finish not in ["semifinal","runner_up","champion"] or not Archive.C.whole(a.wins,0,10) \
-			or a.finish_award!={"semifinal":74,"runner_up":109,"champion":207}[a.finish] \
+			or a.version!=4 or a.finish not in (["missed"] if missed else ["semifinal","runner_up","champion"]) or not Archive.C.whole(a.wins,0,10) \
+			or a.finish_award!={"missed":40,"semifinal":74,"runner_up":109,"champion":207}[a.finish] \
 			or a.record_bonus!=int(15*int(a.wins)/10.0) or (a.first_bonus!=0 and (a.finish!="champion" or a.first_bonus!=25)) \
 			or a.total!=int(a.finish_award)+int(a.record_bonus)+int(a.first_bonus) or close.aggregate.currency!=int(d.credits)+int(a.total): return false
 	var terminal:=value.duplicate()
@@ -1492,7 +1542,13 @@ static func _equipment_d3_managed_close_shape(value: Dictionary) -> bool:
 
 
 static func equipment_d3_managed_close_ready(value: Dictionary,season: SeasonState) -> bool:
-	if season==null or value.has("managed_close") or not value.has("semifinal_paid"): return false
+	if season==null or value.has("managed_close"): return false
+	if value.has("cpu_playoffs"):
+		return equipment_cpu_playoff_rows_shape(value.cpu_playoffs) and value.cpu_playoffs.size()==3 \
+			and not value.has("semifinal_scout") and not value.has("managed_semifinal") and not value.has("managed_final") \
+			and Progress.Ordinary._equipment_cpu_missed_counts_scope(season,3) \
+			and Archive.C.same(season.physical.reports.slice(20),value.cpu_playoffs)
+	if not value.has("semifinal_paid"): return false
 	if value.has("managed_final"):
 		return value.has("final_paid") and not Equipment.DugoutTitle.managed_final_destination(season).is_empty()
 	return Equipment.DugoutTitle.settled_semifinal(season)=="semifinal_exit"
@@ -1503,10 +1559,10 @@ static func seal_equipment_d3_managed_close(value: Dictionary,season: SeasonStat
 	if not equipment_d3_managed_close_ready(value,season) or equipment_d3_draft_pins(value).is_empty() \
 			or season.career==null or season.physical==null or not Archive.C.same(value.descriptor.basis,season.career.start_basis) \
 			or not Archive.C.same(value.picks,season.picks) or value.descriptor.credits!=before.get("currency") \
-			or not Archive.C.same(season.physical.reports.slice(20),value.semifinal_reports): return {}
+			or not Archive.C.same(season.physical.reports.slice(20),value.cpu_playoffs if value.has("cpu_playoffs") else value.semifinal_reports): return {}
 	var basis: Dictionary=season.career.start_basis
 	var id: String="%s:%d:close"%[basis.lineage,int(basis.ordinal)]
-	var fold:=Progress.fold_installed_equipment_d3_managed(before,season,id)
+	var fold:=Progress.fold_installed_equipment_cpu_missed(before,season,id,3) if value.has("cpu_playoffs") else Progress.fold_installed_equipment_d3_managed(before,season,id)
 	if fold.is_empty(): return {}
 	var titles: Dictionary=before.titles.duplicate()
 	if fold.receipt.finish=="champion": titles["equipment:3"]=true
@@ -2425,12 +2481,16 @@ static func _equipment_d4_birth_from_grant(grant: Dictionary,retry: bool) -> Dic
 
 # The current banked title or a title already earned in the verified
 # predecessor ledger grants D4. Losing a D3 retry cannot revoke it.
+static func equipment_d4_choice_earned(titles: Variant) -> bool:
+	return titles is Dictionary and titles.get("equipment:3",false)==true
+
+
 static func stage_equipment_d4_entitlement(value: Dictionary,draft: SeasonState,before: Dictionary) -> Dictionary:
 	var close: Variant=value.get("managed_close")
 	if not close is Dictionary or not close.get("award") is Dictionary \
 			or (close.award.get("finish")!="champion" and before.get("titles",{}).get("equipment:3",false)!=true) \
 			or not close.get("aggregate") is Dictionary or not close.aggregate.get("titles") is Dictionary \
-			or close.aggregate.titles.get("equipment:3",false)!=true or close.aggregate.titles.has("equipment:4") \
+			or not equipment_d4_choice_earned(close.aggregate.titles) \
 			or equipment_d3_draft_pins(value).is_empty(): return {}
 	var grant:=_equipment_d3_rollover_grant(value,draft,before)
 	if grant.is_empty(): return {}
