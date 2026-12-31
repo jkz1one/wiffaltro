@@ -372,8 +372,20 @@ lightbox marker confirmed restored focus and no purchase. Normal Shop
 (1000×650) and compact top browsing both passed with no spend. Detached
 final display also passed. No paid game, archive upload or screenshot
 transfer occurred; subjective aesthetic acceptance remains the owner's
-decision. The next stock-package check will qualify the exact normal
-app without the presentation test driver.
+decision. The separate stock native
+Intel run 52913312421 (job 163815717008, revision `4cb7807`) also passed
+the universal native Career core and bridge, exact full mounted PCK audit,
+staged bridge load, signed eight-file ZIP audit, actual extraction and
+LaunchServices owner boot with higher Doubleheader feature retained.
+PCK SHA-256
+`f47677301512d3b25f04a5007976049619ea65710d25e5778e36da290be2c98a`;
+ZIP 65,415,314 bytes SHA-256
+`32c6734eeb28e06e11a88ce0fe8a7598fe79e3b4364f4a840bb6c9a056a27c03`.
+The stock package had no presentation test driver. The archive was
+discarded after qualification; the independent artifact inventory
+was empty (QA_ONLY_NO_TRANSFER). This is a new qualified development
+candidate, not the earlier delivered app, physical owner playtest,
+retail signing or complete beta acceptance.
 
 ### Parallel owner-facing Studio foundation
 
