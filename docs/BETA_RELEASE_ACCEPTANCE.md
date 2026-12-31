@@ -105,7 +105,9 @@ proof and its actual current two-season integration above.
   real menu/field checks at `10bb453`. A subsequent candidate also wires
   five backyard garden items: tree, hedge, fern, wildflowers and flowerbed.
   These are controlled menu/field checks, not genuine earned installed
-  purchase/reopen. Ponds/rock gardens require expanded property. The full 112-item
+  purchase/reopen. A later controlled candidate also wires the ordered
+  Expanded/Club/Mogul property stages and native pond/rock-garden gates;
+  this remains pending genuine earned owner acceptance. The full 112-item
   authored register and Studio cost browser do not establish all-family
   placement/purchase in the installed Career. Those additional native
   layout, purchase and carry integrations remain in scope, not stripped
@@ -711,3 +713,16 @@ archive 65,426,286 bytes, SHA256
 No transfer or distribution, no earned span purchase, no physical Mac
 play or new Night qualification. Latest delivered candidate remains
 `98d2e4e`.
+
+
+## December 31 garden package verification
+
+Native Intel 52929845805 (job 163869690150, exact `59d0cf8`) passed
+universal core/bridge, full-pack audit, 8-file ad-hoc QA ZIP extraction
+and actual LaunchServices owner boot including the higher Doubleheader
+feature. PCK SHA256
+`71fa85b2151ebeaa98a13a1f340b5b6ef3120a2dc8ab20971c2f9227aff3b235`,
+ZIP 65,428,774 bytes SHA256
+`f4f2424d7353c968991f70113b425acc9f62439ba3f4ac84f8faae00d9462b7c`.
+No transfer, no production notarization, no physical owner play or
+genuine later-Career Workshop purchase. Delivered app unchanged.

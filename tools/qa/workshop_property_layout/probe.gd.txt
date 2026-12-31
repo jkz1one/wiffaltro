@@ -82,11 +82,20 @@ func run()->void:
 	if not must(Purchase.issue_property_order(owner,{},{},{},[],wrong).is_empty(),"wrong tier refused"):return
 	var paid:=Purchase.issue_property_order(owner,{},{},{},[],offer)
 	var orders:Array=[paid]
+	if not must(Store._earned_dynasty_workshop_yard_orders_shape(orders,owner.ordinal),"exact land receipt wire"):return
+	wrong=paid.duplicate(true);wrong["copy"]="fake"
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape([wrong],owner.ordinal),"fake land copy refused"):return
+	wrong=paid.duplicate(true);wrong.tier="mogul"
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape([wrong],owner.ordinal),"skipped tier wire refused"):return
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape([paid,paid],owner.ordinal),"duplicate property request refused"):return
 	var land_ledger:=Purchase.property_order_ledger(owner,{},{},{},orders)
 	if not must(land_ledger!=null and land_ledger.view().land=="expanded" and land_ledger.balance()==base.balance()-600 and ClubCareer.same(land_ledger.construction().to_data(),before) and Purchase.garden_order_ledger(owner,{},{},{},orders)==null,"600 debit, no free copies, legacy ledger refuses new land"):return
 	if not must(Purchase.issue_property_order(owner,{},{},{},orders,offer).is_empty(),"stale duplicate expansion refused"):return
 	var expanded_record:=Apply.property_placement(owner,{},{},{},{},applied,orders,[],[],[],[],"expanded")
 	var expanded:=Apply.restore_property_placement(owner,{},{},{},{},applied,orders,expanded_record)
+	var automatic:=Store._yard_land_application(owner,{},{},{},{},applied,orders,{},"expanded")
+	if not must(ClubCareer.same(automatic,{"count":1,"placement":expanded_record}),"automatic application equals native exact expansion"):return
+	if not must(Apply._yard_home_shape(expanded) and Store._earned_dynasty_workshop_yard_placement_shape(automatic,owner.ordinal),"exact expanded home shape and compact wrapper"):return
 	if not must(expanded_record.get("version")==5 and StadiumLayoutSnapshot.valid(expanded) and expanded.tier=="expanded" and applied.snapshot.tier=="backyard" and Apply.restore_garden_placement(owner,{},{},{},{},applied,orders,expanded_record).is_empty(),"native expanded field and unchanged old application"):return
 	if not must(Apply.property_placement(owner,{},{},{},{},applied,orders,[],[],[],[],"club").is_empty(),"unearned application tier refused"):return
 	# The two native LAND sites are purchased only after expanding.
@@ -107,6 +116,7 @@ func run()->void:
 	late.workshop_chair_purchase=owner.workshop_chair_purchase.duplicate(true);late.workshop_applied=applied.duplicate(true)
 	if not must(ClubCareer.same(Apply.restore_property_placement(late,{},{},{},{},applied,orders,mixed),snapshot),"later earned rows do not reprice old application"):return
 	var later_orders:=orders.duplicate(true)
+	var prior_application: Dictionary={"count":orders.size(),"placement":mixed}
 	for target:String in ["club","mogul"]:
 		var q:=Purchase.property_quote(late,{},{},{},later_orders,"LAND:"+target)
 		if not must(q.get("price")== (1600 if target=="club" else 4200) and q.get("tier")==target,"native later property quote "+target):return
@@ -115,17 +125,27 @@ func run()->void:
 		later_orders.append(receipt)
 		var layout:=Apply.property_placement(late,{},{},{},{},applied,later_orders,[],[],landscape,[],target)
 		var checked:=Apply.restore_property_placement(late,{},{},{},{},applied,later_orders,layout)
+		var auto:=Store._yard_land_application(late,{},{},{},{},applied,later_orders,prior_application,target)
+		if not must(ClubCareer.same(auto,{"count":later_orders.size(),"placement":layout}),"automatic expansion preserves exact existing landscape"):return
+		prior_application=auto
 		if not must(StadiumLayoutSnapshot.valid(checked) and checked.tier==target and ClubCareer.same(checked.layout.landscape,landscape),"later property capture "+target):return
 	# Actual detached expanded property and the original baseball field.
-	var field_ledger:=Purchase.property_order_ledger(owner,{},{},{},orders)
-	var frozen:=Apply._freeze_layout(field_ledger,snapshot.layout)
-	if not must(ClubCareer.same(frozen,snapshot),"rebuilt exact expanded snapshot"):return
 	var season:=SeasonState.new();season.season_seed=7741;season.home_property=snapshot
-	var fixture:=StadiumLayoutSnapshot.for_fixture(season,{"id":3,"away":1,"home":0,"neutral":false})
-	if not must(StadiumLayoutSnapshot.matches(fixture,field_ledger),"expanded fixture exact ledger"):return
+	var fixture:=Apply.fixture(season,{"id":3,"away":1,"home":0,"neutral":false})
+	var field_ledger:=Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,orders,mixed,snapshot,fixture)
+	var altered:=orders.duplicate(true);altered[0].price+=1
+	if not must(field_ledger!=null and StadiumLayoutSnapshot.matches(fixture,field_ledger) and Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,altered,mixed,snapshot,fixture)==null,"expanded fixture exact ledger and wrong prefix refused"):return
 	var state:=MatchLabSupport.create_match(PitchBatLab.DEBUG_PLAYER_ID,"Visiting Rivets","Home Club")
 	state.stadium=fixture
-	var lab:=PitchBatLab.new();lab._configured_match=state;lab._stadium_ledger=field_ledger;lab._player_home=true;lab._managed_match=true
+	var scope_app:=App.new();scope_app.season=season;scope_app._fixture_id=3;scope_app.saved_bytes="CONTROLLED-PROPERTY-QA".to_utf8_buffer()
+	var scope:Dictionary={"app":weakref(scope_app),"bytes":scope_app.saved_bytes.duplicate(),"season":season,"state":state,"fixture":3,"ledger":field_ledger}
+	Store._installed_dynasty_yard_opening=scope.duplicate()
+	if not must(scope_app._mounted_match_ledger(state,false,true)==null and not Store.installed_dynasty_yard_opening_pending(),"away refuses expanded property scope"):return
+	Store._installed_dynasty_yard_opening=scope.duplicate()
+	var mounted:=scope_app._mounted_match_ledger(state,true,true)
+	if not must(mounted==field_ledger and not Store.installed_dynasty_yard_opening_pending(),"exact expanded scope consumed once"):return
+	scope_app.season=null;scope_app.free()
+	var lab:=PitchBatLab.new();lab._configured_match=state;lab._stadium_ledger=mounted;lab._player_home=true;lab._managed_match=true
 	add_child(lab);await get_tree().process_frame
 	if not must(lab.has_meta("stadium_property") and lab.get_meta("stadium_environment")=="day","native expanded daylight field"):return
 	var property:StadiumPropertyGeometry=lab.get_meta("stadium_property")
@@ -140,5 +160,52 @@ func run()->void:
 	lab.queue_free();await get_tree().process_frame
 	await TestAudioDrain.finish(get_tree())
 	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no installed slot"):return
-	print("WORKSHOP_PROPERTY_DETACHED_PASS expanded=600 club=1600 mogul=4200 pond_rock=1390 no_free_copies=true old_prefix=true actual_pitch=true installed_write=false")
+	if not await _menu(owner,base,orders,landscape,offer):return
+	print("WORKSHOP_PROPERTY_WRITER_MENU_PASS expanded=600 club=1600 mogul=4200 pond_rock=1390 no_free_copies=true old_prefix=true actual_pitch=true exact_review=true unbound_writes_refused=true installed_write=false")
 	get_tree().quit(0)
+
+func _button(app: Node,label: String)->Button:
+	for node: Node in app.find_children("*","Button",true,false):
+		if node.text==label and node.is_visible_in_tree() and not node.disabled and not node.is_queued_for_deletion():return node
+	return null
+
+
+func _menu(owner: TestOwner,base: ClubAssetLedger,orders: Array,landscape: Array,offer: Dictionary)->bool:
+	OS.set_environment("WIFFALTRO_DYNASTY_ENGINEERING","1")
+	var app:=App.new();add_child(app);await get_tree().process_frame
+	var revision: PackedByteArray="synthetic-property-menu-only".to_utf8_buffer()
+	var view: Dictionary={"bytes":revision,"state":"dynasty_regular_done","ordinal":16,"picks":[],
+		"round":10,"postseason":"champion","dynasty_closed":true,"credits":base.balance(),"cash":0,
+		"completion":{"total":195},"workshop":{"balance":base.balance(),"owned":true,
+		"applied":true,"can_apply":false,"can_draft":false,"drafted":true,"yard_editable":true,
+		"yard_property_tier":"backyard","yard_property_quote":offer,"yard_garden_quotes":{},"yard_orders":[],
+		"yard_lights":[],"yard_strings":[],"yard_landscape":[],"yard_plants":[],"yard_flag_site":"","modern_flag":false}}
+	app._open_installed_dugout_d1(view);app.show_season();await get_tree().process_frame
+	var label: String="UPGRADE TO EXPANDED YARD · 600 CLUB CREDITS"
+	var button:=_button(app,label)
+	if not must(button!=null and _button(app,"BUY STONE-EDGED KOI POND · 940 CLUB CREDITS")==null,"native land quote and no premature pond offer"):return false
+	app.request_installed_garden("stale".to_utf8_buffer(),"LAND:expanded")
+	app.request_installed_garden(revision,"LAND:mogul")
+	if not must(app._lifecycle_action.is_empty(),"stale and skipped property refused"):return false
+	var old_text: String=app._lifecycle_dialog.get_ok_button().text
+	button.pressed.emit();await get_tree().process_frame
+	if not must(app._lifecycle_dialog.visible and app._lifecycle_action=="installed_workshop_garden" and "600 Club Credits" in app._lifecycle_dialog.dialog_text and "next home season" in app._lifecycle_dialog.dialog_text,"exact expansion review"):return false
+	app._lifecycle_dialog.canceled.emit();await get_tree().process_frame
+	if not must(app._lifecycle_action.is_empty() and not app._lifecycle_dialog.visible and app._lifecycle_dialog.get_ok_button().text==old_text and app.saved_bytes==revision,"cancel exact revision"):return false
+	button=_button(app,label)
+	if not must(button!=null,"review again"):return false
+	button.pressed.emit();await get_tree().process_frame
+	app._lifecycle_dialog.confirmed.emit();await get_tree().process_frame
+	if not must("not purchased" in app.notice and app.saved_bytes==revision and not FileAccess.file_exists(Store.INSTALLED_PATH),"unbound land purchase refused"):return false
+	view.workshop.yard_orders=orders.duplicate(true);view.workshop.yard_landscape=landscape.duplicate(true)
+	view.workshop.yard_property_tier="expanded";view.workshop.yard_property_quote={}
+	var ledger:=Purchase.property_order_ledger(owner,{},{},{},orders)
+	view.workshop.yard_garden_quotes={"ST-018":Purchase.property_quote(owner,{},{},{},orders,"ST-018")}
+	view.workshop.balance=ledger.balance();view.credits=ledger.balance()
+	app._open_installed_dugout_d1(view);app.show_season();await get_tree().process_frame
+	var stored:=_button(app,"STORE STONE-EDGED KOI POND · LEFT GARDEN")
+	if not must(stored!=null and _button(app,"STORE BOULDER ROCK GARDEN · RIGHT GARDEN")!=null and _button(app,label)==null,"expanded owned site controls, no repeated land purchase"):return false
+	stored.pressed.emit();await get_tree().process_frame
+	if not must("layout is unchanged" in app.notice and app.saved_bytes==revision and app.installed_dugout_d1_draft.workshop.yard_landscape==landscape and not FileAccess.file_exists(Store.INSTALLED_PATH),"unbound pond placement preserves rows"):return false
+	app.queue_free();await get_tree().process_frame
+	return true

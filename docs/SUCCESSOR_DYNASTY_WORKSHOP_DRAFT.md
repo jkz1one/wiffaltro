@@ -313,3 +313,20 @@ expanded daylight field and a pitch released. Old garden/menu regression
 also passed. This is not an installed save-write, earned owner
 transaction, Night grant or cold Continue. Next: bind the compact
 reader and writer to the precise land receipt/application.
+
+
+Property integration checkpoint: the compact reader checks distinct land
+receipt keys (no copy field), native ordered tier and request, exact
+historical cost and prefix. The land transaction appends the order and
+applies its tier to the next season atomically while retaining prior
+mounted rows. Old applications and previous seasons stay frozen; field
+size is determined by the exact paid native ledger. The exact v5 home
+shape and paid-prefix runtime scope accept the expanded layout; altered
+prefix, wrong tier, away and reused scope are refused. Koi pond and rock
+garden are offered only with a paid expanded or larger property. The
+actual closed menu's 600-Credit upgrade review, Cancel, stale/skipped
+tier, unbound confirmation and expanded site controls passed. The native
+expanded field mounted both assets and released a pitch. All three
+auto-applications matched the separately validated native layouts.
+No genuine eligible installed purchase/reopen, paid next-season game,
+new Night qualification or physical owner Mac play is claimed.
