@@ -1194,3 +1194,24 @@ close refusal, and the three persistent difficulty-choice cases. Forward
 gameplay signature unchanged; no physical game, installed save or actual
 entitlement. Historical D2 CPU-only miss and D4 qualified-loss retry remain
 distinct regression controls, not current D3/D4 missed-playoff proof.
+
+D3 player-facing connection now shares the established native CPU runner
+and exact append/close transition with its own bound request marker and
+journal. The D3 computer-only screen offers each semifinal/final in
+order, cancellation while running and the existing close/retry flow after
+all three results. Generic settlement is refused; the player did not
+participate in those games. The D3 optional fast checkpoint does not
+admit these new CPU journals until its typed shape is separately reviewed:
+strict replay remains the authority. A prior authenticated D3 title keeps
+the D4 choice selectable after a missed bracket, even if a D4 title is also
+banked; no new title is granted for missing the playoffs.
+
+The isolated combined D3/D4 actual-menu probe passed 81 checks at both
+viewport sizes, including all four report counts, exact next/cancel/close
+callbacks, unbound native Store refusal, and the D3 closed menu's three
+previously earned/unearned D4 choice scenarios with same-tier retry
+retained. Forward signature unchanged. No installed game/save was created.
+The stock native package workflow is now triggered for this distinct
+integrated change. Actual earned D3/D4 missed-bracket replay, close/reopen,
+and retry are still unverified; historical qualified semifinal losses are
+not substitutes.

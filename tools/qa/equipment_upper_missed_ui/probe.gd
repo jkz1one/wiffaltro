@@ -1,6 +1,7 @@
 extends Node
 ## Detached presentation fixture. No Career created; Store must refuse it.
 const Menu=preload("res://src/presentation/season/successor_dynasty_owner_v1/menu.gd")
+const Named=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_named_base.gd")
 const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
 const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
 class ViewApp extends "res://src/presentation/season/successor_dynasty_owner_v1/app.gd":
@@ -28,30 +29,37 @@ func exercise()->void:
 	app.saved_bytes=PackedByteArray([2,4,6])
 	var menu:=Menu.new();app.menu=menu
 	var root:=Control.new();add_child(root);root.size=Vector2(1000,650);root.add_child(menu);menu.build(app)
-	for size: Vector2 in [Vector2(1000,650),Vector2(700,400)]:
-		root.size=size
-		for count:int in 4:
-			var scores:Array=[]
-			for i:int in count:scores.append([i+3,i+5])
-			app.installed_dugout_d1_draft={"state":"equipment_d4_cpu_playoffs","bytes":app.saved_bytes.duplicate(),"credits":1200,"cash":80,"missed_playoff_scores":scores,"missed_playoff_available":count<3,"close_available":count==3}
+	for tier:int in [3,4]:
+		for size: Vector2 in [Vector2(1000,650),Vector2(700,400)]:
+			root.size=size
+			for count:int in 4:
+				var scores:Array=[]
+				for i:int in count:scores.append([i+3,i+5])
+				app.installed_dugout_d1_draft={"state":"equipment_d%d_cpu_playoffs"%tier,"bytes":app.saved_bytes.duplicate(),"credits":1200,"cash":80,"missed_playoff_scores":scores,"missed_playoff_available":count<3,"close_available":count==3}
+				menu.render();await get_tree().process_frame
+				var action:String="CLOSE EQUIPMENT D%d SEASON"%tier if count==3 else ("PLAY FINAL" if count==2 else "PLAY SEMIFINAL %d"%(count+1))
+				var button:=find_button(menu,action)
+				need(button!=null,"correct distinct next action %s"%action)
+				need(find_button(menu,"SETTLE EQUIPMENT D%d REGULAR"%tier) == null,"no extra payout/settle button")
+				need(find_button(menu,"PLAY EQUIPMENT D%d SEMIFINAL"%tier)==null,"no managed semifinal")
+				if button!=null:
+					var previous:=app.observed.size();button.pressed.emit()
+					need(app.observed.size()==previous+1 and app.observed.back()==("close" if count==3 else "cpu"),"correct bound callback")
+			app.installed_dugout_d1_draft.missed_playoff_available=true
+			app.installed_dugout_d1_draft.close_available=false
+			app.ai_runner=Node.new()
 			menu.render();await get_tree().process_frame
-			var action:String="CLOSE EQUIPMENT D4 SEASON" if count==3 else ("PLAY FINAL" if count==2 else "PLAY SEMIFINAL %d"%(count+1))
-			var button:=find_button(menu,action)
-			need(button!=null,"correct distinct next action %s"%action)
-			need(find_button(menu,"SETTLE EQUIPMENT D4 REGULAR") == null,"no extra payout/settle button")
-			need(find_button(menu,"PLAY EQUIPMENT D4 SEMIFINAL")==null,"no managed semifinal")
-			if button!=null:
-				var previous:=app.observed.size();button.pressed.emit()
-				need(app.observed.size()==previous+1 and app.observed.back()==("close" if count==3 else "cpu"),"correct bound callback")
-		app.installed_dugout_d1_draft.missed_playoff_available=true
-		app.installed_dugout_d1_draft.close_available=false
-		app.ai_runner=Node.new()
+			var cancel:=find_button(menu,"CANCEL CPU GAME")
+			need(cancel!=null and find_button(menu,"PLAY FINAL")==null,"busy cancel only")
+			if cancel!=null:cancel.pressed.emit();need(app.observed.back()=="cancel","actual cancel state")
+			app.ai_runner.free();app.ai_runner=null
+	need(not Store.start_installed_dugout_d1_cpu(app) and Store.complete_installed_equipment_d4_managed(app).is_empty() and Store.complete_installed_equipment_d3_managed(app).is_empty(),"detached UI cannot write or launch native CPU")
+	for titles:Dictionary in [{"equipment:2":true},{"equipment:2":true,"equipment:3":true},{"equipment:2":true,"equipment:3":true,"equipment:4":true}]:
+		app.installed_dugout_d1_draft={"state":"equipment_d3_closed","bytes":app.saved_bytes.duplicate(),"credits":1240,"cash":80,"equipment_d3_rollover_available":true,
+			"equipment_d4_available":Named.equipment_d4_choice_earned(titles),"season_close":{"award":{"total":40,"finish":"missed"}}}
 		menu.render();await get_tree().process_frame
-		var cancel:=find_button(menu,"CANCEL CPU GAME")
-		need(cancel!=null and find_button(menu,"PLAY FINAL")==null,"busy cancel only")
-		if cancel!=null:cancel.pressed.emit();need(app.observed.back()=="cancel","actual cancel state")
-		app.ai_runner.free();app.ai_runner=null
-	need(not Store.start_installed_dugout_d1_cpu(app) and Store.complete_installed_equipment_d4_managed(app).is_empty(),"detached UI cannot write or launch native CPU")
+		need((find_button(menu,"DRAFT EQUIPMENT D4")!=null)==titles.has("equipment:3"),"prior D4 choice retained, no new unlock from a miss")
+		need(find_button(menu,"DRAFT NEXT EQUIPMENT D3 SEASON")!=null,"same-tier retry always offered")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")
