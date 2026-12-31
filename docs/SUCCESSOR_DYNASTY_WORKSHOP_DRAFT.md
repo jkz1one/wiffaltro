@@ -379,3 +379,17 @@ compact-paid property and bound native boundary: eight actual cases,
 including fair/foul water, pre-earned result, terminal HR, physical
 ricochet and two no-contact scenery flights, 50 checks, no games.
 No new collision logic, installed owner authority or rendered proof.
+
+
+Furnishing integration checkpoint: exact v6-copy order accepts only
+ST-002/007, v7 application preserves other purchased fields and future
+property expansion preserves both live and scenery sockets. Actual
+compact runtime consumes the exact paid fixture scoped ledger once;
+altered prefix, away and stale/unbound writes refused. The actual
+closed menu presents the native 205-Credit beach-ball quote and
+distinct field/scenery storage/placement controls. Native purchase
+review and Cancel retained the revision. The original eight moving
+ball/shell/water/scenery flights passed again on the guarded fixture
+(50 checks). Exact first quote batch parity and previous v6 ledger,
+snapshot and quote parity passed. No actual eligible installed Career
+purchase/reopen, paid next-season game or new rendered proof.

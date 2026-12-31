@@ -73,6 +73,9 @@ func run()->void:
 	if not must(Purchase.furnishing_quote(locked,{},{},{},[],"ST-002").is_empty() and Purchase.furnishing_quote(owner,{},{},{},[],"ST-006").is_empty(),"earned gate and unrelated pool refused"):return
 	# First furnishing quote needs its actual authored price, not a pole.
 	var first:=Purchase.furnishing_quote(owner,{},{},{},[],"ST-002")
+	var batch:=Purchase.furnishing_quotes(owner,{},{},{},[],["ST-002","ST-007","ST-004","LAND:expanded"])
+	for item:String in ["ST-002","ST-007","ST-004","LAND:expanded"]:
+		if not must(ClubCareer.same(batch.get(item,{}),Purchase.furnishing_quote(owner,{},{},{},[],item)),"native batch quote parity "+item):return
 	if not must(first.get("price")==205 and first.get("version")==6,"actual first beach-ball quote"):return
 	var land:=Purchase.furnishing_quote(owner,{},{},{},[],"LAND:expanded")
 	var orders:Array=[Purchase.issue_furnishing_order(owner,{},{},{},[],land)]
@@ -89,6 +92,11 @@ func run()->void:
 			if not must(not paid.is_empty(),"native exact furnishing order"):return
 			orders.append(paid);copies[item].append(paid.copy);total+=paid.price
 			if not must(Purchase.issue_furnishing_order(owner,{},{},{},orders,offer).is_empty(),"stale confirmation refused"):return
+	if not must(Store._earned_dynasty_workshop_yard_orders_shape(orders,owner.ordinal),"exact v6 furnishing copy and property receipt shape"):return
+	var wrong:=orders.duplicate(true);wrong[1].version=5
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape(wrong,owner.ordinal),"furnishing disguised as live ground refused"):return
+	wrong=orders.duplicate(true);wrong[1].item="ST-006"
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape(wrong,owner.ordinal),"unadmitted pool wire refused"):return
 	var ledger:=Purchase.furnishing_order_ledger(owner,{},{},{},orders)
 	if not must(ledger!=null and total==1330 and ledger.balance()==base.balance()-1930 and Purchase.live_ground_order_ledger(owner,{},{},{},orders)==null,"exact combined property/furnishings debit and older reader refusal"):return
 	var rows:Array=[
@@ -99,6 +107,7 @@ func run()->void:
 	var record:=Apply.furnishing_placement(owner,{},{},{},{},applied,orders,[],[],[],[],rows,"expanded")
 	var snapshot:=Apply.restore_furnishing_placement(owner,{},{},{},{},applied,orders,record)
 	if not must(record.get("version")==7 and StadiumLayoutSnapshot.valid(snapshot) and snapshot.tier=="expanded","native exact dual-mode furnishing layout"):return
+	if not must(Apply._yard_home_shape(snapshot) and Store._earned_dynasty_workshop_yard_placement_shape({"count":orders.size(),"placement":record},owner.ordinal),"exact compact furnishing home shape"):return
 	var checked:=StadiumHomeLayout.validate(snapshot.layout,StadiumLayoutSnapshot.ownership(snapshot),"expanded")
 	if not must(checked.ok and checked.live_units==4 and checked.live_furnishing_placements.size()==4,"actual native four live units; scenery adds zero"):return
 	var invalid:=rows.duplicate(true);invalid[3].copy=invalid[0].copy
@@ -109,8 +118,28 @@ func run()->void:
 	var moved_record:=Apply.furnishing_placement(owner,{},{},{},{},applied,orders,[],[],[],[],moved,"expanded")
 	var moved_home:=Apply.restore_furnishing_placement(owner,{},{},{},{},applied,orders,moved_record)
 	if not must(StadiumLayoutSnapshot.valid(moved_home),"same live copy can be switched to scenery at native site"):return
+	var later:=_owner(proof,30);later.workshop_chair_purchase=owner.workshop_chair_purchase.duplicate(true);later.workshop_applied=applied.duplicate(true)
+	var next_land:=Purchase.furnishing_quote(later,{},{},{},orders,"LAND:club")
+	if not must(next_land.get("price")==1600,"native property quote after furnishings"):return
+	var expanded_orders:=orders.duplicate(true);expanded_orders.append(Purchase.issue_furnishing_order(later,{},{},{},expanded_orders,next_land))
+	var automatic:=Store._yard_land_application(later,{},{},{},{},applied,expanded_orders,{"count":orders.size(),"placement":record},"club")
+	if not must(automatic.get("placement",{}).get("version")==7 and ClubCareer.same(automatic.placement.live_furnishings,rows) and automatic.placement.tier=="club","atomic expansion preserves all furnishings"):return
+	var season:=SeasonState.new();season.season_seed=7741;season.home_property=snapshot
+	var fixture:=Apply.fixture(season,{"id":3,"away":1,"home":0,"neutral":false})
+	var bound_ledger:=Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,orders,record,snapshot,fixture)
+	var altered:=orders.duplicate(true);altered[1].price+=1
+	if not must(bound_ledger!=null and StadiumLayoutSnapshot.matches(fixture,bound_ledger) and Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,altered,record,snapshot,fixture)==null,"exact paid furnishing fixture and altered prefix refusal"):return
+	var state:=MatchLabSupport.create_match(PitchBatLab.DEBUG_PLAYER_ID,"Visiting Rivets","Home Club");state.stadium=fixture
+	var scope_app:=App.new();scope_app.season=season;scope_app._fixture_id=3;scope_app.saved_bytes="CONTROLLED-FURNISHING-QA".to_utf8_buffer()
+	var scope:Dictionary={"app":weakref(scope_app),"bytes":scope_app.saved_bytes.duplicate(),"season":season,"state":state,"fixture":3,"ledger":bound_ledger}
+	Store._installed_dynasty_yard_opening=scope.duplicate()
+	if not must(scope_app._mounted_match_ledger(state,false,true)==null and not Store.installed_dynasty_yard_opening_pending(),"away scope refuses furnishings"):return
+	Store._installed_dynasty_yard_opening=scope.duplicate()
+	var mounted:=scope_app._mounted_match_ledger(state,true,true)
+	if not must(mounted==bound_ledger and not Store.installed_dynasty_yard_opening_pending(),"exact furnishing scope consumed once"):return
+	scope_app.season=null;scope_app.free()
 	var checker:Node=load("res://src/tests/stadium_live_furnishing_rebuild_checks_scenario_base.gd").new()
-	add_child(checker);checker._copies=copies;checker._snapshot=snapshot;checker._paid=ledger
+	add_child(checker);checker._copies=copies;checker._snapshot=snapshot;checker._paid=mounted
 	var root:Node3D=checker._world()
 	var property:=StadiumPropertyGeometry.new()
 	if not must(property.build(snapshot.tier,snapshot.layout,StadiumLayoutSnapshot.ownership(snapshot)),"complete native property"):return
@@ -125,7 +154,56 @@ func run()->void:
 	await checker._scenery_flights(root,boundary,property)
 	if not must(checker._failures==0 and checker._contact_cases.size()>=8,"native scenery no-collision proof"):return
 	if not must(property.props_intact() and boundary.intact(),"native property intact after bounded flights"):return
-	print("WORKSHOP_FURNISHINGS_DETACHED_PASS furnishing_debit=1330 property=600 live_and_scenery=true contacts=",checker._contact_cases.size()," checks=",checker._checks," installed_write=false")
+	if not await _menu(owner,base,orders,rows,first):return
+	print("WORKSHOP_FURNISHINGS_WRITER_MENU_PASS furnishing_debit=1330 property=600 live_and_scenery=true contacts=",checker._contact_cases.size()," checks=",checker._checks," wire=true exact_review=true unbound_writes_refused=true installed_write=false")
 	checker.queue_free();await get_tree().process_frame
 	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no installed slot"):return
 	get_tree().quit(0)
+
+func _button(app: Node,label: String)->Button:
+	for node: Node in app.find_children("*","Button",true,false):
+		if node.text==label and node.is_visible_in_tree() and not node.disabled and not node.is_queued_for_deletion():return node
+	return null
+
+
+func _menu(owner: TestOwner,base: ClubAssetLedger,orders: Array,rows: Array,offer: Dictionary)->bool:
+	OS.set_environment("WIFFALTRO_DYNASTY_ENGINEERING","1")
+	var app:=App.new();add_child(app);await get_tree().process_frame
+	var revision:PackedByteArray="synthetic-furnishing-menu-only".to_utf8_buffer()
+	var view:Dictionary={"bytes":revision,"state":"dynasty_regular_done","ordinal":16,"picks":[],
+		"round":10,"postseason":"champion","dynasty_closed":true,"credits":base.balance(),"cash":0,
+		"completion":{"total":195},"workshop":{"balance":base.balance(),"owned":true,
+		"applied":true,"can_apply":false,"can_draft":false,"drafted":true,"yard_editable":true,
+		"yard_property_tier":"backyard","yard_furnishing_quotes":{"ST-002":offer},"yard_orders":[],
+		"yard_lights":[],"yard_strings":[],"yard_landscape":[],"yard_plants":[],"yard_furnishings":[],"yard_flag_site":"","modern_flag":false}}
+	app._open_installed_dugout_d1(view);app.show_season();await get_tree().process_frame
+	var label:String="BUY STRIPED BEACH BALL · 205 CLUB CREDITS"
+	var button:=_button(app,label)
+	if not must(button!=null and _button(app,"PLACE STRIPED BEACH BALL · NEAR RIGHT FIELD")==null,"actual native offer; no unowned place"):return false
+	app.request_installed_garden("stale".to_utf8_buffer(),"ST-002")
+	app.request_installed_garden(revision,"ST-006")
+	if not must(app._lifecycle_action.is_empty(),"invalid and stale quotes refused"):return false
+	var old_text:String=app._lifecycle_dialog.get_ok_button().text
+	button.pressed.emit();await get_tree().process_frame
+	if not must(app._lifecycle_dialog.visible and app._lifecycle_action=="installed_workshop_garden" and "205 Club Credits" in app._lifecycle_dialog.dialog_text and "storage" in app._lifecycle_dialog.dialog_text,"exact native confirmation"):return false
+	app._lifecycle_dialog.canceled.emit();await get_tree().process_frame
+	if not must(app._lifecycle_action.is_empty() and not app._lifecycle_dialog.visible and app._lifecycle_dialog.get_ok_button().text==old_text and app.saved_bytes==revision,"cancel exact revision"):return false
+	button=_button(app,label)
+	if not must(button!=null,"review again"):return false
+	button.pressed.emit();await get_tree().process_frame
+	app._lifecycle_dialog.confirmed.emit();await get_tree().process_frame
+	if not must("not purchased" in app.notice and app.saved_bytes==revision and not FileAccess.file_exists(Store.INSTALLED_PATH),"unbound confirmed purchase refused"):return false
+	view.workshop.yard_property_tier="expanded";view.workshop.yard_orders=orders.duplicate(true);view.workshop.yard_furnishings=rows.duplicate(true)
+	var ledger:=Purchase.furnishing_order_ledger(owner,{},{},{},orders)
+	view.workshop.yard_furnishing_quotes={"ST-002":Purchase.furnishing_quote(owner,{},{},{},orders,"ST-002")}
+	view.workshop.balance=ledger.balance();view.credits=ledger.balance()
+	app._open_installed_dugout_d1(view);app.show_season();await get_tree().process_frame
+	var stored:=_button(app,"STORE STRIPED BEACH BALL · DEEP RIGHT FIELD")
+	if not must(stored!=null and _button(app,"STORE STRIPED BEACH BALL · LEFT SCENERY 1")!=null and _button(app,"STORE WOOD-SIDED HOT TUB · LARGE RIGHT SCENERY")!=null and _button(app,"PLACE STRIPED BEACH BALL · NEAR RIGHT FIELD")==null,"live/scenery storage controls and no extra spare"):return false
+	app.choose_installed_furnishing_site(revision,"ST-002","OL-L")
+	app.choose_installed_furnishing_site("stale".to_utf8_buffer(),"ST-002","YS-L1")
+	if not must(app.saved_bytes==revision and app._lifecycle_action.is_empty(),"wrong site and stale selection refused"):return false
+	stored.pressed.emit();await get_tree().process_frame
+	if not must("layout is unchanged" in app.notice and app.saved_bytes==revision and app.installed_dugout_d1_draft.workshop.yard_furnishings==rows and not FileAccess.file_exists(Store.INSTALLED_PATH),"unbound store preserves both roles"):return false
+	app.queue_free();await get_tree().process_frame
+	return true

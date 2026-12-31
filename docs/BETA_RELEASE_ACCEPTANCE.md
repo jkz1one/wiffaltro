@@ -109,7 +109,9 @@ proof and its actual current two-season integration above.
   Expanded/Club/Mogul property stages and native pond/rock-garden gates;
   this remains pending genuine earned owner acceptance. Six live ground
   obstacles now have controlled native contact, route, and settlement
-  tests plus compact quote, purchase and placement controls. The full 112-item
+  tests plus compact quote, purchase and placement controls. Beach ball
+  and hot tub have distinct native live/scenery placement with controlled
+  shell/water/foul/scenery physical proof and exact menu checks. The full 112-item
   authored register and Studio cost browser do not establish all-family
   placement/purchase in the installed Career. Those additional native
   layout, purchase and carry integrations remain in scope, not stripped
@@ -740,3 +742,15 @@ ZIP 65,430,836 bytes SHA256
 `f8c1a5f1882c8573ecdf09fc7815478c4269a019fbd69f6708cfe005462b4733`.
 No transfer, notarization, physical owner play or genuine later-Career
 land purchase. Delivered app unchanged.
+
+## December 31 live obstacle package verification
+
+Native Intel 52933503573 (job 163881840335, exact `9693018`) passed
+universal native infrastructure, bridge, full pack audit, local
+ad-hoc 8-file QA ZIP and extracted real LaunchServices owner boot with
+higher Doubleheader enabled. PCK SHA256
+`f5a565c8a293f1529ab1db8abed50a0515fa1bb0e4921fa77a7ec4a9989c293a`,
+ZIP 65,432,008 bytes SHA256
+`a20fe8dafca819f0b254c50d9bebc06c571c3042a707c4648edc38909c8d2165`.
+No artifact transferred; no production notarization, physical owner play,
+or evidence of actual later earned obstacle purchase and reopening.

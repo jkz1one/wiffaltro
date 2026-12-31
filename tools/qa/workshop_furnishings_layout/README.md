@@ -17,4 +17,10 @@ render-only phases. Eight true physical flight cases (beach ricochet,
 shell contact, fair/foul water, pre-earned triple, terminal HR, and
 both scenery pass-through), 50 checks, no full games. No altered
 physics or settlement, no installed slot write, no new visual claim.
-Writer/reader/runtime and menu integration remain to be connected.
+Compact reader, exact writer, paid-prefix runtime scope and player menu
+now connected. Actual 205-Credit beach-ball review, Cancel/stale and
+unbound purchase/placement refusal, dual-mode owned controls, automatic
+property expansion preserving selected furnishings passed. Eight native
+physical flights again used the guarded paid fixture; legacy v6 ledger,
+layout and quote parity passed. No genuine earned installed purchase,
+paid game, cold resume, or native visual sign-off.
