@@ -3489,6 +3489,8 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 						else:
 							var gate: Dictionary=StadiumCatalog.LAND[target]
 							_note("%s requires %d completed seasons, %d wins and %d Club Credits."%[StadiumLand.NAMES[target],int(gate.seasons),int(gate.wins),int(gate.price)])
+					if workshop.get("yard_editable",false):
+						_fixed_park_controls(workshop,draft.bytes)
 				elif category in ["garden","obstacles"]:
 					var prop_rows: Array=workshop.get("yard_landscape",[])+workshop.get("yard_plants",[])+workshop.get("yard_scenery",[])
 					var groups: Array=[{"title":"GARDEN","quotes":"yard_garden_quotes","items":GardenPurchase.GARDEN_ITEMS+GardenPurchase.EXPANDED_GARDEN_ITEMS},
@@ -4581,6 +4583,49 @@ func _bound_button(parent: Node,text: String,action: Callable) -> Button:
 	if app.starter_player():_decorate_action(button,text)
 	return button
 const EarnedUnlocks = preload("res://src/gameplay/season/league_unlocks.gd")
+func _fixed_park_controls(workshop: Dictionary,expected: PackedByteArray) -> void:
+	var catalog: Script=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+	_label(_body,"PARK STRUCTURES",18)
+	_note("Build seating and landmarks outside live play. They do not change the ball or use obstacle units.")
+	var placed: Array=workshop.get("yard_fixed_park",[])
+	var tier: String=workshop.get("yard_property_tier","backyard")
+	for item: String in GardenPurchase.FIXED_PARK_ITEMS:
+		var name: String=StadiumFieldLabels.item_name(item)
+		var minimum: String=catalog.fixed_park_minimum_tier(item)
+		var quote: Dictionary=workshop.get("yard_park_quotes",{}).get(item,{})
+		var owned: Array=workshop.get("yard_orders",[]).filter(func(order: Dictionary)->bool:return order.item==item)
+		var card:=SeasonPlayerCard.panel(_body)
+		_label(card,name,18)
+		_label(card,"Placement requires "+str(StadiumLand.NAMES.get(minimum,minimum))+". Daylight games only.",14)
+		if not quote.is_empty():
+			_bound_button(card,"BUY · %d CLUB CREDITS"%int(quote.price),Callable(app,"request_installed_garden").bind(expected.duplicate(),item))
+		elif owned.is_empty():
+			var gate: Dictionary=StadiumCatalog.item(item).requires
+			_label(card,"Unlock after %d seasons and %d wins."%[int(gate.get("seasons",0)),int(gate.get("wins",0))],14)
+		for i:int in range(owned.size()):
+			var copy:String=owned[i].copy
+			var current:Array=placed.filter(func(row:Dictionary)->bool:return row.copy==copy)
+			var choice:=OptionButton.new()
+			choice.add_item("In storage")
+			choice.set_item_metadata(0,"")
+			choice.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+			card.add_child(choice)
+			if StadiumLand.TIERS.find(tier)>=StadiumLand.TIERS.find(minimum):
+				for site:String in catalog.fixed_park_sites(item):
+					if placed.any(func(row:Dictionary)->bool:return row.site==site and row.copy!=copy):continue
+					var label:String={"TREEHOUSE-A":"Treehouse clearing","LANDMARK-A":"Outfield monument plaza","ODDITY-PLAZA":"Entrance plaza","BOX-L":"Left box seats","BOX-R":"Right box seats","OF-BLEACHER-A":"Outfield stand","SEAT-PAD-1":"Seat 1","SEAT-PAD-2":"Seat 2","SEAT-PAD-3":"Seat 3","SEAT-PAD-4":"Seat 4"}.get(site,site)
+					choice.add_item(label)
+					choice.set_item_metadata(choice.item_count-1,site)
+					if not current.is_empty() and current[0].site==site:choice.select(choice.item_count-1)
+			var action:String="APPLY LOCATION"
+			if owned.size()>1:action+=" · COPY %d"%(i+1)
+			var button:=_bound_button(card,action,func()->void:
+				if is_instance_valid(choice) and choice.selected>=0:
+					app.call("choose_installed_fixed_park_site",expected,copy,item,str(choice.get_item_metadata(choice.selected))))
+			button.set_meta("yard_fixed_park_copy",copy)
+			button.disabled=choice.item_count<=1 and current.is_empty()
+
+
 func _car_workshop_controls(workshop: Dictionary,expected: PackedByteArray) -> void:
 	_label(_body,"SALVAGE CAR",18)
 	var offer: Dictionary=workshop.get("yard_park_quotes",{}).get("ST-005",{})

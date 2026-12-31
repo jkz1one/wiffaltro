@@ -462,3 +462,12 @@ separate treehouse passed native geometry, exact fixture and six
 decorative callback/forged-live-report controls; overlap refused.
 Stat-gated items require genuine stats and are excluded for now.
 Installed controls and actual earned play are not claimed.
+
+The six fixed park structures now appear in the guarded Property
+category: native purchase quotes, responsive card layout, per-copy
+location/storage controls with native property tier and safe-site
+validation. Controlled native expanded-to-Club carry preserved
+the exact treehouse. Exact six owned-copy controls, repeat treehouse
+quote/Cancel and unbound refusal passed; earlier v9 car regression
+and extended navigation/preview local proof passed. Mac focused
+rendered qualification pending; no actual earned installed write.

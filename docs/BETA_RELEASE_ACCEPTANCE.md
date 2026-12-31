@@ -856,3 +856,14 @@ wrong-item refusal, native fixture ledger, cold record and six
 decorative-contact/forged-scoring-report controls. Earlier v9
 car purchase/menu/carry regression passed. Installed purchase/
 placement controls still pending; stat-gated assets remain separate.
+
+Fixed park v10 guarded Career purchase and placement are connected.
+The property panel uses existing card styling, authored tier gate,
+exact native quotes, owned-copy site selection and storage. A
+controlled actual Expanded-to-Club purchase carried the exact
+treehouse placement; the six native owner-copy controls, 170-Credit
+repeat quote review/Cancel, and unbound site write refusal passed.
+Earlier car v9 guarded menu/carry passed again. The native focused
+Workshop UI driver now includes the fixed-property card at both
+window sizes (local menu passed; actual Mac rendering pending).
+No earned installed purchase or next-season paid game claimed.

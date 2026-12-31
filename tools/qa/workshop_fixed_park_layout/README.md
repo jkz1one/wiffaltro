@@ -24,3 +24,11 @@ and forged scoring-report refusal. These models retain their
 authored after-terminal scenery bodies; this is not a pass-through
 or played-game claim. Earlier v9 car/menu/carry regression passed.
 No installed Career slot or player data was used.
+
+The --integrated mode verifies installed v7 receipt grammar (wrong
+version refused), an actual native Expanded treehouse and
+1600-Credit Club property advance retaining exact v10 rows, and
+the actual closed Property menu's six owned choices, selected
+native seat socket, 170-Credit treehouse repeat review/Cancel,
+and unbound exact-location write refusal. No installed state
+is injected. Earlier guarded car v9 regression passed.

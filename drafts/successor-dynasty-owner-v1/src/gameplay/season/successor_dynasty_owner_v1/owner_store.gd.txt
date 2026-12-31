@@ -9118,7 +9118,7 @@ static func _earned_dynasty_workshop_yard_application(close: Dictionary,seed: in
 	if carrier==null: return {}
 	carrier.workshop_chair_purchase=chair
 	carrier.workshop_applied=base
-	var checked:=Owner.WorkshopApply.restore_park_placement(carrier,extra,sign,flag,legacy,
+	var checked:=Owner.WorkshopApply.restore_fixed_park_placement(carrier,extra,sign,flag,legacy,
 		base,orders.slice(0,int(record.count)),record.placement)
 	if checked.is_empty(): return {}
 	var result:=base.duplicate(true)
@@ -10056,6 +10056,7 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 				"yard_furnishing_quotes":furnishing_quotes,"yard_furnishings":yard_layout.get("live_furnishings",[]),
 				"yard_scenery":yard_layout.get("yard_scenery",[]),
 				"yard_park_quotes":park_quotes,"yard_cars":yard_layout.get("salvage_cars",[]),"yard_stored_foundation":yard_layout.get("stored_foundation",[]),
+				"yard_fixed_park":yard_layout.get("fixed_park",[]),
 				"yard_editable":DYNASTY_WORKSHOP_YARD_ENABLED and applied and owner.ordinal<ClubCareer.MAX_RUNS,
 				"modern_flag":not modern_flag.is_empty(),"flag_owned":not flag_receipt.is_empty() or not modern_flag.is_empty(),"flag_quote":flag_quote,"flag_site":placed_flag.get("site",""),
 				"can_place_flag":not flag_receipt.is_empty() and applied and placed_flag.is_empty() and owner.ordinal<ClubCareer.MAX_RUNS,
@@ -24553,7 +24554,12 @@ static func _yard_land_application(carrier,extra: Dictionary,sign: Dictionary,fl
 		base: Dictionary,orders: Array,old: Dictionary,tier: String)->Dictionary:
 	var layout: Dictionary=old.get("placement",{})
 	var place: Dictionary
-	if layout.get("version")==9 or orders.any(func(order: Dictionary)->bool:return Owner.WorkshopPurchase.PARK_ITEMS.has(order.item)):
+	if layout.get("version")==10 or orders.any(func(order: Dictionary)->bool:return Owner.WorkshopPurchase.FIXED_PARK_ITEMS.has(order.item)):
+		place=Owner.WorkshopApply.fixed_park_placement(carrier,extra,sign,flag,legacy,base,orders,
+			layout.get("lights",[]),layout.get("string_lights",[]),layout.get("landscape",[]),layout.get("props",[]),
+			layout.get("live_furnishings",[]),layout.get("yard_scenery",[]),layout.get("salvage_cars",[]),
+			layout.get("stored_foundation",[]),layout.get("fixed_park",[]),tier,layout.get("modern_flag_site",""))
+	elif layout.get("version")==9 or orders.any(func(order: Dictionary)->bool:return Owner.WorkshopPurchase.PARK_ITEMS.has(order.item)):
 		place=Owner.WorkshopApply.park_placement(carrier,extra,sign,flag,legacy,base,orders,
 			layout.get("lights",[]),layout.get("string_lights",[]),layout.get("landscape",[]),layout.get("props",[]),
 			layout.get("live_furnishings",[]),layout.get("yard_scenery",[]),layout.get("salvage_cars",[]),
@@ -24635,7 +24641,7 @@ static func buy_installed_earned_dynasty_yard_pole(app: Variant,confirmed: Dicti
 
 # Placement is a single exact revision update, not a purchase. Only the
 # current owned/stored copies are visible to the native reducer.
-static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_flag_site: String="",legacy_site: String="",spans: Variant=null,landscape: Variant=null,plants: Variant=null,furnishings: Variant=null,scenery: Variant=null,cars: Variant=null,stored_foundation: Variant=null) -> Dictionary:
+static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_flag_site: String="",legacy_site: String="",spans: Variant=null,landscape: Variant=null,plants: Variant=null,furnishings: Variant=null,scenery: Variant=null,cars: Variant=null,stored_foundation: Variant=null,fixed_park: Variant=null) -> Dictionary:
 	if not DYNASTY_WORKSHOP_YARD_ENABLED or saving or _ticket!=null: return {}
 	var source:=_earned_dynasty_later_source(app)
 	if source.is_empty() or not app._busy: return {}
@@ -24673,7 +24679,11 @@ static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_
 	var old_stored: Array=before.get("placement",{}).get("stored_foundation",[])
 	if cars==null:cars=old_cars
 	if stored_foundation==null:stored_foundation=old_stored
-	if not spans is Array or not landscape is Array or not plants is Array or not furnishings is Array or not scenery is Array or not cars is Array or not stored_foundation is Array: return {}
+	var old_fixed: Array=before.get("placement",{}).get("fixed_park",[])
+	if fixed_park==null:fixed_park=old_fixed
+	if not spans is Array or not landscape is Array or not plants is Array or not furnishings is Array or not scenery is Array or not cars is Array or not stored_foundation is Array or not fixed_park is Array: return {}
+	var has_fixed_orders: bool=orders.any(func(order: Dictionary)->bool:return Owner.WorkshopPurchase.FIXED_PARK_ITEMS.has(order.item))
+	if not has_fixed_orders and not fixed_park.is_empty():return {}
 	var has_park_orders: bool=orders.any(func(order: Dictionary)->bool:return Owner.WorkshopPurchase.PARK_ITEMS.has(order.item))
 	if not has_park_orders and (not cars.is_empty() or not stored_foundation.is_empty()):return {}
 	var has_furnishing_orders: bool=orders.any(func(order: Dictionary)->bool:return Owner.WorkshopPurchase.FURNISHING_ITEMS.has(order.item))
@@ -24686,10 +24696,12 @@ static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_
 	var has_span_orders: bool=orders.any(func(order: Dictionary)->bool: return order.item==Owner.WorkshopPurchase.STRING_SPAN_ITEM)
 	if not has_span_orders and not spans.is_empty(): return {}
 	if not before.is_empty() and Codec.same(rows,before.placement.lights) \
-			and Codec.same(spans,old_spans) and Codec.same(landscape,old_landscape) and Codec.same(plants,old_plants) and Codec.same(furnishings,old_furnishings) and Codec.same(scenery,old_scenery) and Codec.same(cars,old_cars) and Codec.same(stored_foundation,old_stored) \
+			and Codec.same(spans,old_spans) and Codec.same(landscape,old_landscape) and Codec.same(plants,old_plants) and Codec.same(furnishings,old_furnishings) and Codec.same(scenery,old_scenery) and Codec.same(cars,old_cars) and Codec.same(stored_foundation,old_stored) and Codec.same(fixed_park,old_fixed) \
 			and modern_flag_site==before.placement.get("modern_flag_site","") and legacy_site.is_empty(): return {}
 	var place: Dictionary
-	if has_park_orders:
+	if has_fixed_orders:
+		place=Owner.WorkshopApply.fixed_park_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,spans,landscape,plants,furnishings,scenery,cars,stored_foundation,fixed_park,property_tier,modern_flag_site)
+	elif has_park_orders:
 		place=Owner.WorkshopApply.park_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,spans,landscape,plants,furnishings,scenery,cars,stored_foundation,property_tier,modern_flag_site)
 	elif before.get("placement",{}).get("version")==8 or not scenery.is_empty():
 		place=Owner.WorkshopApply.scenery_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,spans,landscape,plants,furnishings,scenery,property_tier,modern_flag_site)

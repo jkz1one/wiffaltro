@@ -32,3 +32,9 @@ and Career bytes. Native mode now requires six frame hashes (including
 two park views) and nonblank preview textures, not merely visible menu
 controls. This is controlled geometry/rendering, not an earned Career
 save or game. Local and native extension passed (52939321867/job 163901258841; six actual frames, including nonblank park textures at both sizes).
+
+The extended native driver now checks the actual fixed-property
+treehouse card and selected native location at both sizes, in
+addition to the existing six Workshop frames. Eight native frame
+hashes and the fixed_property marker are required. Local actual
+menu/navigation pass; Mac rendering still pending.
