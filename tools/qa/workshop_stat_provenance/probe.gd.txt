@@ -25,6 +25,19 @@ func _proof() -> Dictionary:
 	return ClubSeasonRecord.capture(season)
 
 
+
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_applied: Dictionary={}
+	var workshop_draft: Dictionary={}
+
 const History=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_close_history.gd")
 const Life=preload("res://src/gameplay/season/successor_dynasty_owner_v1/lifecycle.gd")
 
@@ -34,7 +47,7 @@ func must(ok:bool,label:String)->bool:
 		get_tree().quit(1)
 	return ok
 
-func _synthetic_image(proof:Dictionary)->Dictionary:
+func _synthetic_image(proof:Dictionary,rich:bool=false)->Dictionary:
 	var teams:Array=proof.draws.map(func(draw:float)->Dictionary:return {"draw":draw})
 	var ids:Array=SeasonPlayerCatalog.ROWS.keys();ids.sort()
 	var own:Array=ids.slice(0,4)
@@ -45,6 +58,10 @@ func _synthetic_image(proof:Dictionary)->Dictionary:
 	performance.complete(StringName(own[1]),StringName(other[0]),"single",0)
 	performance.complete(StringName(other[1]),StringName(own[2]),"strikeout",0)
 	performance.complete(StringName(other[2]),StringName(own[2]),"strikeout",0)
+	if rich:
+		performance.complete(StringName(own[1]),StringName(other[0]),"hr",1)
+		for i:int in range(3):performance.complete(StringName(own[i]),StringName(other[0]),"single",0)
+		for i:int in range(5):performance.complete(StringName(other[i%4]),StringName(own[2]),"strikeout",0)
 	var results:Array=[]
 	var player:Array=[]
 	var detailed:bool=false
@@ -66,6 +83,11 @@ func run()->void:
 	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-stat-provenance-proof/" in OS.get_user_data_dir(),"isolated only"):return
 	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot"):return
 	var proof:=_proof()
+	if "--receipts" in OS.get_cmdline_user_args():
+		if not _receipt_fixture(proof):return
+		print("WORKSHOP_STAT_RECEIPT_PASS synthetic_event_fixture=true native_gates=true four_stat_assets=true exact_prefix=true legacy_quote_parity=true installed_write=false")
+		get_tree().quit(0)
+		return
 	var image:=_synthetic_image(proof)
 	var close:=_row(proof,image,1)
 	var row:=History.stat_row_from_image(image,close)
@@ -99,3 +121,53 @@ func run()->void:
 	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot or purchase"):return
 	print("WORKSHOP_STAT_PROVENANCE_PASS synthetic_event_fixture=true exact_source=true known_only=true cold=true unknown_preserved=true installed_write=false")
 	get_tree().quit(0)
+
+func _receipt_fixture(proof:Dictionary)->bool:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var stats:Array=[]
+	var cash:int=0
+	for ordinal:int in range(1,41):
+		var image:=_synthetic_image(proof,true);image.fixture_ordinal=ordinal
+		var close:=_row(proof,image,ordinal)
+		var stat:=History.stat_row_from_image(image,close)
+		if not must(stat.get("metrics",{})=={"hits":6,"homers":2,"strikeouts":7},"native synthetic event counts "+str(ordinal)):return false
+		owner.workshop_close_history.rows.append(close);stats.append(stat);cash+=int(close.receipt.total)
+		owner.ordinal=ordinal;owner.last_close={"session_sha256":close.source}
+		owner.ledger={"closed":ordinal,"completed":ordinal,"currency":cash,"titles":{"dynasty":true}}
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	var base:=Purchase.placement_ledger(owner)
+	if not must(base!=null and History.stat_prefix_valid(stats,owner.workshop_close_history,40),"exact synthetic authorized prefix lower bound"):return false
+	var native_basis:=Purchase._basis_with_stats(owner.workshop_close_history,40,stats)
+	var metrics:=StadiumCareerProgress.metrics(native_basis.progress,40)
+	if not must(metrics.get("homers")==80 and metrics.get("strikeouts")==280 and metrics.get("hits")==240,"native aggregate actual observed fixture event totals"):return false
+	var absent:=Purchase.park_quotes(owner,{},{},{},[],Purchase.STAT_PARK_ITEMS)
+	if not must(absent.is_empty(),"no stat entitlement without stat context"):return false
+	var unknown:=stats.duplicate(true)
+	for row:Dictionary in unknown:row.metrics={};row.known_games=0
+	if not must(Purchase.park_quotes(owner,{},{},{},[],Purchase.STAT_PARK_ITEMS,unknown).is_empty(),"unknown cannot unlock"):return false
+	var bad:=stats.duplicate(true);bad[0].source="0".repeat(64)
+	if not must(Purchase.park_quotes(owner,{},{},{},[],Purchase.STAT_PARK_ITEMS,bad).is_empty(),"wrong prefix source denied"):return false
+	var old:=Purchase.park_quote(owner,{},{},{},[],"ST-005")
+	if not must(ClubCareer.same(old,Purchase.park_quote(owner,{},{},{},[],"ST-005",stats)),"legacy exact car receipt parity"):return false
+	var orders:Array=[]
+	var prices:Dictionary={"ST-047":1140,"ST-049":820,"ST-060":970,"ST-061":970}
+	for item:String in Purchase.STAT_PARK_ITEMS:
+		var quote:=Purchase.park_quote(owner,{},{},{},orders,item,stats)
+		if not must(quote.get("version")==8 and quote.get("price")==prices[item] and quote.get("stats_sha256")==native_basis.stats_sha256,"native stat asset quote "+item):return false
+		var paid:=Purchase.issue_park_order(owner,{},{},{},orders,quote,stats)
+		if not must(not paid.is_empty(),"exact stat receipt "+item):return false
+		orders.append(paid)
+	var ledger:=Purchase.park_order_ledger(owner,{},{},{},orders,stats)
+	if not must(ledger!=null and ledger.balance()==base.balance()-3900,"native exact four stat asset debit"):return false
+	if not must(Purchase.park_order_ledger(owner,{},{},{},orders)==null,"legacy score-only replay refuses stat receipts"):return false
+	var tampered:=orders.duplicate(true);tampered[0].stats_sha256="0".repeat(64)
+	if not must(Purchase.park_order_ledger(owner,{},{},{},tampered,stats)==null,"altered stat receipt commitment refused"):return false
+	var changed:=stats.duplicate(true);changed[0].metrics.hits+=1
+	if not must(Purchase.park_order_ledger(owner,{},{},{},orders,changed)==null,"even same-source altered metric refused by committed prefix"):return false
+	var after:=Purchase.park_quote(owner,{},{},{},orders,"LAND:expanded",stats)
+	if not must(after.get("price")==600 and after.get("version")==4,"legacy land purchase carries exact stat receipt history"):return false
+	orders.append(Purchase.issue_park_order(owner,{},{},{},orders,after,stats))
+	var final_ledger:=Purchase.park_order_ledger(owner,{},{},{},orders,stats)
+	if not must(final_ledger!=null and final_ledger.view().land=="expanded" and final_ledger.balance()==ledger.balance()-600,"native land carry retains all paid stat copies"):return false
+	return must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no actual installed slot")

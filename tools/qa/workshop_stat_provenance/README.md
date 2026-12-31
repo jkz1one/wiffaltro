@@ -20,3 +20,14 @@ an expressly fabricated Close score proof, not a played season.
 Exact digest, known-only totals, full-precision cold JSON,
 changed-image/score/roster refusal, ordered source prefix, and unknown
 legacy evidence tests passed. No installed slot or purchase.
+
+The --receipts mode exercises a synthetic 40-Close event fixture:
+six known hits, two home runs and seven strikeouts per witnessed
+game, using native MatchPerformance and exact individual source
+digests. Native progress totals/gates yield four version-8 stat
+asset receipts, exact 3900 total first-copy debit and subsequent
+600-Credit land purchase. Missing/unknown/wrong source and altered
+committed digest/metrics refuse. The earlier car quote is byte
+equivalent without the new stats. This is detached receipt proof,
+not a real title, installed purchase or earned unlock; Store must
+derive the source rows from the independently authenticated archive.

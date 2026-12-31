@@ -877,3 +877,22 @@ hits, home runs and strikeouts contribute. Missing legacy data is
 unknown. Synthetic event-accounting proof, full-precision cold
 round trip, mismatch/unknown/order controls passed. No actual
 owner stat purchase, archive replay integration or unlock claimed.
+
+Native Intel exact 101ef62 parent-qualified Workshop UI run
+52944287111/job 163917899740 passed all eight actual rendered frames,
+including fixed Property card at 1280x720 and 700x393, exact selected
+native treehouse location, earlier park viewport and category checks.
+Fixed-property frame SHA256:
+ebf8a1b4a8592510a8400a3d29173ba20694c4b369c5af53f3d700522a446fb2
+and a825217d9bef955caa39c5ac43033d6e62e73225c92a59fbe7057a798972c03d.
+No installed write, paid game or artifact transfer.
+
+Detached stat receipt v8 uses the native stat-gated purchase catalog
+and exact verified statistic prefix digest, separate from old score-only
+receipt shapes. Controlled synthetic native event history proved four
+stat assets (apple, robot, bullpen, batting cage), native gates and
+3900 total first-copy debit, unknown/missing source refusal, receipt
+commitment rejection, exact earlier car quote parity, and subsequent
+native property upgrade retaining all four purchases. This is not
+authenticated installed career history; Store custody/placement still
+requires wiring and actual proof. No gate has been relaxed.

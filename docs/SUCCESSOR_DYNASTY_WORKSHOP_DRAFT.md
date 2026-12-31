@@ -481,3 +481,12 @@ positively observed hits, home runs and strikeouts. Unknown legacy
 data remains unknown; ordered source prefix remains exact. The
 synthetic native event-accounting/control fixture passed; Store
 archive/purchase authority still to be connected.
+
+Native stat receipt v8 foundation: four stat-gated catalog assets
+(ST-047/049/060/061) require a validated statistic prefix digest,
+with the native progress reducer and exact prior receipt versions
+unchanged. Synthetic native event history exercised all four exact
+first prices, missing/unknown/wrong-source refusal, stale metric/
+digest rejection, exact prior quote and subsequent land carry.
+Installed Store must supply authenticated archive provenance; no
+actual earned unlock or placement has been claimed.
