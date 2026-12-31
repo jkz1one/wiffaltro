@@ -9255,6 +9255,44 @@ static func _first_dynasty_workshop_action(source: Dictionary,expected: PackedBy
 	return result_view
 
 
+# Explicit read-only projection from the exact immutable native source.
+# Call only within an already revision-bound or strict replay path.
+# This helper reads the same exact checked archive members as the
+# existing carried-season route; it is not called on ordinary Continue
+# or on a fabricated menu view. No stats are persisted into old closes.
+static func _earned_dynasty_workshop_stat_rows(source: Dictionary) -> Array:
+	if not source.get("dynasty") is Dictionary or not source.get("dynasty_close") is Dictionary \
+			or not source.get("dynasty_next") is Dictionary or not source.dynasty_next.get("season") is Dictionary \
+			or not source.dynasty_next.get("close") is Dictionary or not source.get("dynasty_compact_history") is Array \
+			or not source.get("dynasty_third") is Dictionary or not source.get("head") is Dictionary:return []
+	var rows: Array=[]
+	var first:=Owner.WorkshopHistory.stat_row_from_close_image(source.dynasty,source.dynasty_close)
+	var second:=Owner.WorkshopHistory.stat_row_from_close_image(source.dynasty_next.season,source.dynasty_next.close)
+	if first.is_empty() or second.is_empty() or first.ordinal!=1 or second.ordinal!=2:return []
+	rows.append(first);rows.append(second)
+	var terminal: Dictionary=source.dynasty_next.close
+	for link: Variant in source.dynasty_compact_history:
+		if not link is Dictionary:return []
+		var archived:=_earned_dynasty_archived_compact(link,source.head)
+		if archived.is_empty():return []
+		var wire:=_earned_dynasty_compact_wire(archived)
+		if not wire.get("season") is Dictionary or not wire.get("close") is Dictionary:return []
+		var stat:=Owner.WorkshopHistory.stat_row_from_close_image(wire.season,wire.close)
+		if stat.is_empty() or stat.ordinal!=rows.size()+1:return []
+		rows.append(stat)
+		terminal=wire.close
+	var current: Dictionary=source.dynasty_third
+	if current.has("close"):
+		if not current.get("season") is Dictionary or not current.close is Dictionary:return []
+		var stat:=Owner.WorkshopHistory.stat_row_from_close_image(current.season,current.close)
+		if stat.is_empty() or stat.ordinal!=rows.size()+1:return []
+		rows.append(stat)
+		terminal=current.close
+	var ordinal: Variant=source.get("dynasty_compact_ordinal")
+	if not Codec.whole(ordinal,3,ClubCareer.MAX_RUNS) or rows.size()!=int(ordinal)-(0 if current.has("close") else 1):return []
+	return rows if Owner.WorkshopHistory.stat_prefix_valid(rows,terminal.get("workshop",{}),rows.size()) else []
+
+
 static func _earned_dynasty_workshop_owner(close: Dictionary,birth_seed: int,season: SeasonState) -> RefCounted:
 	if not _earned_dynasty_close_boundary(season) or close.is_empty(): return null
 	var carrier: RefCounted=Owner._new()

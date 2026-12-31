@@ -31,3 +31,13 @@ committed digest/metrics refuse. The earlier car quote is byte
 equivalent without the new stats. This is detached receipt proof,
 not a real title, installed purchase or earned unlock; Store must
 derive the source rows from the independently authenticated archive.
+
+Paired Close-source checks bind local source, canonical image source,
+exact ordinal, side, Close ID and receipt. Both commitments are
+retained only when different. The --source-projection mode invokes
+the actual new Store projection helper on three synthetic source
+members (no archive file access), verifies order and active exclusion,
+and rejects changed predecessor image or closed prefix. This helper
+uses the existing checked archive member reader for real later
+seasons when called by a verified Store route. No installed path
+or real archive was read by the controlled proof.

@@ -83,6 +83,33 @@ func run()->void:
 	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-stat-provenance-proof/" in OS.get_user_data_dir(),"isolated only"):return
 	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot"):return
 	var proof:=_proof()
+	if "--source-projection" in OS.get_cmdline_user_args():
+		var prev_rows:Array=[]
+		var images:Array=[]
+		var closes:Array=[]
+		for ordinal:int in [1,2,3]:
+			var image:=_synthetic_image(proof);image.fixture_ordinal=ordinal
+			var row:=_row(proof,image,ordinal)
+			prev_rows.append(row)
+			var id:String="dynasty:7741:%d:close"%ordinal
+			var close:Dictionary={"local":{"ordinal":ordinal,"session_sha256":row.source,"reason":"complete","id":id,"receipt":row.receipt},
+				"common":{"last_fold":{"id":id,"side":"dynasty","ordinal":ordinal,"source":row.source,"receipt":row.receipt}},
+				"ledger":{"closed":ordinal},"workshop":{"opening":{"closed":0},"rows":prev_rows.duplicate(true)}}
+			images.append(image);closes.append(close)
+		var source:Dictionary={"head":{},"dynasty":images[0],"dynasty_close":closes[0],
+			"dynasty_next":{"season":images[1],"close":closes[1]},"dynasty_compact_history":[],
+			"dynasty_compact_ordinal":3,"dynasty_third":{"season":images[2],"close":closes[2]}}
+		var rows:=Store._earned_dynasty_workshop_stat_rows(source)
+		if not must(rows.size()==3 and History.stat_prefix_valid(rows,closes[2].workshop,3) and rows[2].metrics.hits==2,"actual Store three-season explicit projection"):return
+		var active:=source.duplicate(true);active.dynasty_third.erase("close")
+		if not must(Store._earned_dynasty_workshop_stat_rows(active).size()==2,"current active season excluded"):return
+		var bad:=source.duplicate(true);bad.dynasty_next.season.fixture_ordinal=9
+		if not must(Store._earned_dynasty_workshop_stat_rows(bad).is_empty(),"changed canonical predecessor refused"):return
+		bad=source.duplicate(true);bad.dynasty_third.close.workshop.rows[1].source="0".repeat(64)
+		if not must(Store._earned_dynasty_workshop_stat_rows(bad).is_empty(),"changed closed-prefix source refused"):return
+		print("WORKSHOP_STAT_SOURCE_PROJECTION_PASS synthetic_three_seasons=true exact_order=true active_excluded=true altered_source_refused=true installed_write=false")
+		get_tree().quit(0)
+		return
 	if "--receipts" in OS.get_cmdline_user_args():
 		if not _receipt_fixture(proof):return
 		print("WORKSHOP_STAT_RECEIPT_PASS synthetic_event_fixture=true native_gates=true four_stat_assets=true exact_prefix=true legacy_quote_parity=true installed_write=false")
@@ -94,6 +121,18 @@ func run()->void:
 	if not must(row.get("metrics",{})=={"homers":1,"hits":2,"strikeouts":2} and row.get("known_games")==1,"only native eight-player event totals observed, unknown games not inflated"):return
 	var history:Dictionary={"opening":{"closed":0},"rows":[close]}
 	if not must(History.stat_prefix_valid([row],history,1),"exact provenance prefix"):return
+	# A verified Close may carry both the local recapture and exact
+	# canonical source digest; synthetic fixture explicitly exercises
+	# this legacy-compatible pairing, not an installed archive.
+	var local_source: String=("synthetic-local-recapture").sha256_text()
+	var paired_row:=close.duplicate(true);paired_row.source=local_source
+	var paired:Dictionary={"local":{"ordinal":1,"session_sha256":local_source,"reason":"complete","id":"dynasty:7741:1:close","receipt":close.receipt},
+		"common":{"last_fold":{"id":"dynasty:7741:1:close","side":"dynasty","ordinal":1,"source":close.source,"receipt":close.receipt}},
+		"ledger":{"closed":1},"workshop":{"opening":{"closed":0},"rows":[paired_row]}}
+	var paired_stats:=History.stat_row_from_close_image(image,paired)
+	if not must(paired_stats.get("source")==local_source and paired_stats.get("image_source")==close.source and ClubCareer.same(paired_stats.get("metrics"),row.metrics) and History.stat_prefix_valid([paired_stats],paired.workshop,1),"exact paired local/canonical Close source"):return
+	var broken:=paired.duplicate(true);broken.common.last_fold.id="wrong"
+	if not must(History.stat_row_from_close_image(image,broken).is_empty(),"unbound alternate digest refused"):return
 	var cold:Dictionary=JSON.parse_string(JSON.stringify(image,"",true,true))
 	if not must(ClubCareer.same(row,History.stat_row_from_image(cold,close)),"cold JSON exact projection"):return
 	var tamper:=image.duplicate(true);tamper.state.player_results[0].away_runs+=1

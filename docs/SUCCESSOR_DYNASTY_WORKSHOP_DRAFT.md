@@ -490,3 +490,12 @@ first prices, missing/unknown/wrong-source refusal, stale metric/
 digest rejection, exact prior quote and subsequent land carry.
 Installed Store must supply authenticated archive provenance; no
 actual earned unlock or placement has been claimed.
+
+Explicit Store stat-source projection now assembles the exact ordered
+Close/image prefix using the existing checked archive member path.
+It accepts paired local/canonical source commitments only from the
+existing Close structure, preserving the original proof and ignoring
+unclosed active-season progress. A controlled three-season source
+projection and altered-image/prefix refusal passed. It is not called
+on ordinary resume and is not yet connected to installed receipt
+admission or purchase authority.

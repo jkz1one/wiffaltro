@@ -123,6 +123,34 @@ static func stat_row_from_image(image: Dictionary,row: Dictionary) -> Dictionary
 	return {"ordinal":int(row.ordinal),"source":row.source,"known_games":known,"metrics":metrics}
 
 
+# The original compact Close can preserve the exact raw canonical
+# image digest in common.last_fold.source even if native recapture
+# rewrites a draw by one ULP. Only an independently replay-verified
+# Close may supply this paired provenance. Never accept an arbitrary
+# caller-supplied alternate digest.
+static func stat_row_from_close_image(image: Dictionary,close: Dictionary) -> Dictionary:
+	if not C.keys(close,["common","local","ledger","workshop"]) or not close.local is Dictionary or not close.common is Dictionary or not close.workshop is Dictionary or not close.ledger is Dictionary:return {}
+	var local: Dictionary=close.local
+	if not C.whole(local.get("ordinal"),1,ClubCareer.MAX_RUNS) or not close.workshop.get("rows") is Array or close.workshop.rows.is_empty():return {}
+	if close.ledger.get("closed")!=local.ordinal:return {}
+	var row: Variant=close.workshop.rows.back()
+	var fold: Variant=close.common.get("last_fold")
+	if not row is Dictionary or not fold is Dictionary or local.ordinal!=row.get("ordinal") \
+			or local.get("session_sha256")!=row.get("source") or local.get("reason")!=row.get("reason") \
+			or not C.same(local.get("receipt"),row.get("receipt")) \
+			or fold.get("side")!="dynasty" or fold.get("ordinal")!=local.ordinal or fold.get("id")!=local.get("id") \
+			or not C.same(fold.get("receipt"),local.get("receipt")) or not _digest(fold.get("source")) \
+			or not Life.digest_matches(fold.source,image):return {}
+	var original: String=row.source
+	var projected_row: Dictionary=row.duplicate(true)
+	projected_row.source=fold.source
+	var result:=stat_row_from_image(image,projected_row)
+	if result.is_empty():return {}
+	if fold.source!=original:result["image_source"]=fold.source
+	result.source=original
+	return result
+
+
 # Validate a complete ordered projection against the existing exact
 # score/Close provenance. Metrics are optional positive observations.
 # This never replaces the authentic Close history or its legacy digest.
@@ -135,10 +163,11 @@ static func stat_prefix_valid(rows: Variant,history: Dictionary,ordinal: int) ->
 	for i:int in range(count):
 		var row: Variant=rows[i]
 		var close: Variant=history.rows[i]
-		if not C.keys(row,["ordinal","source","known_games","metrics"]) or not close is Dictionary \
+		if not row is Dictionary or not C.keys(row,["ordinal","source","known_games","metrics"]+(["image_source"] if row.has("image_source") else [])) or not close is Dictionary \
 				or not C.whole(row.ordinal,int(opening.closed)+i+1,int(opening.closed)+i+1) \
 				or row.ordinal!=close.get("ordinal") or not _digest(row.source) or row.source!=close.get("source") \
 				or not C.whole(row.known_games,0,12) or not row.metrics is Dictionary:return false
+		if row.has("image_source") and (not _digest(row.image_source) or row.image_source==row.source):return false
 		var own_games:int=0
 		for score:Variant in close.get("proof",{}).get("scores",[]):
 			if score is Array and score.size()==5 and 0 in [int(score[1]),int(score[2])]:own_games+=1
