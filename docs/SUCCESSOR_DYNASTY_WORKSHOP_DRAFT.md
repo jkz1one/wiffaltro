@@ -251,3 +251,17 @@ Dynasty close, an actual installed purchase or cold Continue. The player
 writer and UI still do not issue span orders. Next, connect their native
 quote, confirm, place/store and exact readback path without selling any
 other unsupported asset.
+
+Writer and menu checkpoint: closed Dynasty now obtains the native span
+quote from the exact bound save, shows the owned/placed count, and uses
+the current exact order writer. Placement carries existing pole, span and
+flag choices; old pole/flag-only placements retain v1/v2. The actual
+player menu showed the 305-Credit initial offer, Cancel preserved the
+revision, stale/unknown choices were refused, and actual Place/Store
+controls showed the mixed layout and spare. A fabricated presentation
+view could neither purchase nor place a span in an installed career.
+The same controlled native ledger/runtime test again passed the 530/430
+debits, legacy replay, fixed-site conflicts, mounted field and actual
+pitch. No real earned installed purchase, cold Continue, paid rollover
+or night qualification is claimed. The native stock package check is
+scheduled against this exact source.

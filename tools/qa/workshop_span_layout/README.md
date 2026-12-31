@@ -13,9 +13,9 @@ behavior. ST-036 spans have a separate v2 compact order; v3 layout binds
 the native placed/stored span selection and authenticated order prefix.
 The compact reader now recognizes exactly the new item/version shape,
 replaying the native order and application validators. The exact runtime
-scope and home transport guard are connected. The installed purchase
-writer and player-facing selection still do not issue span orders;
-qualify those before exposing actual purchases.
+scope and home transport guard are connected. The installed purchase writer and player-facing controls now use the
+same exact quote and placement validators, with no legacy save fallback.
+Actual earned owner purchase and cold resume still need qualification.
 
 The existing native blueprint/copy prices, earned requirements, fixed
 sockets, conflicts, storage, layout validation and profile detection are
@@ -41,3 +41,8 @@ the existing App one-use ledger scope were checked. The actual controlled
 field still mounted exactly three spans and released a pitch. No installed
 purchase, authentic owner entry, complete paid game/rollover, purchased
 night rig or Mac rendering is implied.
+
+Writer/menu probe extends the detached test to the real closed-season UI:
+305-Credit native offer, confirmation/cancel, stored versus placed controls,
+unknown/stale selections, and refusal of unbound purchase or placement.
+No genuine earned owner transaction is claimed.

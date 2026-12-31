@@ -9975,10 +9975,12 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 		var yard_spent: int=0
 		var modern_flag: Dictionary={}
 		var pole_count: int=0
+		var span_count: int=0
 		for order: Dictionary in yard_orders:
 			yard_spent+=int(order.price)
 			if order.item==Owner.WorkshopPurchase.STORED_COPY_ITEM: modern_flag=order
 			elif order.item==Owner.WorkshopPurchase.YARD_POLE_ITEM: pole_count+=1
+			elif order.item==Owner.WorkshopPurchase.STRING_SPAN_ITEM: span_count+=1
 		var yard_open:=yard_orders.is_empty()
 		var sign_prices: Array=StadiumPurchases.DISPLAYS[Owner.WorkshopPurchase.DISPLAY_ITEM]
 		var sign_spent: int=0 if sign.is_empty() else int(sign_prices[0])+int(sign_prices[1])
@@ -10002,10 +10004,12 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 				flag_quote=_installed_earned_dynasty_yard_quote(source,first,third,Owner.WorkshopPurchase.STORED_COPY_ITEM)
 			var placed_flag: Dictionary=source.dynasty_third.get("workshop_flag_site",source.get("dynasty_inherited_flag_site",{}))
 			var yard_quote:=_installed_earned_dynasty_yard_quote(source,first,third) if applied and owner.ordinal<ClubCareer.MAX_RUNS else {}
+			var span_quote:=_installed_earned_dynasty_yard_quote(source,first,third,Owner.WorkshopPurchase.STRING_SPAN_ITEM) if applied and owner.ordinal<ClubCareer.MAX_RUNS else {}
 			var yard_plan: Dictionary=source.dynasty_third.get("workshop_yard_placement",source.dynasty_inherited_yard_placement)
 			var yard_layout: Dictionary=yard_plan.get("placement",{})
 			workshop={"yard_orders":yard_orders.duplicate(true),"yard_quote":yard_quote,"yard_poles":pole_count,
 				"yard_lights":yard_layout.get("lights",[]),"yard_flag_site":yard_layout.get("modern_flag_site",""),
+				"yard_spans":span_count,"yard_span_quote":span_quote,"yard_strings":yard_layout.get("string_lights",[]),
 				"yard_editable":DYNASTY_WORKSHOP_YARD_ENABLED and applied and owner.ordinal<ClubCareer.MAX_RUNS,
 				"modern_flag":not modern_flag.is_empty(),"flag_owned":not flag_receipt.is_empty() or not modern_flag.is_empty(),"flag_quote":flag_quote,"flag_site":placed_flag.get("site",""),
 				"can_place_flag":not flag_receipt.is_empty() and applied and placed_flag.is_empty() and owner.ordinal<ClubCareer.MAX_RUNS,
@@ -24458,7 +24462,7 @@ static func _installed_earned_dynasty_yard_quote(source: Dictionary,first: Seaso
 	var carrier:=_earned_dynasty_workshop_owner(wire.close,int(first.career.start_basis.genesis.genesis.seed),current)
 	if carrier==null: return {}
 	carrier.workshop_chair_purchase=wire.get("workshop_chair",source.dynasty_inherited_chair)
-	return Owner.WorkshopPurchase.yard_pole_quote(carrier,
+	return Owner.WorkshopPurchase.lighting_quote(carrier,
 		wire.get("workshop_extra",source.dynasty_inherited_extra),
 		wire.get("workshop_sign",source.dynasty_inherited_sign),
 		wire.get("workshop_stored_copy",source.dynasty_inherited_stored),
@@ -24504,7 +24508,7 @@ static func buy_installed_earned_dynasty_yard_pole(app: Variant,confirmed: Dicti
 
 # Placement is a single exact revision update, not a purchase. Only the
 # current owned/stored copies are visible to the native reducer.
-static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_flag_site: String="",legacy_site: String="") -> Dictionary:
+static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_flag_site: String="",legacy_site: String="",spans: Variant=null) -> Dictionary:
 	if not DYNASTY_WORKSHOP_YARD_ENABLED or saving or _ticket!=null: return {}
 	var source:=_earned_dynasty_later_source(app)
 	if source.is_empty() or not app._busy: return {}
@@ -24528,9 +24532,18 @@ static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_
 	var orders: Array=source.dynasty_inherited_yard_orders+original.get("workshop_yard_orders",[])
 	if orders.is_empty(): return {}
 	var before: Dictionary=original.get("workshop_yard_placement",source.dynasty_inherited_yard_placement)
+	var old_spans: Array=before.get("placement",{}).get("string_lights",[])
+	if spans==null: spans=old_spans
+	if not spans is Array: return {}
+	var has_span_orders: bool=orders.any(func(order: Dictionary)->bool: return order.item==Owner.WorkshopPurchase.STRING_SPAN_ITEM)
+	if not has_span_orders and not spans.is_empty(): return {}
 	if not before.is_empty() and Codec.same(rows,before.placement.lights) \
-			and modern_flag_site==before.placement.get("modern_flag_site","") and legacy_site.is_empty(): return {}
-	var place:=Owner.WorkshopApply.yard_pole_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,modern_flag_site)
+			and Codec.same(spans,old_spans) and modern_flag_site==before.placement.get("modern_flag_site","") and legacy_site.is_empty(): return {}
+	var place: Dictionary
+	if has_span_orders:
+		place=Owner.WorkshopApply.lighting_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,spans,modern_flag_site)
+	else:
+		place=Owner.WorkshopApply.yard_pole_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,modern_flag_site)
 	if place.is_empty(): return {}
 	var record: Dictionary={"count":orders.size(),"placement":place}
 	var decoded:=_earned_dynasty_compact_head(Owner._bytes_value(expected))
