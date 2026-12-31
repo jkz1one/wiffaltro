@@ -2,6 +2,8 @@
 const MatchApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 const MatchStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
 const Shop=preload("res://src/presentation/season/successor_dynasty_owner_v1/shop_window.gd")
+const Loadout=preload("res://src/presentation/season/successor_dynasty_owner_v1/loadout_ui.gd")
+const PlayerCopy=preload("res://src/presentation/season/successor_dynasty_owner_v1/player_item_copy.gd")
 const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
 const ALLOW:="user://qa-mac-ephemeral-runner"
 
@@ -132,6 +134,92 @@ func _credential_grid(grid: GridContainer,ratings_name: String) -> bool:
 			var label: Label=row.get_child(0)
 			if label.autowrap_mode!=TextServer.AUTOWRAP_OFF or label.size.x+0.1<label.get_minimum_size().x:return false
 	return true
+
+# A real, owned lineup card opens the existing inspector. Nothing is
+# drafted, changed or settled while reading detail, and Back restores focus.
+func _player_inspector(app:Node,grid:Control,requested:Vector2i)->bool:
+	var name_button:Button=null
+	for node:Node in grid.find_children("*","Button",true,false):
+		if node.has_meta("inspect_player"):
+			name_button=node;break
+	if not _check(name_button!=null,"actual lineup inspection button"):return false
+	var player:PlayerDefinition=app.season.build.definition(name_button.get_meta("inspect_player"))
+	if not _check(player!=null,"authored lineup inspection profile"):return false
+	var saved:=_pair()
+	var before:=app.season.build.to_data() as Dictionary
+	var paused:=get_tree().paused
+	name_button.grab_focus()
+	name_button.pressed.emit();await _frames();await _frames()
+	var inspector:SeasonPlayerInspector=null
+	for node:Node in app.find_children("*","Window",true,false):
+		if node is SeasonPlayerInspector and node.visible:
+			inspector=node;break
+	if not _check(inspector!=null and get_tree().paused,"actual lineup inspector opens and pauses"):return false
+	var lines:PackedStringArray=[]
+	for label:Node in inspector.body.find_children("*","Label",true,false):
+		lines.append(label.text)
+	var shown:String="\n".join(lines)
+	if not _check(shown.contains(player.display_name) and shown.contains("Break:") and shown.contains("Pitch error:") and not shown.contains("Working calibration") and not shown.contains("execution spread ×") and shown.contains("REPERTOIRE • %d / %d slots"%[player.starting_pitches.size(),player.pitch_capacity]),"native player name, pitch count and plain physics descriptions"):return false
+	for pitch:PitchDefinition in player.starting_pitches:
+		if not _check(shown.contains(PlayerCopy.play_text("Next level: "+PitchMastery.next_effect(pitch))),"native exact pitch upgrade"):return false
+	if not _check(_inside(inspector.get_ok_button(),inspector) and not inspector.scroll.get_global_rect().intersects(inspector.get_ok_button().get_global_rect()),"native inspector Back and scroll separate"):return false
+	if await _render_frame("player-inspection-%dx%d"%[requested.x,requested.y],inspector)==null:return false
+	inspector.get_ok_button().pressed.emit();await _frames();await _frames()
+	if not _check(not is_instance_valid(inspector) and get_tree().paused==paused and name_button.has_focus() and _pair()==saved and app.season.build.to_data()==before,"inspection returns focus, save and roster unchanged"):return false
+	return true
+
+# Use the genuine detached Shop model to buy an offered item in memory.
+# Render the actual Equipped UI using its existing projection and binding.
+# No installed entitlement, no App purchase, no Store write or sale.
+func _equipped_copy(app:ReadOnlyShopApp,shop:SeasonShopWindow,build:SeasonBuild,owned_before:Array[String])->bool:
+	var gear_button:Button=null
+	for button:Node in shop._body.find_children("*","Button",true,false):
+		if button.has_meta("gear_offer") and not button.disabled and button.has_meta("shop_command") and button.get_meta("shop_quote",{}).get("ok",false):
+			gear_button=button;break
+	if not _check(gear_button!=null,"real affordable gear offer for detached native Equipped"):return false
+	var command:Dictionary=gear_button.get_meta("shop_command")
+	var item:String=build.view().shop.offers.get(command.offer,"")
+	if not _check(not item.is_empty() and build.commit(command).ok,"controlled native detached gear purchase"):return false
+	var snapshot:=build.to_data()
+	var raw:Dictionary=SeasonLoadoutData.pages(app)
+	var plain:Dictionary=PlayerCopy.loadout_pages(raw)
+	var row:Dictionary={}
+	for candidate:Dictionary in plain.gear:
+		if candidate.get("icon_code","")==item:
+			row=candidate;break
+	if not _check(not row.is_empty() and not row.receipt.is_empty() and row.effect==PlayerCopy.player_effect_copy(item),"actual owned gear copy and readable effect"):return false
+	shop.hide();await _frames()
+	var ui:=Loadout.new()
+	ui.app=app
+	app.menu.add_child(ui)
+	app.set("_loadout_modal",ui)
+	ui._envelope=app.career_owner
+	ui._session=app.season
+	ui._bytes=app.saved_bytes.duplicate()
+	ui._rows=plain
+	ui.context.text="Inspection only"
+	ui.shade.show()
+	ui._select("gear")
+	ui.close_button.grab_focus()
+	await _frames()
+	for requested:Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		get_tree().root.size=requested;await _frames()
+		var tile:Button=null
+		for candidate:Button in ui._item_buttons:
+			if candidate.get_meta("loadout_row",{}).get("receipt","")==row.receipt:
+				tile=candidate;break
+		if not _check(tile!=null and ui._binding() and tile.get_meta("loadout_identity")=="gear:"+row.receipt and ui._sale_buttons.is_empty(),"actual receipt tile, detached no sale"):return false
+		tile.pressed.emit();await _frames();await _frames()
+		var shown:PackedStringArray=[]
+		for label:Node in ui._detail_stack.find_children("*","Label",true,false):
+			shown.append(label.text)
+		if not _check(shown.has(row.effect) and shown.has(row.name) and _inside(ui.close_button,get_tree().root) and _inside(ui.panel,get_tree().root) and ui._selected_identity=="gear:"+row.receipt and build.to_data()==snapshot and _pair()==owned_before,"native Equipped item/effect and bounds, ledger unchanged"):return false
+		if await _render_frame("equipped-gear-%dx%d"%[requested.x,requested.y])==null:return false
+	ui.close(false);ui.queue_free();await _frames()
+	if not _check(build.to_data()==snapshot and _pair()==owned_before,"Equipped closes without installed write"):return false
+	print("MAC_QA_UI_EQUIPPED_COPY_PASS actual_item=true receipt_identity=true both_sizes=true no_installed_write=true")
+	return true
+
 
 # Distinct native Scramble fixed-reveal presentation test: synthetic funds,
 # same authored model, no installed owner write or gameplay result.
@@ -278,6 +366,8 @@ func _launch() -> void:
 			if not _check(pitcher!=null and fielder!=null and bounds.encloses(grid.get_global_rect()) and bounds.encloses(pitcher.get_global_rect()) and bounds.encloses(fielder.get_global_rect()),"four batting cards and both roles unscrolled"):return
 			print("MAC_QA_UI_LINEUP_COMPLETE_BOARD_PASS columns=4 all_cards=true both_roles=true")
 		if await _render_frame("lineup-%dx%d"%[requested.x,requested.y])==null:return
+		if not await _player_inspector(app,grid,requested):return
+	print("MAC_QA_UI_INSPECTOR_COPY_PASS actual_lineup=true mastery=true both_sizes=true focus_restored=true no_save_change=true")
 	# Verify real managed field using the guarded lineup action; no full
 	# repeat of the previously qualified paid round.
 	var launch:=_button(app,"PLAY GAME")
@@ -371,6 +461,7 @@ func _launch() -> void:
 	if await _render_frame("shop-receipt",dialog)==null:return
 	dialog.canceled.emit();dialog.hide();await _frames()
 	if not _check(not shop._shop_shade.visible and shop._pending.is_empty() and build.to_data()==snapshot and _pair()==owned_before,"cancel and genuine save unchanged"):return
+	if not await _equipped_copy(detached_app,shop,build,owned_before):return
 	shop.queue_free();await _frames();detached_app.menu.queue_free();await _frames();detached_app.free()
 	if not await _scramble_storefront(owned_before):return
 	# Close the genuine managed view WITHOUT settling. Build a wholly

@@ -498,6 +498,26 @@ no installed writes. Clean source assembly included the new helper with
 its verified manifest hash. This proves the local projection, not an
 installed paid Equipped sale, live match or rendered native view.
 
+Actual starter player inspection in recovery `b478824` now translates
+pitch mastery, speed/break and tactical supply descriptions without
+changing the original definitions, receipts or live command state.
+The isolated real App/inspector opened and closed with its exact focus
+and pause restored; four pitches and their mastery values were retained.
+All five authored tactical mappings passed, zero save files. Actual
+activation and native rendering are separate.
+
+The compact Dynasty Workshop uses plain storage, placement, earned
+balance and future-home-field wording; exact costs, controls and draft
+vs applied policy remain. The existing detached Workshop menu fixture
+passed the exact 410-credit label, 245-credit flag confirmation, stale
+revision refusal, cancellation, duplicate and unbound-write guards;
+no installed slot was created. No shared source-pinned assets or field
+geometry changed. Native UI qualification now requires 24 frames,
+including the actual lineup inspector and a detached, legitimately
+offered Equipped item at both sizes. The full bootstrap-plus-driver
+compiled locally, but the new native run must pass before calling
+these new screens rendered/qualified.
+
 ### Parallel owner-facing Studio foundation
 
 The separate Studio workbench wraps the existing Godot runtime rather than
