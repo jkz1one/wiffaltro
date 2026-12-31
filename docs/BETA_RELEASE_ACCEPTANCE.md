@@ -296,6 +296,35 @@ This exact archive was discarded after native QA, without an artifact
 or transfer. No replacement of the previously delivered build, no new
 paid game, no subjective design approval or retail notarization claim.
 
+Owner-approved screenshot-only capture at `0eca1d9` (native Intel run
+52906548279, job 163793621732) passed 13 native frames, the original
+scorebug marker, full lineup, actual 677ms guarded lineup reorder and
+typed Shop labels. Five native screenshots were independently verified
+and privately delivered (home/draft/lineup/field 1280×720, Shop 1000×650).
+Encrypted-only runner transfer, exact five-PNG ZIP 653,505 bytes, SHA-256
+`d75cac15a925d923d7f9b3612f89958add31fe3caf506675c2a11880cfcc24f4`;
+private copy verified. The actual pictures revealed two presentation
+issues not caught by earlier broad frame metrics: the word Pitching
+wrapped inside the four-card lineup, and Shop entry scroll followed the
+first purchase button past its category/title. These are presentation
+corrections, not gameplay/save defects or subjective polish approval.
+
+The follow-up retains natural unwrapped grade-label widths and allows the
+bar to shrink instead of breaking words. Actual controlled Forward draft
+and lineup passed exact label/grade values, guarded actions, normal
+four-card layout (1232×331), compact two columns and no installed write.
+The initial non-Scramble starter Shop now focuses a neutral browse
+viewport at scroll origin, with visible focus and explicit navigation to
+the current first offer. Accept on the viewport moves focus, not money;
+subsequent rendered offers rebuild the focus path. Actual detached Shop
+with 18 Cash passed initial top/focus, navigation without quote/purchase,
+compact fixed review and Cancel, refreshed focus path and exact unchanged
+balance/data. Native current UI driver also verifies the normal and compact
+Shop top and first category, native full unwrapped labels, explicit
+navigation without spending, 13 rendered frames and existing scorebox,
+grade, glyph and exact lineup markers. Native visual proof is pending;
+no screenshot transfer or game replay is implied by this source change.
+
 ### Parallel owner-facing Studio foundation
 
 The separate Studio workbench wraps the existing Godot runtime rather than

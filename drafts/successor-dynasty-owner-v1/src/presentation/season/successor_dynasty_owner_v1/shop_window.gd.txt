@@ -87,6 +87,7 @@ func _refresh() -> void:
 var _starter_offers: GridContainer
 var _shop_glyphs: Dictionary = {}
 var _shop_title_font: FontVariation
+var _starter_browse_entry_pending: bool=true
 func _starter_shop_style() -> bool:
 	return app!=null and app.starter_player() and not _scramble_style
 
@@ -125,6 +126,18 @@ func _install_starter_shop_chrome() -> void:
 	ClubhouseTheme.primary(_confirm.get_ok_button())
 	size_changed.connect(_layout_starter_offers)
 	_layout_starter_offers()
+	# On first presentation, a tall product description must not cause the
+	# native first-action focus to hide its name and effect above the fold.
+	_scroll.focus_mode=Control.FOCUS_ALL
+	_scroll.accessibility_name="Browse season shop offers"
+	var focus:=StyleBoxFlat.new()
+	focus.draw_center=false
+	focus.border_color=ClubhouseTheme.GOLD
+	focus.set_border_width_all(2)
+	_scroll.add_theme_stylebox_override("focus",focus)
+	_scroll.focus_entered.connect(func()->void:_scroll.draw_focus_border=true)
+	_scroll.focus_exited.connect(func()->void:_scroll.draw_focus_border=false)
+	_scroll.gui_input.connect(_starter_browse_input)
 
 # The same typed catalog used by the original offer header determines
 # the icon. No inferred equipment effect, quote or purchase command.
@@ -200,6 +213,40 @@ func _arrange_starter_offers() -> void:
 		offer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	_style_existing_sealed_pack()
 	_layout_starter_offers()
+
+# The neutral initial browsing focus has an explicit path to the first
+# existing action. Accept moves focus only: it never invokes a quote or
+# purchase. All later refresh/focus behavior is inherited unchanged.
+func _starter_first_action() -> Button:
+	if not is_instance_valid(_body):return null
+	for child: Node in _body.find_children("*","Button",true,false):
+		if child is Button and not child.disabled and not child.has_meta("inspect_player"):return child
+	return null
+
+func _focus_first() -> void:
+	if is_inside_tree() and not is_queued_for_deletion() and _starter_shop_style() and app.get("retained")==null and is_instance_valid(_scroll):
+		var first:=_starter_first_action()
+		# A refresh rebuilds buttons; keep the neutral browse path bound to
+		# the current nodes rather than retaining a stale focus path.
+		var next_path: NodePath=_scroll.get_path_to(first) if first!=null else NodePath("")
+		_scroll.focus_next=next_path
+		_scroll.focus_neighbor_bottom=next_path
+		_scroll.focus_previous=_scroll.get_path_to(_back)
+		_scroll.focus_neighbor_top=_scroll.get_path_to(_back)
+		if _starter_browse_entry_pending:
+			_starter_browse_entry_pending=false
+			if first!=null:
+				_scroll.grab_focus()
+				_scroll.scroll_vertical=0
+				return
+	super._focus_first()
+
+func _starter_browse_input(event: InputEvent) -> void:
+	if gui_get_focus_owner()!=_scroll or not event.is_action_pressed("ui_accept"):return
+	var first:=_starter_first_action()
+	if first==null:return
+	_scroll.accept_event()
+	first.grab_focus()
 
 func _layout_starter_offers() -> void:
 	if is_instance_valid(_starter_offers):

@@ -69,6 +69,8 @@ func exercise() -> void:
 				need(row.get_meta("rating")==stats[row.get_meta("stat")],"exact authored effective rating")
 				var bar: ProgressBar=row.find_child("ScoutingGrade",true,false)
 				need(bar!=null and bar.max_value==10 and int(bar.value)==int(row.get_meta("rating")),"grade strip exact authored effective rating")
+				var name: Label=row.get_child(0)
+				need(name.autowrap_mode==TextServer.AUTOWRAP_OFF and name.size.x+0.1>=name.get_minimum_size().x,"full unwrapped rating label")
 			need(buttons.size()==1 and buttons[0].get_meta("scouting_name",false),"actual labelled player credential banner")
 			var pitch_ids: Array[String]=[]
 			for pitch: PitchDefinition in player.starting_pitches: pitch_ids.append(String(pitch.id))

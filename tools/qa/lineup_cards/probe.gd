@@ -81,6 +81,8 @@ func exercise() -> void:
 				need(row.get_meta("rating_name")==labels[k] and row.get_meta("rating")==values[k],"exact effective match values")
 				var bar: ProgressBar=row.find_child("ScoutingGrade",true,false)
 				need(bar!=null and bar.max_value==10 and int(bar.value)==values[k],"grade strip exact actual match rating")
+				var name: Label=row.get_child(0)
+				need(name.autowrap_mode==TextServer.AUTOWRAP_OFF and name.size.x+0.1>=name.get_minimum_size().x,"full unwrapped rating label")
 			var pitch_ids: Array[String]=[]
 			for pitch: PitchDefinition in player.starting_pitches:pitch_ids.append(String(pitch.id))
 			var found_pitch:=false
