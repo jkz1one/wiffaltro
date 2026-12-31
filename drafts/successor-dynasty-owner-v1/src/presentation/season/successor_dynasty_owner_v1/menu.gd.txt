@@ -3437,6 +3437,8 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 						tab.set_pressed_no_signal(category==label)
 					if category=="overview":
 						_note("Next home park: %s. Choose a category to buy, place, or store items. Changes take effect next season."%StadiumLand.NAMES.get(property_tier,property_tier))
+						if workshop.get("yard_editable",false):
+							_bound_button(_body,"PREVIEW HOME PARK",Callable(self,"_open_workshop_preview").bind(draft.bytes.duplicate()))
 				if category=="lighting":
 					var yard: Dictionary=workshop.get("yard_quote",{})
 					if not yard.is_empty():
@@ -4567,6 +4569,70 @@ func _bound_button(parent: Node,text: String,action: Callable) -> Button:
 	if app.starter_player():_decorate_action(button,text)
 	return button
 const EarnedUnlocks = preload("res://src/gameplay/season/league_unlocks.gd")
+# The explicit preview builds a private native 3D world only on request.
+# It is not an editor, never changes the selected layout, and is retired
+# with the rest of this render when the player changes screens.
+func _open_workshop_preview(expected: PackedByteArray) -> void:
+	if _workshop_category!="overview" or not app._installed_dynasty_second_ready(expected):return
+	var snapshot:=Store.preview_installed_workshop(app,expected)
+	if snapshot.is_empty():
+		app.notice="Park preview unavailable. Your saved career is unchanged."
+		render()
+		return
+	if _mount_workshop_preview(snapshot)==null:
+		app.notice="Park preview unavailable. Your saved career is unchanged."
+		render()
+
+
+func _mount_workshop_preview(snapshot: Dictionary) -> StadiumDraftPreview:
+	if not StadiumLayoutSnapshot.valid(snapshot):return null
+	var stock:=StadiumLayoutSnapshot.ownership(snapshot)
+	if stock==null:return null
+	var access:=StadiumLayoutSnapshot.surface_access(snapshot)
+	if not StadiumOwnedLayout.validate(snapshot.layout,stock,null,access,snapshot.tier,null).ok:return null
+	var opener: Button=null
+	for button: Node in _body.find_children("*","Button",true,false):
+		if button.text=="PREVIEW HOME PARK" and not button.is_queued_for_deletion():opener=button;break
+	if opener==null or opener.disabled:return null
+	var panel:=VBoxContainer.new()
+	panel.name="HomeParkPreview"
+	_body.add_child(panel)
+	_body.move_child(panel,opener.get_index()+1)
+	var preview:=StadiumDraftPreview.new()
+	panel.add_child(preview)
+	preview.build(snapshot.layout,stock,true,snapshot.tier,null,null,access)
+	# Native preview falls back to an empty world on failed geometry; do not
+	# present that as the player's actual park.
+	if preview.positions.is_empty():
+		panel.queue_free()
+		return null
+	for marker: Label3D in preview.labels:marker.hide()
+	opener.disabled=true
+	var actions:=HBoxContainer.new()
+	panel.add_child(actions)
+	var close:=_bound_button(actions,"CLOSE PREVIEW",func()->void:
+		panel.queue_free()
+		opener.disabled=false
+		opener.grab_focus.call_deferred())
+	if preview.night_eligible:
+		_bound_button(actions,"DAY / NIGHT",Callable(preview,"toggle_environment"))
+	var focus:=OptionButton.new()
+	focus.add_item("Field view")
+	focus.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	panel.add_child(focus)
+	var copies: Array=preview.positions.keys()
+	copies.sort()
+	for copy: String in copies:focus.add_item(StadiumFieldLabels.item_name(str(preview.items.get(copy,""))))
+	focus.item_selected.connect(func(index: int)->void:
+		if not is_instance_valid(preview) or not preview.is_inside_tree() or preview.is_queued_for_deletion():return
+		if index==0:
+			preview.overview()
+			for marker: Label3D in preview.labels:marker.hide()
+		elif index<=copies.size():preview.focus_copy(copies[index-1]))
+	close.grab_focus.call_deferred()
+	return preview
+
+
 func _select_workshop_category(category: String) -> void:
 	if not category in ["overview","foundation","property","lighting","garden","obstacles","furnishings"]:return
 	_workshop_category=category

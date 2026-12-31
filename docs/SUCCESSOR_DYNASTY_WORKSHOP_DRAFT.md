@@ -405,5 +405,15 @@ through every asset. Before the first foundation is applied its
 original direct flow remains. The actual isolated category navigation,
 focus, quote review and cancellation checks passed, and previous
 property and flag menu regressions passed. A focused native Mac UI
-driver will check four actual frames at two sizes instead of rerunning
-the unchanged 24-screen suite; no rendered native pass is yet claimed.
+driver passed four actual frames at two sizes (Intel 52936248597;
+controlled view, no installed write). The unchanged 24-screen suite
+was not repeated.
+
+The later closed-Dynasty Overview includes a lazy Preview Home Park
+action. It reuses the exact existing bound source and authenticated
+applied yard record, including the exact purchase prefix rather than
+unplaced stock. The native read-only preview has field/item cameras
+and day/night when qualified. It never edits the layout or writes a
+save. Controlled expanded-yard native geometry and close/focus
+passed locally; a fabricated menu was refused by the actual Store.
+Installed earned preview and native rendering remain separate gates.

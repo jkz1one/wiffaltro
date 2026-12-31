@@ -759,6 +759,30 @@ or evidence of actual later earned obstacle purchase and reopening.
 The closed-Dynasty Workshop category navigation candidate groups items
 in seven views and shows only the selected category's actions. Local
 actual menu tests passed category selection/focus, exact purchase review,
-first-foundation flow and property/flag regression; native focused
-two-size rendered check is pending. No gameplay or save authority
-change, no transfer.
+first-foundation flow and property/flag regression. Native Intel run
+52936248597/job 163891027341 (exact parent 6b406be) passed seven
+categories, responsive focus and four actual Overview/Obstacle frames
+at 1280x720 and 700x393. Controlled presentation, no paid game or
+installed write, no artifact transfer. Native infrastructure run
+52936248594/job 163891027241 passed core and bridge only.
+
+Native furnishing package verification: Intel run 52935088341/job
+163887149047 (exact a1e068d) passed core, bridge, audited full pack,
+actual extracted LaunchServices owner boot and higher Doubleheader
+feature. Eight-file local QA ZIP 65,433,226 bytes, SHA256
+7255144d550b4eec006050ecc7dac1d29efbd42a757f8a9148828277368efdc1;
+PCK c47ac5a0db2d44c9eef2ddb0845e901d070f2aba950b176d6dfcfcdfb12f5c31.
+No artifact transfer or actual earned installed furnishing purchase.
+
+## December 31 next-home-park preview
+
+The later closed-Dynasty Overview now has an explicit read-only field
+preview. It reconstructs the exact applied paid prefix of the bound
+Career and opens the established native StadiumDraftPreview in a
+separate World3D; purchases still in storage do not appear on the
+field. The controls change only this camera/lighting, and closing
+returns focus to the action. Local actual menu probe passed an unbound
+Store/action refusal, detached expanded park with native purchased
+beach-ball geometry, item/overview cameras, close/focus and unchanged
+bytes/snapshot. No earned installed preview, new paid game, native
+render or owner transfer claimed; focused two-size Mac proof pending.

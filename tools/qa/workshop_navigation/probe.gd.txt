@@ -112,6 +112,24 @@ func run()->void:
 	if not must(_button(app,"PREVIEW SEASON 17")!=null,"next season action remains accessible"):return
 	var overview:=_button(app,"OVERVIEW")
 	if not must(overview!=null and overview.button_pressed,"overview default selection"):return
+	# A fabricated menu cannot authorize an installed park preview. The
+	# controlled native geometry test below mounts a separately validated
+	# detached snapshot only, without injecting a Store binding.
+	var opener:=_button(app,"PREVIEW HOME PARK")
+	if not must(opener!=null and Store.preview_installed_workshop(app,revision).is_empty(),"unbound actual source refused"):return
+	opener.pressed.emit();await get_tree().process_frame
+	if not must(app.find_children("HomeParkPreview","",true,false).is_empty() and app.saved_bytes==revision,"unbound action never renders or writes"):return
+	app.notice="";app.show_season();await get_tree().process_frame
+	var land:=Purchase.furnishing_quote(owner,{},{},{},[],"LAND:expanded")
+	var orders:Array=[Purchase.issue_furnishing_order(owner,{},{},{},[],land)]
+	var offer:=Purchase.furnishing_quote(owner,{},{},{},orders,"ST-002")
+	var ball:=Purchase.issue_furnishing_order(owner,{},{},{},orders,offer)
+	orders.append(ball)
+	var record:=Apply.furnishing_placement(owner,{},{},{},{},applied,orders,[],[],[],[],
+		[{"copy":ball.copy,"item":"ST-002","site":"O-R2","yaw":0}],"expanded")
+	var park:=Apply.restore_furnishing_placement(owner,{},{},{},{},applied,orders,record)
+	if not must(StadiumLayoutSnapshot.valid(park) and park.tier=="expanded","detached checked actual park"):return
+	var before:=JSON.stringify(park)
 	var tabs:Array=["property","lighting","garden","obstacles","furnishings"]
 	var sizes:Array=[Vector2i(1280,720),Vector2i(700,400)] if _native_ui() else [get_tree().root.size]
 	for requested:Vector2i in sizes:
@@ -122,6 +140,36 @@ func run()->void:
 			var grid:=_button(app,"OVERVIEW").get_parent() as GridContainer
 			if not must(grid!=null and grid.columns==(3 if requested.x>1000 else 2),"responsive native category grid"):return
 			if not await _native_frame(app,"workshop-overview-%dx%d"%[requested.x,requested.y],"OVERVIEW"):return
+		var preview:StadiumDraftPreview=app.menu._mount_workshop_preview(park)
+		if not must(preview!=null and preview.positions.has(ball.copy) and preview.property_tier=="expanded" and preview.preview_property.objects.has(ball.copy),"native preview mounts exact paid beach ball"):return
+		if not must(preview.get_child(0).own_world_3d and _button(app,"PREVIEW HOME PARK")==null,"private world, duplicate open blocked"):return
+		await get_tree().process_frame;await get_tree().process_frame
+		var close:=_button(app,"CLOSE PREVIEW")
+		if not must(close!=null,"preview close visible"):return
+		if _native_ui():
+			# Scroll the preview into view before measuring its own render,
+			# rather than assuming a menu frame proves rendered 3D.
+			var scroll:Node=preview.get_parent()
+			while scroll!=null and not scroll is ScrollContainer:scroll=scroll.get_parent()
+			scroll.ensure_control_visible(preview)
+			await get_tree().process_frame;await get_tree().process_frame
+			await RenderingServer.frame_post_draw
+			var frame:Image=preview.get_child(0).get_texture().get_image()
+			if not must(frame!=null and not frame.is_empty(),"native rendered park texture"):return
+			var colors:Dictionary={}
+			for y:int in range(0,frame.get_height(),8):
+				for x:int in range(0,frame.get_width(),8):colors[frame.get_pixel(x,y).to_rgba32()]=true
+			if not must(colors.size()>8,"native 3D park not blank"):return
+			if not await _native_frame(app,"workshop-park-%dx%d"%[requested.x,requested.y],"CLOSE PREVIEW"):return
+		var picker:OptionButton=preview.get_parent().find_children("*","OptionButton",true,false)[0]
+		picker.item_selected.emit(1)
+		if not must(preview.camera.projection==Camera3D.PROJECTION_PERSPECTIVE,"focus item camera"):return
+		picker.item_selected.emit(0)
+		if not must(preview.camera.projection==Camera3D.PROJECTION_ORTHOGONAL,"overview camera"):return
+		close.pressed.emit();await get_tree().process_frame;await get_tree().process_frame
+		if not must(not is_instance_valid(preview),"close frees preview"):return
+		if not must(_button(app,"PREVIEW HOME PARK")!=null and _button(app,"PREVIEW HOME PARK").has_focus(),"close restores focus"):return
+		if not must(app.saved_bytes==revision and JSON.stringify(park)==before,"close keeps bytes and snapshot unchanged"):return
 		for i:int in range(tabs.size()):
 			var forbidden:Array=labels.duplicate();forbidden.remove_at(i)
 			if not await _visit(app,tabs[i],labels[i],forbidden):return
@@ -142,9 +190,9 @@ func run()->void:
 	if not must(_button(app,"BUY BACKSTOP CHAIR · 35 CLUB CREDITS")!=null and _button(app,"OVERVIEW")==null,"starter flow remains direct before application"):return
 	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no installed slot"):return
 	app.queue_free();await get_tree().process_frame
-	print("WORKSHOP_NAVIGATION_PASS categories=7 hidden_actions=true exact_review=true starter_unchanged=true installed_write=false")
+	print("WORKSHOP_NAVIGATION_PASS categories=7 hidden_actions=true exact_review=true starter_unchanged=true preview_geometry=true unbound_preview_refused=true installed_write=false")
 	if _native_ui():
-		print("MAC_QA_UI_WORKSHOP_NAVIGATION_PASS categories=7 both_sizes=true no_installed_write=true")
+		print("MAC_QA_UI_WORKSHOP_NAVIGATION_PASS categories=7 both_sizes=true no_installed_write=true preview_geometry=true unbound_preview_refused=true")
 		print("MAC_QA_UI_PASS focused_workshop=true gameplay_paid=false")
 	get_tree().quit(0)
 

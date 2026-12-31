@@ -20,5 +20,15 @@ path. Its disposable native package checks normal and compact layout,
 category focus, responsive columns and actual nonblank rendered frame
 hashes for Overview and Obstacles and real quote review. No public raw
 screenshots or installed original data. The existing full 24-screen
-driver remains the default on its own changes. Native proof is pending
-until the actual workflow completes.
+driver remains the default on its own changes. Native Intel run 52936248597/job 163891027341 passed the original
+four navigation frames and category/focus/quote checks.
+
+The extended probe additionally exercises the Store's unbound-preview
+refusal, then mounts a separately validated detached expanded-yard
+snapshot with a real authored beach-ball copy through the same native
+preview helper. It checks the isolated World3D, camera controls,
+closing/freeing the viewport, restored focus and unchanged snapshot
+and Career bytes. Native mode now requires six frame hashes (including
+two park views) and nonblank preview textures, not merely visible menu
+controls. This is controlled geometry/rendering, not an earned Career
+save or game. Local probe passed; native extension pending.
