@@ -452,3 +452,13 @@ and refusal of unbound car/storage writes passed in the controlled
 fixture. The player must intentionally store other live objects; the
 car cannot silently clear the field. Daylight-only native behavior
 remains. Actual later earned installed play remains open.
+
+Fixed park detached group: native six season/win-gated complete
+assemblies (ST-045/048/050/051/052/054) use explicit v7 receipts and
+compact canonical v10 placement. Existing native channels preserve
+the optional molded-seat pad, all earlier geometry/ownership and
+property/conflict rules. Five compatible selected structures and a
+separate treehouse passed native geometry, exact fixture and six
+decorative callback/forged-live-report controls; overlap refused.
+Stat-gated items require genuine stats and are excluded for now.
+Installed controls and actual earned play are not claimed.

@@ -838,3 +838,21 @@ actual closed-menu 190-Credit review/Cancel and unbound car/storage
 write refusals passed. Existing earlier paid order versions retain
 their native shapes. Stock native package check is triggered on this
 increment; no installed earned purchase/reopen or paid game claimed.
+
+Native Intel exact 70fc30c run 52942231155/job 163911012792 passed
+universal bridge, full pack, higher Doubleheader feature, actual
+8-file ad-hoc QA ZIP extraction/signature and LaunchServices owner
+boot. ZIP 65,438,096 bytes SHA256
+bc919a6532cea20672a49778a39388631e7d5d37057c2ed6006f8243cbff4675;
+PCK 9c829556f987ed96160efa8ce403748ba28d9428f6c548998ffa8d156f21fa26.
+No artifact transferred or physical owner play.
+
+Detached v10 fixed park group: six original complete assemblies
+(treehouse, sculpture, fountain, molded seat, box-seat section and
+outfield bleacher) each passed native exact paid model/build and
+zero live obstacle units. Five compatible models plus separate
+treehouse passed combined placement, overlap/foreign/duplicate/
+wrong-item refusal, native fixture ledger, cold record and six
+decorative-contact/forged-scoring-report controls. Earlier v9
+car purchase/menu/carry regression passed. Installed purchase/
+placement controls still pending; stat-gated assets remain separate.
