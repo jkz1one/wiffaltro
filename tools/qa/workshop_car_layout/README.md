@@ -21,3 +21,13 @@ fixture: body ricochet, underbody passage and sustained rest
 result floors, exact contact report, stale entry/rebound. All 100
 runtime assertions passed. Land-only v8 starter regression passed
 with the same source; no original save or installed writer used.
+
+The narrow --integrated mode checks new receipt admission and wrong
+version refusal, exact native 600-Credit Expanded land quote/carry,
+and the actual closed menu's 190-Credit repeat-purchase review/Cancel,
+separate car and foundation storage controls, and unbound placement
+and storage refusal. It uses an isolated fabricated presentation
+view with the separately validated native paid-history fixture, not
+installed Career state. No game/installed slot was written.
+
+Earlier v8 small-scenery guarded menu and atomic carry also passed unchanged on this source.

@@ -444,3 +444,11 @@ stored, not silently cleared; old foundation can be restored.
 Native moving-body ricochet, underbody passage and settled trap
 passed with the exact paid fixture (100 cumulative runtime controls).
 No earned installed purchase/placement or next-season game claimed.
+
+The fixed-car guarded purchase, placement and explicit foundation
+storage controls are connected in Obstacles. The native 190-Credit
+repeat quote, Cancel, exact v7 reader shape, v9 carry into Expanded
+and refusal of unbound car/storage writes passed in the controlled
+fixture. The player must intentionally store other live objects; the
+car cannot silently clear the field. Daylight-only native behavior
+remains. Actual later earned installed play remains open.

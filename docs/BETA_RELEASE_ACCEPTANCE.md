@@ -763,8 +763,13 @@ first-foundation flow and property/flag regression. Native Intel run
 52936248597/job 163891027341 (exact parent 6b406be) passed seven
 categories, responsive focus and four actual Overview/Obstacle frames
 at 1280x720 and 700x393. Controlled presentation, no paid game or
-installed write, no artifact transfer. Native infrastructure run
-52936248594/job 163891027241 passed core and bridge only.
+installed write, no artifact transfer. Native stock run
+52936248594/job 163891027241 also passed full pack, actual extracted
+LaunchServices owner boot, and higher Doubleheader feature.
+Eight-file ZIP 65,433,820 bytes SHA256
+d37b52a664d7b72247ca7a10b0594b11497e1d11061cd28c8ce2404a26b16b6c;
+PCK 354305bcd8ff8e5bec64586cca50f952306dcee28f968f5a00d9b187f41b679d.
+No artifact transfer.
 
 Native furnishing package verification: Intel run 52935088341/job
 163887149047 (exact a1e068d) passed core, bridge, audited full pack,
@@ -790,6 +795,13 @@ including nonblank 3D preview textures, camera controls and focus
 restoration. No earned installed preview, paid game or transfer.
 Park frame SHA256: 26cabf457911e676952cf40b26a82d53bb5bfe6e8d1717bc09ecbe5e09cd29b8
 and 7815e486e7bcf36ccf34e0237fc1ce3bdccccf4f46098ed468682c8af2f3100f.
+Native stock run 52939321827/job 163901259010 additionally passed
+universal core/bridge, exact full pack, eight-file QA ZIP and genuine
+extracted LaunchServices owner boot at exact 104bcbf (higher
+Doubleheader enabled). ZIP 65,434,730 bytes SHA256
+ac1b5c29347e8968a47d9879649a071f709ec6d2d13bd60d879209088cdb3199;
+PCK 17cc1ab3091b38969e218ded723a3a4f82381612034c321a78647d2e452feb01.
+No transferred artifact, no physical owner play.
 
 Detached compact small-yard scenery: the five existing small models
 can move to native scenery sites without repurchase or collision.
@@ -817,3 +829,12 @@ restriction. Actual three native moving-body probes plus fair/foul,
 higher result floors, stale and forged contact checks passed (100
 assertions); native exact match ledger and v8 starter regression
 passed. Guarded purchase/menu/rollover integration is still pending.
+
+The fixed-car receipt and v9 placement are connected to the guarded
+Career reader, exact purchase review, storage and original-piece
+restore controls. The controlled later native 600-Credit Expanded
+land purchase keeps the exact selected car and stored foundation;
+actual closed-menu 190-Credit review/Cancel and unbound car/storage
+write refusals passed. Existing earlier paid order versions retain
+their native shapes. Stock native package check is triggered on this
+increment; no installed earned purchase/reopen or paid game claimed.
