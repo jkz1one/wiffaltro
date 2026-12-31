@@ -449,6 +449,24 @@ key removed, and the completed transfer workflow restored to QA-only.
 The subsequent three-hole and plain-language changes are not included
 in that already-delivered app.
 
+Career player copy follow-up: the starter menu now translates selected
+save/recovery and simulation notices at the display boundary, without
+changing the raw App status strings that guard writes. Computer-game
+progress, unpaid rewards, next-game availability, season close, earned
+unlock previews, Workshop draft placement and Dynasty rollover explanations
+use player terms. Dynasty descriptions retain the specific two earned
+rating points/one mastery level, paid growth first, unchanged starting
+ratings and carried six rosters, and explain exactly when Cash, items
+and sponsors reset. Save recovery and next-season dialog wording still
+describes what is retained and what is replaced. Actual controlled home
+passed both sizes and the reviewed 1,246-file source gate; a real menu
+notice displayed the plain alternative while the internal raw notice
+remained exact. Original gameplay signature, existing operational
+controls, nine league requirements and zero saves verified. Broader
+review of individual Workshop items, player development and field
+feedback remains; this is a first Career language slice, not a claim
+that every screen has been rewritten.
+
 ### Parallel owner-facing Studio foundation
 
 The separate Studio workbench wraps the existing Godot runtime rather than

@@ -52,6 +52,18 @@ func exercise() -> void:
 	var broad_sha:String=StadiumPoolPartyAssetIntegrity.source_sha256()
 	need(broad_sha.length()==64,"recursive asset source digest available")
 	print("CLUBHOUSE_HOME_REVIEWED_GATE count=",reviewed.size()," digest=",StadiumNpcSourceQualification.baseline_digest(reviewed)," raw_project_sha=",FileAccess.get_sha256("res://project.godot"))
+	# Player copy must change only the display, not the App's notice value,
+	# recovery guard or any admission selector.
+	var raw_notice:String="The purchase needs verification. Open Continue to check the exact save."
+	app.notice=raw_notice
+	menu.render()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var warning:Label=menu._layout.get_child(3) as Label
+	need(warning!=null and warning.text=="Your purchase needs to be checked. Choose Continue before buying again." and app.notice==raw_notice,"readable notice leaves exact App state intact")
+	need(Menu.player_career_copy("NPC game complete, but its result is not saved yet. Resume to retry the checkpoint.")=="The computer game is finished, but the result is not saved. Resume to try saving again.","round save notice is clear")
+	need(Menu.player_career_copy("Provisional balance: up to 2 above-authored points per stat; 1 mastery per known pitch.").contains("up to 2 earned points per rating and 1 mastery level per known pitch"),"Dynasty copy keeps precise decay rules")
+	app.notice=""
 	for size: Vector2 in [Vector2(1280,720),Vector2(700,400)]:
 		host.size=size
 		await get_tree().process_frame
