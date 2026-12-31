@@ -996,3 +996,47 @@ stat-bearing receipt admission are still separate pending work.
   Existing complete14 native mounting and exact cold layout proof
   also passed. Actual earned installed purchase, Apply, next season
   and Mac visual usability remain to be verified.
+
+- Full stadium editor native Mac qualification: recovery `d27cbb0`
+  passes both previously failing source-bound workflows after reviewing
+  exactly four changed presentation pins (1,242 unaffected). Native Intel
+  UI run 52961788074 / job 163976136422 passed twelve actual rendered
+  frames, seven Workshop categories, fixed/milestone requirements, native
+  seat, advanced-wall selector, one Apply, Catalog and plain item caption.
+  Full-editor frame hashes: 1280×720
+  `247a877641e60fc89745df32cb40adc6d2a03e505cfb657db1366624fd2a4bea`;
+  700×393 `fa275c92c9de691870830773c3620e206c09a19879e00966c9cadc1267e3cbf8`.
+  Both-size pass, unbound refusal, no installed write. Independent stock
+  run 52961787901 / job 163976135473 passed universal core/bridge,
+  full package audit, staged bridge, ad-hoc QA archive extraction and
+  actual LaunchServices owner boot with higher Doubleheader feature.
+  PCK SHA-256 `cc19c53a52c8582bfe86b3fd5d55eed08811149d780df5212821899c74fea1de`;
+  QA ZIP 65,451,631 bytes SHA-256
+  `97366dcb374b9f73fdd04bae0c59eaf510b449b46f95ab6a9350372d31fb908b`.
+  Both artifact lists empty; no transfer; previous download unchanged.
+  This is native controlled editor appearance/interaction and extracted
+  application boot, not earned Dynasty spend/rollover or physical Mac play.
+
+- Preserved opt-in four-pole night candidate: after native editor and
+  later compact layout changes, rebase only the existing isolated
+  eight-path overlay. Historical v3 night and newer v3 span placement
+  records have different exact keys. The current reader revalidates the
+  old v2 paid prefix for the authorized night profile and rejects mixed
+  fields; the original v3 span behavior remains intact. The opt-in writer
+  requests night only for the already reviewed four-pole/left-flag
+  foundation; additional layout families remain daylight. Controlled
+  Linux actual day/night fields each recorded one real batted HR,
+  preserved historical fixture keys, exact paid-prefix matching and
+  refused combined v3 fields. The existing native six-span and mixed
+  3-span/2-pole check independently passed unchanged in the same opt-in
+  source. Actual fresh native optical and opt-in package checks remain
+  open; no installed Career or additional night family is claimed.
+  Default game source and prior delivered apps remain unchanged.
+  Reapplication of all eight exact overlay paths and separate opt-in
+  enrollment passed. Independently reconstructed prior opt-in proposal
+  and 1,251-source inventory; precisely four reviewed presentation pins
+  changed, all 1,247 others remained exact. New enrolled source-profile
+  digest `4c6317992886b847aa3a2340a2375e26e36703bfadd54c6c9f132f279d4408fd`,
+  and actual unchanged package source audit passed 1,251. The native
+  opt-in and stock-to-opt-in save check require those exact separate
+  profiles and distinct packages; no trust gate was relaxed.

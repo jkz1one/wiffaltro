@@ -1,6 +1,15 @@
 --- a/src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd
 +++ b/src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd
-@@ -334,7 +334,7 @@
+@@ -282,6 +282,8 @@
+ 
+ 
+ static func _yard_home_shape(snapshot: Dictionary) -> bool:
++	if snapshot.get("version")==StadiumCompactNightSnapshot.ENTRY:
++		return StadiumCompactNightSnapshot.valid(snapshot) and _yard_home_shape(StadiumCompactNightSnapshot.base_entry(snapshot))
+ 	if not StadiumLayoutSnapshot.valid(snapshot) or not StadiumLand.TIERS.has(snapshot.tier): return false
+ 	var layout: Dictionary=snapshot.layout
+ 	var stock:=StadiumLayoutSnapshot.ownership(snapshot)
+@@ -420,7 +422,7 @@
  # the authenticated base application and the paid order prefix before saving.
  static func yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
  		flag_placement: Dictionary, applied: Dictionary, orders: Array, rows: Array,
@@ -9,55 +18,55 @@
  	if owner == null or owner.active != "dynasty" or owner.status != "closed" \
  		or not SeasonOwnership._whole(owner.ordinal, 1, ClubCareer.MAX_RUNS - 1):
  		return {}
-@@ -344,6 +344,12 @@
+@@ -430,6 +432,11 @@
  	if not modern_flag_site.is_empty():
  		record.version=2
  		record.modern_flag_site=modern_flag_site
 +	if enable_compact_night and record.version==2 and rows.size()==4 and modern_flag_site=="FLAG-GROUND-L":
-+		var modern:=record.duplicate(true)
-+		modern.version=3
-+		modern["night_profile"]=StadiumCompactNightSnapshot.PROFILE
-+		if not restore_yard_pole_placement(owner,extra,sign,flag,flag_placement,applied,orders,modern).is_empty():
-+			return modern
++		var night:=record.duplicate(true)
++		night.version=3
++		night["night_profile"]=StadiumCompactNightSnapshot.PROFILE
++		if not restore_yard_pole_placement(owner,extra,sign,flag,flag_placement,applied,orders,night).is_empty():return night
  	return record if not restore_yard_pole_placement(owner, extra, sign, flag, flag_placement,
  		applied, orders, record).is_empty() else {}
  
-@@ -351,11 +357,14 @@
- static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
- 		flag_placement: Dictionary, applied: Dictionary, orders: Array, record: Dictionary) -> Dictionary:
+@@ -599,6 +606,18 @@
+ 
+ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
+ 		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary,allow_spans: bool,allow_garden: bool=false,allow_property: bool=false,allow_live: bool=false,allow_furnishing: bool=false,allow_scenery: bool=false,allow_park: bool=false,allow_fixed: bool=false,stat_rows: Array=[])->Dictionary:
++	# Version 3 has two distinct exact record grammars. A historical compact-night
++	# record is never a string-span record and must revalidate the v2 paid prefix.
++	if record.has("night_profile"):
++		if not SeasonOwnership._whole(record.get("version"),3,3) or record.get("night_profile")!=StadiumCompactNightSnapshot.PROFILE:return {}
++		var plain:=record.duplicate(true)
++		plain.version=2
++		plain.erase("night_profile")
++		var frozen:=_restore_light_record(owner,extra,sign,flag,flag_placement,applied,orders,plain,false)
++		if frozen.is_empty():return {}
++		var paid:=Purchase.yard_pole_ledger(owner,extra,sign,flag,orders)
++		if paid==null or not ClubCareer.same(_freeze_layout(paid,frozen.layout),frozen):return {}
++		return StadiumCompactNightSnapshot.issue(frozen,paid)
  	var fields: Array=["version","lineage","closed_ordinal","base","flag","orders","lights"]
--	var modern: bool=SeasonOwnership._whole(record.get("version"),2,2)
-+	var modern: bool=SeasonOwnership._whole(record.get("version"),2,3)
-+	var night: bool=SeasonOwnership._whole(record.get("version"),3,3)
- 	if modern: fields.append("modern_flag_site")
-+	if night:fields.append("night_profile")
- 	if owner == null or owner.active != "dynasty" or not ClubCareer.same(owner.workshop_applied, applied) \
- 		or not SeasonOwnership._keys(record,fields) \
--		or not SeasonOwnership._whole(record.version,1,2) or record.lineage != Life.lineage(owner) \
-+		or not SeasonOwnership._whole(record.version,1,3) or record.lineage != Life.lineage(owner) \
-+		or (night and record.get("night_profile")!=StadiumCompactNightSnapshot.PROFILE) \
- 		or not SeasonOwnership._whole(record.closed_ordinal, 1, mini(ClubCareer.MAX_RUNS - 1, int(owner.ledger.get("closed", 0)))) \
- 		or not SeasonOwnership._whole(applied.get("closed_ordinal"), 1, int(record.closed_ordinal)) \
- 		or not Life.digest_matches(record.base, applied) or not Life.digest_matches(record.flag, flag_placement) \
-@@ -396,7 +405,8 @@
- 				modern_copy=purchase.copy
- 		if modern_copy.is_empty(): return {}
- 		layout.flags=[{"copy":modern_copy,"site":record.modern_flag_site}]
--	return _freeze_layout(ledger, layout)
-+	var frozen:=_freeze_layout(ledger,layout)
-+	return StadiumCompactNightSnapshot.issue(frozen,ledger) if night else frozen
- 
- 
- # Runtime-only proof of the exact already-selected paid prefix, never an
-@@ -409,6 +419,10 @@
+ 	var fixed: bool=allow_fixed and SeasonOwnership._whole(record.get("version"),10,10)
+ 	var park: bool=fixed or (allow_park and SeasonOwnership._whole(record.get("version"),9,9))
+@@ -765,14 +784,18 @@
+ 	var checked:=restore_fixed_park_placement(owner,extra,sign,flag,flag_placement,applied,orders,record,stat_rows)
  	if checked.is_empty() or not ClubCareer.same(checked,home) or not StadiumLayoutSnapshot.valid(fixture) \
  			or not ClubCareer.same(fixture.layout,checked.layout): return null
- 	var ledger:=Purchase.yard_pole_ledger(owner,extra,sign,flag,orders)
+-	var spans:bool=SeasonOwnership._whole(record.get("version"),3,3)
++	var night:bool=checked.get("version")==StadiumCompactNightSnapshot.ENTRY
++	if night and (fixture.get("version")!=StadiumCompactNightSnapshot.FIXTURE or not ClubCareer.same(StadiumCompactNightSnapshot.base_entry(fixture),StadiumCompactNightSnapshot.base_entry(checked))):return null
++	if not night and fixture.get("version")==StadiumCompactNightSnapshot.FIXTURE:return null
++	var spans:bool=not night and SeasonOwnership._whole(record.get("version"),3,3)
+ 	var garden:bool=SeasonOwnership._whole(record.get("version"),4,4)
+ 	var property:bool=SeasonOwnership._whole(record.get("version"),5,5)
+ 	var live_ground:bool=SeasonOwnership._whole(record.get("version"),6,6)
+ 	var furnishing:bool=SeasonOwnership._whole(record.get("version"),7,8)
+ 	var park:bool=SeasonOwnership._whole(record.get("version"),9,10)
+ 	var ledger:=Purchase.park_order_ledger(owner,extra,sign,flag,orders,stat_rows) if park else (Purchase.furnishing_order_ledger(owner,extra,sign,flag,orders) if furnishing else (Purchase.live_ground_order_ledger(owner,extra,sign,flag,orders) if live_ground else (Purchase.property_order_ledger(owner,extra,sign,flag,orders) if property else (Purchase.garden_order_ledger(owner,extra,sign,flag,orders) if garden else (Purchase.lighting_order_ledger(owner,extra,sign,flag,orders) if spans else Purchase.yard_pole_ledger(owner,extra,sign,flag,orders))))))
 -	if ledger==null or not ClubCareer.same(_freeze_layout(ledger,checked.layout),checked) \
-+	var compact: bool=checked.get("version")==StadiumCompactNightSnapshot.ENTRY
-+	if compact and (fixture.get("version")!=StadiumCompactNightSnapshot.FIXTURE or not ClubCareer.same(StadiumCompactNightSnapshot.base_entry(fixture),StadiumCompactNightSnapshot.base_entry(checked))):return null
-+	if not compact and fixture.get("version")==StadiumCompactNightSnapshot.FIXTURE:return null
-+	var underlying:=StadiumCompactNightSnapshot.base_entry(checked) if compact else checked
++	var underlying:=StadiumCompactNightSnapshot.base_entry(checked) if night else checked
 +	if ledger==null or not ClubCareer.same(_freeze_layout(ledger,checked.layout),underlying) \
  			or not StadiumLayoutSnapshot.matches(fixture,ledger): return null
  	return ledger
+ 
