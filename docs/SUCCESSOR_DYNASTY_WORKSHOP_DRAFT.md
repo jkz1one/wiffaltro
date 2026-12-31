@@ -364,3 +364,18 @@ writer re-quote exactly for all tested old/new offers. No measured
 installed load-time claim, genuine earned installed purchase, paid game,
 cold Continue or new native visual proof. Prior property menu/field
 regression passed on the integrated code.
+
+### Detached live and scenery furnishings
+
+The native striped beach ball and wood-sided hot tub (ST-002/007)
+share one detached v6-copy/v7-application candidate. Two copies each
+cost 1330 Credits in total; expanded property costs the existing 600.
+The native fixed live sockets and scenery-only sockets use the same
+paid identities; live capacity remains four units with scenery adding
+zero. Companion constraint, duplicate copy, locked/out-of-scope
+purchase and forged/stale review refusal passed. Original native
+moving-flight and scenery-flight checks were exercised on the exact
+compact-paid property and bound native boundary: eight actual cases,
+including fair/foul water, pre-earned result, terminal HR, physical
+ricochet and two no-contact scenery flights, 50 checks, no games.
+No new collision logic, installed owner authority or rendered proof.

@@ -424,6 +424,24 @@ static func live_ground_placement(owner,extra: Dictionary,sign: Dictionary,flag:
 	return record if not restore_live_ground_placement(owner,extra,sign,flag,flag_placement,applied,orders,record).is_empty() else {}
 
 
+# Native live and scenery furnishing modes share the same purchased copy.
+static func furnishing_placement(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
+		flag_placement: Dictionary,applied: Dictionary,orders: Array,poles: Array,spans: Array,
+		landscape: Array,props: Array,furnishings: Array,tier: String,modern_flag_site: String="")->Dictionary:
+	if owner==null or owner.active!="dynasty" or owner.status!="closed" \
+			or not SeasonOwnership._whole(owner.ordinal,1,ClubCareer.MAX_RUNS-1):return {}
+	var record: Dictionary={"version":7,"lineage":Life.lineage(owner),"closed_ordinal":int(owner.ordinal),
+		"base":Life.digest(applied),"flag":Life.digest(flag_placement),"orders":Life.digest(orders),
+		"lights":poles.duplicate(true),"string_lights":spans.duplicate(true),"modern_flag_site":modern_flag_site,
+		"landscape":landscape.duplicate(true),"props":props.duplicate(true),"tier":tier,"live_furnishings":furnishings.duplicate(true)}
+	return record if not restore_furnishing_placement(owner,extra,sign,flag,flag_placement,applied,orders,record).is_empty() else {}
+
+
+static func restore_furnishing_placement(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
+		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary)->Dictionary:
+	return _restore_light_record(owner,extra,sign,flag,flag_placement,applied,orders,record,true,true,true,true,true)
+
+
 static func restore_live_ground_placement(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
 		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary)->Dictionary:
 	return _restore_light_record(owner,extra,sign,flag,flag_placement,applied,orders,record,true,true,true,true)
@@ -450,9 +468,10 @@ static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictiona
 
 
 static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
-		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary,allow_spans: bool,allow_garden: bool=false,allow_property: bool=false,allow_live: bool=false)->Dictionary:
+		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary,allow_spans: bool,allow_garden: bool=false,allow_property: bool=false,allow_live: bool=false,allow_furnishing: bool=false)->Dictionary:
 	var fields: Array=["version","lineage","closed_ordinal","base","flag","orders","lights"]
-	var live_ground: bool=allow_live and SeasonOwnership._whole(record.get("version"),6,6)
+	var furnishing: bool=allow_furnishing and SeasonOwnership._whole(record.get("version"),7,7)
+	var live_ground: bool=furnishing or (allow_live and SeasonOwnership._whole(record.get("version"),6,6))
 	var property: bool=live_ground or (allow_property and SeasonOwnership._whole(record.get("version"),5,5))
 	var garden: bool=property or (allow_garden and SeasonOwnership._whole(record.get("version"),4,4))
 	var spans: bool=garden or (allow_spans and SeasonOwnership._whole(record.get("version"),3,3))
@@ -468,9 +487,12 @@ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag:
 	if property:
 		fields.append("tier")
 		if not record.get("tier") in (StadiumLand.TIERS if live_ground else ["expanded","club","mogul"]):return {}
+	if furnishing:
+		fields.append("live_furnishings")
+		if not record.get("live_furnishings") is Array:return {}
 	if owner == null or owner.active != "dynasty" or not ClubCareer.same(owner.workshop_applied, applied) \
 		or not SeasonOwnership._keys(record,fields) \
-		or not SeasonOwnership._whole(record.version,1,6 if allow_live else (5 if allow_property else (4 if allow_garden else (3 if allow_spans else 2)))) or record.lineage != Life.lineage(owner) \
+		or not SeasonOwnership._whole(record.version,1,7 if allow_furnishing else (6 if allow_live else (5 if allow_property else (4 if allow_garden else (3 if allow_spans else 2))))) or record.lineage != Life.lineage(owner) \
 		or not SeasonOwnership._whole(record.closed_ordinal, 1, mini(ClubCareer.MAX_RUNS - 1, int(owner.ledger.get("closed", 0)))) \
 		or not SeasonOwnership._whole(applied.get("closed_ordinal"), 1, int(record.closed_ordinal)) \
 		or not Life.digest_matches(record.base, applied) or not Life.digest_matches(record.flag, flag_placement) \
@@ -489,13 +511,14 @@ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag:
 		base = restore_stored_flag_placement(owner, extra, sign, flag, applied, flag_placement)
 	if not StadiumLayoutSnapshot.valid(base) or base.tier != "backyard":
 		return {}
-	var ledger := Purchase.live_ground_order_ledger(owner,extra,sign,flag,orders) if live_ground else (Purchase.property_order_ledger(owner,extra,sign,flag,orders) if property else (Purchase.garden_order_ledger(owner,extra,sign,flag,orders) if garden else (Purchase.lighting_order_ledger(owner,extra,sign,flag,orders) if spans else Purchase.yard_pole_ledger(owner,extra,sign,flag,orders))))
+	var ledger := Purchase.furnishing_order_ledger(owner,extra,sign,flag,orders) if furnishing else (Purchase.live_ground_order_ledger(owner,extra,sign,flag,orders) if live_ground else (Purchase.property_order_ledger(owner,extra,sign,flag,orders) if property else (Purchase.garden_order_ledger(owner,extra,sign,flag,orders) if garden else (Purchase.lighting_order_ledger(owner,extra,sign,flag,orders) if spans else Purchase.yard_pole_ledger(owner,extra,sign,flag,orders)))))
 	if ledger == null:
 		return {}
 	var tier: String=ledger.view().land
 	if property and tier!=record.tier:return {}
 	if property and not live_ground and not orders.any(func(row: Dictionary)->bool:return Purchase.PROPERTY_ITEMS.has(row.item)):return {}
-	if live_ground and not orders.any(func(row: Dictionary)->bool:return Purchase.LIVE_GROUND_ITEMS.has(row.item)):return {}
+	if live_ground and not furnishing and not orders.any(func(row: Dictionary)->bool:return Purchase.LIVE_GROUND_ITEMS.has(row.item)):return {}
+	if furnishing and not orders.any(func(row: Dictionary)->bool:return Purchase.FURNISHING_ITEMS.has(row.item)):return {}
 	if not property and tier!="backyard":return {}
 	if garden and not property and not orders.any(func(row: Dictionary)->bool:return Purchase.GARDEN_ITEMS.has(row.item)):
 		return {}
@@ -524,6 +547,11 @@ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag:
 			if not StadiumGroundPropsItems.PLANTS.has(item) and not (live_ground and Purchase.LIVE_GROUND_ITEMS.has(item)):return {}
 		layout.landscape=record.landscape.duplicate(true)
 		layout.props=record.props.duplicate(true)
+	if furnishing:
+		if not layout.get("live_furnishings") is Array or not layout.live_furnishings.is_empty():return {}
+		for row: Variant in record.live_furnishings:
+			if not row is Dictionary or not row.get("item") is String or not Purchase.FURNISHING_ITEMS.has(row.item):return {}
+		layout.live_furnishings=record.live_furnishings.duplicate(true)
 	if modern:
 		if not record.modern_flag_site is String or not StadiumFlagItems.SITES.has(record.modern_flag_site) \
 				or not flag.is_empty() or not flag_placement.is_empty() or not layout.flags.is_empty():

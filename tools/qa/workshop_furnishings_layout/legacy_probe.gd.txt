@@ -1,0 +1,85 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_applied: Dictionary={}
+	var workshop_draft: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=("synthetic-property-close-"+str(i)).sha256_text()
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("WORKSHOP_FURNISHINGS_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+
+
+
+
+func run()->void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-furnishings-regression/" in OS.get_user_data_dir(),"isolated proof only"):return
+	var owner:=_owner(_proof(),8)
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	owner.workshop_draft=Apply.paid_draft(owner);var applied:=Apply.issue(owner);owner.workshop_applied=applied
+	var items:Array=["ST-037","ST-036","ST-015","ST-004","LAND:expanded"]
+	var batch:=Purchase.furnishing_quotes(owner,{},{},{},[],items+Purchase.FURNISHING_ITEMS)
+	for item:String in items:
+		if not must(ClubCareer.same(batch.get(item,{}),Purchase.live_ground_quote(owner,{},{},{},[],item)),"older quote exact "+item):return
+	var offer:=Purchase.live_ground_quote(owner,{},{},{},[],"ST-004")
+	var orders:Array=[Purchase.issue_live_ground_order(owner,{},{},{},[],offer)]
+	var rows:Array=[{"copy":offer.copy,"site":"OM-L"}]
+	var record:=Apply.live_ground_placement(owner,{},{},{},{},applied,orders,[],[],[],rows,"backyard")
+	var snapshot:=Apply.restore_live_ground_placement(owner,{},{},{},{},applied,orders,record)
+	if not must(StadiumLayoutSnapshot.valid(snapshot) and ClubCareer.same(snapshot,Apply.restore_furnishing_placement(owner,{},{},{},{},applied,orders,record)),"older v6 snapshot remains exact"):return
+	var prior:=Purchase.live_ground_order_ledger(owner,{},{},{},orders);var after:=Purchase.furnishing_order_ledger(owner,{},{},{},orders)
+	if not must(prior!=null and after!=null and ClubCareer.same(prior.to_data(),after.to_data()),"older exact paid ledger remains identical"):return
+	var new_batch:=Purchase.furnishing_quotes(owner,{},{},{},orders,items+Purchase.FURNISHING_ITEMS)
+	var old_batch:=Purchase.live_ground_quotes(owner,{},{},{},orders,items)
+	for item:String in items:
+		if not must(ClubCareer.same(new_batch.get(item,{}),old_batch.get(item,{})) and ClubCareer.same(new_batch.get(item,{}),Purchase.furnishing_quote(owner,{},{},{},orders,item)),"older paid prefix batch exact "+item):return
+	print("WORKSHOP_FURNISHINGS_LEGACY_PASS old_quotes=true old_v6=true old_ledger=true installed_write=false")
+	get_tree().quit(0)
