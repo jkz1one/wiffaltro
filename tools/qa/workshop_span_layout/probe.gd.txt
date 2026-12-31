@@ -1,6 +1,7 @@
 extends Node
 const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
 const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
 const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
 class TestOwner extends RefCounted:
@@ -104,6 +105,13 @@ func run() -> void:
 		orders.append(paid)
 		if not must(Purchase.issue_lighting_order(owner,{},{},{},orders,offer).is_empty(),"duplicate confirmation refused"):return
 		rows.append({"copy":paid.copy,"site":sites[i]})
+	if not must(Store._earned_dynasty_workshop_yard_orders_shape(old_orders,owner.ordinal) and Store._earned_dynasty_workshop_yard_orders_shape(flag_orders,owner.ordinal) and Store._earned_dynasty_workshop_yard_orders_shape(orders,owner.ordinal),"actual compact reader accepts only admitted order versions"):return
+	var bad_wire:=orders.duplicate(true);bad_wire[0].version=1
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape(bad_wire,owner.ordinal),"compact reader refuses span disguised as old receipt"):return
+	bad_wire=orders.duplicate(true);bad_wire[0].item="ST-005"
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape(bad_wire,owner.ordinal),"unrelated item rejected"):return
+	bad_wire=orders.duplicate(true);bad_wire.append(orders[0].duplicate(true))
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape(bad_wire,owner.ordinal),"duplicate compact copy rejected"):return
 	var ledger:=Purchase.lighting_order_ledger(owner,{},{},{},orders)
 	if not must(ledger!=null and ledger.balance()==balance-530 and Purchase.yard_pole_ledger(owner,{},{},{},orders)==null,"six actual spans cost 530; old installed order reader refuses V2"):return
 	for order:Dictionary in orders:
@@ -113,6 +121,7 @@ func run() -> void:
 	var full:=Apply.lighting_placement(owner,{},{},{},{},applied,orders,[],rows)
 	var snapshot:=Apply.restore_lighting_placement(owner,{},{},{},{},applied,orders,full)
 	if not must(not full.is_empty() and full.version==3 and StadiumLayoutSnapshot.valid(snapshot) and ClubCareer.same(snapshot.layout.string_lights,rows),"native complete festoon snapshot"):return
+	if not must(Apply._yard_home_shape(snapshot) and Apply._yard_home_shape(old_snapshot) and Apply._yard_home_shape(flag_snapshot) and Store._earned_dynasty_workshop_yard_placement_shape({"count":orders.size(),"placement":full},owner.ordinal),"span-only and old native home projection plus compact placement wrapper"):return
 	var checked:=StadiumHomeLayout.validate(snapshot.layout,StadiumLayoutSnapshot.ownership(snapshot),"backyard")
 	if not must(checked.ok and checked.get("string_light_profile")=="FESTOON-6X036-DG1" and not checked.get("night_qualified",false),"real native festoon profile remains daylight-only"):return
 	if not must(Apply.restore_yard_pole_placement(owner,{},{},{},{},applied,orders,full).is_empty(),"old installed placement reader refuses unrelated v3"):return
@@ -148,17 +157,32 @@ func run() -> void:
 	if not must(ClubCareer.same(owner.workshop_applied,original_base),"never rewrite older application"):return
 	# Mount exact restored property in a disposable real match, not in the
 	# installed successor owner's write/admission route.
-	var field_ledger:=Purchase.lighting_order_ledger(owner,{},{},{},mixed_orders)
-	var frozen:=Apply._freeze_layout(field_ledger,mixed.layout)
-	if not must(ClubCareer.same(frozen,mixed),"exact native applied ledger"):return
+	if not must(Apply._yard_home_shape(mixed),"exact mixed home transport shape"):return
 	var season:=SeasonState.new()
 	season.season_seed=7741;season.home_property=mixed.duplicate(true)
 	var fixture:Dictionary=Apply.fixture(season,{"id":3,"away":1,"home":0,"neutral":false})
-	if not must(StadiumLayoutSnapshot.matches(fixture,field_ledger),"actual home property projection"):return
+	var field_ledger:=Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,mixed_orders,mix,mixed,fixture)
+	var altered:=mixed_orders.duplicate(true);altered[0].price+=1
+	if not must(field_ledger!=null and StadiumLayoutSnapshot.matches(fixture,field_ledger) and Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,altered,mix,mixed,fixture)==null and Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,mixed_orders,mix,{},fixture)==null,"actual paid-prefix runtime guard rejects wrong source"):return
+	if not must(Apply.fixture(season,{"id":0,"away":0,"home":1,"neutral":false}).is_empty() and Apply.fixture(season,{"id":32,"away":1,"home":0,"neutral":true}).is_empty(),"away and neutral still use stock field"):return
 	var state:=MatchLabSupport.create_match(PitchBatLab.DEBUG_PLAYER_ID,"Visiting Rivets","Home Club")
 	state.stadium=fixture
+	# Test the existing one-use runtime scope, never fabricate an installed
+	# closed Career or claim its receipt validation succeeded.
+	var app:=App.new()
+	app.season=season;app._fixture_id=3;app.saved_bytes="CONTROLLED-SPAN-QA".to_utf8_buffer()
+	var scope:Dictionary={"app":weakref(app),"bytes":app.saved_bytes.duplicate(),"season":season,"state":state,"fixture":3,"ledger":field_ledger}
+	Store._installed_dynasty_yard_opening=scope.duplicate()
+	if not must(app._mounted_match_ledger(state,false,true)==null and not Store.installed_dynasty_yard_opening_pending(),"away scope refused and cleared"):return
+	Store._installed_dynasty_yard_opening=scope.duplicate()
+	app.saved_bytes="wrong".to_utf8_buffer()
+	if not must(app._mounted_match_ledger(state,true,true)==null and not Store.installed_dynasty_yard_opening_pending(),"wrong save scope refused and cleared"):return
+	app.saved_bytes=scope.bytes;Store._installed_dynasty_yard_opening=scope.duplicate()
+	var mounted_ledger:=app._mounted_match_ledger(state,true,true)
+	if not must(mounted_ledger==field_ledger and not Store.installed_dynasty_yard_opening_pending() and Store.take_installed_dynasty_yard_opening(app,state,true,true)==null,"exact span scope consumed once"):return
+	app.season=null;app.free()
 	var lab:=PitchBatLab.new()
-	lab._configured_match=state;lab._stadium_ledger=field_ledger
+	lab._configured_match=state;lab._stadium_ledger=mounted_ledger
 	lab._player_home=true;lab._managed_match=true;add_child(lab)
 	await get_tree().process_frame
 	if not must(lab._match_state==state and lab.has_meta("stadium_property") and lab.get_meta("stadium_environment")=="day","actual daylight field mounted"):return
@@ -179,5 +203,5 @@ func run() -> void:
 	await get_tree().process_frame
 	await TestAudioDrain.finish(get_tree())
 	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no installed slot"):return
-	print("WORKSHOP_SPAN_DETACHED_PASS full=6_spans mixed=3_spans_2_poles debit=530_430 legacy_v1_v2=true actual_pitch=true native_entitlement=false installed_write=false")
+	print("WORKSHOP_SPAN_READER_RUNTIME_PASS full=6_spans mixed=3_spans_2_poles debit=530_430 legacy_v1_v2=true wire_shape=true scoped_ledger=true actual_pitch=true native_entitlement=false installed_write=false")
 	get_tree().quit(0)

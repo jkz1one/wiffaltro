@@ -11,8 +11,11 @@ owner funds, create a Career slot or settle a game.
 The original pole/flag order and v1/v2 layout readers keep their exact
 behavior. ST-036 spans have a separate v2 compact order; v3 layout binds
 the native placed/stored span selection and authenticated order prefix.
-The ordinary installed writer/reader and runtime admission still refuse
-that new record; qualify those separately before allowing actual purchases.
+The compact reader now recognizes exactly the new item/version shape,
+replaying the native order and application validators. The exact runtime
+scope and home transport guard are connected. The installed purchase
+writer and player-facing selection still do not issue span orders;
+qualify those before exposing actual purchases.
 
 The existing native blueprint/copy prices, earned requirements, fixed
 sockets, conflicts, storage, layout validation and profile detection are
@@ -28,3 +31,13 @@ historical carry, unchanged old v1/v2 replay, exact gameplay fingerprint,
 three actual mounted spans and actual pitch launch passed. Original
 four-pole custody regression also passed exact 560 debit and spare carry.
 No installed save files or runtime entitlement.
+
+
+Reader/runtime follow-up: the actual compact shape accepts only v1 pole/flag
+and v2 ST-036, rejects wrong version, unknown item and duplicate receipt.
+Span-only plus mixed home shape, old v1/v2 application, independently
+restored paid prefix, wrong source/home, away and neutral fixtures, and
+the existing App one-use ledger scope were checked. The actual controlled
+field still mounted exactly three spans and released a pitch. No installed
+purchase, authentic owner entry, complete paid game/rollover, purchased
+night rig or Mac rendering is implied.

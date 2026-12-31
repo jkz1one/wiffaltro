@@ -234,3 +234,20 @@ purchase, carry/Continue or native rendered visual is claimed. The next
 slice binds this candidate to the existing strict compact save shape,
 actual home fixture and paid-prefix runtime guard before any real UI
 purchase can appear. Do not switch to the legacy full Workshop writer.
+
+
+Reader and runtime checkpoint: the compact source now recognizes only
+legacy v1 pole/flag and the explicit v2 ST-036 order, while exact replay
+and v3 placement still use the authenticated close prefix. The home
+transport validator allows native checked span rows without admitting any
+unrelated purchased item or field channel. Its actual existing paid-prefix
+match ledger and one-use App scope accept the exact detached source;
+wrong owner bytes, altered paid orders or home, away/neutral access and
+duplicate scope are refused. Earlier v1/v2 snapshots remain exact. The
+same controlled mixed field mounted three spans and released a pitch,
+with the exact original gameplay fingerprint and no Career write.
+This qualifies the shape and runtime boundary, not a genuine later
+Dynasty close, an actual installed purchase or cold Continue. The player
+writer and UI still do not issue span orders. Next, connect their native
+quote, confirm, place/store and exact readback path without selling any
+other unsupported asset.
