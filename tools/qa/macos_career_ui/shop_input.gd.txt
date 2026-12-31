@@ -15,30 +15,38 @@ func frames()->void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
-func key(window:Viewport,keycode:Key)->void:
+# Root coordinates preserve the actual embedded-window hit test. Pushing
+# mouse events directly into a child window does not update the embedder's
+# hovered-window state, even when the pointer is at the correct position.
+func key(_window:Viewport,keycode:Key)->void:
+	var root:=get_tree().root
 	for pressed:bool in [true,false]:
 		var event:=InputEventKey.new()
 		event.keycode=keycode;event.physical_keycode=keycode;event.pressed=pressed
-		window.push_input(event,true)
+		root.push_input(event,true)
+func root_position(window:Viewport,control:Control)->Vector2:
+	var root:=get_tree().root
+	return root.get_screen_transform().affine_inverse()*window.get_screen_transform()*control.get_global_rect().get_center()
 func hover(window:Viewport,control:Control)->void:
-	var pos:=control.get_global_rect().get_center()
-	window.warp_mouse(pos)
+	var root:=get_tree().root
+	var pos:=root_position(window,control)
+	root.warp_mouse(pos)
 	await frames()
-	window.notify_mouse_entered()
+	root.notify_mouse_entered()
 	var event:=InputEventMouseMotion.new()
-	event.position=pos;event.global_position=pos;event.relative=pos-window.get_mouse_position()
-	window.push_input(event,true)
-	window.update_mouse_cursor_state()
+	event.position=pos;event.global_position=pos
+	root.push_input(event,true)
 	await frames()
 func click(window:Viewport,control:Control)->void:
 	await hover(window,control)
-	var pos:=control.get_global_rect().get_center()
+	var root:=get_tree().root
+	var pos:=root_position(window,control)
 	for pressed:bool in [true,false]:
 		var event:=InputEventMouseButton.new()
 		event.button_index=MOUSE_BUTTON_LEFT;event.pressed=pressed
 		event.button_mask=MOUSE_BUTTON_MASK_LEFT if pressed else 0
 		event.position=pos;event.global_position=pos
-		window.push_input(event,true)
+		root.push_input(event,true)
 		await frames()
 func button(root:Node,prefix:String)->Button:
 	for node:Node in root.find_children("*","Button",true,false):
@@ -63,7 +71,7 @@ func _launch()->void:
 		var window:=Shop.new();window.app=app;app.menu.add_child(window)
 		window.popup_centered();await frames();window.size=size;await frames()
 		var first:=window._starter_first_action()
-		if not must(first!=null and window.gui_get_focus_owner()==window._scroll,"neutral browse focus"):return
+		if not must(window.is_embedded() and get_tree().root.gui_embed_subwindows and first!=null and window.gui_get_focus_owner()==window._scroll,"embedded shop neutral browse focus"):return
 		key(window,KEY_ENTER);await frames()
 		if not must(window.gui_get_focus_owner()==first and window._pending.is_empty() and build.to_data()==baseline,"keyboard focus route, no quote"):return
 		var offers:GridContainer=window.find_child("ShopOffers",true,false)
@@ -72,8 +80,8 @@ func _launch()->void:
 		if not must(info!=null,"real info button"):return
 		window._scroll.ensure_control_visible(info);await frames()
 		await hover(window,info);await get_tree().create_timer(0.15).timeout
-		print("SHOP_INPUT_DIAG size=",size," window=",window.position," info=",info.get_global_rect()," mouse=",window.get_mouse_position()," hovered=",window.gui_get_hovered_control()," source=",window._shop_preview_source," preview=",window._shop_preview.visible," focus=",window.gui_get_focus_owner())
-		if not must(info.get_global_rect().has_point(window.get_mouse_position()),"native pointer reached actual details button"):return
+		print("SHOP_INPUT_DIAG size=",size," window=",window.position," info=",info.get_global_rect()," mouse=",window.get_mouse_position()," hovered=",window.gui_get_hovered_control()," source=",window._shop_preview_source," preview=",window._shop_preview.visible," focus=",window.gui_get_focus_owner()," root_target=",root_position(window,info)," root_hover=",get_tree().root.gui_get_hovered_control()," embedded=",window.is_embedded())
+		if not must(get_tree().root.get_visible_rect().has_point(root_position(window,info)),"details target inside root viewport"):return
 		if not must(window.gui_get_hovered_control()==info and window._shop_preview.visible and window._shop_preview_source==info and window._pending.is_empty() and build.to_data()==baseline,"mouse hover routes to actual info control; preview no spend"):return
 		await click(window,info);await frames()
 		if not must(window._shop_detail.visible and window._shop_shade.visible and window._pending.is_empty() and build.to_data()==baseline,"mouse click opens actual details with no spend"):return

@@ -1073,3 +1073,36 @@ stat-bearing receipt admission are still separate pending work.
   origin outside the native window), so it was not accepted as evidence
   either for or against native hover. This focused QA does not change
   production UI, gameplay, or the existing full Shop visual proof.
+
+- Default-to-opt-in native save compatibility, run 52963151924 / job
+  163980685755: a disposable default Career draft saved its actual four-player
+  reordered lineup, then the separately enrolled opt-in package cold reopened
+  it in 807 ms. Cash stayed zero, both slots were byte-identical and the two
+  full package hashes were distinct. No artifact was retained or transferred.
+  This is a real native draft reopen, not later earned Dynasty acceptance.
+- Focused input run 52964733651 / job 163985949314 reached the actual native
+  Shop and keyboard focus route. It stopped at mouse hover: the pointer
+  coordinate was inside the Details button but the hovered control was null.
+  A separate minimal Godot 4.6.3 embedded-window diagnostic reproduced exactly
+  the null hover with child-viewport injection; routing the same motion and
+  click through the root viewport produced mouse-enter and pressed events.
+  The correction is in the disposable QA driver only, not production code.
+  The documented [Viewport coordinate transforms and input API](https://docs.godotengine.org/en/4.6/classes/class_viewport.html)
+  and [upstream manual input issue](https://github.com/godotengine/godot/issues/103361)
+  informed the diagnosis; the latter describes non-embedded windows, so it
+  is not claimed to prove the embedded test case. Native routed-input
+  requalification remains required. Existing direct control/render checks
+  and stock package boot proof are unaffected.
+- Read-only standard-source catalog inventory: all 86 non-reward entries of
+  the 89-entry StadiumCatalog have a purchase or upgrade dispatcher route.
+  ST-044, ST-066 and ST-067 are the three earned rewards; there are 37 upgrade
+  menu entries including separate entries for walls, scoreboards and land.
+  This is inventory exposure, not proof of every placement, earned condition
+  or all 112 construction register assets in actual Career play.
+- Corrected root-routed input was then exercised against the actual stock
+  Shop in a separately isolated Linux headless QA scene. Both 1000×650 and
+  700×400 passed keyboard browse, real embedded pointer hover, distinct offer
+  lightboxes, mouse close/focus restoration, purchase review with exact Cash,
+  and mouse Cancel / keyboard Escape, unchanged build and no installed slot.
+  This is a real synthetic GUI event test, not physical mouse or native Mac
+  visual evidence. The Mac rerun will use the same root route.
