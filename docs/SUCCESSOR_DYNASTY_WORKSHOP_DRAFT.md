@@ -265,3 +265,19 @@ debits, legacy replay, fixed-site conflicts, mounted field and actual
 pitch. No real earned installed purchase, cold Continue, paid rollover
 or night qualification is claimed. The native stock package check is
 scheduled against this exact source.
+
+### Detached backyard garden group
+
+Native property validation requires Expanded or larger pockets for the
+pond/rock garden (ST-018/019); they are not sold by this backyard route.
+The five existing tree, hedge, fern, wildflower and flowerbed entries
+(ST-013–017) share one detached order reducer and compact v4 placement.
+The combined initial native debit was 1230 Credits. Existing v1 pole/
+flag and v2 span purchases retain exact receipt formats. The actual
+native five-model yard and a separate mixed garden/lights layout passed;
+flowerbed/plant and tree/string-span exclusions, wrong copy, altered
+price, stale offer, insufficient prerequisite and historical-prefix
+carry were checked. The five garden models mounted in a real detached
+daylight PitchBatLab and released a pitch. The separate existing span
+writer/menu regression also passed. No installed writer, earned owner
+transaction, cold resume, Night grant or larger property is claimed.

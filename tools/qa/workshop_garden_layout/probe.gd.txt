@@ -1,0 +1,145 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_applied: Dictionary={}
+	var workshop_draft: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=str(i).repeat(64)
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("WORKSHOP_GARDEN_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+
+func run()->void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-garden-layout-proof/" in OS.get_user_data_dir(),"isolated proof only"):return
+	if not must(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc" and not FileAccess.file_exists(Store.INSTALLED_PATH),"unchanged gameplay and empty slot"):return
+	var owner:=_owner(_proof(),8)
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	owner.workshop_draft=Apply.paid_draft(owner)
+	var applied:=Apply.issue(owner)
+	if not must(not applied.is_empty(),"native chair application"):return
+	owner.workshop_applied=applied
+	var base:=Purchase.placement_ledger(owner)
+	var balance:int=base.balance()
+	var locked:=_owner(_proof(),1)
+	if not must(Purchase.garden_quote(locked,{},{},{},[],"ST-015").is_empty(),"native earned gate"):return
+	for item:String in ["ST-018","ST-019","ST-004","ST-080","UNKNOWN"]:
+		if not must(Purchase.garden_quote(owner,{},{},{},[],item).is_empty(),"unadmitted item "+item):return
+	var orders:Array=[]
+	var expected_prices:Dictionary={"ST-013":340,"ST-014":245,"ST-015":175,"ST-016":185,"ST-017":285}
+	var total:int=0
+	for item:String in ["ST-015","ST-013","ST-014","ST-016","ST-017"]:
+		var offer:=Purchase.garden_quote(owner,{},{},{},orders,item)
+		if not must(offer.get("price")==expected_prices[item] and offer.get("version")==3,"exact authored offer "+item):return
+		var forged:=offer.duplicate(true);forged.price+=1
+		if not must(Purchase.issue_garden_order(owner,{},{},{},orders,forged).is_empty(),"tamper refused"):return
+		var paid:=Purchase.issue_garden_order(owner,{},{},{},orders,offer)
+		if not must(not paid.is_empty(),"exact purchase "+item):return
+		orders.append(paid);total+=paid.price
+		if not must(Purchase.issue_garden_order(owner,{},{},{},orders,offer).is_empty(),"stale review refused"):return
+	var ledger:=Purchase.garden_order_ledger(owner,{},{},{},orders)
+	if not must(ledger!=null and ledger.balance()==balance-total and total==1230 and Purchase.lighting_order_ledger(owner,{},{},{},orders)==null,"exact detached garden replay and old reader refusal"):return
+	var land:Array=[{"copy":orders[2].copy,"item":"ST-014","site":"HEDGE-L2","yaw":0},{"copy":orders[1].copy,"item":"ST-013","site":"TREE-R","yaw":0}]
+	var props:Array=[{"copy":orders[4].copy,"site":"BED-R"},{"copy":orders[0].copy,"site":"PLANT-L1"},{"copy":orders[3].copy,"site":"PLANT-L2"}]
+	var record:=Apply.garden_placement(owner,{},{},{},{},applied,orders,[],[],land,props)
+	var snapshot:=Apply.restore_garden_placement(owner,{},{},{},{},applied,orders,record)
+	if not must(not record.is_empty() and record.version==4 and StadiumLayoutSnapshot.valid(snapshot),"native v4 garden layout"):return
+	var checked:=StadiumHomeLayout.validate(snapshot.layout,StadiumLayoutSnapshot.ownership(snapshot),"backyard")
+	if not must(checked.ok and not checked.get("night_qualified",false) and ClubCareer.same(snapshot.layout.props,props) and ClubCareer.same(snapshot.layout.landscape,land),"native five garden models selected; daylight-only"):return
+	var bad:=props.duplicate(true);bad[2].site="PLANT-R1"
+	if not must(Apply.garden_placement(owner,{},{},{},{},applied,orders,[],[],land,bad).is_empty(),"flowerbed conflict refused"):return
+	bad=land.duplicate(true);bad[0].item="ST-013"
+	if not must(Apply.garden_placement(owner,{},{},{},{},applied,orders,[],[],bad,props).is_empty(),"wrong copy/item refused"):return
+	var more:=orders.slice(0,2).duplicate(true)
+	var mixed_land:Array=[land[1]]
+	var mixed_props:Array=[props[1]]
+	var pole:=Purchase.garden_quote(owner,{},{},{},more,"ST-037")
+	if not must(pole.get("price")==365 and pole.get("version")==1,"legacy pole after garden exact price"):return
+	more.append(Purchase.issue_garden_order(owner,{},{},{},more,pole))
+	var span:=Purchase.garden_quote(owner,{},{},{},more,"ST-036")
+	if not must(span.get("price")==305 and span.get("version")==2,"legacy span after garden exact price"):return
+	more.append(Purchase.issue_garden_order(owner,{},{},{},more,span))
+	var poles:Array=[{"copy":pole.copy,"site":"YLIGHT-RL"}]
+	var spans:Array=[{"copy":span.copy,"site":"STR-LF"}]
+	var mixed_record:=Apply.garden_placement(owner,{},{},{},{},applied,more,poles,spans,mixed_land,mixed_props)
+	var mixed:=Apply.restore_garden_placement(owner,{},{},{},{},applied,more,mixed_record)
+	if not must(StadiumLayoutSnapshot.valid(mixed),"native mixed garden and light property"):return
+	var conflicting:=spans.duplicate(true);conflicting[0].site="STR-RD"
+	if not must(Apply.garden_placement(owner,{},{},{},{},applied,more,poles,conflicting,mixed_land,mixed_props).is_empty(),"tree/span native conflict refused"):return
+	var carried:=_owner(_proof(),9)
+	carried.workshop_chair_purchase=owner.workshop_chair_purchase.duplicate(true)
+	carried.workshop_applied=applied.duplicate(true);carried.status="active"
+	if not must(ClubCareer.same(Apply.restore_garden_placement(carried,{},{},{},{},applied,more,mixed_record),mixed),"exact closed prefix restored next season"):return
+	# Mount the native paid layout using its detached ledger, not installed admission.
+	var field_ledger:=Purchase.garden_order_ledger(owner,{},{},{},orders)
+	var frozen:=Apply._freeze_layout(field_ledger,snapshot.layout)
+	if not must(ClubCareer.same(frozen,snapshot),"exact reconstructed layout"):return
+	var season:=SeasonState.new();season.season_seed=7741;season.home_property=snapshot
+	var fixture:=StadiumLayoutSnapshot.for_fixture(season,{"id":3,"away":1,"home":0,"neutral":false})
+	if not must(StadiumLayoutSnapshot.matches(fixture,field_ledger),"exact fixture ledger"):return
+	var state:=MatchLabSupport.create_match(PitchBatLab.DEBUG_PLAYER_ID,"Visiting Rivets","Home Club")
+	state.stadium=fixture
+	var lab:=PitchBatLab.new();lab._configured_match=state;lab._stadium_ledger=field_ledger;lab._player_home=true;lab._managed_match=true
+	add_child(lab);await get_tree().process_frame
+	if not must(lab.has_meta("stadium_property") and lab.get_meta("stadium_environment")=="day","mounted daylight garden field"):return
+	var property:StadiumPropertyGeometry=lab.get_meta("stadium_property")
+	for order:Dictionary in orders:
+		if not must(property.objects.has(order.copy) and property.objects[order.copy].get_meta("stadium_item","")==order.item,"native garden model "+order.item):return
+	PitchBatLabFeelSupport.skip_match_presentation(lab)
+	var press:=InputEventAction.new();press.action=&"pitch_release";press.pressed=true;lab._unhandled_input(press)
+	if not must(lab._release_controller.active,"actual home pitcher windup"):return
+	await get_tree().create_timer(0.15).timeout
+	var release:=InputEventAction.new();release.action=&"pitch_release";release.pressed=false;lab._unhandled_input(release)
+	if not must(lab._pitch_actor.running and lab._throw_number>0,"actual pitch on garden field"):return
+	lab.queue_free();await get_tree().process_frame
+	await TestAudioDrain.finish(get_tree())
+	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no installed slot"):return
+	print("WORKSHOP_GARDEN_DETACHED_PASS items=5 debut_debit=1230 mixed=true carry=true actual_pitch=true installed_write=false")
+	get_tree().quit(0)

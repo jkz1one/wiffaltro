@@ -5,7 +5,8 @@ recovery `98d2e4e`; the separate Studio candidate is `d023b97`. Both were
 delivered privately after native launch and independent exact archive
 verification. Subsequent UI `53fd2bb`, stock package `61fe94f` and
 controlled live tactical copy `4a55164` are verified in their stated
-scopes, not yet delivered. Main remains untouched. This is not the
+scopes, not yet delivered. Later Studio Pitching review `5492dc7` and
+Workshop span package `10bb453` also passed their distinct native QA gates. Main remains untouched. This is not the
 full-scope, polished beta or retail release. No planned league, difficulty,
 sponsor, equipment, Workshop or Dynasty feature is intentionally removed;
 incomplete integration remains explicitly open.
@@ -99,7 +100,10 @@ proof and its actual current two-season integration above.
   earned home-game use and subsequent reopen remain open. Original
   daylight layout and first-season funded Workshop remain available. The
   current compact installed Workshop provides the chair, cones, lawn
-  chair, club sign, flag and yard-light pole paths; the full 112-item
+  chair, club sign, flag, yard-light pole and string-light span paths;
+  span purchase/placement controls passed controlled native-ledger and
+  real menu/field checks at `10bb453`, not a genuine earned installed
+  purchase/reopen. The full 112-item
   authored register and Studio cost browser do not establish all-family
   placement/purchase in the installed Career. Those additional native
   layout, purchase and carry integrations remain in scope, not stripped
@@ -690,3 +694,18 @@ equipment, progression, Dynasty or Workshop to meet a date. Character design
 and full tuning follow the first player playthrough. Keep original saves
 unmodified, back audited source and generated evidence privately, and
 verify each checkpoint before advancing.
+
+
+## December 31 Workshop span package verification
+
+Native Intel run 52927213131 (job 163861094938, exact recovery
+`10bb45334d94a90e4cef52652a7c226c1c29830a`) passed universal core,
+native lease/recovery, full pack audit, staged bridge, private ad-hoc
+signed 8-file QA ZIP and real extracted LaunchServices owner boot;
+higher Doubleheader flag verified. PCK SHA256
+`01259a8010efe5f9a1d935715862c419350d3d791948741da5cb47a6f079c581`;
+archive 65,426,286 bytes, SHA256
+`fc311f613c541c1e9ed63a7fd481a136cfc84e73f1b08337599fae56e5aee742`.
+No transfer or distribution, no earned span purchase, no physical Mac
+play or new Night qualification. Latest delivered candidate remains
+`98d2e4e`.
