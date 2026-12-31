@@ -1,0 +1,174 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_applied: Dictionary={}
+	var workshop_draft: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=("synthetic-property-close-"+str(i)).sha256_text()
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func _native_ui()->bool:
+	return OS.get_name()=="macOS" and OS.has_feature("wiffaltro_macos_career_qualification") and FileAccess.file_exists("user://qa-mac-ephemeral-runner")
+
+func must(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("MAC_QA_UI_FAIL " if OS.get_name()=="macOS" else "WORKSHOP_NAVIGATION_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+
+
+
+
+func _button(app: Node,label: String)->Button:
+	for node: Node in app.find_children("*","Button",true,false):
+		if node.text==label and node.is_visible_in_tree() and not node.disabled and not node.is_queued_for_deletion():return node
+	return null
+
+
+func _visit(app: Node,category: String,expected: String,forbidden: Array)->bool:
+	var tab:=_button(app,category.to_upper())
+	if not must(tab!=null,"visible tab "+category):return false
+	tab.pressed.emit();await get_tree().process_frame;await get_tree().process_frame
+	var selected:=_button(app,category.to_upper())
+	if not must(selected!=null and selected.button_pressed and selected.has_focus(),"selected tab remains focused "+category):return false
+	if not expected.is_empty() and not must(_button(app,expected)!=null,"native action exposed "+expected):return false
+	for item:String in forbidden:
+		if not must(_button(app,item)==null,"unrelated section stays collapsed "+item):return false
+	return true
+
+
+func run()->void:
+	if not must(_native_ui() or (OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-navigation-proof/" in OS.get_user_data_dir()),"isolated proof only"):return
+	OS.set_environment("WIFFALTRO_DYNASTY_ENGINEERING","1")
+	var owner:=_owner(_proof(),16)
+	owner.workshop_chair_purchase=Purchase.issue(owner);owner.workshop_draft=Apply.paid_draft(owner)
+	var applied:=Apply.issue(owner);owner.workshop_applied=applied
+	var base:=Purchase.placement_ledger(owner)
+	var quotes:=Purchase.furnishing_quotes(owner,{},{},{},[],["ST-037","ST-036","LAND:expanded","ST-015","ST-004","ST-002"])
+	if not must(quotes.size()==6,"six native exact offers"):return
+	var app:=App.new();add_child(app);await get_tree().process_frame
+	var revision:PackedByteArray="synthetic-workshop-navigation-only".to_utf8_buffer()
+	var view:Dictionary={"bytes":revision,"state":"dynasty_regular_done","ordinal":16,"picks":[],
+		"round":10,"postseason":"champion","dynasty_closed":true,"credits":base.balance(),"cash":0,
+		"completion":{"total":195},"workshop":{"balance":base.balance(),"owned":true,
+		"applied":true,"can_apply":false,"can_draft":false,"drafted":true,"yard_editable":true,
+		"yard_property_tier":"backyard","yard_property_quote":quotes["LAND:expanded"],"yard_garden_quotes":{"ST-015":quotes["ST-015"]},
+		"yard_quote":quotes["ST-037"],"yard_span_quote":quotes["ST-036"],"yard_live_quotes":{"ST-004":quotes["ST-004"]},
+		"yard_furnishing_quotes":{"ST-002":quotes["ST-002"]},"yard_orders":[],
+		"yard_lights":[],"yard_strings":[],"yard_landscape":[],"yard_plants":[],"yard_furnishings":[],"yard_flag_site":"","modern_flag":false}}
+	app._open_installed_dugout_d1(view);app.show_season();await get_tree().process_frame
+	var property_label:String="UPGRADE TO EXPANDED YARD · 600 CLUB CREDITS"
+	var lighting_label:String="BUY STRING-LIGHT SPAN · 305 CLUB CREDITS"
+	var garden_label:String="BUY POTTED FERN · 175 CLUB CREDITS"
+	var obstacle_label:String="BUY OLD PUSH MOWER · 310 CLUB CREDITS"
+	var furnishing_label:String="BUY STRIPED BEACH BALL · 205 CLUB CREDITS"
+	var labels:Array=[property_label,lighting_label,garden_label,obstacle_label,furnishing_label]
+	for item:String in labels:
+		if not must(_button(app,item)==null,"initial overview hides long lists"):return
+	if not must(_button(app,"PREVIEW SEASON 17")!=null,"next season action remains accessible"):return
+	var overview:=_button(app,"OVERVIEW")
+	if not must(overview!=null and overview.button_pressed,"overview default selection"):return
+	var tabs:Array=["property","lighting","garden","obstacles","furnishings"]
+	var sizes:Array=[Vector2i(1280,720),Vector2i(700,400)] if _native_ui() else [get_tree().root.size]
+	for requested:Vector2i in sizes:
+		if _native_ui():get_tree().root.size=requested
+		await get_tree().process_frame;await get_tree().process_frame
+		if not await _visit(app,"overview","",labels):return
+		if _native_ui():
+			var grid:=_button(app,"OVERVIEW").get_parent() as GridContainer
+			if not must(grid!=null and grid.columns==(3 if requested.x>1000 else 2),"responsive native category grid"):return
+			if not await _native_frame(app,"workshop-overview-%dx%d"%[requested.x,requested.y],"OVERVIEW"):return
+		for i:int in range(tabs.size()):
+			var forbidden:Array=labels.duplicate();forbidden.remove_at(i)
+			if not await _visit(app,tabs[i],labels[i],forbidden):return
+			if _native_ui() and tabs[i]=="obstacles":
+				if not await _native_frame(app,"workshop-obstacles-%dx%d"%[requested.x,requested.y],labels[i]):return
+	if not must(app.saved_bytes==revision,"navigation never writes Career"):return
+	# Real review from selected group and persistent category after Cancel.
+	var button:=_button(app,furnishing_label)
+	button.pressed.emit();await get_tree().process_frame
+	if not must(app._lifecycle_action=="installed_workshop_garden" and app._lifecycle_dialog.visible and "205 Club Credits" in app._lifecycle_dialog.dialog_text,"exact quote still opens"):return
+	app._lifecycle_dialog.canceled.emit();await get_tree().process_frame
+	if not must(_button(app,furnishing_label)!=null and app.saved_bytes==revision and app._lifecycle_action.is_empty(),"cancel preserves selected category and bytes"):return
+	if not await _visit(app,"overview","",labels):return
+	if not await _visit(app,"foundation","",labels):return
+	# Before initial application, the original starter controls remain in view.
+	var initial:Dictionary=view.duplicate(true);initial.workshop.applied=false;initial.workshop.owned=false;initial.workshop.can_buy=true;initial.workshop.price=35
+	app._open_installed_dugout_d1(initial);app.show_season();await get_tree().process_frame
+	if not must(_button(app,"BUY BACKSTOP CHAIR · 35 CLUB CREDITS")!=null and _button(app,"OVERVIEW")==null,"starter flow remains direct before application"):return
+	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no installed slot"):return
+	app.queue_free();await get_tree().process_frame
+	print("WORKSHOP_NAVIGATION_PASS categories=7 hidden_actions=true exact_review=true starter_unchanged=true installed_write=false")
+	if _native_ui():
+		print("MAC_QA_UI_WORKSHOP_NAVIGATION_PASS categories=7 both_sizes=true no_installed_write=true")
+		print("MAC_QA_UI_PASS focused_workshop=true gameplay_paid=false")
+	get_tree().quit(0)
+
+func _native_frame(app:Node,label:String,control_label:String)->bool:
+	var control:=_button(app,control_label)
+	if not must(control!=null,"native target control "+control_label):return false
+	var scroll:Node=control.get_parent()
+	while scroll!=null and not scroll is ScrollContainer:scroll=scroll.get_parent()
+	if not must(scroll is ScrollContainer,"native scroll container"):return false
+	scroll.ensure_control_visible(control)
+	await get_tree().process_frame;await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	if not must(scroll.get_global_rect().encloses(control.get_global_rect()),"native target is not clipped "+control_label):return false
+	var img:Image=get_viewport().get_texture().get_image()
+	if not must(DisplayServer.get_name()!="headless" and img!=null and not img.is_empty(),"native rendered frame "+label):return false
+	var colors:Dictionary={};var dark:int=0;var light:int=0
+	for y:int in range(0,img.get_height(),4):
+		for x:int in range(0,img.get_width(),4):
+			var pixel:=img.get_pixel(x,y);colors[pixel.to_rgba32()]=true
+			if pixel.get_luminance()<0.18:dark+=1
+			if pixel.get_luminance()>0.38:light+=1
+	if not must(colors.size()>3 and dark>8 and light>8,"native visible contrasting UI "+label):return false
+	var png:=img.save_png_to_buffer()
+	if not must(not png.is_empty(),"native frame encoded"):return false
+	var hash:=HashingContext.new();hash.start(HashingContext.HASH_SHA256);hash.update(png)
+	print("MAC_QA_RENDER_FRAME ",label," ",img.get_width(),"x",img.get_height()," sha256=",hash.finish().hex_encode())
+	return true

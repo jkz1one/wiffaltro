@@ -754,3 +754,11 @@ ZIP 65,432,008 bytes SHA256
 `a20fe8dafca819f0b254c50d9bebc06c571c3042a707c4648edc38909c8d2165`.
 No artifact transferred; no production notarization, physical owner play,
 or evidence of actual later earned obstacle purchase and reopening.
+
+
+The closed-Dynasty Workshop category navigation candidate groups items
+in seven views and shows only the selected category's actions. Local
+actual menu tests passed category selection/focus, exact purchase review,
+first-foundation flow and property/flag regression; native focused
+two-size rendered check is pending. No gameplay or save authority
+change, no transfer.

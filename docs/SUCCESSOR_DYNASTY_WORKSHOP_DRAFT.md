@@ -393,3 +393,17 @@ ball/shell/water/scenery flights passed again on the guarded fixture
 (50 checks). Exact first quote batch parity and previous v6 ledger,
 snapshot and quote parity passed. No actual eligible installed Career
 purchase/reopen, paid next-season game or new rendered proof.
+
+
+Workshop navigation improvement: the existing closed-Dynasty screen
+now defaults to an Overview and groups property, lighting, garden,
+field obstacles, furnishings and starter foundation into responsive
+category controls. Selecting a category changes only local menu
+state; the guarded save revision, price and placement actions are
+unchanged. A player can reach the next-season action without scrolling
+through every asset. Before the first foundation is applied its
+original direct flow remains. The actual isolated category navigation,
+focus, quote review and cancellation checks passed, and previous
+property and flag menu regressions passed. A focused native Mac UI
+driver will check four actual frames at two sizes instead of rerunning
+the unchanged 24-screen suite; no rendered native pass is yet claimed.

@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/mac-career-ui.yml
       - tools/qa/macos_career_ui/driver.gd.txt
+      - tools/qa/workshop_navigation/probe.gd.txt
   workflow_dispatch:
 
 permissions:
@@ -48,16 +49,26 @@ jobs:
           curl --fail --silent --show-error --location --retry 2 --max-time 240 \
             https://github.com/godotengine/godot-builds/releases/download/4.6.3-stable/Godot_v4.6.3-stable_export_templates.tpz -o "$w/templates.tpz"
           boot=tools/successor_career_mac_bootstrap.gd.txt
+          mode=full
+          if git diff-tree --no-commit-id --name-only -r HEAD | grep -qx 'tools/qa/workshop_navigation/probe.gd.txt'; then mode=workshop; fi
           # Only the disposable package gets a test driver, after the real
           # bootstrap admits the owner. Worker/refusal paths stay identical.
-          python3 -B - "$boot" <<'PYTHON'
+          python3 -B - "$boot" "$mode" <<'PYTHON'
           from pathlib import Path
           import sys
           boot = Path(sys.argv[1])
           original = boot.read_bytes()
           tail = b"\nfunc _launch() -> void:\n"
           assert original.count(tail) == 1
-          driver = Path("tools/qa/macos_career_ui/driver.gd.txt").read_bytes()
+          if sys.argv[2] == "workshop":
+              driver = Path("tools/qa/workshop_navigation/probe.gd.txt").read_text()
+              assert driver.startswith("extends Node\n")
+              ready = 'func _ready() -> void:\n\tcall_deferred("run")\n\n'
+              assert driver.count(ready) == 1 and driver.count("func run()->void:") == 1
+              driver = driver.removeprefix("extends Node\n").replace(ready, "").replace("func run()->void:", "func _launch()->void:")
+              driver = driver.encode()
+          else:
+              driver = Path("tools/qa/macos_career_ui/driver.gd.txt").read_bytes()
           boot.write_bytes(original.split(tail)[0] + b"\n" + driver)
           PYTHON
           git add -- "$boot"
@@ -106,6 +117,10 @@ jobs:
               fi
               if grep -aq '^MAC_QA_UI_FAIL ' "$log"; then exit 1; fi
               if grep -aq '^MAC_QA_UI_PASS ' "$log" && ! "$w/owner" "$profile" "$exe" >/dev/null; then
+                if [[ "$mode" == workshop ]]; then
+                  test "$(grep -ac '^MAC_QA_RENDER_FRAME ' "$log")" -eq 4
+                  grep -aq '^MAC_QA_UI_WORKSHOP_NAVIGATION_PASS categories=7 both_sizes=true no_installed_write=true' "$log"
+                else
                 test "$(grep -ac '^MAC_QA_RENDER_FRAME ' "$log")" -eq 24
                 grep -aq '^MAC_QA_UI_LINEUP_SAVE exact_reorder=true' "$log"
                 grep -aq '^MAC_QA_UI_CLUBHOUSE_VISUAL_PASS labelled_glyphs=true masthead=true grade_strips=true both_sizes=true' "$log"
@@ -117,6 +132,7 @@ jobs:
                 grep -aq '^MAC_QA_UI_INSPECTOR_COPY_PASS actual_lineup=true mastery=true both_sizes=true focus_restored=true no_save_change=true' "$log"
                 grep -aq '^MAC_QA_UI_EQUIPPED_COPY_PASS actual_item=true receipt_identity=true both_sizes=true no_installed_write=true' "$log"
                 grep -aq '^MAC_QA_UI_SCRAMBLE_STOREFRONT_PASS fixed_reveal=true hover=true details=true zero_extra_cash=true no_installed_write=true' "$log"
+                fi
                 printf '%s\n' "$GITHUB_SHA" > "$proof"
                 exit 0
               fi
