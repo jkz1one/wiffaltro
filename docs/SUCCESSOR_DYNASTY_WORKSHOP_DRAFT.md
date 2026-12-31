@@ -330,3 +330,18 @@ expanded field mounted both assets and released a pitch. All three
 auto-applications matched the separately validated native layouts.
 No genuine eligible installed purchase/reopen, paid next-season game,
 new Night qualification or physical owner Mac play is claimed.
+
+### Detached live ground props
+
+Six existing live obstacles (mower ST-004, BBQ ST-008, cooler ST-009,
+picnic table ST-010, patio umbrella ST-011 and timber shed ST-012) use
+the native purchase gate, stock, layout slots and four-unit capacity
+through one v5-copy/v6-placement candidate. Initial combined cost
+1945 Credits, stale, forged, unowned and over-capacity requests refused.
+The original native ground-props rebuild checker was run on three
+legal paid arrangements; all six real gravity/contact/settlement
+histories and defender-route checks passed (54 checks, 0 games).
+No new collision code or changed play rules. Headless test cleanup
+only omits a rendered frame wait; no actual rendered proof or genuine
+installed owner purchase. Original property writer/menu regression
+passed. The installed reader/writer remains unchanged here.

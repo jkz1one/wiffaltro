@@ -1,0 +1,115 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_applied: Dictionary={}
+	var workshop_draft: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=("synthetic-property-close-"+str(i)).sha256_text()
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("WORKSHOP_LIVE_GROUND_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+
+
+
+func run()->void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-live-ground-proof/" in OS.get_user_data_dir(),"isolated proof only"):return
+	if not must(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc" and not FileAccess.file_exists(Store.INSTALLED_PATH),"unchanged gameplay and empty slot"):return
+	var proof:=_proof();var owner:=_owner(proof,16)
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	owner.workshop_draft=Apply.paid_draft(owner)
+	var applied:=Apply.issue(owner)
+	if not must(not applied.is_empty(),"native chair application"):return
+	owner.workshop_applied=applied
+	var base:=Purchase.placement_ledger(owner)
+	var locked:=_owner(proof,1)
+	if not must(Purchase.live_ground_quote(locked,{},{},{},[],"ST-004").is_empty() and Purchase.live_ground_quote(owner,{},{},{},[],"ST-005").is_empty(),"earned and out-of-scope gates"):return
+	var orders:Array=[];var copies:Dictionary={}
+	var prices:Dictionary={"ST-004":310,"ST-008":245,"ST-009":185,"ST-010":310,"ST-011":335,"ST-012":560}
+	var total:int=0
+	for item:String in Purchase.LIVE_GROUND_ITEMS:
+		var offer:=Purchase.live_ground_quote(owner,{},{},{},orders,item)
+		if not must(offer.get("version")==5 and offer.get("price")==prices[item],"exact native price "+item):return
+		var forged:=offer.duplicate(true);forged.price+=1
+		if not must(Purchase.issue_live_ground_order(owner,{},{},{},orders,forged).is_empty(),"forged quote refused"):return
+		var paid:=Purchase.issue_live_ground_order(owner,{},{},{},orders,offer)
+		if not must(not paid.is_empty(),"exact copy order "+item):return
+		orders.append(paid);copies[item]=paid.copy;total+=paid.price
+		if not must(Purchase.issue_live_ground_order(owner,{},{},{},orders,offer).is_empty(),"stale quote refused"):return
+	var ledger:=Purchase.live_ground_order_ledger(owner,{},{},{},orders)
+	if not must(ledger!=null and total==1945 and ledger.balance()==base.balance()-total and Purchase.property_order_ledger(owner,{},{},{},orders)==null,"exact debit, old scope rejects live prop records"):return
+	var arrangements:Array=[
+		[{"copy":copies["ST-004"],"site":"OM-L"},{"copy":copies["ST-008"],"site":"O-R1"},{"copy":copies["ST-009"],"site":"O-R2"}],
+		[{"copy":copies["ST-010"],"site":"OM-L"},{"copy":copies["ST-011"],"site":"OM-R"}],
+		[{"copy":copies["ST-012"],"site":"OL-L"}]]
+	for rows:Array in arrangements:
+		rows.sort_custom(func(a: Dictionary,b: Dictionary)->bool:return a.site<b.site)
+	var over:Array=arrangements[2].duplicate(true);over.append({"copy":copies["ST-009"],"site":"O-R1"});over.sort_custom(func(a: Dictionary,b: Dictionary)->bool:return a.site<b.site)
+	var cap_layout:=StadiumSalvageCarItems.upgrade(applied.snapshot.layout,ledger.surface_owned());cap_layout.props=over
+	var cap:=StadiumHomeLayout.validate(cap_layout,ledger.construction(),"backyard")
+	if not must(not cap.ok and "capacity" in cap.error and Apply.live_ground_placement(owner,{},{},{},{},applied,orders,[],[],[],over,"backyard").is_empty(),"native four-unit cap"):return
+	var invalid:Array=arrangements[0].duplicate(true);invalid[0].copy="unowned"
+	if not must(Apply.live_ground_placement(owner,{},{},{},{},applied,orders,[],[],[],invalid,"backyard").is_empty(),"unowned prop rejected"):return
+	var checker:Node=load("res://workshop_live_ground_qa/contact_checks.gd").new();add_child(checker)
+	for rows:Array in arrangements:
+		var record:=Apply.live_ground_placement(owner,{},{},{},{},applied,orders,[],[],[],rows,"backyard")
+		var snapshot:=Apply.restore_live_ground_placement(owner,{},{},{},{},applied,orders,record)
+		if not must(record.get("version")==6 and StadiumLayoutSnapshot.valid(snapshot) and ClubCareer.same(snapshot.layout.props,rows),"native legal four-unit arrangement"):return
+		var checked:=StadiumHomeLayout.validate(snapshot.layout,StadiumLayoutSnapshot.ownership(snapshot),"backyard")
+		if not must(checked.ok and checked.live_units==4 and checked.stored.size()>=Purchase.LIVE_GROUND_ITEMS.size()-rows.size(),"native capacity and inventory storage"):return
+		var paid_ledger:=Purchase.live_ground_order_ledger(owner,{},{},{},orders)
+		if not must(ClubCareer.same(Apply._freeze_layout(paid_ledger,snapshot.layout),snapshot),"exact paid arrangement replay"):return
+		await checker._arrangement(paid_ledger,false)
+		if not must(checker._failures==0,"native contact and defender checks"):return
+	if not must(checker._histories.size()==6 and checker._checks>20,"six distinct native contact histories"):return
+	print("WORKSHOP_LIVE_GROUND_DETACHED_PASS items=6 debit=1945 arrangements=3 contacts=6 checks=",checker._checks," installed_write=false")
+	checker.queue_free();await get_tree().process_frame
+	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no installed slot"):return
+	get_tree().quit(0)
