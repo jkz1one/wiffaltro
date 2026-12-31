@@ -1,11 +1,12 @@
 # Starter-player broadcast HUD
 
-The successor-only player-facing wrapper keeps the existing scorebug
-footprint, anchors, real score/inning/count/bases and native pitch
-selection/input. It applies the Clubhouse ink/field-green/paper/gold
-palette, stronger score/count typography, bounded long team/player
-names, coherent routine-call/feedback panels and a concise role-specific
-control hint. Dramatic status treatment and the normal thrown-pitch
+The successor-only player-facing wrapper preserves the owner's original
+broadcast scorebug exactly: blue/red team bands, dark panels, label
+styles, footprint, anchors, real score/inning/count/bases. It styles only
+the surrounding routine-call/feedback panels and role-specific control
+hint, not the scorecard. The probe snapshots authored style resources,
+band geometry and every label's typography before wrapping and checks
+that those values are unchanged afterward. Dramatic status treatment and the normal thrown-pitch
 name/speed, display settings and live presentation callbacks are unchanged.
 No raw shared HUD or gameplay source is modified.
 

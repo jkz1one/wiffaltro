@@ -11,6 +11,15 @@ func need(ok: bool,label: String) -> void:
 		failures+=1
 		printerr("PLAYER_HUD_FAIL ",label)
 func _ready() -> void: call_deferred("exercise")
+func score_style(score: MatchScorebug) -> Array:
+	var background: Panel=score._away_name.get_parent()
+	var block: Panel=score._inning.get_parent()
+	var snapshot: Array=[background.get_theme_stylebox("panel"),block.get_theme_stylebox("panel"),score.size]
+	for child: Node in background.get_children():
+		if child is ColorRect: snapshot.append([child.color,child.position,child.size])
+	for label: Label in [score._away_name,score._away_score,score._home_name,score._home_score,score._inning,score._count,score._outs,score._pitcher,score._batter]:
+		snapshot.append([label.get_theme_color("font_color"),label.get_theme_font_size("font_size"),label.text_overrun_behavior,label.clip_text,label.position,label.size])
+	return snapshot
 func exercise() -> void:
 	need(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","same gameplay fingerprint")
 	var ids:=SeasonPlayerCatalog.ids()
@@ -28,15 +37,15 @@ func exercise() -> void:
 	lab._managed_match=true
 	add_child(lab)
 	PitchBatLabFeelSupport.skip_match_presentation(lab)
+	var original_score_style: Array=score_style(lab._scorebug)
 	var wrapper:=App.StarterMatchControls.new()
 	wrapper.install(lab)
 	await get_tree().process_frame
 	var score: MatchScorebug=lab._scorebug
 	need(score.size==MatchScorebug.PANEL_SIZE and score._away_name.text=="Visiting Rivets"
 		and score._home_name.text=="Home Club","scoreboard exact native values and footprint")
-	need(score._home_score.get_theme_color("font_color")==ClubhouseTheme.GOLD
-		and score._away_name.text_overrun_behavior==TextServer.OVERRUN_TRIM_ELLIPSIS,
-		"strong score and bounded team labels")
+	need(score_style(score)==original_score_style,"authored scoreboard styles, bands, labels unchanged")
+	need(score._home_score.get_theme_font_size("font_size")==17 and score._away_score.get_theme_color("font_color")==Color(0.97,0.98,1.0),"original broadcast score typography")
 	need(wrapper._help.mouse_filter==Control.MOUSE_FILTER_IGNORE and "PITCH" in wrapper._help.text,"contextual pitch help")
 	need(lab._pitch_picker.visible and lab._pitch_picker._buttons[0].text.contains(home[0].starting_pitches[0].display_name),
 		"actual selected recipe remains available")
