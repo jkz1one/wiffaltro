@@ -61,3 +61,16 @@ The first probe compared the double-precision literal directly with
 the native Vector3 ordinate; using the existing native test's exact
 Vector3 representation corrected the test only. The native paid
 seals stayed intact throughout. No installed save or payout.
+
+The Store reader now admits the distinct v8 stat receipt grammar and
+passes its exact derived stat rows through strict predecessor replay,
+native active reconstruction, rollover, preview and match-ledger
+restoration. No-stat history skips the projection entirely.
+--source-projection checks required current and inherited receipt
+context on synthetic three-season members and changed source refusal;
+--receipts checks the actual native v8 receipt shape, rejects missing
+digest, wrong item and an attempted v7 disguise. Purchasing and
+player menu exposure are still separate, as is an actual earned
+Career with such a receipt. No original player archive was read.
+The existing six-property v7 receipt, v10 carry, exact quote review
+and unbound writer refusal probe passed after the reader changes.

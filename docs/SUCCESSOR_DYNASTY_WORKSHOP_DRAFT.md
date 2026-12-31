@@ -513,3 +513,13 @@ The apple also installs through the native match property runtime
 using this exact detached paid fixture and ledger; one bounded
 ordinary confirmed home run scored once and triggered the native
 rise, hold and reset, preserving paid seals.
+
+### Stat receipt reader
+The compact reader now recognizes the explicit version-8 receipt
+grammar and derives exact stat rows only when current or inherited
+stat orders exist. Strict predecessor replay and native active
+reconstruction carry the transient prefix through application,
+preview, rollover and match fixture; ordinary legacy paths do not
+request historical statistics. Controlled grammar/source projection
+and exact native receipt evidence passed. Installed quote, purchase
+and player-facing placement mutation are still separate.

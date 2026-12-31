@@ -923,3 +923,10 @@ stat-bearing receipt admission are still separate pending work.
   The apple's native mounted match runtime additionally passed one
   bounded confirmed home run, one score, rise/hold/reset and exact
   paid seals with the same detached fixture. No installed payout.
+
+- Stat receipt reader: exact v8 shape and required current/inherited
+  stat source context pass controlled checks, while absent, changed,
+  missing-digest and wrong-item cases refuse. Strict replay and
+  native carry routes have been connected; no normal legacy
+  stat scan is requested. Installed purchase and actual earned
+  continuation with v8 receipts are still open.
