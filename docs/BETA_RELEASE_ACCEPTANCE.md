@@ -350,8 +350,20 @@ dialog fit additionally disables AcceptDialog's automatic
 and [Window](https://docs.godotengine.org/en/4.6/classes/class_window.html)
 documentation) because a long label otherwise enlarges the window.
 The final 15-frame native QA requires the hover, details and compact
-receipt actually fit, plus preserved prior control checks. Native
-proof of this new increment and subjective visual review remain open.
+receipt actually fit, plus preserved prior control checks. Native run
+52910026781 stopped at the existing exact reviewed source audit, before
+any native visual execution: the changed shared backdrop SHA didn't
+match the original required pin. The original shared backdrop is restored
+byte-for-byte (SHA-256 `5a74b43b5c7ccd97ad12043f5ce52085ccf37d4e218fe85ecfe1ea1ee745f798`).
+The requested simplified field mark is now mounted only in the successor
+Career menu as a presentation subclass behind its controls; no original
+file pin, gameplay identity or package qualification rule was modified.
+Actual controlled home test passed all normal/compact layout and admission
+checks, mounted Career-only backdrop, original gameplay signature, existing
+whole-source qualification (1,246 pins, Forward digest
+`27c83ad5f49a90ffb8c987f307c57f90e20a69b4051bfa400c6aec3a5df07954`),
+recursive asset digest and exact raw project configuration; zero failures and
+zero saves. Native proof of this new increment and subjective visual review remain open.
 
 ### Parallel owner-facing Studio foundation
 

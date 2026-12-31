@@ -41,6 +41,17 @@ func exercise() -> void:
 	host.size=Vector2(1280,720)
 	host.add_child(menu)
 	menu.build(app)
+	var field_mark:Control=menu.get_node_or_null("CareerFieldMark")
+	need(field_mark!=null and field_mark is Menu.CareerFieldMark and field_mark.mouse_filter==Control.MOUSE_FILTER_IGNORE and field_mark.get_index()==0,"successor replaces legacy backdrop without intercepting input")
+	need(StadiumNpcPublicRuntime.source_qualified(),"unchanged reviewed whole-source package gate")
+	var reviewed:Dictionary=StadiumNpcPublicRuntime.SOURCE_PINS.duplicate()
+	var profile=StadiumNpcSourceQualification.PROFILE
+	reviewed.merge(profile.REPLACEMENTS,true)
+	reviewed.merge(profile.DEPENDENCIES,true)
+	need(reviewed.size()==1246 and StadiumNpcSourceQualification.baseline_digest(reviewed)=="27c83ad5f49a90ffb8c987f307c57f90e20a69b4051bfa400c6aec3a5df07954","same Forward reviewed inventory and digest")
+	var broad_sha:String=StadiumPoolPartyAssetIntegrity.source_sha256()
+	need(broad_sha.length()==64,"recursive asset source digest available")
+	print("CLUBHOUSE_HOME_REVIEWED_GATE count=",reviewed.size()," digest=",StadiumNpcSourceQualification.baseline_digest(reviewed)," raw_project_sha=",FileAccess.get_sha256("res://project.godot"))
 	for size: Vector2 in [Vector2(1280,720),Vector2(700,400)]:
 		host.size=size
 		await get_tree().process_frame
