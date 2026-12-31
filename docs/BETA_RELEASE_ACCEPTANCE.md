@@ -1118,3 +1118,25 @@ stat-bearing receipt admission are still separate pending work.
   was empty. Existing stock app/package and full native Workshop render
   proof remain intact. The previously delivered owner game is unchanged;
   a new private transfer has not yet been authorized for this candidate.
+
+## Equipment D3/D4 missed-playoff progression
+
+An actual source gap remains: the D3 regular-season screen displays a
+missed playoff bracket without a next action; D4 explicitly says
+computer-only playoffs are unavailable. The existing D2 route can complete
+the three computer games and close/retry. The first shared foundation
+reuses that exact native CPU-only projection and preserves the legacy D2
+entry point. D3/D4 each require their own detached career basis, paid
+regular prefix, explicit projection marker, chronological physical reports
+and bound native bracket. The player's bank must remain unchanged by the
+three games; D4 also rechecks each club's complete reward and sponsor
+validation. No upper-tier journal writer, close, rollover or menu route
+has been enabled by this step.
+
+An isolated current-source Godot 4.6.3 score/geometry probe passed 32
+checks with no physical games, installed Career or title. It covered
+native-seeded semifinals and neutral final, invalid/managed bracket
+refusal, tied scores, wrong final and refusal of score-only inputs to the
+physical projection at D2/D3/D4. The exact existing Forward gameplay
+signature was unchanged. This is foundation coverage, not an earned
+missed-playoff season or proof of a fully playable installed route.

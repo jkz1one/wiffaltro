@@ -638,10 +638,17 @@ static func _project_equipment_managed_final(season: SeasonState,human: Array,ti
 # The caller owns this freshly reconstructed regular-season prefix. Only
 # native resolved outcomes enter the bracket, and only its clubs get paid.
 static func project_equipment_d2_cpu_playoffs(season: SeasonState,reports: Array) -> Dictionary:
+	return project_equipment_cpu_playoffs(season,reports,2)
+
+
+# Upper tiers use the existing verified native CPU-only bracket path. It
+# still requires the complete paid physical prefix and exact report envelopes.
+static func project_equipment_cpu_playoffs(season: SeasonState,reports: Array,tier: int) -> Dictionary:
+	if tier not in [2,3,4]: return {}
 	var api:=Archive._owner()
 	var fixtures: Script=api.Adapter.OrdinaryFixtures
-	if not fixtures.equipment_d2_seeded(season) or season.playoff_seeds.has(0) \
-			or season.physical.projecting or reports.size()>3: return {}
+	var seeded: bool=fixtures.equipment_d4_seeded(season) if tier==4 else (fixtures.equipment_d3_seeded(season) if tier==3 else fixtures.equipment_d2_seeded(season))
+	if not seeded or season.playoff_seeds.has(0) or season.physical.projecting or reports.size()>3: return {}
 	var catalog: String=fixtures.catalog_for(season)
 	for i: int in reports.size():
 		if not fixtures.envelope(reports[i],catalog) or reports[i].fixture!=30+i: return {}
@@ -650,9 +657,10 @@ static func project_equipment_d2_cpu_playoffs(season: SeasonState,reports: Array
 	var playoffs: Script=preload("res://src/gameplay/season/successor_live_play_v1/playoffs.gd")
 	p.projecting=true
 	p.reports.append_array(reports.duplicate(true))
-	season.set_meta("equipment_d2_cpu_playoff_projection",true)
+	var guard: String="equipment_d%d_cpu_playoff_projection"%tier
+	season.set_meta(guard,true)
 	for i: int in reports.size():
-		var fixture: Dictionary=fixtures.equipment_d2_cpu_playoff_fixture(season)
+		var fixture: Dictionary=fixtures.equipment_cpu_playoff_fixture(season,tier)
 		if fixture.get("id")!=30+i: return {}
 		var result:=p.resolve(season,fixture)
 		if result.is_empty() or result.away_runs==result.home_runs or p.cursor!=21+i: return {}
@@ -675,12 +683,13 @@ static func project_equipment_d2_cpu_playoffs(season: SeasonState,reports: Array
 			var rewards: Dictionary=season.opponents.clubs[str(club)].build._bank.view().rewards
 			var expected: bool=settled and club in [result.away,result.home]
 			if rewards.has(game)!=expected or (expected and rewards[game]!=(SeasonState._winner(result)==club)): return {}
-	var next: Dictionary=fixtures.equipment_d2_cpu_playoff_fixture(season)
+	var next: Dictionary=fixtures.equipment_cpu_playoff_fixture(season,tier)
 	if reports.size()<3:
 		if next.get("id")!=30+reports.size(): return {}
 		return {"candidate":season,"fixture":next}
 	p.projecting=false
-	season.remove_meta("equipment_d2_cpu_playoff_projection")
+	season.remove_meta(guard)
+	if tier==4 and not _equipment_d4_reward_rows(season): return {}
 	return {"candidate":season} if season.career.sync(season) else {}
 
 

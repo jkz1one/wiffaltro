@@ -734,23 +734,44 @@ static func _equipment_managed_final_fixture(season: SeasonState,tier: int,queue
 	return final if ClubCareer.same(final,season.final_fixture) and ClubCareer.same(final,season.pending_fixture()) else {}
 
 
-# Only the replay of a fully paid Equipment D2 prefix can supply this
-# queue. Require chronological physical reports and the native seed geometry.
+# Preserve the exact D2 entry point. D3/D4 use distinct projection markers,
+# their own detached basis and the same native rank-derived bracket.
 static func equipment_d2_cpu_playoff_fixture(season: SeasonState) -> Dictionary:
-	if season==null or season.career==null or season.physical==null or not season.physical.projecting \
+	return equipment_cpu_playoff_fixture(season,2)
+
+
+static func equipment_cpu_playoff_fixture(season: SeasonState,tier: int) -> Dictionary:
+	if tier not in [2,3,4] or season==null or season.career==null or season.physical==null or not season.physical.projecting \
 			or season.get_script()!=load("res://src/gameplay/season/successor_live_play_v1/runtime.gd") \
-			or not season.get_meta("equipment_d2_cpu_playoff_projection",false) \
-			or not preload("common_start.gd").detached_equipment_d2_draft(season.career.start_basis) \
-			or not ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",2)) \
+			or not season.get_meta("equipment_d%d_cpu_playoff_projection"%tier,false) \
+			or not ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",tier)) \
 			or season.round_index!=10 or season.champion!=-1 or season.player_results.size()!=10 \
 			or season.playoff_seeds.size()!=4 or season.playoff_seeds.has(0) or season.semifinals.size()!=2: return {}
+	var starts:=preload("common_start.gd")
+	var basis: Dictionary=season.career.start_basis
+	if not (starts.detached_equipment_d4_draft(basis) if tier==4 else (starts.detached_equipment_d3_draft(basis) if tier==3 else starts.detached_equipment_d2_draft(basis))): return {}
 	var p: SeasonPhysicalFixtures=season.physical
 	var cursor: int=p.cursor
 	if cursor<20 or cursor>22 or season.results.size()!=10+cursor or p.reports.size()<cursor \
 			or p.reports.size()>23 or not p.pending.is_empty() or not p.error.is_empty(): return {}
 	for i: int in (cursor-20):
-		if not _dugout_d4_same_playoff_result(season.results[30+i],season.semifinals[i]) \
-				or p.reports[20+i].get("fixture")!=30+i: return {}
+		if p.reports[20+i].get("fixture")!=30+i: return {}
+	return _equipment_cpu_playoff_bracket_fixture(season,cursor)
+
+
+# Score/geometry helper, never sufficient for native admission or a save.
+# The caller above binds the physical journal, tier and detached career basis.
+static func _equipment_cpu_playoff_bracket_fixture(season: SeasonState,cursor: int) -> Dictionary:
+	if season==null or cursor<20 or cursor>22 or season.results.size()!=10+cursor \
+			or season.playoff_seeds.size()!=4 or season.playoff_seeds.has(0) or season.semifinals.size()!=2: return {}
+	var seen: Dictionary={}
+	for seed: Variant in season.playoff_seeds:
+		if not SeasonOwnership._whole(seed,1,5) or seen.has(int(seed)): return {}
+		seen[int(seed)]=true
+	for i: int in 2:
+		if not ClubCareer.same(season.semifinals[i],{"id":30+i,"round":10,"home":int(season.playoff_seeds[i]),"away":int(season.playoff_seeds[3-i])}): return {}
+	for i: int in (cursor-20):
+		if not _dugout_d4_same_playoff_result(season.results[30+i],season.semifinals[i]): return {}
 	if cursor<22:
 		return season.semifinals[cursor-20] if season.phase==SeasonState.Phase.SEMIFINAL and season.final_fixture.is_empty() else {}
 	if season.phase!=SeasonState.Phase.FINAL: return {}
@@ -764,6 +785,8 @@ static func equipment_d2_cpu_playoff_fixture(season: SeasonState) -> Dictionary:
 
 static func match_for(season: SeasonState, fixture: Dictionary) -> MatchState:
 	var playoff: Dictionary=equipment_d2_cpu_playoff_fixture(season)
+	if playoff.is_empty(): playoff=equipment_cpu_playoff_fixture(season,3)
+	if playoff.is_empty(): playoff=equipment_cpu_playoff_fixture(season,4)
 	var managed: Dictionary=equipment_d2_managed_cpu_fixture(season)
 	if managed.is_empty(): managed=equipment_d3_managed_cpu_fixture(season)
 	if managed.is_empty(): managed=equipment_d4_managed_cpu_fixture(season)
