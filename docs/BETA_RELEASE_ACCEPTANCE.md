@@ -275,9 +275,14 @@ The integrated native UI driver now requires 12 real rendered frames
 (home, draft, lineup and field at both sizes; compact Shop and receipt;
 final at both sizes), original-scorebox marker, labelled navigation and
 exact scouting-grade marker, and typed Shop category marker. The native
-run is separate from the controlled proofs. It does not settle a paid
-round or establish subjective visual approval; no art transfer or final
-beta claim is implied.
+run 52902038948 (job 163778874555, source `49bb9b8`) passed all 12 frames
+and the three exact markers, plus the real saved lineup reorder (756 ms).
+Actual native home/draft/lineup/field frames were 1280×720 and 700×393;
+Shop/receipt viewports rendered separately at compact dimensions. The
+four batting cards and both defense assignments were visible at normal
+size. Original scorebox colors and typography were preserved; typed Shop
+category labels and detached quote/cancel were verified. No paid round,
+artifact upload, subjective visual approval or final beta claim.
 
 ### Parallel owner-facing Studio foundation
 
