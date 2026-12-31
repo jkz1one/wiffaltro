@@ -772,3 +772,55 @@ static func restore_yard_match_ledger(owner, extra: Dictionary, sign: Dictionary
 	if ledger==null or not ClubCareer.same(_freeze_layout(ledger,checked.layout),checked) \
 			or not StadiumLayoutSnapshot.matches(fixture,ledger): return null
 	return ledger
+
+# General advanced native application: exact completed-owner prefix and
+# native public layout grammar. Unlike the compact fixed-site projection,
+# this preserves the full established native editor layout/ownership.
+const NativeAssets=preload("res://src/gameplay/season/dynasty_stadium_assets.gd")
+
+
+static func native_placement(owner,extra:Dictionary,sign:Dictionary,flag:Dictionary,flag_placement:Dictionary,applied:Dictionary,orders:Array,layout:Dictionary,stat_rows:Array)->Dictionary:
+	if owner==null or owner.active!="dynasty" or owner.status!="closed" or not SeasonOwnership._whole(owner.ordinal,1,ClubCareer.MAX_RUNS-1):return {}
+	var record:Dictionary={"version":11,"lineage":Life.lineage(owner),"closed_ordinal":int(owner.ordinal),"base":Life.digest(applied),"flag":Life.digest(flag_placement),"orders":Life.digest(orders),"layout":layout.duplicate(true)}
+	return record if not restore_native_placement(owner,extra,sign,flag,flag_placement,applied,orders,record,stat_rows).is_empty() else {}
+
+
+static func restore_native_placement(owner,extra:Dictionary,sign:Dictionary,flag:Dictionary,flag_placement:Dictionary,applied:Dictionary,orders:Array,record:Dictionary,stat_rows:Array)->Dictionary:
+	var result:=_restore_native_application(owner,extra,sign,flag,flag_placement,applied,orders,record,stat_rows)
+	return result.get("snapshot",{})
+
+
+static func _restore_native_application(owner,extra:Dictionary,sign:Dictionary,flag:Dictionary,flag_placement:Dictionary,applied:Dictionary,orders:Array,record:Dictionary,stat_rows:Array)->Dictionary:
+	if owner==null or owner.active!="dynasty" or not ClubCareer.same(owner.workshop_applied,applied):return {}
+	if not SeasonOwnership._keys(record,["version","lineage","closed_ordinal","base","flag","orders","layout"]) or not SeasonOwnership._whole(record.version,11,11) or record.lineage!=Life.lineage(owner) or not SeasonOwnership._whole(record.closed_ordinal,1,mini(ClubCareer.MAX_RUNS-1,int(owner.ledger.get("closed",0)))):return {}
+	if not SeasonOwnership._whole(applied.get("closed_ordinal"),1,int(record.closed_ordinal)) or not Life.digest_matches(record.base,applied) or not Life.digest_matches(record.flag,flag_placement) or not Life.digest_matches(record.orders,orders):return {}
+	if not record.layout is Dictionary or not (NativeAssets.layout_adapted(record.layout) or NativeAssets.Pool.supported(record.layout)):return {}
+	if orders.is_empty() or not orders.any(func(row:Variant)->bool:return row is Dictionary and SeasonOwnership._whole(row.get("version"),9,9)):return {}
+	for order:Variant in orders:
+		if not order is Dictionary or not SeasonOwnership._whole(order.get("ordinal"),1,int(record.closed_ordinal)):return {}
+	var base:Dictionary=applied.get("snapshot",{})
+	if not flag_placement.is_empty():
+		if not SeasonOwnership._whole(flag_placement.get("closed_ordinal"),1,int(record.closed_ordinal)):return {}
+		base=restore_stored_flag_placement(owner,extra,sign,flag,applied,flag_placement)
+	if not StadiumLayoutSnapshot.valid(base):return {}
+	var ledger:=Purchase.park_order_ledger(owner,extra,sign,flag,orders,stat_rows)
+	if ledger==null:return {}
+	var layout:Dictionary=record.layout
+	var tier:String=ledger.view().land
+	var checked:=StadiumOwnedLayout.validate(layout,ledger.construction(),ledger.wall_pieces(),ledger.surface_owned(),tier,ledger.scoreboards())
+	if not checked.ok:return {}
+	var balance:int=ledger.balance()
+	var rev:int=ledger.revision()
+	var draft:Dictionary={"id":"stadium-draft:%d"%rev,"rev":rev,"op":"stadium_draft","layout":layout}
+	if not NativeAssets.supported(draft) or not ledger.commit(draft).ok:return {}
+	var apply:Dictionary={"id":"stadium-apply:%d"%(rev+1),"rev":rev+1,"op":"stadium_apply","layout":layout,"geometry":StadiumOwnedLayout.geometry(tier,layout)}
+	if not NativeAssets.supported(apply) or not ledger.commit(apply).ok:return {}
+	var snapshot:=StadiumLayoutSnapshot.capture(ledger)
+	if not StadiumLayoutSnapshot.valid(snapshot) or not StadiumLayoutSnapshot.matches(snapshot,ledger) or ledger.balance()!=balance:return {}
+	return {"snapshot":snapshot,"ledger":ledger}
+
+
+static func restore_native_match_ledger(owner,extra:Dictionary,sign:Dictionary,flag:Dictionary,flag_placement:Dictionary,applied:Dictionary,orders:Array,record:Dictionary,home:Dictionary,fixture:Dictionary,stat_rows:Array)->ClubAssetLedger:
+	var result:=_restore_native_application(owner,extra,sign,flag,flag_placement,applied,orders,record,stat_rows)
+	if result.is_empty() or not ClubCareer.same(result.snapshot,home) or not StadiumLayoutSnapshot.valid(fixture) or not ClubCareer.same(fixture.layout,home.layout) or not StadiumLayoutSnapshot.matches(fixture,result.ledger):return null
+	return result.ledger

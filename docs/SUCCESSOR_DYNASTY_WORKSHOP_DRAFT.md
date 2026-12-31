@@ -553,3 +553,14 @@ five-purchase mixed tape passed actual reducer and cold replay checks.
 This does not admit or expose advanced purchases in the installed
 Store; the next increment must bind complete native layouts and
 reuse native Workshop controls rather than recreate their mechanics.
+
+The detached complete native v11 application binds the original
+applied base, flag and exact paid order prefix, and uses the existing
+public native layout-family gate and full native owned-layout validator.
+The actual native ledger drafts and applies the chosen layout without
+a second debit, and freezes an exact snapshot for the match ledger.
+Controlled mixed-order evidence passed an authentic owned spectator
+seat and painted-baseline layout, cold record, exact home fixture,
+missing-stat and foreign-copy refusal. The purchased scoreboard and
+wall pieces remain in native storage; their actual mounted layout
+and installed reader/writer are separate next checks.

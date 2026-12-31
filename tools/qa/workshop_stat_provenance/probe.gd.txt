@@ -122,9 +122,11 @@ func run()->void:
 		print("WORKSHOP_NATIVE_GATE_PASS earned_balance=true native_early_gate=true existing_surface_refused=true unknown_op_refused=true installed_write=false")
 		get_tree().quit(0)
 		return
-	if "--native-orders" in OS.get_cmdline_user_args():
-		if not _native_orders_fixture(proof):return
-		print("WORKSHOP_NATIVE_ORDERS_PASS four_operations=true mixed_legacy=true exact_debits=true native_gate=true stale_refused=true installed_write=false")
+	if "--native-orders" in OS.get_cmdline_user_args() or "--native-layout" in OS.get_cmdline_user_args():
+		var layout:bool="--native-layout" in OS.get_cmdline_user_args()
+		if not _native_orders_fixture(proof,layout):return
+		if layout:print("WORKSHOP_NATIVE_LAYOUT_PASS exact_native_layout=true cold=true native_match_ledger=true missing_stats_refused=true installed_write=false")
+		else:print("WORKSHOP_NATIVE_ORDERS_PASS four_operations=true mixed_legacy=true exact_debits=true native_gate=true stale_refused=true installed_write=false")
 		get_tree().quit(0)
 		return
 	if "--stat-placement" in OS.get_cmdline_user_args() or "--apple-runtime" in OS.get_cmdline_user_args() or "--stat-menu" in OS.get_cmdline_user_args():
@@ -429,7 +431,7 @@ func _stat_menu(owner:TestOwner,orders:Array,stats:Array,rows:Array)->bool:
 # Use the same native event-accounting synthetic close fixture, with
 # a representative mixed order tape instead of separate hand-coded
 # adapters for every stadium model. No installed write.
-func _native_orders_fixture(proof:Dictionary)->bool:
+func _native_orders_fixture(proof:Dictionary,layout_test:bool=false)->bool:
 	var owner:=TestOwner.new()
 	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
 	var stats:Array=[]
@@ -466,6 +468,27 @@ func _native_orders_fixture(proof:Dictionary)->bool:
 	var ledger:=Purchase.park_order_ledger(owner,{},{},{},orders,stats)
 	if not must(ledger!=null and ledger.balance()==initial.balance()-price_total and ledger.view().land=="expanded","full mixed native tape exact debits"):return false
 	if not must(ledger.construction().styles.has("ST-062b") and ledger.construction().copies.values().any(func(copy:Dictionary)->bool:return copy.item=="ST-025") and ledger.scoreboards().copies.size()==1 and ledger.wall_pieces().stock.copies.size()==2,"native separate ownership stores"):return false
+	if layout_test:
+		owner.workshop_draft=Apply.paid_draft(owner)
+		var applied:=Apply.issue(owner);owner.workshop_applied=applied
+		var layout:=StadiumFieldStyles.upgrade(applied.snapshot.layout)
+		var chair:String=""
+		for copy:String in ledger.construction().copies:
+			if ledger.construction().copies[copy].item=="ST-080":chair=copy;break
+		layout.seating=[{"copy":chair,"site":"SC-L1"}];layout.styles.line="ST-062b"
+		var record:=Apply.native_placement(owner,{},{},{},{},applied,orders,layout,stats)
+		var snapshot:=Apply.restore_native_placement(owner,{},{},{},{},applied,orders,record,stats)
+		if not must(record.get("version")==11 and StadiumLayoutSnapshot.valid(snapshot) and ClubCareer.same(snapshot.layout,layout),"exact native advanced layout"):return false
+		var cold:Dictionary=JSON.parse_string(JSON.stringify(record))
+		if not must(ClubCareer.same(Apply.restore_native_placement(owner,{},{},{},{},applied,orders,cold,stats),snapshot),"cold native layout exact"):return false
+		var season:=SeasonState.new();season.home_property=snapshot;season.season_seed=owner.birth_seed
+		var fixture:=Apply.fixture(season,{"id":0,"away":1,"home":0,"neutral":false})
+		var match_ledger:=Apply.restore_native_match_ledger(owner,{},{},{},{},applied,orders,record,snapshot,fixture,stats)
+		if not must(match_ledger!=null and StadiumLayoutSnapshot.matches(fixture,match_ledger),"exact native fixture and ledger"):return false
+		if not must(Apply.restore_native_placement(owner,{},{},{},{},applied,orders,record,[]).is_empty(),"no stat prefix cannot restore advanced layout"):return false
+		var forged:=record.duplicate(true);forged.layout.seating[0].copy="purchase:forged:0"
+		if not must(Apply.restore_native_placement(owner,{},{},{},{},applied,orders,forged,stats).is_empty(),"foreign native copy refuses"):return false
+		return must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed write")
 	if not must(Purchase.native_quote(owner,{},{},{},orders,"stadium_style","ST-062b",1,stats).is_empty(),"duplicate permanent style refused"):return false
 	var forged:=orders.duplicate(true);forged[0].command_sha256="0".repeat(64)
 	if not must(Purchase.park_order_ledger(owner,{},{},{},forged,stats)==null,"altered native command digest refused"):return false

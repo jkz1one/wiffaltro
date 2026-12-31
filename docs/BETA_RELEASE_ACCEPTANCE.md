@@ -944,3 +944,9 @@ stat-bearing receipt admission are still separate pending work.
   board and low wall-piece transactions passed native exact debit and
   cold replay alongside existing land and apple receipts. No new
   installed advanced purchase or layout enabled yet.
+
+- Detached complete native v11 layout: exact paid v9 prefix, native
+  public layout gate, native draft/apply and match fixture passed
+  for the controlled seated, painted-baseline field. Cold record,
+  missing stat context, and foreign copy refusal passed. Mounted
+  scoreboard/wall and installed admission remain open.

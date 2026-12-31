@@ -102,3 +102,12 @@ enough Credits for the electronic board: its native twelve-season
 gate refuses while the 440-Credit manual board is available.
 An already-owned native legacy surface upgrade, arbitrary operation
 and unsupported double-copy quantity are refused.
+
+The --native-layout mode uses the same controlled mixed native
+receipt tape and selects an actual purchased spectator seat and
+painted baseline through the existing native layout grammar. The
+v11 exact paid-prefix record passes native draft/apply, cold
+reconstruction and exact match-fixture ledger; missing stat prefix
+or a foreign owned-copy substitution refuses. No installed write.
+The native board and wall pieces are stored in this fixture, not
+claimed mounted.
