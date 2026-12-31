@@ -534,3 +534,30 @@ an automated owner-operated release button, all editing domains, or
 physical owner acceptance. The qualified game and Studio are now in the
 owner's hands; use one actual chosen edit to exercise this workflow
 rather than expanding the release surface in advance of feedback.
+
+
+### Pitching rating reviewed-build correction
+
+The existing rating editor and source-review compiler accept Pitching as one
+of the four current Career ratings. The reviewed-source application and
+exhibition verifier previously looked for a nonexistent PlayerDefinition
+property named "pitching"; the exact existing match adapter instead maps
+this rating onto both command (control) and stamina. All three reviewed-build
+validation sites now use one shared Studio predicate, which requires both
+values to match for Pitching and retains the exact other three rating checks.
+A mismatched stamina, a wrong value or retired Velocity field is refused.
+No player definition, authored starting rating, game save or release schema
+has changed.
+
+The isolated current Studio editor changed a synthetic Bailey Quinn Pitching
+rating from 4 to 10, mounted the actual field with both control and stamina
+at 10, saved/reopened the revision and emitted an exact single-rating
+source review (SHA-256 `f9d5626a6709086bddf3f397ad6aecc5393be7d59b6152de711840dd654cdbe6`).
+All 48 roster profiles, the four materialized rating checks and mismatch
+refusal passed. A separate process independently regenerated the exact
+review and a separate candidate assembly applied only its verified rating
+table. The real 48-player catalog and actual detached Pitching values
+passed; the old workspace was refused, no installed Career write. The
+review remains synthetic, not a tuning recommendation. The previous Contact review proof stays valid; the distinct
+native workflow now qualifies Pitching and cold return to the unchanged
+original rating of 4. Production publishing remains unavailable.

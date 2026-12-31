@@ -1,11 +1,14 @@
 # Wiffaltro beta acceptance: current evidence and remaining gates
 
-Updated 2026-12-30. Revised private Mac playtest candidate: recovery
-`1d9def9` (gameplay/presentation `c08cfca`); the separate Studio candidate
-is recovery `d023b97`. Both were delivered privately after native launch
-and independent exact archive verification. Main remains untouched. This
-is not the full-scope, polished beta or retail release. No planned league,
-difficulty, sponsor, equipment, Workshop or Dynasty feature has been intentionally removed to deliver this candidate.
+Updated 2026-12-31. Latest privately delivered Mac playtest candidate:
+recovery `98d2e4e`; the separate Studio candidate is `d023b97`. Both were
+delivered privately after native launch and independent exact archive
+verification. Subsequent UI `53fd2bb`, stock package `61fe94f` and
+controlled live tactical copy `4a55164` are verified in their stated
+scopes, not yet delivered. Main remains untouched. This is not the
+full-scope, polished beta or retail release. No planned league, difficulty,
+sponsor, equipment, Workshop or Dynasty feature is intentionally removed;
+incomplete integration remains explicitly open.
 Open integration and visual gates remain release work. This checklist is
 deliberately narrower than the chronological development log. No title, save
 or new entitlement is embedded here.
@@ -37,7 +40,7 @@ qualified for release.
 | Academy | Actual current Base earned entry, played regular season/playoff losses, close/retry. D2–D4 isolated openings and D2 second round/lesson; direct upper title/receipt model. | Current genuine Academy title→higher-tier native handoff, upper-tier paid close and retry, and corresponding reopen. Existing current closed Base archives are losses, not titles. |
 | Equipment | Actual current later-Dugout-title entry, paid Shop bat and use tally, 7–3 regular, semifinal win/final loss, same-tier rollover and exact 388 Credits/11 bat uses on reopen. Historical native title→Earnings and D1→D2→D3 (including real championship). | Current later-origin championship→Earnings/D1; current native D1 playoff-loss close/retry candidate, D3-title→Dynasty candidate, higher close. No another reroll of the two completed current finals. |
 | Earnings | Historical actual earned Base handoff, Shop Hot Ball, second round and cold Continue (CP1222–1227); isolated D1–D4 paid openings and controlled D2 semifinal. | Current later-origin earned handoff, representative higher-tier playoff/close/promotion and reopen; isolated or score-only evidence is not an earned title. |
-| Doubleheader | Actual current earned entry, both managed games and four CPU games settled, fatigue carried within pair, new pair workload reset, next pair first game and 5.3s cold Continue. Isolated D4 full pair and current D1 actual managed 12–8 plus both CPU games, 18 Cash in detached settlement, paid capture and next leg on Linux and Apple Silicon Mac (run 52827781771); no title or installed D1 save. Native stock Standard lineup reopened with flag enabled in 1.104 seconds, both slots byte-identical, gameplay/player signatures unchanged (run 52830169825). Earlier historical Base completed close. | Previously delivered Mac package omits the higher-tier feature required by D1 capture and D1–D4 CPU rules. The new stock Mac builder enables the independently qualified flag; native run 52840209191 passed full pack audit and the actual extracted owner boot with the flag enabled. The separate compact-night opt-in package also passed its exact profile audit and extracted owner boot (run 52840209139). Both archives were discarded without transfer; the previously delivered app is unchanged. An isolated Apple Silicon candidate passed five exact tiers, ten leg shapes and negative inputs (run 52818309749, attempt 2); no Career writes or match played. Actual earned higher-tier close/title/retry and D2–D4 native play remain open; no replay of already paid pair or wrong-rules historical archive. |
+| Doubleheader | Actual current earned entry, both managed games and four CPU games settled, fatigue carried within pair, new pair workload reset, next pair first game and 5.3s cold Continue. Isolated D4 full pair and current D1 actual managed 12–8 plus both CPU games, 18 Cash in detached settlement, paid capture and next leg on Linux and Apple Silicon Mac (run 52827781771); no title or installed D1 save. Native stock Standard lineup reopened with flag enabled in 1.104 seconds, both slots byte-identical, gameplay/player signatures unchanged (run 52830169825). Earlier historical Base completed close. | An earlier delivered Mac package omitted the higher-tier feature required by D1 capture and D1–D4 CPU rules. The latest privately delivered 98d2e4e package includes it (native run 52915516849); subsequent stock QA 61fe94f also verifies it. Native run 52840209191 previously passed full pack audit and the actual extracted owner boot with the flag enabled. The separate compact-night opt-in package also passed its exact profile audit and extracted owner boot (run 52840209139). Both archives were discarded without transfer; the previously delivered app is unchanged. An isolated Apple Silicon candidate passed five exact tiers, ten leg shapes and negative inputs (run 52818309749, attempt 2); no Career writes or match played. Actual earned higher-tier close/title/retry and D2–D4 native play remain open; no replay of already paid pair or wrong-rules historical archive. |
 | Scramble | Actual current earned entry, paid opener, pack purchase/recipient training, upgraded stat on live next-game roster, 1.5s repeat Continue; isolated D2–D4 openings and historical actual Base title. | Current genuine later-tier championship promotion and close/retry; exact historical title is older gameplay rules, not a current save. |
 | Dynasty | Genuine current Sponsorship D3 title→Dynasty, two seasons including first actual closed 33-result season, 6-roster carry and zero new Cash, funded chair/cone in real home field; second-season paid rounds, gear buy/sale/restart, 39 total scores retained. | Equipment-title origin candidate; genuine later compact-season Workshop/yard and normal subsequent carry; actual home field/night leg; Mac. Persistent-roster rules remain in scope. |
 
@@ -94,7 +97,13 @@ proof and its actual current two-season integration above.
   627 ms (four contracts, zero Cash). This is an earlier disposable
   lineup, not the later earned Dynasty owner. Genuine funded placement,
   earned home-game use and subsequent reopen remain open. Original
-  daylight layout and first-season funded Workshop remain available.
+  daylight layout and first-season funded Workshop remain available. The
+  current compact installed Workshop provides the chair, cones, lawn
+  chair, club sign, flag and yard-light pole paths; the full 112-item
+  authored register and Studio cost browser do not establish all-family
+  placement/purchase in the installed Career. Those additional native
+  layout, purchase and carry integrations remain in scope, not stripped
+  or counted as complete.
 - Shop equipped gear/sponsor handling stays in scope; actual own receipt
   purchase and sale are proven in the installed Shop. Outside-Shop equipped
   review/sale is an additional guarded UI route, not proof that Shop sale is

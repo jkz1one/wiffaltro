@@ -54,6 +54,12 @@ func exercise() -> void:
 	need(preview != null and preview.contact == 9 and preview.control == 8 and preview.stamina == 8,
 		"consumed by existing progression match adapter")
 	if preview != null:
+		for field: String in SeasonPlayerCatalog.STATS:
+			need(Roster.matches_rating(preview,field,changed[field]), "actual materialized rating "+field)
+		need(not Roster.matches_rating(preview,"pitching",7) and not Roster.matches_rating(preview,"velocity",5), "incorrect or retired rating refused")
+		preview.stamina=7
+		need(not Roster.matches_rating(preview,"pitching",8), "both pitching properties required")
+		preview.stamina=8
 		need(preview.progression_test and preview.starting_pitches.size() == original.active.size(), "real repertoire retained")
 		preview.contact = 1
 		need(Roster.preview_player(draft, id).contact == 9, "detached preview")

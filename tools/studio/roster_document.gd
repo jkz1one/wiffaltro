@@ -249,6 +249,19 @@ static func preview_player(document: Variant, id: String) -> PlayerDefinition:
 	return result
 
 
+# Four player-facing Career ratings map onto the existing match definition.
+# Pitching is one authored rating, realized through both command and stamina.
+# Do not ask PlayerDefinition for a nonexistent "pitching" property.
+static func matches_rating(player: PlayerDefinition, field: String, expected: Variant) -> bool:
+	if player == null or not player.progression_test or not SeasonPlayerCatalog.STATS.has(field) \
+			or not ValueContract.whole(expected, 1, SeasonPlayerCatalog.STAT_CAP):
+		return false
+	var rating: int = int(expected)
+	if field == "pitching":
+		return player.control == rating and player.stamina == rating
+	return player.get(field) == rating
+
+
 static func encode(document: Variant) -> String:
 	var valid := validate(document)
 	return "" if valid.is_empty() else JSON.stringify(valid, "", true) + "\n"

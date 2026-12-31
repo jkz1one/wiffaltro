@@ -10,7 +10,7 @@ then it exports from that actual modified assembly and verifies the exact
 packed resources and actual match entry/pitch controls. The original
 checkout, installed game and Studio drafts stay unchanged.
 
-The first supported build is deliberately one reviewed rating. It does not
+The first supported build is deliberately one reviewed rating (Contact, Power, Fielding or Pitching; Pitching must materialize into both command and stamina). It does not
 publish a production content version, enable Career, open the original game
 save, install an update, or provide a general-purpose editor. Broader/mixed
 reviews are refused; this is not a shortcut around the game's source pin
