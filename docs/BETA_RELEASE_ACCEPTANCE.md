@@ -322,8 +322,36 @@ compact fixed review and Cancel, refreshed focus path and exact unchanged
 balance/data. Native current UI driver also verifies the normal and compact
 Shop top and first category, native full unwrapped labels, explicit
 navigation without spending, 13 rendered frames and existing scorebox,
-grade, glyph and exact lineup markers. Native visual proof is pending;
-no screenshot transfer or game replay is implied by this source change.
+grade, glyph and exact lineup markers. Native Intel run 52908410147 on
+`6e161e9` returned all 13 rendered frames and passed the original scorebox,
+unwrapped ratings, normal/compact initial Shop bounds/focus and exact
+lineup reorder (814 ms) checks. No managed game was paid and no artifacts
+were transferred. The native receipt frame was 668×915 despite the 700×400
+Shop; the old control-in-dialog assertion was insufficient to establish
+that the lightbox fits its parent. The following Shop increment must
+assert the actual dialog bounds as well as receipt/button bounds.
+
+Owner-directed storefront refinement: the existing mark now draws only
+an infield diamond, inner arc and outer curved field outline. The ball
+mark uses five rounded, curved perforations, including narrowing slots
+near the silhouette. Existing gameplay scorebug source is unchanged.
+Non-Scramble starter Shop offers use larger typed vector icons and
+a read-only Item Details action. Its mouse/keyboard preview reads the
+actual displayed product title/effect; the separate details lightbox
+shows existing offer information and quote messages without calling
+a transaction. Purchase confirmation keeps its original command,
+receipt, affordability and Cancel-first focus, with a dimmed backdrop.
+The existing 18-Cash detached probe passed (zero failures): preview
+310×261 inside 1000×650 Shop, read-only lightbox and restored focus,
+exact unchanged data, compact review 668×352, fixed controls and
+Cancel without purchase. No installed save was written. The native
+dialog fit additionally disables AcceptDialog's automatic
+`wrap_controls` behavior (per [Godot 4.6 AcceptDialog](https://docs.godotengine.org/en/4.6/classes/class_acceptdialog.html)
+and [Window](https://docs.godotengine.org/en/4.6/classes/class_window.html)
+documentation) because a long label otherwise enlarges the window.
+The final 15-frame native QA requires the hover, details and compact
+receipt actually fit, plus preserved prior control checks. Native
+proof of this new increment and subjective visual review remain open.
 
 ### Parallel owner-facing Studio foundation
 

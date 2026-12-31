@@ -87,6 +87,19 @@ func _refresh() -> void:
 var _starter_offers: GridContainer
 var _shop_glyphs: Dictionary = {}
 var _shop_title_font: FontVariation
+# Shared, read-only detail overlay. It never creates or submits a quote.
+var _shop_shade: ColorRect
+var _shop_detail: AcceptDialog
+var _shop_detail_title: Label
+var _shop_detail_text: Label
+var _shop_detail_icon: TextureRect
+var _shop_detail_scroll: ScrollContainer
+var _shop_detail_origin: Button
+var _shop_preview: PanelContainer
+var _shop_preview_title: Label
+var _shop_preview_text: Label
+var _shop_preview_icon: TextureRect
+var _shop_preview_source: Button
 var _starter_browse_entry_pending: bool=true
 func _starter_shop_style() -> bool:
 	return app!=null and app.starter_player() and not _scramble_style
@@ -124,6 +137,18 @@ func _install_starter_shop_chrome() -> void:
 	_review_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	_confirm.get_ok_button().text="CONFIRM & SAVE"
 	ClubhouseTheme.primary(_confirm.get_ok_button())
+	# The existing purchase confirmation remains the exclusive authority.
+	# Only the presentation is darkened below the modal.
+	var review_style:=ClubhouseTheme.surface(true,16)
+	review_style.bg_color=Color("142725")
+	review_style.shadow_color=Color(0,0,0,0.65)
+	review_style.shadow_size=12
+	_confirm.add_theme_stylebox_override("panel",review_style)
+	_confirm.title="REVIEW TRANSACTION"
+	# AcceptDialog defaults to wrapping its contents. Our scroll keeps the
+	# body bounded, so do not let a long label grow the native Window.
+	_confirm.wrap_controls=false
+	_install_shop_detail()
 	size_changed.connect(_layout_starter_offers)
 	_layout_starter_offers()
 	# On first presentation, a tall product description must not cause the
@@ -138,6 +163,208 @@ func _install_starter_shop_chrome() -> void:
 	_scroll.focus_entered.connect(func()->void:_scroll.draw_focus_border=true)
 	_scroll.focus_exited.connect(func()->void:_scroll.draw_focus_border=false)
 	_scroll.gui_input.connect(_starter_browse_input)
+
+func _install_shop_detail() -> void:
+	_shop_shade=ColorRect.new()
+	_shop_shade.name="ShopLightboxShade"
+	_shop_shade.color=Color(0.015,0.035,0.03,0.76)
+	_shop_shade.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	_shop_shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(_shop_shade)
+	_shop_shade.hide()
+	_shop_detail=AcceptDialog.new()
+	_shop_detail.name="ShopItemLightbox"
+	_shop_detail.title="ITEM DETAILS"
+	_shop_detail.transient=true
+	_shop_detail.exclusive=true
+	_shop_detail.dialog_autowrap=true
+	_shop_detail.wrap_controls=false
+	_shop_detail.get_ok_button().text="BACK TO SHOP"
+	ClubhouseTheme.confirmation(_shop_detail)
+	_shop_detail.add_theme_stylebox_override("panel",_confirm.get_theme_stylebox("panel").duplicate())
+	_shop_detail.get_label().hide()
+	add_child(_shop_detail)
+	_shop_detail.hide()
+	var content:=VBoxContainer.new()
+	content.add_theme_constant_override("separation",12)
+	_shop_detail.add_child(content)
+	var header:=HBoxContainer.new()
+	header.add_theme_constant_override("separation",12)
+	content.add_child(header)
+	_shop_detail_icon=TextureRect.new()
+	_shop_detail_icon.custom_minimum_size=Vector2(48,48)
+	_shop_detail_icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	_shop_detail_icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	header.add_child(_shop_detail_icon)
+	_shop_detail_title=SeasonPlayerCard.line(header,"",24)
+	_shop_detail_title.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	_shop_detail_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_shop_detail_title.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+	_shop_detail_scroll=ScrollContainer.new()
+	_shop_detail_scroll.horizontal_scroll_mode=ScrollContainer.SCROLL_MODE_DISABLED
+	_shop_detail_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
+	_shop_detail_scroll.custom_minimum_size.y=120
+	_shop_detail_scroll.focus_mode=Control.FOCUS_ALL
+	content.add_child(_shop_detail_scroll)
+	_shop_detail_text=SeasonPlayerCard.line(_shop_detail_scroll,"",17)
+	_shop_detail_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	_shop_detail_text.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_shop_detail.visibility_changed.connect(_shop_modal_changed)
+	_confirm.visibility_changed.connect(_shop_modal_changed)
+	_shop_preview=PanelContainer.new()
+	_shop_preview.name="ShopHoverPreview"
+	var preview_style:=ClubhouseTheme.surface(true,12)
+	preview_style.bg_color=Color("203b36")
+	preview_style.shadow_color=Color(0,0,0,0.55)
+	preview_style.shadow_size=8
+	_shop_preview.add_theme_stylebox_override("panel",preview_style)
+	_shop_preview.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	add_child(_shop_preview)
+	var preview_body:=VBoxContainer.new()
+	preview_body.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	_shop_preview.add_child(preview_body)
+	var preview_header:=HBoxContainer.new()
+	preview_header.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	preview_body.add_child(preview_header)
+	_shop_preview_icon=TextureRect.new()
+	_shop_preview_icon.custom_minimum_size=Vector2(30,30)
+	_shop_preview_icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	_shop_preview_icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_shop_preview_icon.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	preview_header.add_child(_shop_preview_icon)
+	_shop_preview_title=SeasonPlayerCard.line(preview_header,"",17)
+	_shop_preview_title.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	_shop_preview_title.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	_shop_preview_title.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	_shop_preview_title.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+	_shop_preview_text=SeasonPlayerCard.line(preview_body,"",14)
+	_shop_preview_text.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	_shop_preview_text.autowrap_mode=TextServer.AUTOWRAP_WORD_SMART
+	_shop_preview_text.custom_minimum_size.x=270
+	_shop_preview.hide()
+	_scroll.get_v_scroll_bar().value_changed.connect(func(_value:float)->void:_position_shop_preview.call_deferred())
+	size_changed.connect(_hide_shop_preview)
+
+func _shop_modal_changed()->void:
+	if not is_instance_valid(_shop_shade):return
+	_hide_shop_preview()
+	_shop_shade.visible=_confirm.visible or _shop_detail.visible
+	if not _shop_detail.visible and is_instance_valid(_shop_detail_origin):
+		var action:Button=_shop_detail_origin
+		_shop_detail_origin=null
+		if action.is_visible_in_tree() and not _confirm.visible:action.grab_focus.call_deferred()
+
+func _hide_shop_preview()->void:
+	_shop_preview_source=null
+	if is_instance_valid(_shop_preview):_shop_preview.hide()
+
+func _show_shop_preview(action:Button,title_text:String,detail:String,kind:String)->void:
+	if not is_instance_valid(_shop_preview) or not is_instance_valid(action) or not action.is_visible_in_tree() or _confirm.visible or _shop_detail.visible:return
+	_shop_preview_source=action
+	_shop_preview_title.text=title_text
+	_shop_preview_text.text=detail
+	_shop_preview_icon.texture=_shop_glyph(kind)
+	# Give the visible-but-transparent popup a real wrapping width before
+	# positioning. Hidden Control minimums can retain their old narrow size.
+	_shop_preview.modulate.a=0.0
+	_shop_preview.show()
+	_shop_preview.size=Vector2(310,1)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not is_instance_valid(action) or _shop_preview_source!=action or _confirm.visible or _shop_detail.visible:return
+	_shop_preview.size=Vector2(310,1)
+	await get_tree().process_frame
+	_position_shop_preview()
+
+func _position_shop_preview()->void:
+	if not is_instance_valid(_shop_preview_source) or not is_instance_valid(_shop_preview) or not _shop_preview.visible:return
+	if _confirm.visible or _shop_detail.visible:
+		_hide_shop_preview();return
+	var target:Rect2=_shop_preview_source.get_global_rect()
+	# Scrolling onto a focused detail chip must not cancel its preview.
+	if not target.intersects(_scroll.get_global_rect()):
+		_hide_shop_preview();return
+	var height:float=_shop_preview.size.y
+	var y:float=target.position.y-height-8
+	if y<8:y=target.end.y+8
+	_shop_preview.position=Vector2(clampf(target.position.x,8.0,maxf(8.0,size.x-_shop_preview.size.x-8.0)),clampf(y,8.0,maxf(8.0,size.y-height-8.0)))
+	_shop_preview.modulate.a=1.0
+
+func _hide_shop_preview_for(action:Button)->void:
+	if _shop_preview_source==action:_hide_shop_preview()
+
+func _open_shop_detail(action:Button,title_text:String,detail:String,kind:String,generation:int)->void:
+	if not _origin_matches() or generation!=_view_generation or not action.is_visible_in_tree() or _confirm.visible or _shop_detail.visible:return
+	_hide_shop_preview()
+	_shop_detail_origin=action
+	_shop_detail_title.text=title_text
+	_shop_detail_icon.texture=_shop_glyph(kind)
+	_shop_detail_text.text=detail
+	_shop_detail_scroll.scroll_vertical=0
+	var requested:=Vector2i(mini(650,size.x-32),mini(440,size.y-48))
+	_shop_detail.popup_centered(requested)
+	_fit_shop_modal(_shop_detail,requested)
+
+# Native Godot may initially keep an oversized minimum while long Labels
+# wrap at the old width. Apply the intended client size after layout settles.
+func _fit_shop_modal(dialog:Window,requested:Vector2i)->void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if not is_instance_valid(dialog) or not dialog.visible:return
+	var bounds:=Vector2i(mini(requested.x,size.x-32),mini(requested.y,size.y-48))
+	dialog.size=bounds
+	await get_tree().process_frame
+	if not is_instance_valid(dialog) or not dialog.visible:return
+	dialog.size=bounds
+
+func _decorate_shop_offer(card:Control)->void:
+	# Extract the already-rendered authored title, effects and quoted amounts;
+	# do not invent product effects or call any purchase routine for browsing.
+	var content:VBoxContainer=card.get_child(0) as VBoxContainer
+	var category:HBoxContainer=card.find_child("ShopCategory",true,false)
+	if content==null or category==null:return
+	var kind:String=category.get_meta("shop_glyph","development")
+	var labels:Array[String]=[]
+	for child:Node in content.get_children():
+		if child is Label and not child.text.is_empty():labels.append(child.text)
+	if labels.is_empty():return
+	var title_text:String=labels[0]
+	var first_label:Label=null
+	for child:Node in content.get_children():
+		if child is Label:
+			first_label=child
+			break
+	if first_label!=null:
+		first_label.add_theme_font_size_override("font_size",22)
+		first_label.add_theme_color_override("font_color",ClubhouseTheme.PAPER)
+		if _shop_title_font!=null:first_label.add_theme_font_override("font",_shop_title_font)
+	var detail:String="\n\n".join(labels.slice(1))
+	for action:Node in content.find_children("*","Button",true,false):
+		if action.has_meta("shop_quote_message"):
+			detail+="\n\n"+str(action.text)+"\n"+str(action.get_meta("shop_quote_message"))
+	if detail.is_empty():detail=title_text
+	var summary:String=labels[1] if labels.size()>1 else "View the exact offer and available actions."
+	if summary.length()>150:summary=summary.left(147)+"..."
+	var info:=Button.new()
+	info.name="ShopDetails"
+	info.text="ITEM DETAILS"
+	info.icon=_shop_glyph(kind)
+	info.expand_icon=true
+	info.add_theme_constant_override("icon_max_width",22)
+	info.custom_minimum_size.y=36
+	info.set_meta("shop_details",true)
+	info.accessibility_description=title_text+" • "+summary
+	content.add_child(info)
+	info.pressed.connect(_open_shop_detail.bind(info,title_text,detail,kind,_view_generation))
+	info.mouse_entered.connect(_show_shop_preview.bind(info,title_text,summary,kind))
+	info.mouse_exited.connect(_hide_shop_preview_for.bind(info))
+	info.focus_entered.connect(_show_shop_preview.bind(info,title_text,summary,kind))
+	info.focus_exited.connect(_hide_shop_preview_for.bind(info))
+	info.add_theme_color_override("font_color",ClubhouseTheme.MUTED)
+	var hover_style:=ClubhouseTheme.surface(true,14)
+	hover_style.set_border_width_all(1)
+	card.mouse_entered.connect(func()->void: card.add_theme_stylebox_override("panel",hover_style))
+	card.mouse_exited.connect(func()->void: card.add_theme_stylebox_override("panel",ClubhouseTheme.surface(false,14)))
 
 # The same typed catalog used by the original offer header determines
 # the icon. No inferred equipment effect, quote or purchase command.
@@ -154,14 +381,14 @@ func _shop_glyph(kind: String) -> Texture2D:
 	var shape: String=""
 	match kind:
 		"bat":shape="<path d='M5 21L3 19L15 6Q19 2 21 5Q24 8 19 11L7 21Z M5 17L8 20'/>"
-		"ball":shape="<circle cx='12' cy='12' r='9'/><path d='M8 6L6 10 M12 5L10 10 M16 6L14 11 M17 13L15 17'/>"
+		"ball":shape="<circle cx='12' cy='12' r='9'/><path d='M6 7Q5 9 6 12 M10 5Q8 9 10 12 M14 5Q12 9 14 12 M18 7Q19 9 18 12'/>"
 		"gear":shape="<path d='M4 8H20L22 20H2Z M8 8V5H16V8 M2 12H22 M10 12V16H14V12'/>"
 		"sponsor":shape="<path d='M5 21V3 M5 4H20L17 8L20 12H5'/>"
 		"ability":shape="<path d='M12 3L14.5 9L21 9.5L16 14L17.5 21L12 17.4L6.5 21L8 14L3 9.5L9.5 9Z'/>"
 		"tactical":shape="<path d='M3 6H21V20H3Z M3 10H21 M9 10V15H15V10 M7 6V3H17V6'/>"
 		"development":shape="<path d='M5 5H16V20H5Z M9 2H20V17 M8 9H13 M8 13H13 M8 16H11'/>"
 		_:return null
-	var svg: String="<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g fill='none' stroke-linecap='round' stroke-linejoin='round' stroke='#0c1918' stroke-width='4'>%s</g><g fill='none' stroke-linecap='round' stroke-linejoin='round' stroke='#edc374' stroke-width='1.8'>%s</g></svg>"%[shape,shape]
+	var svg: String="<svg xmlns='http://www.w3.org/2000/svg' width='72' height='72' viewBox='0 0 24 24'><g fill='none' stroke-linecap='round' stroke-linejoin='round' stroke='#0c1918' stroke-width='4'>%s</g><g fill='none' stroke-linecap='round' stroke-linejoin='round' stroke='#edc374' stroke-width='1.8'>%s</g></svg>"%[shape,shape]
 	var image:=Image.new()
 	if image.load_svg_from_string(svg)!=OK:return null
 	var texture:=ImageTexture.create_from_image(image)
@@ -184,7 +411,7 @@ func _offer_card(offer: String,id: String) -> void:
 	_offer_body.move_child(row,0)
 	var icon:=TextureRect.new()
 	icon.texture=glyph
-	icon.custom_minimum_size=Vector2(22,22)
+	icon.custom_minimum_size=Vector2(30,30)
 	icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -211,6 +438,7 @@ func _arrange_starter_offers() -> void:
 	for offer: Control in offers:
 		offer.reparent(_starter_offers)
 		offer.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_decorate_shop_offer(offer)
 	_style_existing_sealed_pack()
 	_layout_starter_offers()
 
@@ -220,7 +448,7 @@ func _arrange_starter_offers() -> void:
 func _starter_first_action() -> Button:
 	if not is_instance_valid(_body):return null
 	for child: Node in _body.find_children("*","Button",true,false):
-		if child is Button and not child.disabled and not child.has_meta("inspect_player"):return child
+		if child is Button and not child.disabled and not child.has_meta("inspect_player") and not child.has_meta("shop_details"):return child
 	return null
 
 func _focus_first() -> void:
@@ -324,6 +552,10 @@ func _origin_matches() -> bool:
 		and (_installed_d1_marked() if _origin_owner==null else _origin_owner.get("session")==_origin_session) \
 		and app.get("saved_bytes")==_origin_bytes
 func _clear() -> void:
+	_hide_shop_preview()
+	if is_instance_valid(_shop_detail):
+		_shop_detail_origin=null
+		_shop_detail.hide()
 	_starter_offers=null
 	_view_generation+=1
 	_base_archive_cancel_quote()
@@ -352,6 +584,7 @@ func _preview(command: Dictionary,description: String) -> void:
 		# Read the same bound, current quote; no commit or save is triggered.
 		var quote: Dictionary=app.season.build.preview(_pending)
 		if quote.get("ok",false): _update_review_cash(quote)
+		if _starter_shop_style():_fit_shop_modal(_confirm,Vector2i(mini(760,size.x-32),mini(440,size.y-48)))
 	if _base_archive_visible() and _base_archive_action!=null and _confirm.visible and not _pending.is_empty():
 		_base_archive_quote=_pending.duplicate(true)
 func _commit() -> void:
