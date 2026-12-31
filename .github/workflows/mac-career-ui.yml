@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/mac-career-ui.yml
       - tools/qa/macos_career_ui/driver.gd.txt
+      - tools/qa/macos_career_ui/shop_input.gd.txt
       - tools/qa/workshop_navigation/probe.gd.txt
   workflow_dispatch:
 
@@ -51,6 +52,7 @@ jobs:
           boot=tools/successor_career_mac_bootstrap.gd.txt
           mode=full
           if git diff-tree --no-commit-id --name-only -r HEAD | grep -qx 'tools/qa/workshop_navigation/probe.gd.txt'; then mode=workshop; fi
+          if git diff-tree --no-commit-id --name-only -r HEAD | grep -qx 'tools/qa/macos_career_ui/shop_input.gd.txt'; then mode=shop-input; fi
           # Only the disposable package gets a test driver, after the real
           # bootstrap admits the owner. Worker/refusal paths stay identical.
           python3 -B - "$boot" "$mode" <<'PYTHON'
@@ -67,6 +69,8 @@ jobs:
               assert driver.count(ready) == 1 and driver.count("func run()->void:") == 1
               driver = driver.removeprefix("extends Node\n").replace(ready, "").replace("func run()->void:", "func _launch()->void:")
               driver = driver.encode()
+          elif sys.argv[2] == "shop-input":
+              driver = Path("tools/qa/macos_career_ui/shop_input.gd.txt").read_bytes()
           else:
               driver = Path("tools/qa/macos_career_ui/driver.gd.txt").read_bytes()
           boot.write_bytes(original.split(tail)[0] + b"\n" + driver)
@@ -115,12 +119,18 @@ jobs:
                 grep -aE '^MAC_QA_(UI|RENDER)_' "$log" | tail -n "$((count - emitted))"
                 emitted=$count
               fi
-              if grep -aq '^MAC_QA_UI_FAIL ' "$log"; then exit 1; fi
+              if grep -aq '^MAC_QA_UI_FAIL ' "$log"; then
+                grep -aE '^SHOP_INPUT_DIAG ' "$log" | tail -4 || true
+                exit 1
+              fi
               if grep -aq '^MAC_QA_UI_PASS ' "$log" && ! "$w/owner" "$profile" "$exe" >/dev/null; then
                 if [[ "$mode" == workshop ]]; then
                   test "$(grep -ac '^MAC_QA_RENDER_FRAME ' "$log")" -eq 12
                   grep -aq '^MAC_QA_UI_FULL_EDITOR_PASS native_seat=true both_sizes=true catalog=true advanced_wall=true one_apply=true unbound_refused=true no_installed_write=true player_caption=true' "$log"
                   grep -aq '^MAC_QA_UI_WORKSHOP_NAVIGATION_PASS categories=7 both_sizes=true no_installed_write=true preview_geometry=true unbound_preview_refused=true fixed_property=true milestone_requirements=true' "$log"
+                elif [[ "$mode" == shop-input ]]; then
+                  grep -aq '^MAC_QA_UI_SHOP_INPUT_PASS size=1000x650 keyboard=true mouse_hover=true details=true review_cancel=true no_spend=true' "$log"
+                  grep -aq '^MAC_QA_UI_SHOP_INPUT_PASS size=700x400 keyboard=true mouse_hover=true details=true review_cancel=true no_spend=true' "$log"
                 else
                 test "$(grep -ac '^MAC_QA_RENDER_FRAME ' "$log")" -eq 24
                 grep -aq '^MAC_QA_UI_LINEUP_SAVE exact_reorder=true' "$log"
@@ -141,7 +151,7 @@ jobs:
             sleep 1
           done
           if [[ -s "$log" ]]; then
-            grep -aE '^(ERROR:|SCRIPT ERROR:|MAC_QA_(UI|RENDER)_)' "$log" | tail -25 || true
+            grep -aE '^(ERROR:|SCRIPT ERROR:|MAC_QA_(UI|RENDER)_|SHOP_INPUT_DIAG)' "$log" | tail -25 || true
           fi
           exit 1
       - name: Require native UI proof

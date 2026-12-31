@@ -1040,3 +1040,36 @@ stat-bearing receipt admission are still separate pending work.
   and actual unchanged package source audit passed 1,251. The native
   opt-in and stock-to-opt-in save check require those exact separate
   profiles and distinct packages; no trust gate was relaxed.
+
+- Native Mac opt-in night qualification, recovery `943f7bd`: runtime
+  run 52963151976 / job 163980685691 passed two actual mounted day/night
+  fields, each with real batted-ball flight; exact historical v3-night
+  vs span separation, paid prefix and old fixture keys retained.
+  Native rendered optical pairs passed the unchanged thresholds:
+  pitched ball night 0.850339 versus cutoff 0.449965; contacted ball
+  night 1.125900 versus cutoff 0.923530. These are controlled field
+  proofs, not installed earned Dynasty play. Independent native
+  opt-in package run 52963151971 / job 163980685654 passed all 1,251
+  exact profile pins, native universal core and bridge, full pack,
+  staged bridge load, actual signed QA ZIP extraction and real
+  LaunchServices Career owner boot. PCK SHA-256
+  `d55ac30a0ab641f9abb2e5942064d255f1f38b9c6dedc74121c3e95c6b8a0c1b`;
+  QA ZIP 65,455,639 bytes SHA-256
+  `629051b3ce75f49acb0f4811d375f4be4747d536701af45fb80761a91f5e847b`.
+  Neither artifact inventory contains a file; no transfer. The separate
+  disposable default-to-opt-in Career save compatibility workflow
+  remains pending, and the normal purchased later-Dynasty home
+  fixture remains unverified.
+
+- Focused Shop input qualification supplements the already-passing
+  native Shop render and control checks. A new disposable Mac QA driver
+  uses Godot viewport input events and real native cursor positioning
+  instead of emitting Button or hover signals directly. It compares two
+  actual offered items at normal and compact sizes, opens details via
+  pointer input, tests keyboard browse focus and mouse/keyboard Cancel
+  on exact purchase quotes, checks actual visible cost and balance, and
+  requires unchanged detached data and no installed slot. The headless
+  Linux mouse diagnostic had no desktop pointer (mouse stayed at the
+  origin outside the native window), so it was not accepted as evidence
+  either for or against native hover. This focused QA does not change
+  production UI, gameplay, or the existing full Shop visual proof.

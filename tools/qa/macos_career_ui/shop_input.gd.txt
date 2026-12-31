@@ -1,0 +1,102 @@
+## Native QA only: actual GUI input routing in a detached synthetic Shop. No direct signals, no save writes.
+const Shop=preload("res://src/presentation/season/successor_dynasty_owner_v1/shop_window.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+class StarterApp extends "res://src/presentation/season/successor_dynasty_owner_v1/app.gd":
+	func starter_player()->bool:return true
+	func commit_shop(_command:Dictionary)->bool:return false
+
+func must(ok:bool,label:String)->bool:
+	if not ok:
+		printerr("MAC_QA_UI_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+func frames()->void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+func key(window:Viewport,keycode:Key)->void:
+	for pressed:bool in [true,false]:
+		var event:=InputEventKey.new()
+		event.keycode=keycode;event.physical_keycode=keycode;event.pressed=pressed
+		window.push_input(event,true)
+func hover(window:Viewport,control:Control)->void:
+	var pos:=control.get_global_rect().get_center()
+	window.warp_mouse(pos)
+	await frames()
+	window.notify_mouse_entered()
+	var event:=InputEventMouseMotion.new()
+	event.position=pos;event.global_position=pos;event.relative=pos-window.get_mouse_position()
+	window.push_input(event,true)
+	window.update_mouse_cursor_state()
+	await frames()
+func click(window:Viewport,control:Control)->void:
+	await hover(window,control)
+	var pos:=control.get_global_rect().get_center()
+	for pressed:bool in [true,false]:
+		var event:=InputEventMouseButton.new()
+		event.button_index=MOUSE_BUTTON_LEFT;event.pressed=pressed
+		event.button_mask=MOUSE_BUTTON_MASK_LEFT if pressed else 0
+		event.position=pos;event.global_position=pos
+		window.push_input(event,true)
+		await frames()
+func button(root:Node,prefix:String)->Button:
+	for node:Node in root.find_children("*","Button",true,false):
+		if node.text.begins_with(prefix) and not node.disabled:return node
+	return null
+func _launch()->void:
+	if not must(OS.get_name()=="macOS" and DisplayServer.get_name()!="headless" and FileAccess.file_exists("user://qa-mac-ephemeral-runner"),"native disposable profile"):return
+	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","no installed save and exact game signature"):return
+	get_tree().root.size=Vector2i(1280,720);await frames()
+	var owner:RefCounted=Store.Owner.create_ordinary(443,"standard")
+	if not must(owner!=null,"real ordinary detached owner"):return
+	for i:int in range(4):
+		if not must(owner.session.choose_player(owner.session.offers()[0]),"real draft choice"):return
+	var app:=StarterApp.new();app.career_owner=owner;app.season=owner.session
+	var drafted:SeasonBuild=app.season.build
+	var build:=SeasonBuild.new(4,drafted._initial_roster,drafted._pool,drafted._blocked)
+	if not must(build.commit({"id":"input-reward","rev":0,"op":"reward","game":0,"win":true}).ok and build.commit({"id":"input-open","rev":1,"op":"open"}).ok,"detached funding"):return
+	app.season.build=build;app.menu=SeasonMenu.new();add_child(app.menu)
+	var baseline:=build.to_data()
+	var observed_titles:Array[String]=[]
+	for size:Vector2i in [Vector2i(1000,650),Vector2i(700,400)]:
+		var window:=Shop.new();window.app=app;app.menu.add_child(window)
+		window.popup_centered();await frames();window.size=size;await frames()
+		var first:=window._starter_first_action()
+		if not must(first!=null and window.gui_get_focus_owner()==window._scroll,"neutral browse focus"):return
+		key(window,KEY_ENTER);await frames()
+		if not must(window.gui_get_focus_owner()==first and window._pending.is_empty() and build.to_data()==baseline,"keyboard focus route, no quote"):return
+		var offers:GridContainer=window.find_child("ShopOffers",true,false)
+		if not must(offers!=null and offers.get_child_count()>=2,"two real offers to compare"):return
+		var info:Button=offers.get_child(0 if size.x>700 else 1).find_child("ShopDetails",true,false)
+		if not must(info!=null,"real info button"):return
+		window._scroll.ensure_control_visible(info);await frames()
+		await hover(window,info);await get_tree().create_timer(0.15).timeout
+		print("SHOP_INPUT_DIAG size=",size," window=",window.position," info=",info.get_global_rect()," mouse=",window.get_mouse_position()," hovered=",window.gui_get_hovered_control()," source=",window._shop_preview_source," preview=",window._shop_preview.visible," focus=",window.gui_get_focus_owner())
+		if not must(info.get_global_rect().has_point(window.get_mouse_position()),"native pointer reached actual details button"):return
+		if not must(window.gui_get_hovered_control()==info and window._shop_preview.visible and window._shop_preview_source==info and window._pending.is_empty() and build.to_data()==baseline,"mouse hover routes to actual info control; preview no spend"):return
+		await click(window,info);await frames()
+		if not must(window._shop_detail.visible and window._shop_shade.visible and window._pending.is_empty() and build.to_data()==baseline,"mouse click opens actual details with no spend"):return
+		if not must(window._shop_detail.size.x<=window.size.x and window._shop_detail.size.y<=window.size.y,"details fits native shop window"):return
+		var title:String=window._shop_detail_title.text
+		if not must(not title.is_empty() and not title.contains("\n") and not window._shop_detail_text.text.is_empty() and not observed_titles.has(title),"distinct player-readable offer details"):return
+		observed_titles.append(title)
+		await click(window._shop_detail,window._shop_detail.get_ok_button());await frames()
+		if not must(not window._shop_detail.visible and not window._shop_shade.visible and window.gui_get_focus_owner()==info and build.to_data()==baseline,"mouse dismiss restores original focus"):return
+		var pack:=button(window._body,"Open fixed development pack")
+		if not must(pack!=null,"real purchase review action"):return
+		window._scroll.ensure_control_visible(pack);await frames()
+		await click(window,pack);await frames()
+		if not must(window._confirm.visible and not window._pending.is_empty() and window._review_summary.visible and window._confirm.gui_get_focus_owner()==window._confirm.get_cancel_button() and build.to_data()==baseline,"mouse opens actual review; Cancel focus"):return
+		if not must(window._confirm.size.x<=window.size.x and window._confirm.size.y<=window.size.y,"review fits native shop window"):return
+		var quote:Dictionary=pack.get_meta("shop_quote")
+		if not must(window._review_summary.text.contains("%d → %d"%[build.cash(),int(quote.after.wallet.cash)]) and window._review_summary.text.contains("COST %d"%build.pack_price()),"review displays exact cost and remaining Season Cash"):return
+		if size.x>700:await click(window._confirm,window._confirm.get_cancel_button())
+		else:key(window._confirm,KEY_ESCAPE)
+		await frames()
+		if not must(not window._confirm.visible and window._pending.is_empty() and not window._shop_shade.visible and build.to_data()==baseline and not FileAccess.file_exists(Store.INSTALLED_PATH),"review cancel has no write or spend"):return
+		print("MAC_QA_UI_SHOP_INPUT_PASS size=%dx%d keyboard=true mouse_hover=true details=true review_cancel=true no_spend=true"%[size.x,size.y])
+		window.queue_free();await frames()
+	app.menu.queue_free();await frames();app.free()
+	print("MAC_QA_UI_PASS focused_shop_input=true gameplay_paid=false")
+	get_tree().quit(0)
