@@ -68,9 +68,9 @@ func _render_frame(label: String, viewport: Viewport=null) -> Image:
 	hash.start(HashingContext.HASH_SHA256);hash.update(png)
 	var digest:=hash.finish().hex_encode()
 	print("MAC_QA_RENDER_FRAME ",label," ",img.get_width(),"x",img.get_height()," sampled_colors=",metrics.colors," sha256=",digest)
-	# Save exactly the five approved current native viewport frames; the
+	# Save exactly the five approved current home and Shop viewport frames; the
 	# other qualification frames stay in memory and are never transferred.
-	var captures: Dictionary={"home-1280x720":"home","draft-1280x720":"draft","lineup-1280x720":"lineup","field-1280x720":"field","shop-normal":"shop"}
+	var captures: Dictionary={"home-1280x720":"home","shop-normal":"shop","shop-hover":"shop-hover","shop-details":"shop-details","shop-receipt":"shop-receipt"}
 	if captures.has(label):
 		var path: String="user://qa-mac-ui-captures/"+str(captures[label])+".png"
 		if not _check(not FileAccess.file_exists(path),"fresh PNG path"):return null
@@ -142,6 +142,8 @@ func _credential_grid(grid: GridContainer,ratings_name: String) -> bool:
 		for row: Node in stats.get_children():
 			var meter: ProgressBar=row.find_child("ScoutingGrade",true,false)
 			if meter==null or meter.max_value!=10 or int(meter.value)!=int(row.get_meta("rating",-1)):return false
+			var label: Label=row.get_child(0)
+			if label.autowrap_mode!=TextServer.AUTOWRAP_OFF or label.size.x+0.1<label.get_minimum_size().x:return false
 	return true
 
 func _launch() -> void:
@@ -160,6 +162,8 @@ func _launch() -> void:
 		var start:=_button(app,"NEW STANDARD BASE CAREER")
 		var directory:=_button(app,"VIEW LEAGUE PROGRESSION")
 		var masthead: Label=app.menu._layout.get_child(1)
+		var field_mark:Control=app.menu.get_node_or_null("CareerFieldMark")
+		if not _check(field_mark!=null and field_mark.mouse_filter==Control.MOUSE_FILTER_IGNORE and field_mark.get_index()==0 and field_mark.size.x>0,"successor-only field mark mounted behind menu"):return
 		if not _check(_inside(start,root) and _pair()==before and _labelled_glyph(start,"draft") and _labelled_glyph(directory,"trophy") and masthead.get_theme_font("font") is FontVariation,"native styled fresh home and labelled glyphs"):return
 		var home_img: Image=await _render_frame("home-%dx%d"%[requested.x,requested.y])
 		if home_img==null or not _check(_primary_ink(_button_frame(home_img,start)),"primary control readable after glyph added"):return
@@ -259,11 +263,20 @@ func _launch() -> void:
 	shop.popup_centered();await _frames()
 	shop.size=Vector2i(1000,650);await _frames()
 	var normal_offers: GridContainer=shop.find_child("ShopOffers",true,false)
-	if not _check(normal_offers!=null and normal_offers.columns==2 and shop._balance.text=="18 SEASON CASH","normal rendered Shop panel"):return
+	var first_category: HBoxContainer=normal_offers.get_child(0).find_child("ShopCategory",true,false) if normal_offers!=null and normal_offers.get_child_count()>0 else null
+	if not _check(normal_offers!=null and normal_offers.columns==2 and shop._scroll.scroll_vertical==0 and shop.gui_get_focus_owner()==shop._scroll and first_category!=null and shop._scroll.get_global_rect().encloses(first_category.get_global_rect()),"normal Shop starts at visible top category with neutral browse focus"):return
 	if await _render_frame("shop-normal",shop)==null:return
 	shop.size=Vector2i(700,400);await _frames()
 	var offers: GridContainer=shop.find_child("ShopOffers",true,false)
 	if not _check(offers!=null and offers.columns==1 and shop._balance.text=="18 SEASON CASH","native compact shop"):return
+	if not _check(shop._scroll.scroll_vertical==0 and shop.gui_get_focus_owner()==shop._scroll,"compact Shop begins at top, browse focus intact"):return
+	var first:=shop._starter_first_action()
+	if not _check(first!=null and shop._scroll.get_node_or_null(shop._scroll.focus_next)==first and shop._scroll.get_node_or_null(shop._scroll.focus_neighbor_bottom)==first,"explicit keyboard and controller first offer focus path"):return
+	var browse_before:=build.to_data()
+	var accept:=InputEventAction.new();accept.action=&"ui_accept";accept.pressed=true
+	shop._starter_browse_input(accept);await _frames()
+	if not _check(shop.gui_get_focus_owner()==first and shop._pending.is_empty() and build.to_data()==browse_before,"browse Accept focuses first action without purchase or quote"):return
+	print("MAC_QA_UI_SHOP_BROWSE_TOP_PASS normal=true compact=true no_purchase=true")
 	for card: Node in offers.get_children():
 		var offer: String=card.get_meta("shop_offer","")
 		var category: HBoxContainer=card.find_child("ShopCategory",true,false)
@@ -271,17 +284,30 @@ func _launch() -> void:
 		if not _check(category!=null and category.get_meta("shop_glyph","")==Shop._shop_glyph_kind(item) and category.get_child_count()==2 and category.get_child(0).texture!=null and category.get_child(1) is Label,"native exact typed labelled shop category"):return
 	print("MAC_QA_UI_SHOP_GLYPHS_PASS typed_categories=true real_labels=true")
 	if await _render_frame("shop-compact",shop)==null:return
+	var info:Button=offers.get_child(0).find_child("ShopDetails",true,false)
+	if not _check(info!=null and info.icon!=null,"typed item detail action"):return
+	shop._scroll.ensure_control_visible(info);await _frames()
+	info.grab_focus();info.mouse_entered.emit();await _frames();await _frames()
+	if not _check(shop._shop_preview.visible and shop._shop_preview.modulate.a>0.9 and shop._shop_preview_source==info and _inside(shop._shop_preview,shop) and shop._pending.is_empty() and build.to_data()==browse_before,"native hover and keyboard preview without spending"):return
+	if await _render_frame("shop-hover",shop)==null:return
+	info.pressed.emit();await _frames();await _frames()
+	if not _check(shop._shop_detail.visible and shop._shop_detail.size.x<=shop.size.x and shop._shop_detail.size.y<=shop.size.y and shop._shop_shade.visible and not shop._shop_preview.visible and _inside(shop._shop_detail_title,shop._shop_detail) and _inside(shop._shop_detail.get_ok_button(),shop._shop_detail) and shop._pending.is_empty() and build.to_data()==browse_before,"native detail lightbox actual controls and no pending purchase"):return
+	if await _render_frame("shop-details",shop._shop_detail)==null:return
+	shop._shop_detail.hide();await _frames()
+	if not _check(not shop._shop_shade.visible and shop.gui_get_focus_owner()==info and build.to_data()==browse_before,"native detail closes and restores focus"):return
+	shop._hide_shop_preview()
+	print("MAC_QA_UI_SHOP_LIGHTBOX_PASS hover=true details=true focus_restored=true no_purchase=true")
 	var buy: Button=null
 	for node: Node in shop._body.find_children("*","Button",true,false):
 		if not node.disabled and node.text.begins_with("Open fixed development pack"):buy=node;break
 	if not _check(buy!=null,"exact purchase review action"):return
 	var snapshot:=build.to_data()
-	buy.pressed.emit();await _frames()
+	buy.pressed.emit();await _frames();await _frames()
 	var dialog:=shop._confirm
-	if not _check(dialog.visible and _inside(shop._review_summary,dialog) and _inside(dialog.get_ok_button(),dialog) and _inside(dialog.get_cancel_button(),dialog) and dialog.gui_get_focus_owner()==dialog.get_cancel_button(),"native compact review controls"):return
+	if not _check(dialog.visible and dialog.size.x<=shop.size.x and dialog.size.y<=shop.size.y and shop._shop_shade.visible and _inside(shop._review_summary,dialog) and _inside(dialog.get_ok_button(),dialog) and _inside(dialog.get_cancel_button(),dialog) and dialog.gui_get_focus_owner()==dialog.get_cancel_button(),"native compact review controls"):return
 	if await _render_frame("shop-receipt",dialog)==null:return
 	dialog.canceled.emit();dialog.hide();await _frames()
-	if not _check(shop._pending.is_empty() and build.to_data()==snapshot and _pair()==owned_before,"cancel and genuine save unchanged"):return
+	if not _check(not shop._shop_shade.visible and shop._pending.is_empty() and build.to_data()==snapshot and _pair()==owned_before,"cancel and genuine save unchanged"):return
 	shop.queue_free();await _frames();detached_app.menu.queue_free();await _frames();detached_app.free()
 	# Close the genuine managed view WITHOUT settling. Build a wholly
 	# separate terminal presentation fixture. No installed result or title
@@ -315,5 +341,5 @@ func _launch() -> void:
 		if await _render_frame("detached-final-%dx%d"%[requested.x,requested.y])==null:return
 	if not _check(_pair()==owned_before,"no fabricated installed result"):return
 	print("MAC_QA_UI_PASS real_native_screen_flow=true detached_shop=true detached_final=true gameplay_paid=false")
-	print("MAC_QA_UI_CAPTURE_PASS home=true draft=true lineup=true field=true shop=true gameplay_paid=false")
+	print("MAC_QA_UI_CAPTURE_PASS home=true shop=true hover=true details=true receipt=true gameplay_paid=false")
 	get_tree().quit()
