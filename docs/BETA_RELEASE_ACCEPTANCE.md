@@ -930,3 +930,10 @@ stat-bearing receipt admission are still separate pending work.
   native carry routes have been connected; no normal legacy
   stat scan is requested. Installed purchase and actual earned
   continuation with v8 receipts are still open.
+
+- Stat milestone controls: guarded exact bound read-only milestone
+  check, native quote review, purchase and placement paths connected.
+  Controlled four-model stat menu, locked 160-hit requirement, exact
+  Club-to-Mogul bullpen carry, repeat apple quote/Cancel and unbound
+  refusal passed. The previous v7 property menu/carry passed. Actual
+  installed Career earn/buy/reopen remains distinct.

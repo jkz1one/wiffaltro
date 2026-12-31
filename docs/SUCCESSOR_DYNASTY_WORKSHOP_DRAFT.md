@@ -523,3 +523,19 @@ preview, rollover and match fixture; ordinary legacy paths do not
 request historical statistics. Controlled grammar/source projection
 and exact native receipt evidence passed. Installed quote, purchase
 and player-facing placement mutation are still separate.
+
+### Stat milestone purchase and placement controls
+The closed Career Property category now includes all four milestone
+park assets. Its read-only milestone check reads the exact bound
+completed career, merges exact eligible quotes into the current screen,
+and never writes a save. An ordinary career without stat receipts
+does not scan archived statistics; an exact bound revision can reuse
+its derived rows. Purchase review re-derives the current quote and
+uses the existing checked transaction. Version-8 ownership also feeds
+ordinary later quotes, placement and land carry. The Club practice
+lane remains available at Mogul; additional lanes are Mogul-only.
+Controlled native synthetic history verifies the four paid copy
+location controls, exact repeat apple review/Cancel, actual locked
+batting cage 160-hit requirement, unbound milestone refusal and
+exact Club-to-Mogul bullpen carry. Earlier v7 purchase review and carry
+passed. Installed earned purchase and later saved play remain separate.

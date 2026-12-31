@@ -74,3 +74,14 @@ player menu exposure are still separate, as is an actual earned
 Career with such a receipt. No original player archive was read.
 The existing six-property v7 receipt, v10 carry, exact quote review
 and unbound writer refusal probe passed after the reader changes.
+
+The --stat-menu mode exercises the guarded player-facing property
+category on the controlled synthetic native 65-Close history. Four
+paid-copy placement controls appear, the apple repeat quote opens
+the actual confirmation and Cancel preserves the revision, the
+locked batting cage card shows the native 160-hit requirement, and
+the actual unbound Store milestone check refuses. A Club bullpen
+is preserved exactly through a native Mogul land purchase;
+Club exposes only its shared practice lane. No installed save or
+earned player purchase is claimed. The previous six-property v7
+menu, quote and carry probe passed with this source.

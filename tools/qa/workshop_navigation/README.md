@@ -38,3 +38,10 @@ treehouse card and selected native location at both sizes, in
 addition to the existing six Workshop frames. Eight native frame
 hashes and the fixed_property marker are required. Local actual
 menu/navigation pass; Mac rendering still pending.
+
+The expanded Property pass also requires the actual milestone check
+button and locked batting-cage 160-hit requirement at both sizes.
+Local actual navigation, review/Cancel, preview and fixed-property
+checks passed. Native Intel now requires ten rendered frame hashes
+including the two unclipped stat-gate frames; the workflow remains
+a controlled unbound UI proof, not an installed purchase.
