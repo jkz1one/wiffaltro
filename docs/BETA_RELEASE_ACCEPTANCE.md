@@ -1057,9 +1057,9 @@ stat-bearing receipt admission are still separate pending work.
   QA ZIP 65,455,639 bytes SHA-256
   `629051b3ce75f49acb0f4811d375f4be4747d536701af45fb80761a91f5e847b`.
   Neither artifact inventory contains a file; no transfer. The separate
-  disposable default-to-opt-in Career save compatibility workflow
-  remains pending, and the normal purchased later-Dynasty home
-  fixture remains unverified.
+  disposable default-to-opt-in Career draft compatibility workflow passed
+  (see below); the normal purchased later-Dynasty home fixture remains
+  unverified.
 
 - Focused Shop input qualification supplements the already-passing
   native Shop render and control checks. A new disposable Mac QA driver
@@ -1090,9 +1090,9 @@ stat-bearing receipt admission are still separate pending work.
   The documented [Viewport coordinate transforms and input API](https://docs.godotengine.org/en/4.6/classes/class_viewport.html)
   and [upstream manual input issue](https://github.com/godotengine/godot/issues/103361)
   informed the diagnosis; the latter describes non-embedded windows, so it
-  is not claimed to prove the embedded test case. Native routed-input
-  requalification remains required. Existing direct control/render checks
-  and stock package boot proof are unaffected.
+  is not claimed to prove the embedded test case. The corrected native
+  routed-input requalification subsequently passed (see below). Existing
+  direct control/render checks and stock package boot proof are unaffected.
 - Read-only standard-source catalog inventory: all 86 non-reward entries of
   the 89-entry StadiumCatalog have a purchase or upgrade dispatcher route.
   ST-044, ST-066 and ST-067 are the three earned rewards; there are 37 upgrade
@@ -1106,3 +1106,15 @@ stat-bearing receipt admission are still separate pending work.
   and mouse Cancel / keyboard Escape, unchanged build and no installed slot.
   This is a real synthetic GUI event test, not physical mouse or native Mac
   visual evidence. The Mac rerun will use the same root route.
+
+
+- Corrected root-routed native Shop input, recovery `9005e57`, run
+  52966279236 / job 163991043535: the actual native Mac QA package passed
+  both 1000×650 and 700×400. Keyboard browse, embedded mouse hover and
+  distinct item detail lightboxes, real mouse/keyboard review cancellation,
+  exact wallet and no-spend checks all passed. The disposable root-routed
+  GUI inputs exercised the real controls; no physical owner keyboard or
+  mouse, installed save, or paid purchase was claimed. Artifact inventory
+  was empty. Existing stock app/package and full native Workshop render
+  proof remain intact. The previously delivered owner game is unchanged;
+  a new private transfer has not yet been authorized for this candidate.
