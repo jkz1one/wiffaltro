@@ -451,6 +451,94 @@ static func issue_park_order(owner,extra: Dictionary,sign: Dictionary,flag: Dict
 	return expected if not expected.is_empty() and C.same(expected,confirmed) else {}
 
 
+# One general native advanced purchase envelope. Existing compact receipt
+# families are untouched; this only admits operations already enabled in
+# the established native shared editor. It does not enable any layout yet.
+const NativeAssets=preload("res://src/gameplay/season/dynasty_stadium_assets.gd")
+const NativeUpgrades=preload("res://src/gameplay/season/dynasty_stadium_upgrades.gd")
+
+
+static func native_command(operation:String,item:String,quantity:int,rev:int,basis:Dictionary)->Dictionary:
+	if quantity<1 or quantity>16 or item.is_empty():return {}
+	var command:Dictionary={"id":operation.replace("_","-")+":%d"%rev,"rev":rev,"op":operation,"item":item,"through":basis.through}
+	match operation:
+		"stadium_buy":
+			# Existing compact copy families keep their original receipts.
+			if quantity!=1 or _lighting_item(item,true,true,true,true,true,true):return {}
+			var catalog:=ClubConstruction.copy_catalog(item)
+			if StadiumWallItems.RUNTIME_READY and StadiumWallItems.PRICES.has(item):
+				command.price_version=StadiumWallItems.PRICE_VERSION
+				command.progress_through=basis.progress.size()
+			elif catalog.known and NativeAssets.copy_enabled(item):
+				command.price_version=catalog.price_version
+				if catalog.progress:command.progress_through=basis.progress.size()
+			else:return {}
+			command.quantity=1
+		"stadium_style":
+			if quantity!=1:return {}
+			command.price_version=NativeUpgrades._style_version(item)
+			command.progress_through=basis.progress.size()
+		"stadium_surface":
+			if quantity!=1:return {}
+			command.price_version=StadiumSurfaceProgression.VERSION
+		"stadium_scoreboard":
+			command.price_version=StadiumScoreboardPurchases.VERSION
+			command.quantity=quantity
+			command.progress_through=basis.progress.size()
+		"stadium_wall_piece":
+			command.price_version=StadiumWallPieceOwnership.VERSION
+			command.quantity=quantity
+			command.progress_through=basis.progress.size()
+		_:return {}
+	return command if NativeAssets.supported(command) else {}
+
+
+static func native_order_shape(value:Variant,ordinal:int)->bool:
+	if not value is Dictionary or not C.keys(value,["version","lineage","ordinal","item","op","quantity","request","price","source","prefix_sha256","stats_sha256","command_sha256"]):return false
+	if not C.whole(value.version,9,9) or not C.whole(value.ordinal,ordinal,ordinal) or not value.lineage is String or not value.item is String or not value.op is String or not C.whole(value.quantity,1,16) or not value.request is String or not C.whole(value.price,1,100000):return false
+	for field:String in ["source","prefix_sha256","stats_sha256","command_sha256"]:
+		if not value[field] is String or value[field].length()!=64 or not value[field].is_valid_hex_number(false) or value[field]!=value[field].to_lower():return false
+	var candidate:=native_command(value.op,value.item,int(value.quantity),0,{"through":1,"progress":[{}]})
+	return not candidate.is_empty() and value.request.begins_with(value.op.replace("_","-")+":")
+
+
+static func _native_order_step(owner,prior:ClubAssetLedger,ordinal:int,operation:String,item:String,quantity:int,stat_rows:Array)->Dictionary:
+	var basis:=_basis_with_stats(owner.workshop_close_history,ordinal,stat_rows)
+	if basis.is_empty() or basis.through<=0 or not basis.has("stats_sha256"):return {}
+	var ledger:=ClubAssetLedger.from_data(prior.to_data(),owner.birth_seed,basis.credits,basis.progress,{})
+	if ledger==null:return {}
+	var rev:=ledger.revision()
+	var command:=native_command(operation,item,quantity,rev,basis)
+	if command.is_empty():return {}
+	var before:Dictionary=ledger.view()
+	var quote:=ledger.preview(command)
+	if not quote.get("ok",false) or quote.get("replayed",true) or not C.whole(quote.get("price"),1,100000):return {}
+	var paid:=ledger.commit(command)
+	var after:Dictionary=ledger.view()
+	if not paid.get("ok",false) or paid.get("replayed",true) or ledger.revision()!=rev+1 or ledger.balance()!=int(before.balance)-int(quote.price):return {}
+	if after.land!=before.land or not C.same(after.stadium_draft,before.stadium_draft) or not C.same(after.stadium_active,before.stadium_active):return {}
+	var record:Dictionary={"version":9,"lineage":Life.lineage(owner),"ordinal":ordinal,"item":item,"op":operation,"quantity":quantity,"request":command.id,"price":int(quote.price),"source":basis.source,"prefix_sha256":basis.sha256,"stats_sha256":basis.stats_sha256,"command_sha256":Life.digest(command)}
+	return {"ledger":ledger,"record":record} if native_order_shape(record,ordinal) else {}
+
+
+static func native_quote(owner,extra:Dictionary,sign:Dictionary,flag:Dictionary,orders:Array,operation:String,item:String,quantity:int,stat_rows:Array)->Dictionary:
+	if owner.active!="dynasty" or owner.status!="closed" or int(owner.ordinal)!=int(owner.ledger.get("closed",0)) or orders.size()>=ClubAssetLedger.MAX_EVENTS:return {}
+	var ledger:ClubAssetLedger
+	if orders.is_empty():
+		ledger=_stored_catalog_base(owner,extra,sign,int(owner.ordinal)).get("ledger") if flag.is_empty() else stored_copy_ledger(owner,extra,sign,flag)
+	else:
+		ledger=park_order_ledger(owner,extra,sign,flag,orders,stat_rows)
+	if ledger==null:return {}
+	var step:=_native_order_step(owner,ledger,int(owner.ordinal),operation,item,quantity,stat_rows)
+	return step.record if not step.is_empty() and step.record.source==owner.last_close.get("session_sha256") else {}
+
+
+static func issue_native_order(owner,extra:Dictionary,sign:Dictionary,flag:Dictionary,orders:Array,confirmed:Dictionary,stat_rows:Array)->Dictionary:
+	if not native_order_shape(confirmed,int(owner.ordinal)):return {}
+	var quote:=native_quote(owner,extra,sign,flag,orders,confirmed.op,confirmed.item,int(confirmed.quantity),stat_rows)
+	return quote if not quote.is_empty() and C.same(quote,confirmed) else {}
+
+
 static func _yard_quotes(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array,items: Array,furnishing: bool,park: bool=false,stat_rows: Array=[])->Dictionary:
 	if owner.active!="dynasty" or owner.status!="closed" or int(owner.ordinal)!=int(owner.ledger.get("closed",0)) or orders.size()>=ClubAssetLedger.MAX_EVENTS:return {}
 	var ledger: ClubAssetLedger
@@ -557,7 +645,7 @@ static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag:
 			elif park and candidate is String and PARK_ITEMS.has(candidate):first_item=candidate
 		# A land purchase does not require a copy purchase to be affordable.
 		var context: Dictionary
-		if candidate is String and ((property and PROPERTY_ITEMS.has(candidate)) or (park and STAT_PARK_ITEMS.has(candidate))):
+		if (park and not orders.is_empty() and orders[0] is Dictionary and C.whole(orders[0].get("version"),9,9)) or (candidate is String and ((property and PROPERTY_ITEMS.has(candidate)) or (park and STAT_PARK_ITEMS.has(candidate)))):
 			context=_stored_catalog_base(owner,extra,sign,int(first))
 		else:
 			context=_stored_catalog_context(owner, extra, sign, first_item, int(first))
@@ -575,8 +663,10 @@ static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag:
 		var item: Variant = saved.get("item")
 		if not item is String or (item == STORED_COPY_ITEM and not seen_light):
 			return {}
-		var expected := _yard_pole_step(owner, ledger, previous, item, spans,garden,property,live_ground,furnishing,park,stat_rows)
-		seen_light = seen_light or item == YARD_POLE_ITEM or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item)) or (property and (PROPERTY_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item))) or (live_ground and LIVE_GROUND_ITEMS.has(item)) or (furnishing and FURNISHING_ITEMS.has(item)) or (park and (PARK_ITEMS.has(item) or STAT_PARK_ITEMS.has(item)))
+		var native:bool=park and C.whole(saved.get("version"),9,9)
+		if native and not native_order_shape(saved,previous):return {}
+		var expected := _native_order_step(owner,ledger,previous,saved.op,item,int(saved.quantity),stat_rows) if native else _yard_pole_step(owner, ledger, previous, item, spans,garden,property,live_ground,furnishing,park,stat_rows)
+		seen_light = seen_light or native or item == YARD_POLE_ITEM or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item)) or (property and (PROPERTY_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item))) or (live_ground and LIVE_GROUND_ITEMS.has(item)) or (furnishing and FURNISHING_ITEMS.has(item)) or (park and (PARK_ITEMS.has(item) or STAT_PARK_ITEMS.has(item)))
 		if expected.is_empty() or not C.same(saved, expected.record):
 			return {}
 		ledger = expected.ledger

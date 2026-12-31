@@ -85,3 +85,20 @@ is preserved exactly through a native Mogul land purchase;
 Club exposes only its shared practice lane. No installed save or
 earned player purchase is claimed. The previous six-property v7
 menu, quote and carry probe passed with this source.
+
+The --native-orders mode opens one general detached native-order
+receipt envelope (v9), instead of another per-model price table.
+It uses the existing native shared-editor operation gates and actual
+ClubAssetLedger reducer. The synthetic 40-Close tape mixes v9
+spectator chair, framed net, painted baseline, electronic scoreboard
+and two low wall pieces with existing v4 land and v8 apple receipts.
+Observed native totals were 190, 390, 300, 700 and 390 Credits,
+respectively. Exact total debits, separate native ownership stores,
+cold tape, duplicate style refusal, absent stats and changed command
+commitment refusal passed. No installed reader admits v9 yet;
+native layout/actual purchase and UI integration are separate.
+The --native-gate mode uses eight synthetic completed seasons and
+enough Credits for the electronic board: its native twelve-season
+gate refuses while the 440-Credit manual board is available.
+An already-owned native legacy surface upgrade, arbitrary operation
+and unsupported double-copy quantity are refused.

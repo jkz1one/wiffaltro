@@ -937,3 +937,10 @@ stat-bearing receipt admission are still separate pending work.
   Club-to-Mogul bullpen carry, repeat apple quote/Cancel and unbound
   refusal passed. The previous v7 property menu/carry passed. Actual
   installed Career earn/buy/reopen remains distinct.
+
+- General native advanced purchase journal: detached v9 receives the
+  existing native public purchase operation grammar and exact earned
+  Close/stat prefix. Representative chair, net, baseline, electronic
+  board and low wall-piece transactions passed native exact debit and
+  cold replay alongside existing land and apple receipts. No new
+  installed advanced purchase or layout enabled yet.

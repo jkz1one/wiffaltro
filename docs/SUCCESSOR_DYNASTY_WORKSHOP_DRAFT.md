@@ -539,3 +539,17 @@ location controls, exact repeat apple review/Cancel, actual locked
 batting cage 160-hit requirement, unbound milestone refusal and
 exact Club-to-Mogul bullpen carry. Earlier v7 purchase review and carry
 passed. Installed earned purchase and later saved play remain separate.
+
+### General native advanced purchase journal (detached)
+A single v9 receipt envelope now projects the established public
+native purchase operations and prices rather than implementing each
+remaining model or upgrade separately. It retains the independently
+validated Close and stats prefixes, deterministic native command
+digest, exact debit, item/quantity/request and lineage. Older compact
+receipt versions are unchanged and can replay in the same detached
+tape. The native ledger remains the authority for stock, styles,
+wall-piece and scoreboard holdings. The representative native
+five-purchase mixed tape passed actual reducer and cold replay checks.
+This does not admit or expose advanced purchases in the installed
+Store; the next increment must bind complete native layouts and
+reuse native Workshop controls rather than recreate their mechanics.
