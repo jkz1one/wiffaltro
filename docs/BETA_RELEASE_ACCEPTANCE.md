@@ -514,9 +514,48 @@ revision refusal, cancellation, duplicate and unbound-write guards;
 no installed slot was created. No shared source-pinned assets or field
 geometry changed. Native UI qualification now requires 24 frames,
 including the actual lineup inspector and a detached, legitimately
-offered Equipped item at both sizes. The full bootstrap-plus-driver
-compiled locally, but the new native run must pass before calling
-these new screens rendered/qualified.
+offered Equipped item at both sizes. The full bootstrap-plus-driver compiled locally. Native Intel run
+52921232032 (job 163841580777, source `53fd2bb`) then **passed all 24
+actual frames**. It opened an actual owned lineup player inspector at
+both sizes (760×600 and 415×328 native captures), kept mastery values
+and exact save slots, and restored focus on close. The native Equipped
+view rendered an actual detached gear receipt, name and plain effect at
+1280×720 and 700×393; the ledger and genuine owner slots stayed unchanged.
+Original broadcast scorebug, all 68 mapped effects, Shop review/Cancel,
+Scramble fixed reveal and recipient flow, and real lineup reorder
+(1,383 ms) passed. Separate earlier native normal/compact Scramble
+render remains valid. No installed gear purchase, paid game, artifact
+transfer or subjective design approval was claimed.
+
+Season close and next-Dynasty confirmation copy in `61fe94f` explains
+the one-time Club Credits reward, exact total rating/mastery loss for
+the player's roster, kept unlocks and Cash reset. Actual detached close
+dialog passed stale revision refusal and exact Cancel, with no save
+files. The historical rollover driver's two independent numerical
+quote checks remain, with revised presentation text. No old archive
+was replayed to verify mere wording.
+
+Stock native Intel run 52921850604 (job 163843612819, exact `61fe94f`)
+passed the native lease/recovery, universal core and bridge, full pack
+audit, staged bridge and signed eight-file archive, actual extracted
+LaunchServices Career owner boot and higher Doubleheader flag. PCK
+SHA-256 `5e8f35de5d262e1267334508d5a8c2c5e89e88f137ae5c696e7ae46e488bdc58`;
+ZIP 65,423,431 bytes SHA-256
+`d0698ab801af8a8fe2431cd18a55f2f87bea3513c97f4a4518436a78681401ea`.
+Both workflow artifact inventories were empty; the QA archive was not
+transferred, and the previously delivered app and owner saves are unchanged.
+
+The final distinct live-supply copy refinement covers Double Booking's
+combined Tape/Plan effects, exact 8% coverage, 5% fair-hit speed penalty,
+65% contact-quality threshold, 6% Plan bonus and net +0.7% after gear,
+once-per-game and batter expiry; Late Checkout text retains no-extra-item
+and once-game/per-batter limits. An actual current-profile detached
+Pitch/Bat Lab exercised the live ordinary and combination review,
+Cancel preserving both copies, actual combined confirmation consuming
+exactly two and locking Contact, and plain active at-bat label. The
+corrected isolated fixture passed zero failures, no errors or Career
+slots. This is controlled activation, not a paid purchase, settled game,
+native rendered review or a new stock archive.
 
 ### Parallel owner-facing Studio foundation
 
