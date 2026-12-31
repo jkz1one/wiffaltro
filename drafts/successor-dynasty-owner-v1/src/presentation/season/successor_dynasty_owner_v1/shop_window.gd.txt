@@ -85,11 +85,18 @@ func _refresh() -> void:
 
 # Presentation only: retain the existing guarded commands and quote nodes.
 var _starter_offers: GridContainer
+var _shop_glyphs: Dictionary = {}
+var _shop_title_font: FontVariation
 func _starter_shop_style() -> bool:
 	return app!=null and app.starter_player() and not _scramble_style
 
 func _install_starter_shop_chrome() -> void:
 	_heading.add_theme_font_size_override("font_size",24)
+	_shop_title_font=FontVariation.new()
+	_shop_title_font.base_font=_heading.get_theme_font("font")
+	_shop_title_font.variation_embolden=0.75
+	_shop_title_font.variation_transform=Transform2D(Vector2(0.94,0.0),Vector2(-0.07,1.0),Vector2.ZERO)
+	_heading.add_theme_font_override("font",_shop_title_font)
 	var wallet: Control=_balance.get_parent()
 	var header: Control=wallet.get_parent()
 	var card:=PanelContainer.new()
@@ -118,6 +125,60 @@ func _install_starter_shop_chrome() -> void:
 	ClubhouseTheme.primary(_confirm.get_ok_button())
 	size_changed.connect(_layout_starter_offers)
 	_layout_starter_offers()
+
+# The same typed catalog used by the original offer header determines
+# the icon. No inferred equipment effect, quote or purchase command.
+static func _shop_glyph_kind(id: String) -> String:
+	var gear: Dictionary=SeasonGearCatalog.item(id)
+	if not gear.is_empty():return str(gear.slot) if str(gear.slot) in ["bat","ball"] else "gear"
+	if not SeasonSponsorCatalog.item(id).is_empty():return "sponsor"
+	if SeasonAbilities.ITEMS.has(id):return "ability"
+	if SeasonTacticalCatalog.catalog().has(id):return "tactical"
+	return "development"
+
+func _shop_glyph(kind: String) -> Texture2D:
+	if _shop_glyphs.has(kind):return _shop_glyphs[kind]
+	var shape: String=""
+	match kind:
+		"bat":shape="<path d='M5 21L3 19L15 6Q19 2 21 5Q24 8 19 11L7 21Z M5 17L8 20'/>"
+		"ball":shape="<circle cx='12' cy='12' r='9'/><path d='M8 6L6 10 M12 5L10 10 M16 6L14 11 M17 13L15 17'/>"
+		"gear":shape="<path d='M4 8H20L22 20H2Z M8 8V5H16V8 M2 12H22 M10 12V16H14V12'/>"
+		"sponsor":shape="<path d='M5 21V3 M5 4H20L17 8L20 12H5'/>"
+		"ability":shape="<path d='M12 3L14.5 9L21 9.5L16 14L17.5 21L12 17.4L6.5 21L8 14L3 9.5L9.5 9Z'/>"
+		"tactical":shape="<path d='M3 6H21V20H3Z M3 10H21 M9 10V15H15V10 M7 6V3H17V6'/>"
+		"development":shape="<path d='M5 5H16V20H5Z M9 2H20V17 M8 9H13 M8 13H13 M8 16H11'/>"
+		_:return null
+	var svg: String="<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g fill='none' stroke-linecap='round' stroke-linejoin='round' stroke='#0c1918' stroke-width='4'>%s</g><g fill='none' stroke-linecap='round' stroke-linejoin='round' stroke='#edc374' stroke-width='1.8'>%s</g></svg>"%[shape,shape]
+	var image:=Image.new()
+	if image.load_svg_from_string(svg)!=OK:return null
+	var texture:=ImageTexture.create_from_image(image)
+	_shop_glyphs[kind]=texture
+	return texture
+
+func _offer_card(offer: String,id: String) -> void:
+	super._offer_card(offer,id)
+	if not _starter_shop_style() or not is_instance_valid(_offer_body) or _offer_body.get_child_count()!=1:return
+	var tag: Label=_offer_body.get_child(0) as Label
+	if tag==null:return
+	var kind: String=_shop_glyph_kind(id)
+	var glyph: Texture2D=_shop_glyph(kind)
+	if glyph==null:return
+	var row:=HBoxContainer.new()
+	row.name="ShopCategory"
+	row.set_meta("shop_glyph",kind)
+	row.add_theme_constant_override("separation",7)
+	_offer_body.add_child(row)
+	_offer_body.move_child(row,0)
+	var icon:=TextureRect.new()
+	icon.texture=glyph
+	icon.custom_minimum_size=Vector2(22,22)
+	icon.expand_mode=TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode=TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter=Control.MOUSE_FILTER_IGNORE
+	row.add_child(icon)
+	tag.reparent(row)
+	if _shop_title_font!=null:tag.add_theme_font_override("font",_shop_title_font)
+	tag.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 
 func _arrange_starter_offers() -> void:
 	# Only full offer panels are moved. All prices, item effects, availability

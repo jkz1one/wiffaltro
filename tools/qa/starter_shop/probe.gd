@@ -83,6 +83,15 @@ func exercise() -> void:
 	window.size=Vector2i(1000,650);await _frames()
 	var grid: GridContainer=window.find_child("ShopOffers",true,false)
 	need(grid!=null and grid.columns==2 and grid.get_child_count()==build.view().shop.offers.size(),"actual offer panels grouped normal")
+	if grid!=null:
+		for card: Node in grid.get_children():
+			var offer: String=card.get_meta("shop_offer","")
+			var row: HBoxContainer=card.find_child("ShopCategory",true,false)
+			var id: String=build.view().shop.offers.get(offer,"")
+			need(row!=null and row.get_meta("shop_glyph","")==SuccessorShop._shop_glyph_kind(id),"actual typed offer category glyph")
+			if row!=null:
+				need(row.get_child_count()==2 and row.get_child(0) is TextureRect and row.get_child(0).texture!=null and row.get_child(1) is Label,"original labelled category remains")
+	need(window._heading.get_theme_font("font") is FontVariation,"shop sports masthead")
 	need(window._balance.text=="%d SEASON CASH"%build.cash() and window.find_child("ShopWallet",true,false)!=null,"sticky real wallet")
 	window.size=Vector2i(700,400);await _frames()
 	need(grid!=null and grid.columns==1 and grid.get_global_rect().end.x<=window.size.x,"compact offers no overflow")
