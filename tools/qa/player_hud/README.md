@@ -27,3 +27,9 @@ bottom position. The added controlled terminal fixture checks score
 6–7, both viewport sizes, nonoverlapping save and scorecard rectangles,
 and return to the original presentation. This fixture is not a real
 game result, settlement or visual Mac proof.
+
+Native scorecard restoration: recovery `9150284`, Intel run 52900408095
+(job 163773560732) passed the exact original band and typography marker,
+normal/compact actual native field frames and real guarded lineup save.
+The shared original `match_scorebug.gd` remains byte-identical. No paid
+match or screenshot transfer.

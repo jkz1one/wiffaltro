@@ -115,6 +115,22 @@ func _draft_button(app: Node,id: String) -> Button:
 		if child.get_meta("draft_id","")==id and child.is_visible_in_tree() and not child.disabled: return child
 	return null
 
+func _labelled_glyph(button: Button,kind: String)->bool:
+	return button!=null and not button.text.is_empty() and button.icon!=null and button.icon.get_size()==Vector2(24,24) and button.get_meta("clubhouse_glyph","")==kind
+
+func _credential_grid(grid: GridContainer,ratings_name: String) -> bool:
+	if grid==null or grid.get_child_count()==0:return false
+	for card: Node in grid.get_children():
+		var banner:=false
+		for button: Node in card.find_children("*","Button",true,false):
+			if button.get_meta("scouting_name",false):banner=true
+		var stats: GridContainer=card.find_child(ratings_name,true,false)
+		if not banner or stats==null or stats.get_child_count()!=4:return false
+		for row: Node in stats.get_children():
+			var meter: ProgressBar=row.find_child("ScoutingGrade",true,false)
+			if meter==null or meter.max_value!=10 or int(meter.value)!=int(row.get_meta("rating",-1)):return false
+	return true
+
 func _launch() -> void:
 	if not _check(OS.get_name()=="macOS" and Admission.mac_career_profile() and Admission.installed_career_owned() and FileAccess.get_file_as_string(ALLOW)=="disposable github mac runner\n" and not MatchStore.occupied(),"isolated native owner"):return
 	if not _check(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","unchanged gameplay identity"): return
@@ -122,16 +138,26 @@ func _launch() -> void:
 	add_child(app);await _frames()
 	var root:=get_tree().root
 	root.size=Vector2i(1280,720);await _frames()
-	# Home normal/compact and draft normal/compact pixel proof is already
-	# retained at c974ca0 (same presentation source). Do not repeat the
-	# screenshots. Use the actual fresh draft controls to reach the
-	# newly qualified native lineup writer.
+	# Owner-directed visual source changed on these screens; render the
+	# current actual home and draft once at each supported window size.
 	var before:=_pair()
-	var start:=_button(app,"NEW STANDARD BASE CAREER")
-	if not _check(start!=null and _inside(start,root) and _pair()==before,"native fresh entry"):return
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		var start:=_button(app,"NEW STANDARD BASE CAREER")
+		var directory:=_button(app,"VIEW LEAGUE PROGRESSION")
+		var masthead: Label=app.menu._layout.get_child(1)
+		if not _check(_inside(start,root) and _pair()==before and _labelled_glyph(start,"draft") and _labelled_glyph(directory,"trophy") and masthead.get_theme_font("font") is FontVariation,"native styled fresh home and labelled glyphs"):return
+		var home_img: Image=await _render_frame("home-%dx%d"%[requested.x,requested.y])
+		if home_img==null or not _check(_primary_ink(_button_frame(home_img,start)),"primary control readable after glyph added"):return
 	app.select_league("standard");app.create_fresh(7741);await _frames()
 	if not _check(app.season!=null and app.season.picks.is_empty(),"native fresh Standard owner"):return
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		var offers: GridContainer=app.menu.find_child("DraftOffers",true,false)
+		if not _check(offers!=null and offers.columns==(3 if requested.x>=1000 else 2) and offers.get_child_count()==app.season.offers().size() and _credential_grid(offers,"CareerRatings"),"native draft credentials, exact grade strips and responsive columns"):return
+		if await _render_frame("draft-%dx%d"%[requested.x,requested.y])==null:return
 	root.size=Vector2i(1280,720);await _frames()
+	print("MAC_QA_UI_CLUBHOUSE_VISUAL_PASS labelled_glyphs=true masthead=true grade_strips=true both_sizes=true")
 	for index: int in range(4):
 		var choices: Array[String]=app.season.offers()
 		if not _check(not choices.is_empty(),"actual draft offer"):return
@@ -145,7 +171,7 @@ func _launch() -> void:
 	# conditional. The actual native owner decides whether it is needed.
 	var lineup:=_button(app,"LINEUP & DEFENSE")
 	print("MAC_QA_UI_LINEUP_ADMISSION visible=",lineup!=null," allowed=",app.lineup_allowed()," owned=",app._owned())
-	if not _check(lineup!=null and app.lineup_allowed() and not is_instance_valid(app.lab),"normal native Standard lineup button"):return
+	if not _check(_labelled_glyph(lineup,"lineup") and app.lineup_allowed() and not is_instance_valid(app.lab),"normal native Standard labelled lineup button"):return
 	lineup.pressed.emit();await _frames()
 	var swap: Button=null
 	for node: Node in app.menu.find_children("*","Button",true,false):
@@ -161,7 +187,7 @@ func _launch() -> void:
 		root.size=requested;await _frames()
 		var grid: GridContainer=app.menu.find_child("LineupCards",true,false)
 		var play:=_button(app,"PLAY GAME")
-		if not _check(grid!=null and grid.get_child_count()==4 and grid.columns==(4 if requested.x>=1120 else 2) and _inside(play,root),"native responsive lineup and persistent play action"):return
+		if not _check(grid!=null and grid.get_child_count()==4 and grid.columns==(4 if requested.x>=1120 else 2) and _inside(play,root) and _labelled_glyph(play,"play") and _credential_grid(grid,"LineupRatings"),"native responsive lineup credentials and persistent labelled play action"):return
 		if requested.x>=1120:
 			var pitcher: OptionButton=null
 			var fielder: OptionButton=null
@@ -219,6 +245,12 @@ func _launch() -> void:
 	shop.size=Vector2i(700,400);await _frames()
 	var offers: GridContainer=shop.find_child("ShopOffers",true,false)
 	if not _check(offers!=null and offers.columns==1 and shop._balance.text=="18 SEASON CASH","native compact shop"):return
+	for card: Node in offers.get_children():
+		var offer: String=card.get_meta("shop_offer","")
+		var category: HBoxContainer=card.find_child("ShopCategory",true,false)
+		var item: String=build.view().shop.offers.get(offer,"")
+		if not _check(category!=null and category.get_meta("shop_glyph","")==Shop._shop_glyph_kind(item) and category.get_child_count()==2 and category.get_child(0).texture!=null and category.get_child(1) is Label,"native exact typed labelled shop category"):return
+	print("MAC_QA_UI_SHOP_GLYPHS_PASS typed_categories=true real_labels=true")
 	if await _render_frame("shop-compact",shop)==null:return
 	var buy: Button=null
 	for node: Node in shop._body.find_children("*","Button",true,false):

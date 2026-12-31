@@ -233,6 +233,52 @@ draft through the real button with a native Draft Room frame. No game
 was paid or replacement app transferred. Native layout qualification
 is not direct owner visual feedback.
 
+### Owner-directed UI correction and integrated visual QA
+
+The updated default Mac gameplay test was independently qualified and
+privately delivered following approval. Native Intel run 52899349404
+(job 163770059060, source `40da714`) passed full pack, universal bridge,
+eight-file archive and actual extracted LaunchServices owner boot, including
+higher Doubleheader feature. PCK SHA-256
+`7e458e9325ec5e13b643ff4ba7bbb2195a756a8e2a827eceb3e0d5e2434bbe6f`;
+ZIP 65,408,082 bytes, SHA-256
+`d23fddc065ba803b6f5d84f4c5794016ebcddceeece0de6533f84f3b96d2bf06`.
+Encrypted-only transfer, exact decrypted ZIP and private ownership verified.
+Earlier downloads and saves were not replaced. This delivery precedes
+subsequent visual feedback and does not constitute polished UI approval.
+
+Owner feedback was explicit: preserve the original broadcast scorecard,
+make the overall UI feel like a deliberate sports game, and use useful
+icons without requiring full rendered art. `9150284` removes only the
+successor's scorebox restyling, preserving original blue/red bands,
+white score typography, footprint, anchors and real scores. The detached
+Godot field probe passed the original-style snapshot, normal pitch and
+all scorebox anchors. Actual native Intel run 52900408095 (job
+163773560732) then passed `MAC_QA_UI_ORIGINAL_SCOREBUG_PASS`, real saved
+lineup reorder (1,184 ms), four visible lineup cards and both defense
+roles, normal and compact native field frames, and the overall native
+UI flow. No payout or artifact was created.
+
+The next independent controlled presentation revisions are:
+
+- `0f1677d`: original labelled navigation glyphs and sports masthead;
+  real home and career hub geometry, exact callbacks and fingerprint
+  pass at 1280×720 and 700×400, no installed write.
+- `5cd3d6c`: native player credential banners and exact 0–10 grade strips
+  on Draft and Lineup; actual authored offer/ratings and role/Play/swap
+  guards, complete normal lineup and compact wrapping pass.
+- `5f086ab`: typed original Shop glyphs for equipment, sponsors,
+  development, tactical supplies and abilities; actual 18-Cash detached
+  Shop, compact exact quote, fixed receipt/action and no-spend Cancel pass.
+
+The integrated native UI driver now requires 12 real rendered frames
+(home, draft, lineup and field at both sizes; compact Shop and receipt;
+final at both sizes), original-scorebox marker, labelled navigation and
+exact scouting-grade marker, and typed Shop category marker. The native
+run is separate from the controlled proofs. It does not settle a paid
+round or establish subjective visual approval; no art transfer or final
+beta claim is implied.
+
 ### Parallel owner-facing Studio foundation
 
 The separate Studio workbench wraps the existing Godot runtime rather than
