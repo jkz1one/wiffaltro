@@ -578,3 +578,21 @@ saved draft Pitching 10, unchanged original pack and review bytes all
 passed. Both artifact inventories were empty, no transfer or Career
 write. This fixes an existing supported rating-preview route, not a
 new production publisher or balance edit.
+
+### Workspace wording correction (December 31)
+
+The Workspace now describes the already-supported multi-player ratings and
+identity review instead of incorrectly limiting it to a single player.
+Unsupported pitch, economy, league, park and other roster fields remain in
+saved drafts; they are not partially exported. The separate playable
+exhibition is still bounded to one rating change. The scope and unsupported
+review messages are visible in plain language, with an explicit reminder
+that the original game is unchanged.
+
+A fresh current-source isolated Studio assembly passed the full Workspace
+control probe, including the visible help and refusal text, exact single
+and multi-target review regeneration/tamper refusal, actual combined
+field pitch, save/import/reopen, original roster preservation and no
+installed Career save. The result was zero failures, headless (not a new
+native visual acceptance). No compiler, review format, authored content,
+production game or save rule changed.

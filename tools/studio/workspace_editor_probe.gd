@@ -30,6 +30,8 @@ func exercise()->void:
 	var ui: Variant=editor._workspace_editor
 	if ui==null:get_tree().quit(1);return
 	need(ui._shell.get_combined_minimum_size().x<=700 and ui._shell.get_combined_minimum_size().y<=400,"compact workspace minimum")
+	var help:Label=ui.find_child("RosterReviewHelp",true,false)
+	need(help!=null and "any number of players" in help.text and "one rating change" in help.text and "game stays unchanged" in help.text.to_lower(),"visible review and playable preview scope")
 	var real_before:=FileAccess.get_sha256(SourceCandidate.TARGET)
 	var review:=SourceCandidate.compile(ui.document)
 	need(review.ok and review.candidate.changes.size()==1 and review.candidate.before_sha256==real_before and review.candidate.after_sha256!=real_before,"actual roster source candidate")
@@ -85,7 +87,7 @@ func exercise()->void:
 	need(Workspace.diff(ui.document).size()==10 and ui._diff.get_child_count()==10 and ui._dirty(),"combined actual visible diff")
 	var encoding:=Workspace.encode(ui.document)
 	ui._compile_source_review()
-	need("Mixed or unsupported" in ui._notice.text and SourceCandidate.save(ui.document).is_empty() and Workspace.encode(ui.document)==encoding,"mixed draft refused without partial compilation")
+	need("Only roster ratings, names and handedness" in ui._notice.text and SourceCandidate.save(ui.document).is_empty() and Workspace.encode(ui.document)==encoding,"mixed draft refused with plain-language scope and no partial compilation")
 	ui._preview.pressed.emit();await get_tree().process_frame;await get_tree().physics_frame
 	var field: PitchBatLab=ui._lab
 	need(is_instance_valid(field) and not ui._shell.visible,"actual combined detached field")

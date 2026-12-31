@@ -63,7 +63,8 @@ func _build()->void:
 	var release:=HBoxContainer.new();content.add_child(release)
 	_button(release,"Export roster source review",_compile_source_review)
 	_button(release,"Show source reviews",_show_source_reviews)
-	_label(content,"Source review supports base ratings or a single player's name and hands. Mixed drafts are refused; nothing is published.",14)
+	var review_help:=_label(content,"Export ratings, names and handedness for any number of players. Remove pitch, price, league and park edits from this workspace before exporting. A separate playable preview currently supports one rating change. Your game stays unchanged.",14)
+	review_help.name="RosterReviewHelp"
 	_label(content,"CHANGE REVIEW",18)
 	_diff=VBoxContainer.new();content.add_child(_diff)
 	var revisions:=HBoxContainer.new();layout.add_child(revisions)
@@ -154,7 +155,7 @@ func _undo()->void:
 func _refresh_diff()->void:
 	for child: Node in _diff.get_children():_diff.remove_child(child);child.queue_free()
 	var changes:=Workspace.diff(document)
-	_status.text="%d CHANGES / %s / No production publish"%[changes.size(),"UNSAVED" if _dirty() else "SAVED OR BASELINE"]
+	_status.text="%d CHANGES / %s / Game unchanged"%[changes.size(),"UNSAVED" if _dirty() else "SAVED OR BASELINE"]
 	_status.add_theme_color_override("font_color",ClubhouseTheme.GOLD if _dirty() else ClubhouseTheme.PAPER)
 	if changes.is_empty():_label(_diff,"No authored changes in this workspace.",16)
 	for row: Dictionary in changes:
@@ -199,7 +200,13 @@ func _import_path(path: String)->void:
 
 func _compile_source_review()->void:
 	var candidate:=SourceCandidate.compile(document)
-	if not candidate.ok:_notice.text=candidate.error;return
+	if not candidate.ok:
+		match str(candidate.error):
+			"Mixed or unsupported draft domains stay in Workspace; nothing was compiled.": _notice.text="Only roster ratings, names and handedness can be exported for review. Keep other edits in a saved workspace."
+			"Unsupported roster field stays in Workspace; nothing was compiled.": _notice.text="This roster edit can be saved and tested here, but cannot be exported for review yet."
+			"No valid changes to compile.": _notice.text="Make a supported roster change before exporting."
+			_: _notice.text=candidate.error
+		return
 	var path:=SourceCandidate.save(document)
 	if path.is_empty():_notice.text="Source review refused; Workspace unchanged.";return
 	_notice.text="Saved source review "+path.get_file().get_basename().substr(0,12)+". Nothing was published."
