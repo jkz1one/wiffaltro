@@ -575,3 +575,20 @@ actual Pitch/Bat Lab installs the native board, complete boundary
 and paired receiver. Bounded multi-wall purchases use the existing
 native quantity grammar. This is controlled proof only; installed
 Career receipt reading and the editor handoff remain to be connected.
+
+### Advanced native Career receipt and field reader
+The installed compact reader now admits the exact v9 command receipt
+shape, rejects duplicate requests, and requires its authenticated
+stat prefix in strict and native active replay. v11 layout application,
+preview, carried season and match-ledger restoration dispatch to the
+general native validator; v1–10 fixed records cannot absorb v9
+receipts. Native advanced transport must contain actual advanced
+ownership (new native copies, styles or wall/scoreboard inventory),
+and remains a structural declaration only; the original compact
+owner must separately recreate the exact application. Existing old
+fixed fields retain their strict legacy grammar. A bound advanced
+match hands over the exact historical ledger and uses the original
+native played-field integrity dispatcher rather than the old
+chair-only check. Controlled native v3 and complete14 mounted field,
+receipt/source shape, cold and old-reader refusal checks passed.
+Actual installed writer and editor admission remain separate.

@@ -124,3 +124,13 @@ fixture13 and exact ledger. The actual lab installs the single
 electronic board, complete boundary and paired receiver, verified
 by the native installed runtime. No installed Career save or paid
 season was created.
+
+The source projection also checks required current/inherited v9
+history. The mounted probe checks the compact Store mixed v4/v9
+grammar, duplicate request and missing stat digest refusal, v11
+placement envelope, actual complete14 advanced structural shape
+and old reader refusal. The seated v3 proof checks advanced ownership;
+the existing v10 stat menu probe checks old structural routing.
+The installed Store binds the exact v11 predecessor and native
+played-field check, but these controlled tests do not create an
+installed player Career.

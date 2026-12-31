@@ -201,6 +201,9 @@ static func native_season_valid(season: SeasonState) -> bool:
 	if basis.get("kind")!="dynasty-carried-start-v2" or not SeasonOwnership._whole(basis.get("birth_seed"),0,2147483647) \
 		or not SeasonOwnership._whole(start.get("season_ordinal"),2,ClubCareer.MAX_RUNS): return false
 	var layout: Variant=season.home_property.get("layout")
+	# Structural admission only: the Store must recreate and compare the
+	# exact selected v11 paid application before any advanced field enters play.
+	if native_advanced_shape(season.home_property):return true
 	if StadiumSalvageCarItems.is_family(layout):
 		return _yard_home_shape(season.home_property)
 	if StadiumFlagItems.is_family(layout):
@@ -640,7 +643,7 @@ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag:
 	# Application records bind a fixed prefix. Subsequent buys stay in storage
 	# until a new admission explicitly chooses to place them.
 	for purchase: Variant in orders:
-		if not purchase is Dictionary or not SeasonOwnership._whole(purchase.get("ordinal"), 1, int(record.closed_ordinal)):
+		if not purchase is Dictionary or not SeasonOwnership._whole(purchase.get("ordinal"), 1, int(record.closed_ordinal)) or SeasonOwnership._whole(purchase.get("version"),9,9):
 			return {}
 	if not flag_placement.is_empty() \
 		and not SeasonOwnership._whole(flag_placement.get("closed_ordinal"), 1, int(record.closed_ordinal)):
@@ -779,6 +782,29 @@ static func restore_yard_match_ledger(owner, extra: Dictionary, sign: Dictionary
 const NativeAssets=preload("res://src/gameplay/season/dynasty_stadium_assets.gd")
 
 
+# A transport declaration, not paid authority. Require an actual advanced
+# ownership marker so older compact snapshots still obey their exact shape.
+static func native_advanced_shape(snapshot:Dictionary)->bool:
+	if not StadiumLayoutSnapshot.valid(snapshot) or not snapshot.get("layout") is Dictionary:return false
+	var layout:Dictionary=snapshot.layout
+	if not (NativeAssets.layout_adapted(layout) or NativeAssets.Pool.supported(layout)):return false
+	var stock:=StadiumLayoutSnapshot.ownership(snapshot)
+	if stock==null:return false
+	var has_advanced:bool=not stock.styles.is_empty()
+	var legacy:Array=[Purchase.ITEM,Purchase.EXTRA_ITEM,Purchase.DISPLAY_ITEM,Purchase.STORED_COPY_ITEM,Purchase.YARD_POLE_ITEM,Purchase.STRING_SPAN_ITEM]+Purchase.GARDEN_ITEMS+Purchase.EXPANDED_GARDEN_ITEMS+Purchase.LIVE_GROUND_ITEMS+Purchase.FURNISHING_ITEMS+Purchase.PARK_ITEMS+Purchase.STAT_PARK_ITEMS
+	for copy:String in stock.copies:
+		if not copy.begins_with("purchase:"):continue
+		var item:String=stock.copies[copy].item
+		if item not in legacy:
+			if not NativeAssets.copy_enabled(item) and not (StadiumWallItems.RUNTIME_READY and StadiumWallItems.PRICES.has(item)):return false
+			has_advanced=true
+		elif (item==Purchase.ITEM and copy!=Purchase.COPY) or (item==Purchase.EXTRA_ITEM and copy!=Purchase.EXTRA_COPY) or (item==Purchase.DISPLAY_ITEM and copy!=SIGN_COPY):
+			has_advanced=true
+	if snapshot.get("scoreboard_inventory") is Dictionary and not snapshot.scoreboard_inventory.get("copies",{}).is_empty():has_advanced=true
+	if snapshot.get("wall_piece_inventory") is Dictionary and not snapshot.wall_piece_inventory.get("stock",{}).get("copies",{}).is_empty():has_advanced=true
+	return has_advanced
+
+
 static func native_placement(owner,extra:Dictionary,sign:Dictionary,flag:Dictionary,flag_placement:Dictionary,applied:Dictionary,orders:Array,layout:Dictionary,stat_rows:Array)->Dictionary:
 	if owner==null or owner.active!="dynasty" or owner.status!="closed" or not SeasonOwnership._whole(owner.ordinal,1,ClubCareer.MAX_RUNS-1):return {}
 	var record:Dictionary={"version":11,"lineage":Life.lineage(owner),"closed_ordinal":int(owner.ordinal),"base":Life.digest(applied),"flag":Life.digest(flag_placement),"orders":Life.digest(orders),"layout":layout.duplicate(true)}
@@ -816,7 +842,7 @@ static func _restore_native_application(owner,extra:Dictionary,sign:Dictionary,f
 	var apply:Dictionary={"id":"stadium-apply:%d"%(rev+1),"rev":rev+1,"op":"stadium_apply","layout":layout,"geometry":StadiumOwnedLayout.geometry(tier,layout)}
 	if not NativeAssets.supported(apply) or not ledger.commit(apply).ok:return {}
 	var snapshot:=StadiumLayoutSnapshot.capture(ledger)
-	if not StadiumLayoutSnapshot.valid(snapshot) or not StadiumLayoutSnapshot.matches(snapshot,ledger) or ledger.balance()!=balance:return {}
+	if not native_advanced_shape(snapshot) or not StadiumLayoutSnapshot.matches(snapshot,ledger) or ledger.balance()!=balance:return {}
 	return {"snapshot":snapshot,"ledger":ledger}
 
 

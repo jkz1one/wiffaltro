@@ -969,3 +969,10 @@ stat-bearing receipt admission are still separate pending work.
   Both runs exposed no artifacts. This qualifies the prior
   stat-milestone menu and stock candidate, not the new advanced
   installed editor, earned purchases, or an owner-machine launch.
+
+- Advanced native Career reader: exact v9 receipt grammar and source
+  stat context, v11 placement dispatch, native advanced stock shape,
+  exact carried fixture ledger and established native field-integrity
+  dispatcher connected. Controlled v3 and complete14 native fixtures
+  passed, including duplicate/missing-receipt refusals. No installed
+  advanced purchase writer or player-facing editor enabled yet.
