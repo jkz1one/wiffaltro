@@ -11,6 +11,7 @@ const Capture = preload("capture_human.gd")
 const Owner = preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
 const Shop = preload("shop_window.gd")
 const Loadout = preload("loadout_ui.gd")
+const PlayerCopy = preload("player_item_copy.gd")
 var _loadout_modal: SeasonLoadoutUI
 const Page = preload("menu.gd")
 const D1Check = preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_witness_process.gd")
@@ -134,6 +135,7 @@ func _ready() -> void:
 		set_process(false) # Refusal does not construct the frame-loop controls.
 		push_error("Private Dynasty engineering route not admitted.")
 		get_tree().quit(2); return
+	if starter_player():get_tree().node_added.connect(_player_inspector_added)
 	if Store.LeagueAdmission.enabled(): selected_league="standard"
 	# Keep authored catalog Resources owned for this live route, not per-button reloads.
 	_content_roots = preload("res://src/gameplay/season/successor_owner_general_v1/codec.gd")._operation_content_roots()
@@ -223,7 +225,24 @@ func cancel_starter_dugout_review() -> void:
 	notice="Dugout Base review canceled. Nothing was saved."
 	show_season()
 
+# Scope the presentation-only player copy hook to an actual inspector
+# created by this game. It never opens, closes or resumes the inspector.
+func _player_inspector_added(node:Node)->void:
+	if not node is SeasonPlayerInspector or not is_ancestor_of(node):return
+	var inspector:SeasonPlayerInspector=node
+	inspector.wrap_controls=false
+	inspector.visibility_changed.connect(_player_inspector_visible.bind(inspector))
+
+func _player_inspector_visible(inspector:SeasonPlayerInspector)->void:
+	if is_instance_valid(inspector) and inspector.visible:
+		_refresh_player_inspector.call_deferred(inspector)
+
+func _refresh_player_inspector(inspector:SeasonPlayerInspector)->void:
+	if is_instance_valid(inspector) and is_ancestor_of(inspector):
+		PlayerCopy.apply_inspector(inspector)
+
 func _exit_tree() -> void:
+	if is_inside_tree() and get_tree().node_added.is_connected(_player_inspector_added):get_tree().node_added.disconnect(_player_inspector_added)
 	Store.cancel_base_archive_cpu(self)
 	_drop_mixed_continue()
 	_drop_starter_dugout_review()
@@ -5319,6 +5338,8 @@ class StarterLocalRecords extends PlayRecordExport:
 
 
 class StarterMatchControls extends Node:
+	const Copy=preload("player_item_copy.gd")
+	var _last_tactical_copy:String=""
 	var _lab: WeakRef
 	var _help: Label
 	var _routine_style: StyleBoxFlat
@@ -5373,6 +5394,16 @@ class StarterMatchControls extends Node:
 
 	func _refresh_player_hud(opened: PitchBatLab) -> void:
 		_refresh_result_card(opened)
+		# Choice/receipt and disabled state belong to the original prompt.
+		# Only translate the visible Label when its exact displayed text changes.
+		var tactics:MatchTacticalControls=opened.get_node_or_null("TacticalControls")
+		if is_instance_valid(tactics) and is_instance_valid(tactics._dialog) and tactics._dialog.visible and is_instance_valid(tactics._detail):
+			if tactics._dialog.title=="Tactical supplies • Working":tactics._dialog.title="Tactical supplies"
+			if tactics._detail.text!=_last_tactical_copy:
+				var plain:String=Copy.play_text(tactics._detail.text)
+				tactics._detail.text=plain
+				_last_tactical_copy=plain
+		else:_last_tactical_copy=""
 		if is_instance_valid(_help) and opened._match_state!=null:
 			var message: String=("PITCH  /  Aim · hold and release" if opened._player_is_pitching()
 				else "BAT  /  Aim · left click Contact · right click Power · T Timeout") + "     ESC Pause  ·  V Camera"
