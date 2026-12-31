@@ -142,3 +142,17 @@ All refuse, preserve its revision and leave no installed save.
 and legacy land quote dispatch against the existing native reducer.
 The actual installed transaction writer is connected but has not
 been tested with an earned closed Career or exposed to a menu yet.
+
+Full editor bridge: the closed compact Dynasty now offers the native
+stadium editor after a starter layout is applied (from Season 3).
+The editor uses the exact bound source's selected layout and paid
+inventory, not a fabricated SeasonState. Catalog and upgrade review
+use the compact quote writer; one confirmed Apply selects a field for
+next season. The older compact placement menu is retained until a
+native v9 purchase exists and then hidden. The optional --native-editor-render
+argument with --native-mounted rendered the existing complete14
+native fixture through the real editor controls and 3D preview,
+including Catalog, Field Upgrades and one Apply (no separate Save).
+The actual unbound app's full editor entry and Store operations
+refused without creating an installed save. This proves controlled
+rendering, not an earned installed purchase or Mac visual sign-off.

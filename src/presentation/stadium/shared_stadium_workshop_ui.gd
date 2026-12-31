@@ -8,37 +8,44 @@ const Access = preload("res://src/presentation/stadium/stadium_career_access.gd"
 
 
 static func show(app: Node, draft: Dictionary = {}, revision: int = -1) -> void:
+	_show_context(app, Access.presentation(app), draft, revision)
+
+
+# Render only. All callbacks independently recheck Access and the original route.
+static func _show_context(app: Node, context: Dictionary, draft: Dictionary, revision: int) -> void:
 	var menu: SeasonMenu = app.menu
-	menu._screen("shared_stadium", "SHARED STADIUM WORKSHOP", "Current shared inventory • Frozen seasons stay unchanged")
-	var context: Dictionary = Access.presentation(app)
+	var compact: bool = context.get("compact", false)
+	menu._screen("shared_stadium", "STADIUM WORKSHOP" if compact else "SHARED STADIUM WORKSHOP", "Design your next home park" if compact else "Current shared inventory • Frozen seasons stay unchanged")
 	var paid: ClubAssetLedger = context.ledger
 	if paid == null:
 		SeasonPages.wrapped(menu._body, "Recover the exact saved shared owner before editing.")
-		menu._button(menu._body, "RECOVER SHARED CAREER", app.dynasty_owner._recover)
-		menu._button(menu._footer, "CLUB RECORD", ClubCareerUI.show.bind(menu, 0))
+		if not compact:
+			menu._button(menu._body, "RECOVER SHARED CAREER", app.dynasty_owner._recover)
+		menu._button(menu._footer, "CLUB RECORD", _back.bind(app, false))
 		_guard_controls(app)
 		return
 	var view: Dictionary = paid.view()
+	var selected: Dictionary = context.get("layout", view.stadium_draft)
 	if draft.is_empty():
-		draft = view.stadium_draft.duplicate(true)
+		draft = selected.duplicate(true)
 		revision = paid.revision()
 	if draft.get("version") == 16 and Access.Assets.Pool.supported(draft):
 		PoolUI.show(app, draft, revision)
 		return
 	PoolUI.entries(app, draft, revision)
-	menu._label(menu._body, "CLUB BUCKS • %d" % paid.balance(), 26)
-	SeasonPages.wrapped(menu._body, "Purchases use the single shared balance. Save and Apply change only future season admissions. Your current and paused home fields, rosters and draft pools stay frozen.")
-	var changed: bool = not ClubCareer.same(draft, view.stadium_draft)
+	menu._label(menu._body, ("CLUB CREDITS • %d" if compact else "CLUB BUCKS • %d") % paid.balance(), 26)
+	SeasonPages.wrapped(menu._body, "Buy items, try them in the park, then apply your layout for next season. Your current field never changes." if compact else "Purchases use the single shared balance. Save and Apply change only future season admissions. Your current and paused home fields, rosters and draft pools stay frozen.")
+	var changed: bool = not ClubCareer.same(draft, selected)
 	menu._button(menu._body, "OWNED COPY CATALOG", _navigate.bind(app, changed, show_catalog.bind(app, "ST-080")))
 	menu._button(menu._body, "FIELD UPGRADES", _navigate.bind(app, changed, show_upgrades.bind(app, 0, 1)))
 	if not Access.Assets.layout_adapted(draft):
 		SeasonPages.wrapped(menu._body, "This saved layout family is preserved read-only here. Its shared workshop adapter is not enabled yet; no field is replaced and no purchase is made.")
-		menu._button(menu._footer, "CLUB RECORD", ClubCareerUI.show.bind(menu, 0))
+		menu._button(menu._footer, "CLUB RECORD", _back.bind(app, changed))
 		_guard_controls(app)
 		return
 	var editable: bool = context.editable
 	var stale: bool = revision != paid.revision()
-	var valid: Dictionary = _validate(draft, paid)
+	var valid: Dictionary = _validate(draft, paid, selected if compact else {})
 	if not editable:
 		SeasonPages.wrapped(menu._body, "Editing opens at completion or before the first draft pick. Existing fields remain playable.")
 	if stale:
@@ -51,7 +58,7 @@ static func show(app: Node, draft: Dictionary = {}, revision: int = -1) -> void:
 		_guard_controls(app)
 		return
 	menu._label(menu._body, StadiumLightItemsUI.status(valid), 18)
-	StadiumLightItemsUI.warning(menu, view.stadium_active, valid, paid.construction(), view.land, paid)
+	StadiumLightItemsUI.warning(menu, selected if compact else view.stadium_active, valid, paid.construction(), view.land, paid)
 	var preview: StadiumDraftPreview = StadiumDraftPreview.new()
 	menu._body.add_child(preview)
 	preview.build(draft, paid.construction(), true, view.land, paid.wall_pieces(), paid.scoreboards(), paid.surface_owned())
@@ -141,10 +148,13 @@ static func show(app: Node, draft: Dictionary = {}, revision: int = -1) -> void:
 		if draft.has("boundary") or copies.values().any(func(row: Dictionary) -> bool: return row.item in StadiumBoundaryItems.PRICES):
 			StadiumBoundaryItemsUI.runs(menu, paid, draft, revision, editable and not stale, _preview.bind(app, menu._body))
 
-		_salvage_clearance(app, paid, revision, editable and not stale and not changed)
+		if not compact:
+			_salvage_clearance(app, paid, revision, editable and not stale and not changed)
 		StadiumFloodlightOwnedItemsUI.presets(menu, paid, draft, revision, editable and not stale, _preview.bind(app, menu._body))
 		if StadiumWallItems.RUNTIME_READY:
 			StadiumWallItemsUI.show(menu, paid, draft, revision, editable and not stale, false, _preview.bind(app, menu._body))
+			if compact and StadiumScoreboardLayout.RUNTIME_READY:
+				StadiumAdvancedWallUI.show(menu, paid, draft, revision, editable and not stale, false, _preview.bind(app, menu._body))
 		if StadiumScoreboardLayout.RUNTIME_READY:
 			StadiumScoreboardUI.show(menu, paid, draft, revision, editable and not stale, false, _preview.bind(app, menu._body))
 		var appearance: VBoxContainer = SeasonPlayerCard.panel(menu._body)
@@ -179,19 +189,27 @@ static func show(app: Node, draft: Dictionary = {}, revision: int = -1) -> void:
 			var terrain_button: Button = menu._button(foundation, "PREVIEW PLAYABLE DIRT TERRAIN",
 				_preview.bind(terrain, revision, app, menu._body))
 			terrain_button.set_meta("terrain_opt_in", true)
-			terrain_button.disabled = not editable or stale or not app.season.owned_surface_night.is_empty()
-		menu._label(menu._body, "EXTRA STARTER COPIES • Stored until placed", 22)
-		for item: String in StadiumPurchases.PRICES:
-			var buy: Button = menu._button(menu._body, "%s • %d CB" % [StadiumFieldLabels.item_name(item), StadiumPurchases.PRICES[item]], _buy.bind(app, item, paid.revision()))
-			buy.set_meta("shared_stadium_buy", item)
-			buy.disabled = not editable or stale or changed or paid.balance() < StadiumPurchases.PRICES[item]
+			terrain_button.disabled = not editable or stale or (not compact and not app.season.owned_surface_night.is_empty())
+		if not compact:
+			menu._label(menu._body, "EXTRA STARTER COPIES • Stored until placed", 22)
+			for item: String in StadiumPurchases.PRICES:
+				var buy: Button = menu._button(menu._body, "%s • %d CB" % [StadiumFieldLabels.item_name(item), StadiumPurchases.PRICES[item]], _buy.bind(app, item, paid.revision()))
+				buy.set_meta("shared_stadium_buy", item)
+				buy.disabled = not editable or stale or changed or paid.balance() < StadiumPurchases.PRICES[item]
 		StadiumWaterfallAnimationUI.offer(menu, paid, draft, revision, editable and not stale, _preview.bind(app, menu._body))
-	var save: Button = menu._button(menu._footer, "SAVE SHARED DRAFT", _save.bind(app, draft, revision))
-	save.set_meta("shared_stadium_action", "save")
-	save.disabled = not editable or stale or not valid.ok or not changed or not ClubConstruction.draft_admission(app.season, draft, true).ok
-	var apply: Button = menu._button(menu._footer, "APPLY FOR FUTURE SEASONS", _ask_apply.bind(app, draft, revision))
-	apply.set_meta("shared_stadium_action", "apply")
-	apply.disabled = not editable or stale or not valid.ok or changed or ClubCareer.same(draft, view.stadium_active) or not ClubConstruction.apply_admission(app.season, draft, true).ok
+	if compact:
+		var apply: Button = menu._button(menu._footer, "APPLY FOR NEXT SEASON", _ask_apply.bind(app, draft, revision))
+		apply.set_meta("shared_stadium_action", "apply")
+		apply.disabled = not editable or stale or not valid.ok or not context.get("has_advanced_order", false) or (not changed and not context.get("needs_apply", false))
+		if not context.get("has_advanced_order", false):
+			SeasonPages.wrapped(menu._body, "Buy a new field upgrade to unlock this editor. Your original Workshop is still available from the clubhouse.")
+	else:
+		var save: Button = menu._button(menu._footer, "SAVE SHARED DRAFT", _save.bind(app, draft, revision))
+		save.set_meta("shared_stadium_action", "save")
+		save.disabled = not editable or stale or not valid.ok or not changed or not ClubConstruction.draft_admission(app.season, draft, true).ok
+		var apply: Button = menu._button(menu._footer, "APPLY FOR FUTURE SEASONS", _ask_apply.bind(app, draft, revision))
+		apply.set_meta("shared_stadium_action", "apply")
+		apply.disabled = not editable or stale or not valid.ok or changed or ClubCareer.same(draft, view.stadium_active) or not ClubConstruction.apply_admission(app.season, draft, true).ok
 	menu._button(menu._footer, "RELOAD SAVED", _navigate.bind(app, changed, show.bind(app, {}, -1)))
 	menu._button(menu._footer, "CLUB RECORD", _back.bind(app, changed))
 	_guard_controls(app)
@@ -275,7 +293,7 @@ static func _saved(result: Dictionary, app: Node, draft: Dictionary, revision: i
 
 
 static func _ask_apply(app: Node, draft: Dictionary, revision: int) -> void:
-	app._confirm("Apply this shared field for future seasons? Current and paused fields remain unchanged. No Club Bucks are charged.", _route_action(app, _apply.bind(app, draft, revision)))
+	app._confirm("Use this field next season? No Club Credits are charged." if Access.compact(app) else "Apply this shared field for future seasons? Current and paused fields remain unchanged. No Club Bucks are charged.", _route_action(app, _apply.bind(app, draft, revision)))
 
 
 static func _apply(app: Node, draft: Dictionary, revision: int) -> void:
@@ -300,32 +318,41 @@ static func _bought(result: Dictionary, app: Node) -> void:
 
 static func _navigate(app: Node, changed: bool, destination: Callable) -> void:
 	if changed:
-		app._confirm("Discard unsaved shared stadium preview edits?", _route_action(app, destination))
+		app._confirm("Discard your unsaved park changes?", _route_action(app, destination))
 	else:
 		destination.call()
 
 
 static func _back(app: Node, changed: bool) -> void:
-	_navigate(app, changed, ClubCareerUI.show.bind(app.menu, 0))
+	_navigate(app, changed, Callable(app, "close_advanced_workshop") if Access.compact(app) else ClubCareerUI.show.bind(app.menu, 0))
 
 
 static func show_catalog(app: Node, item: String = "ST-080") -> void:
 	var menu: SeasonMenu = app.menu
-	menu._screen("shared_stadium_catalog", "SHARED OWNED COPY CATALOG", "Existing catalog • Shared balance • Stored copies")
-	SeasonPages.wrapped(menu._body, "Blueprints, earned requirements and copy prices follow the existing workshop catalog. Buying stores a copy; current and paused fields stay unchanged. Layout-family editing remains separately gated.")
+	var compact: bool = Access.compact(app)
+	menu._screen("shared_stadium_catalog", "STADIUM CATALOG" if compact else "SHARED OWNED COPY CATALOG", "Buy items for your home park" if compact else "Existing catalog • Shared balance • Stored copies")
+	SeasonPages.wrapped(menu._body, "Items go into storage until you place them. Prices include any required blueprint." if compact else "Blueprints, earned requirements and copy prices follow the existing workshop catalog. Buying stores a copy; current and paused fields stay unchanged. Layout-family editing remains separately gated.")
 	var items: Array[String] = []
 	for id: String in ClubConstruction.copy_items():
 		if Access.Assets.copy_enabled(id):
 			items.append(id)
 	var choice: OptionButton = OptionButton.new()
 	for id: String in items:
-		choice.add_item("%s • %s" % [id, StadiumFieldLabels.item_name(id)])
+		choice.add_item(StadiumFieldLabels.item_name(id) if compact else "%s • %s" % [id, StadiumFieldLabels.item_name(id)])
 	choice.select(maxi(0, items.find(item)))
 	choice.item_selected.connect(_catalog_select.bind(app, items))
 	menu._body.add_child(choice)
+	if compact:
+		var entry: Dictionary = StadiumCatalog.item(item)
+		var requirements: Dictionary = entry.get("requires", {})
+		if not requirements.is_empty():
+			SeasonPages.wrapped(menu._body, "Unlocks after %d completed seasons and %d regular-season wins." % [int(requirements.get("seasons", 0)), int(requirements.get("wins", 0))])
+			for metric: String in ["hits", "home_runs", "strikeouts"]:
+				if int(requirements.get(metric, 0)) > 0:
+					SeasonPages.wrapped(menu._body, "%d career %s required." % [int(requirements[metric]), metric.replace("_", " ")])
 	var quote: Dictionary = Access.copy_quote(app, item)
 	if quote.ok:
-		menu._label(menu._body, "ONE COPY • %d CB TOTAL" % quote.cost, 24)
+		menu._label(menu._body, ("TOTAL • %d CLUB CREDITS" if compact else "ONE COPY • %d CB TOTAL") % quote.cost, 24)
 		SeasonPages.wrapped(menu._body, "Includes any required blueprint. No recurring cost. The exact quoted total is debited once.")
 		menu._button(menu._body, "REVIEW PURCHASE", _catalog_confirm.bind(app, item, quote))
 	else:
@@ -340,7 +367,7 @@ static func _catalog_select(index: int, app: Node, items: Array[String]) -> void
 
 
 static func _catalog_confirm(app: Node, item: String, quote: Dictionary) -> void:
-	app._confirm("Buy one %s copy for %d shared Club Bucks, including any required blueprint? Existing fields stay unchanged." % [StadiumFieldLabels.item_name(item), quote.cost], _route_action(app, _catalog_buy.bind(app, item, quote)))
+	app._confirm(("Buy %s for %d Club Credits? Includes any required blueprint." if Access.compact(app) else "Buy one %s copy for %d shared Club Bucks, including any required blueprint? Existing fields stay unchanged.") % [StadiumFieldLabels.item_name(item), quote.cost], _route_action(app, _catalog_buy.bind(app, item, quote)))
 
 
 static func _catalog_buy(app: Node, item: String, quote: Dictionary) -> void:
@@ -355,9 +382,16 @@ static func _catalog_bought(result: Dictionary, app: Node, item: String) -> void
 
 static func show_upgrades(app: Node, selection: int = 0, quantity: int = 1) -> void:
 	var menu: SeasonMenu = app.menu
-	menu._screen("shared_stadium_upgrades", "SHARED FIELD UPGRADES", "Existing prices and earned requirements")
-	SeasonPages.wrapped(menu._body, "These purchases change shared inventory for future admissions. Current and paused home fields, lighting and pools stay frozen. Placement and layout-family gates remain unchanged.")
+	var compact: bool = Access.compact(app)
+	menu._screen("shared_stadium_upgrades", "FIELD UPGRADES" if compact else "SHARED FIELD UPGRADES", "Expand and customize your park" if compact else "Existing prices and earned requirements")
+	SeasonPages.wrapped(menu._body, "Upgrades are stored until you apply them for next season." if compact else "These purchases change shared inventory for future admissions. Current and paused home fields, lighting and pools stay frozen. Placement and layout-family gates remain unchanged.")
 	var rows: Array[Dictionary] = Access.Assets.Upgrades.entries()
+	if compact:
+		rows = rows.filter(func(row: Dictionary) -> bool: return row.op != "stadium_salvage_clear")
+		for row: Dictionary in rows:
+			if row.op in ["stadium_buy", "stadium_style", "stadium_surface"]:
+				var display: String = StadiumFieldLabels.item_name(row.item)
+				if display != "Unknown item": row.label = display
 	selection = clampi(selection, 0, rows.size() - 1)
 	var selected: Dictionary = rows[selection]
 	var choice: OptionButton = OptionButton.new()
@@ -366,10 +400,10 @@ static func show_upgrades(app: Node, selection: int = 0, quantity: int = 1) -> v
 	choice.select(selection)
 	choice.item_selected.connect(_upgrade_select.bind(app))
 	menu._body.add_child(choice)
-	if selected.op in ["stadium_buy", "stadium_wall_piece", "stadium_scoreboard"]:
+	if selected.op in ["stadium_buy", "stadium_wall_piece", "stadium_scoreboard"] :
 		var count: SpinBox = SpinBox.new()
 		count.min_value = 1
-		count.max_value = 64
+		count.max_value = 32 if compact else 64
 		count.step = 1
 		count.value = quantity
 		count.value_changed.connect(_upgrade_quantity.bind(app, selection))
@@ -378,7 +412,7 @@ static func show_upgrades(app: Node, selection: int = 0, quantity: int = 1) -> v
 		quantity = 1
 	var quote: Dictionary = Access.upgrade_quote(app, selected.op, selected.item, quantity)
 	if quote.ok:
-		menu._label(menu._body, "TOTAL • %d SHARED CB" % quote.cost, 24)
+		menu._label(menu._body, ("TOTAL • %d CLUB CREDITS" if compact else "TOTAL • %d SHARED CB") % quote.cost, 24)
 		menu._button(menu._body, "REVIEW UPGRADE", _upgrade_confirm.bind(app, selection, quantity, selected.label, quote))
 	else:
 		SeasonPages.wrapped(menu._body, quote.error)
@@ -395,7 +429,7 @@ static func _upgrade_quantity(value: float, app: Node, selection: int) -> void:
 
 
 static func _upgrade_confirm(app: Node, selection: int, quantity: int, label: String, quote: Dictionary) -> void:
-	app._confirm("%s (quantity %d) for %d shared Club Bucks total? Any required blueprint is included. Existing fields remain unchanged." % [label, quantity, quote.cost], _route_action(app, _upgrade_buy.bind(app, selection, quantity, quote)))
+	app._confirm(("%s × %d for %d Club Credits? Includes any required blueprint." if Access.compact(app) else "%s (quantity %d) for %d shared Club Bucks total? Any required blueprint is included. Existing fields remain unchanged.") % [label, quantity, quote.cost], _route_action(app, _upgrade_buy.bind(app, selection, quantity, quote)))
 
 
 static func _upgrade_buy(app: Node, selection: int, quantity: int, quote: Dictionary) -> void:
@@ -504,13 +538,21 @@ static func _preview(draft: Dictionary, revision: int, app: Variant, origin: Var
 		return
 	if not Access.Assets.layout_adapted(draft):
 		return
-	if not _validate(draft, paid).ok:
+	if not _validate(draft, paid, context.get("layout", {})).ok:
 		return
 	show(app, draft, revision)
 
 
-static func _validate(draft: Dictionary, paid: ClubAssetLedger) -> Dictionary:
-	return StadiumEditorUI._checked(paid, draft, paid.view().land)
+static func _validate(draft: Dictionary, paid: ClubAssetLedger, current: Dictionary = {}) -> Dictionary:
+	if current.is_empty():
+		return StadiumEditorUI._checked(paid, draft, paid.view().land)
+	var checked: Dictionary = StadiumOwnedLayout.validate(draft, paid.construction(), paid.wall_pieces(), paid.surface_owned(), paid.view().land, paid.scoreboards())
+	if not checked.ok:
+		return checked
+	var transition: Dictionary = StadiumMountedDisplayItems.transition(current, draft)
+	if not transition.ok:
+		return transition
+	return checked
 
 
 static func _preview_controls(menu: SeasonMenu, preview: StadiumDraftPreview) -> void:

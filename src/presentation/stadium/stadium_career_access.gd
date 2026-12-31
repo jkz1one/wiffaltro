@@ -7,6 +7,25 @@ const Store = preload("res://src/gameplay/season/dynasty_owner_store.gd")
 const PENDING: StringName = &"shared_stadium_pending"
 
 
+static func compact(app: Node) -> bool:
+	return is_instance_valid(app) and app.has_method("advanced_workshop_open") and app.call("advanced_workshop_open") \
+		and app.get_script() == load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+
+
+static func compact_context(app: Node) -> Dictionary:
+	var current: Dictionary = app.call("advanced_workshop_context")
+	if current.is_empty():
+		return {"ledger": null, "editable": false, "compact": true}
+	current["compact"] = true
+	return current
+
+
+static func selected_layout(app: Node, paid: ClubAssetLedger) -> Dictionary:
+	if compact(app):
+		return compact_context(app).get("layout", {})
+	return paid.view().stadium_draft
+
+
 static func shared(_app: Node) -> bool:
 	return SeasonSave.dynasty_owner_bound()
 
@@ -26,6 +45,8 @@ static func context(app: Node) -> Dictionary:
 
 
 static func ledger(app: Node) -> ClubAssetLedger:
+	if compact(app):
+		return compact_context(app).ledger
 	if not shared(app):
 		return ClubPlayers.assets(app.season.career) if app.season != null and app.season.career != null else null
 	var current: Dictionary = context(app)
@@ -33,6 +54,8 @@ static func ledger(app: Node) -> ClubAssetLedger:
 
 
 static func presentation(app: Node) -> Dictionary:
+	if compact(app):
+		return compact_context(app)
 	## One locally qualified context per render, never retained across callbacks.
 	if not shared(app):
 		return {"ledger": ledger(app), "editable": ClubConstruction.editable(app.season)}
@@ -49,6 +72,8 @@ static func _editable_phase(app: Node) -> bool:
 
 
 static func editable(app: Node) -> bool:
+	if compact(app):
+		return compact_context(app).editable
 	if not shared(app):
 		return ClubConstruction.editable(app.season)
 	return not context(app).is_empty() and app.dynasty_owner._safe_hub() and (
@@ -57,6 +82,8 @@ static func editable(app: Node) -> bool:
 
 
 static func save_draft(app: Node, layout: Dictionary, revision: int) -> Dictionary:
+	if compact(app):
+		return ClubAssetLedger._error("Use Apply for next season to save your field.")
 	if not shared(app):
 		return ClubConstruction.save_draft(app.season, layout, revision)
 	return transact(app, {"id": "shared-stadium-draft:%d" % revision, "rev": revision,
@@ -64,6 +91,8 @@ static func save_draft(app: Node, layout: Dictionary, revision: int) -> Dictiona
 
 
 static func apply_draft(app: Node, layout: Dictionary, revision: int) -> Dictionary:
+	if compact(app):
+		return app.call("advanced_workshop_apply", layout, revision)
 	if not shared(app):
 		return ClubConstruction.apply_draft(app.season, layout, revision)
 	var paid: ClubAssetLedger = ledger(app)
@@ -75,6 +104,8 @@ static func apply_draft(app: Node, layout: Dictionary, revision: int) -> Diction
 
 
 static func buy_copy(app: Node, item: String, revision: int) -> Dictionary:
+	if compact(app):
+		return ClubAssetLedger._error("Review the purchase in the catalog first.")
 	if not shared(app):
 		return ClubConstruction.buy_copy(app.season, item, revision)
 	var current: Dictionary = context(app)
@@ -117,6 +148,8 @@ static func transact(app: Node, command: Dictionary) -> Dictionary:
 
 
 static func copy_quote(app: Node, item: String) -> Dictionary:
+	if compact(app):
+		return app.call("advanced_workshop_quote", "stadium_buy", item, 1)
 	var current: Dictionary = context(app)
 	if current.is_empty() or not app.dynasty_owner._safe_hub() or not _editable_phase(app):
 		return ClubAssetLedger._error("Open the shared catalog between seasons, before drafting.")
@@ -128,6 +161,8 @@ static func copy_quote(app: Node, item: String) -> Dictionary:
 
 
 static func commit_quote(app: Node, quote: Dictionary) -> Dictionary:
+	if compact(app):
+		return app.call("advanced_workshop_buy", quote)
 	var current: Dictionary = context(app)
 	if current.is_empty() or current.revision != quote.get("owner_revision"):
 		return ClubAssetLedger._error("The shared career changed. Review a new quote before buying.")
@@ -135,6 +170,8 @@ static func commit_quote(app: Node, quote: Dictionary) -> Dictionary:
 
 
 static func upgrade_quote(app: Node, operation: String, item: String, quantity: int = 1) -> Dictionary:
+	if compact(app):
+		return app.call("advanced_workshop_quote", operation, item, quantity)
 	var current: Dictionary = context(app)
 	if current.is_empty() or not app.dynasty_owner._safe_hub() or not _editable_phase(app):
 		return ClubAssetLedger._error("Open shared upgrades between seasons, before drafting.")
@@ -158,7 +195,7 @@ static func _quoted(current: Dictionary, paid: ClubAssetLedger, command: Diction
 
 static func editor_ledger(menu: SeasonMenu, supplied: ClubAssetLedger = null) -> ClubAssetLedger:
 	# Shared cards receive a render-local paid ledger explicitly. Ordinary defaults stay ordinary.
-	return supplied if supplied != null else ClubPlayers.assets(menu.app.season.career)
+	return supplied if supplied != null else ledger(menu.app) if compact(menu.app) else ClubPlayers.assets(menu.app.season.career)
 
 
 static func editor_preview(menu: SeasonMenu, draft: Dictionary, revision: int, preview: Callable) -> void:

@@ -36,7 +36,9 @@ static func _place(app: Node, draft: Dictionary, revision: int, copy: String, or
 
 
 static func show(app: Node, draft: Dictionary, revision: int) -> void:
-	var paid: ClubAssetLedger = Access.ledger(app)
+	var context: Dictionary = Access.presentation(app)
+	var compact: bool = context.get("compact", false)
+	var paid: ClubAssetLedger = context.ledger
 	if paid == null or not Pool.supported(draft):
 		_workshop().show(app)
 		return
@@ -58,7 +60,7 @@ static func show(app: Node, draft: Dictionary, revision: int) -> void:
 	card.set_meta("shared_pool_draft", draft.duplicate(true))
 	var feedback: Label = menu._label(card, "Save the draft, then apply for future seasons." if status.ok else status.error, 18)
 	feedback.name = "SharedPoolFeedback"
-	var enabled: bool = status.ok and Access.editable(app) and revision == paid.revision()
+	var enabled: bool = status.ok and context.editable and revision == paid.revision()
 	if live and status.ok:
 		for axis: String in ["X", "Z"]:
 			menu._label(card, axis + " position (m)", 18)
@@ -79,15 +81,18 @@ static func show(app: Node, draft: Dictionary, revision: int) -> void:
 		SeasonPages.wrapped(card, "Pool stored. Surface and all saved selections are preserved.")
 		menu._button(card, "FIELD FOUNDATION & APPEARANCE", _field_editor.bind(app, session)).disabled = not enabled
 		entries(app, draft, revision)
-	var changed: bool = not ClubCareer.same(draft, paid.view().stadium_draft)
+	var changed: bool = not ClubCareer.same(draft, context.get("layout", paid.view().stadium_draft))
 	menu._label(card, "CLUB BUCKS • %d" % paid.balance(), 22)
 	if live and status.ok:
 		SeasonPages.wrapped(card, "OWNED • Paid %d CB • %s • %d / 4 live units" % [
 			status.paid, status.copy, status.live_units])
 	menu._button(card, "OWNED COPY CATALOG", _catalog.bind(app, session)).disabled = not enabled or changed
 	menu._button(card, "FIELD UPGRADES", _upgrades.bind(app, session)).disabled = not enabled or changed
-	menu._button(menu._footer, "SAVE SHARED DRAFT", _save.bind(app, session)).disabled = not enabled or not changed or not Pool.allowed(app.season, {"op": "stadium_draft", "layout": draft})
-	menu._button(menu._footer, "APPLY FOR FUTURE SEASONS", _ask.bind(app, session)).disabled = not enabled or changed or ClubCareer.same(draft, paid.view().stadium_active) or not Pool.allowed(app.season, {"op": "stadium_apply", "layout": draft})
+	if compact:
+		menu._button(menu._footer, "APPLY FOR NEXT SEASON", _ask.bind(app, session)).disabled = not enabled or not context.get("has_advanced_order", false) or (not changed and not context.get("needs_apply", false))
+	else:
+		menu._button(menu._footer, "SAVE SHARED DRAFT", _save.bind(app, session)).disabled = not enabled or not changed or not Pool.allowed(app.season, {"op": "stadium_draft", "layout": draft})
+		menu._button(menu._footer, "APPLY FOR FUTURE SEASONS", _ask.bind(app, session)).disabled = not enabled or changed or ClubCareer.same(draft, paid.view().stadium_active) or not Pool.allowed(app.season, {"op": "stadium_apply", "layout": draft})
 	menu._button(menu._footer, "RELOAD SAVED", _reload.bind(app, session, changed))
 	menu._button(menu._footer, "CLUB RECORD", _workshop()._back.bind(app, changed))
 	_workshop()._guard_controls(app)
@@ -179,14 +184,14 @@ static func _apply(app: Node, session: Dictionary) -> void:
 static func _catalog(app: Node, session: Dictionary) -> void:
 	if _current(app, session):
 		var paid: ClubAssetLedger = Access.ledger(app)
-		if paid != null and ClubCareer.same(session.draft, paid.view().stadium_draft):
+		if paid != null and ClubCareer.same(session.draft, Access.selected_layout(app, paid)):
 			_workshop().show_catalog(app, "ST-006")
 
 
 static func _upgrades(app: Node, session: Dictionary) -> void:
 	if _current(app, session):
 		var paid: ClubAssetLedger = Access.ledger(app)
-		if paid != null and ClubCareer.same(session.draft, paid.view().stadium_draft):
+		if paid != null and ClubCareer.same(session.draft, Access.selected_layout(app, paid)):
 			_workshop().show_upgrades(app, 0, 1)
 
 

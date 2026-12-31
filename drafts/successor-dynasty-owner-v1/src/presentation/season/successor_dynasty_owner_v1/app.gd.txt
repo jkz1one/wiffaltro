@@ -278,6 +278,7 @@ func _place_starter_result_action() -> void:
 
 
 func show_season() -> void:
+	_advanced_workshop_bytes=PackedByteArray()
 	_clear_session_ticket()
 	_clear_lineup_ticket()
 	if is_instance_valid(menu): menu.call("render")
@@ -4359,6 +4360,63 @@ func _complete_installed_dugout_d1(expected: PackedByteArray) -> void:
 	if view.is_empty(): notice="Season Close could not be confirmed. Use Continue to check the saved career."
 	else: _open_installed_dugout_d1(view)
 	show_season()
+
+# The full editor never borrows a live SeasonState. Its mode is pinned to
+# the exact closed Career bytes, and every write goes through the compact Store.
+var _advanced_workshop_bytes: PackedByteArray=PackedByteArray()
+
+func advanced_workshop_open()->bool:
+	return not _advanced_workshop_bytes.is_empty()
+
+func open_advanced_workshop(expected:PackedByteArray)->void:
+	if not _installed_dynasty_second_ready(expected):return
+	var context:=Store.installed_advanced_workshop_context(self,expected)
+	if context.is_empty():
+		notice="The stadium editor could not open. Use Continue to check your saved career."
+		show_season()
+		return
+	_advanced_workshop_bytes=expected.duplicate()
+	load("res://src/presentation/stadium/shared_stadium_workshop_ui.gd").show(self)
+
+func close_advanced_workshop()->void:
+	_advanced_workshop_bytes=PackedByteArray()
+	show_season()
+
+func advanced_workshop_context()->Dictionary:
+	if not advanced_workshop_open() or _advanced_workshop_bytes!=saved_bytes:return {}
+	return Store.installed_advanced_workshop_context(self,_advanced_workshop_bytes)
+
+func advanced_workshop_quote(operation:String,item:String,quantity:int=1)->Dictionary:
+	if not advanced_workshop_open() or _advanced_workshop_bytes!=saved_bytes:
+		return ClubAssetLedger._error("Reopen the stadium editor before buying.")
+	var quote:=Store.installed_advanced_workshop_quote(self,_advanced_workshop_bytes,operation,item,quantity)
+	if quote.is_empty():
+		return ClubAssetLedger._error("Not available yet. Check the required seasons, records and Club Credits.")
+	return {"ok":true,"error":"","cost":int(quote.price),"operation":operation,"item":item,"quantity":quantity,
+		"expected":_advanced_workshop_bytes.duplicate(),"quote":quote}
+
+func advanced_workshop_buy(quote:Dictionary)->Dictionary:
+	if not advanced_workshop_open() or _busy or quote.get("expected")!=_advanced_workshop_bytes or _advanced_workshop_bytes!=saved_bytes:
+		return ClubAssetLedger._error("The saved career changed. Review a new price before buying.")
+	_busy=true
+	var view:=Store.buy_installed_advanced_workshop(self,_advanced_workshop_bytes,str(quote.get("operation","")),str(quote.get("item","")),int(quote.get("quantity",0)),quote.get("quote",{}))
+	_busy=false
+	return _advanced_workshop_result(view)
+
+func advanced_workshop_apply(layout:Dictionary,revision:int)->Dictionary:
+	if not advanced_workshop_open() or _busy or _advanced_workshop_bytes!=saved_bytes:
+		return ClubAssetLedger._error("The saved career changed. Reopen the stadium editor.")
+	_busy=true
+	var view:=Store.apply_installed_advanced_workshop(self,_advanced_workshop_bytes,layout,revision)
+	_busy=false
+	return _advanced_workshop_result(view)
+
+func _advanced_workshop_result(view:Dictionary)->Dictionary:
+	if view.is_empty():return ClubAssetLedger._error("The change was not saved. Check the layout or reopen Continue before retrying.")
+	_open_installed_dugout_d1(view)
+	_advanced_workshop_bytes=saved_bytes.duplicate()
+	return {"ok":true,"error":""}
+
 
 var _installed_workshop_ok_text: String
 var _installed_garden_offer: Dictionary={}

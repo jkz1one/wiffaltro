@@ -110,7 +110,7 @@ static func missing(ledger: ClubAssetLedger, shape: String, material: String) ->
 
 
 static func show(menu: SeasonMenu, ledger: ClubAssetLedger, draft: Dictionary,
-	revision: int, editable: bool, buyable: bool) -> void:
+	revision: int, editable: bool, buyable: bool, on_preview: Callable = Callable()) -> void:
 	var panel: VBoxContainer = SeasonPlayerCard.panel(menu._body)
 	menu._label(panel, "ADVANCED OUTFIELD WALL", 22)
 	SeasonPages.wrapped(panel, "Choose a complete shape and material. This replaces only the back "
@@ -119,7 +119,14 @@ static func show(menu: SeasonMenu, ledger: ClubAssetLedger, draft: Dictionary,
 	SeasonPages.wrapped(panel, "Advanced fields are daylight-only. If a wall hides an old manual "
 		+ "board, explicitly choose Stored or a compatible primary replacement first.")
 	var enabled: bool = editable and revision == ledger.revision()
-	_choices(menu, panel, ledger, draft, revision, enabled)
+	_choices(menu, panel, ledger, draft, revision, enabled, on_preview)
+	if on_preview.is_valid():
+		SeasonPages.wrapped(panel, "Buy the missing pieces in Field Upgrades. Choose a complete wall to preview it.")
+		for shape: String in StadiumAdvancedWallManifest.SHAPES:
+			for material: String in StadiumWallRecipes.BACK_IDS:
+				var required: Dictionary = requirements(shape, material)
+				SeasonPages.wrapped(panel, "%s / %s: %d standard, %d low, %d tall" % [SHAPE_NAMES[shape], StadiumWallItemsUI.SHORT_NAMES[material], required.standard, required.low, required.tall])
+		return
 	var rows: Array = StadiumCareerProgress.capture(menu.app.season.career)
 	var progress: Dictionary = StadiumCareerProgress.metrics(rows, rows.size())
 	for shape: String in StadiumAdvancedWallManifest.SHAPES:
@@ -128,7 +135,7 @@ static func show(menu: SeasonMenu, ledger: ClubAssetLedger, draft: Dictionary,
 
 
 static func _choices(menu: SeasonMenu, panel: VBoxContainer, ledger: ClubAssetLedger,
-	draft: Dictionary, revision: int, enabled: bool) -> void:
+	draft: Dictionary, revision: int, enabled: bool, on_preview: Callable = Callable()) -> void:
 	var options: Array[Dictionary] = [{"shape": "", "material": ""}]
 	var labels: Array[String] = ["No advanced back • keep ordinary wall choice"]
 	var current: Dictionary = draft.get("advanced_back", StadiumAdvancedWallManifest.empty())
@@ -158,8 +165,11 @@ static func _choices(menu: SeasonMenu, panel: VBoxContainer, ledger: ClubAssetLe
 			ledger.scoreboards(), ledger.surface_owned(), ledger.view().land,
 			options[index].shape, options[index].material)
 		menu.app.notice = "" if proposed.ok else proposed.error
-		StadiumEditorUI.show(menu, proposed.layout if proposed.ok else draft, revision)
-		_focus.call_deferred(menu))
+		if on_preview.is_valid():
+			if proposed.ok:on_preview.call(proposed.layout, revision)
+		else:
+			StadiumEditorUI.show(menu, proposed.layout if proposed.ok else draft, revision)
+			_focus.call_deferred(menu))
 
 
 static func _recipe(menu: SeasonMenu, panel: VBoxContainer, ledger: ClubAssetLedger,

@@ -984,3 +984,15 @@ stat-bearing receipt admission are still separate pending work.
   equality and unbound context/quote/buy/apply refusal passed.
   Player-facing editor wiring and real installed purchase/reopen
   remain distinct.
+
+- Full compact Dynasty stadium editor: reuses native catalog,
+  field upgrades, paid placement and advanced wall preview controls.
+  Closed applied Season 3+ uses the exact current paid ledger and
+  selected home layout. Legacy controls remain until a v9 purchase;
+  thereafter the full editor is the sole placement route. Local
+  isolated detached complete14 native render checks passed (3D
+  preview, Catalog, Field Upgrades, one Apply); actual unbound app
+  entry and Store mutation attempts refused, with no installed save.
+  Existing complete14 native mounting and exact cold layout proof
+  also passed. Actual earned installed purchase, Apply, next season
+  and Mac visual usability remain to be verified.
