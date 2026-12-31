@@ -345,3 +345,22 @@ No new collision code or changed play rules. Headless test cleanup
 only omits a rendered frame wait; no actual rendered proof or genuine
 installed owner purchase. Original property writer/menu regression
 passed. The installed reader/writer remains unchanged here.
+
+
+Live ground integration checkpoint: exact v5-copy wire admitted only
+for the six native props, v6 layout carries the original native v40
+geometry and the exact paid prefix. The installed writer authorizes
+one exact order and explicit placement, including native four-unit cap.
+A larger property purchase retains the mounted live obstacles in the
+same next-season application. The actual Home fixture runtime scope
+recreates the paid ledger; altered prefix refuses. The six original
+native contacts/route/settlement histories passed again on the exact
+guarded fixture ledger (54 actual physics and route checks). The closed
+menu groups Field Obstacles, shows native prices and capacity guidance,
+and checks review/Cancel, stale and unbound writes. Catalog offers now
+use one authenticated paid-history reconstruction with a cloned native
+quote per item; controlled first and paid histories matched the single
+writer re-quote exactly for all tested old/new offers. No measured
+installed load-time claim, genuine earned installed purchase, paid game,
+cold Continue or new native visual proof. Prior property menu/field
+regression passed on the integrated code.

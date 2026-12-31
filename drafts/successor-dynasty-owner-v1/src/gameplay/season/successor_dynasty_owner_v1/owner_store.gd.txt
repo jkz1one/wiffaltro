@@ -9075,7 +9075,8 @@ static func _earned_dynasty_workshop_yard_orders_shape(orders: Variant,ordinal: 
 		var original:bool=Codec.whole(order.version,1,1) and order.item in [Owner.WorkshopPurchase.YARD_POLE_ITEM,Owner.WorkshopPurchase.STORED_COPY_ITEM]
 		var span:bool=Codec.whole(order.version,2,2) and order.item==Owner.WorkshopPurchase.STRING_SPAN_ITEM
 		var garden:bool=Codec.whole(order.version,3,3) and order.item is String and (Owner.WorkshopPurchase.GARDEN_ITEMS.has(order.item) or Owner.WorkshopPurchase.EXPANDED_GARDEN_ITEMS.has(order.item))
-		if not (original or span or garden) or not Codec.whole(order.ordinal,ordinal,ordinal) \
+		var live:bool=Codec.whole(order.version,5,5) and order.item is String and Owner.WorkshopPurchase.LIVE_GROUND_ITEMS.has(order.item)
+		if not (original or span or garden or live) or not Codec.whole(order.ordinal,ordinal,ordinal) \
 				or not order.lineage is String \
 				or not Codec.whole(order.price,1,100000) or not BaseArchive._digest(order.source) \
 				or not BaseArchive._digest(order.prefix_sha256) or not order.copy is String \
@@ -9094,7 +9095,7 @@ static func _earned_dynasty_workshop_yard_ledger(close: Dictionary,seed: int,sea
 	var carrier:=_earned_dynasty_workshop_owner(close,seed,season)
 	if carrier==null: return null
 	carrier.workshop_chair_purchase=chair
-	return Owner.WorkshopPurchase.property_order_ledger(carrier,extra,sign,flag,orders)
+	return Owner.WorkshopPurchase.live_ground_order_ledger(carrier,extra,sign,flag,orders)
 
 
 static func _earned_dynasty_workshop_flag_site_shape(value: Variant,ordinal: int) -> bool:
@@ -9115,7 +9116,7 @@ static func _earned_dynasty_workshop_yard_application(close: Dictionary,seed: in
 	if carrier==null: return {}
 	carrier.workshop_chair_purchase=chair
 	carrier.workshop_applied=base
-	var checked:=Owner.WorkshopApply.restore_property_placement(carrier,extra,sign,flag,legacy,
+	var checked:=Owner.WorkshopApply.restore_live_ground_placement(carrier,extra,sign,flag,legacy,
 		base,orders.slice(0,int(record.count)),record.placement)
 	if checked.is_empty(): return {}
 	var result:=base.duplicate(true)
@@ -10011,29 +10012,36 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 			var flag_quote: Dictionary={}
 			if yard_open and flag_receipt.is_empty() and applied and not chair.is_empty() and not extra.is_empty() and not sign.is_empty():
 				flag_quote=Owner.WorkshopPurchase.stored_catalog_preview(owner,extra,sign,Owner.WorkshopPurchase.STORED_COPY_ITEM)
-			if not yard_open and flag_receipt.is_empty() and modern_flag.is_empty() and applied:
-				flag_quote=_installed_earned_dynasty_yard_quote(source,first,third,Owner.WorkshopPurchase.STORED_COPY_ITEM)
 			var placed_flag: Dictionary=source.dynasty_third.get("workshop_flag_site",source.get("dynasty_inherited_flag_site",{}))
-			var yard_quote:=_installed_earned_dynasty_yard_quote(source,first,third) if applied and owner.ordinal<ClubCareer.MAX_RUNS else {}
-			var span_quote:=_installed_earned_dynasty_yard_quote(source,first,third,Owner.WorkshopPurchase.STRING_SPAN_ITEM) if applied and owner.ordinal<ClubCareer.MAX_RUNS else {}
+			var yard_quote: Dictionary={}
+			var span_quote: Dictionary={}
 			var garden_quotes: Dictionary={}
+			var live_quotes: Dictionary={}
 			var property_tier: String=_yard_property_tier(yard_orders)
 			var property_quote: Dictionary={}
 			if DYNASTY_WORKSHOP_YARD_ENABLED and applied and owner.ordinal<ClubCareer.MAX_RUNS:
 				var target: String=StadiumLand.next_tier(property_tier)
-				if not target.is_empty():
-					property_quote=Owner.WorkshopPurchase.property_quote(owner,extra,sign,flag_receipt,yard_orders,"LAND:"+target)
 				var garden_items: Array=Owner.WorkshopPurchase.GARDEN_ITEMS.duplicate()
 				if property_tier!="backyard":garden_items.append_array(Owner.WorkshopPurchase.EXPANDED_GARDEN_ITEMS)
+				var live_items: Array=Owner.WorkshopPurchase.LIVE_GROUND_ITEMS
+				var quote_items: Array=garden_items+live_items+[Owner.WorkshopPurchase.YARD_POLE_ITEM,Owner.WorkshopPurchase.STRING_SPAN_ITEM]
+				if not target.is_empty():quote_items.append("LAND:"+target)
+				if not yard_open and flag_receipt.is_empty() and modern_flag.is_empty():quote_items.append(Owner.WorkshopPurchase.STORED_COPY_ITEM)
+				var offers:=Owner.WorkshopPurchase.live_ground_quotes(owner,extra,sign,flag_receipt,yard_orders,quote_items)
+				yard_quote=offers.get(Owner.WorkshopPurchase.YARD_POLE_ITEM,{})
+				span_quote=offers.get(Owner.WorkshopPurchase.STRING_SPAN_ITEM,{})
+				property_quote=offers.get("LAND:"+target,{})
+				if not yard_open and flag_receipt.is_empty() and modern_flag.is_empty():flag_quote=offers.get(Owner.WorkshopPurchase.STORED_COPY_ITEM,{})
 				for item: String in garden_items:
-					var offer:=Owner.WorkshopPurchase.property_quote(owner,extra,sign,flag_receipt,yard_orders,item)
-					if not offer.is_empty(): garden_quotes[item]=offer
+					if offers.has(item):garden_quotes[item]=offers[item]
+				for item: String in live_items:
+					if offers.has(item):live_quotes[item]=offers[item]
 			var yard_plan: Dictionary=source.dynasty_third.get("workshop_yard_placement",source.dynasty_inherited_yard_placement)
 			var yard_layout: Dictionary=yard_plan.get("placement",{})
 			workshop={"yard_orders":yard_orders.duplicate(true),"yard_quote":yard_quote,"yard_poles":pole_count,
 				"yard_lights":yard_layout.get("lights",[]),"yard_flag_site":yard_layout.get("modern_flag_site",""),
 				"yard_spans":span_count,"yard_span_quote":span_quote,"yard_strings":yard_layout.get("string_lights",[]),
-				"yard_garden_quotes":garden_quotes,"yard_landscape":yard_layout.get("landscape",[]),"yard_plants":yard_layout.get("props",[]),
+				"yard_garden_quotes":garden_quotes,"yard_live_quotes":live_quotes,"yard_landscape":yard_layout.get("landscape",[]),"yard_plants":yard_layout.get("props",[]),
 				"yard_property_tier":property_tier,"yard_property_quote":property_quote,
 				"yard_editable":DYNASTY_WORKSHOP_YARD_ENABLED and applied and owner.ordinal<ClubCareer.MAX_RUNS,
 				"modern_flag":not modern_flag.is_empty(),"flag_owned":not flag_receipt.is_empty() or not modern_flag.is_empty(),"flag_quote":flag_quote,"flag_site":placed_flag.get("site",""),
@@ -24487,7 +24495,7 @@ static func _installed_earned_dynasty_yard_quote(source: Dictionary,first: Seaso
 	var carrier:=_earned_dynasty_workshop_owner(wire.close,int(first.career.start_basis.genesis.genesis.seed),current)
 	if carrier==null: return {}
 	carrier.workshop_chair_purchase=wire.get("workshop_chair",source.dynasty_inherited_chair)
-	return Owner.WorkshopPurchase.property_quote(carrier,
+	return Owner.WorkshopPurchase.live_ground_quote(carrier,
 		wire.get("workshop_extra",source.dynasty_inherited_extra),
 		wire.get("workshop_sign",source.dynasty_inherited_sign),
 		wire.get("workshop_stored_copy",source.dynasty_inherited_stored),
@@ -24506,9 +24514,15 @@ static func _yard_property_tier(orders: Array)->String:
 static func _yard_land_application(carrier,extra: Dictionary,sign: Dictionary,flag: Dictionary,legacy: Dictionary,
 		base: Dictionary,orders: Array,old: Dictionary,tier: String)->Dictionary:
 	var layout: Dictionary=old.get("placement",{})
-	var place:=Owner.WorkshopApply.property_placement(carrier,extra,sign,flag,legacy,base,orders,
-		layout.get("lights",[]),layout.get("string_lights",[]),layout.get("landscape",[]),layout.get("props",[]),
-		tier,layout.get("modern_flag_site",""))
+	var place: Dictionary
+	if orders.any(func(order: Dictionary)->bool:return Owner.WorkshopPurchase.LIVE_GROUND_ITEMS.has(order.item)):
+		place=Owner.WorkshopApply.live_ground_placement(carrier,extra,sign,flag,legacy,base,orders,
+			layout.get("lights",[]),layout.get("string_lights",[]),layout.get("landscape",[]),layout.get("props",[]),
+			tier,layout.get("modern_flag_site",""))
+	else:
+		place=Owner.WorkshopApply.property_placement(carrier,extra,sign,flag,legacy,base,orders,
+			layout.get("lights",[]),layout.get("string_lights",[]),layout.get("landscape",[]),layout.get("props",[]),
+			tier,layout.get("modern_flag_site",""))
 	return {} if place.is_empty() else {"count":orders.size(),"placement":place}
 
 
@@ -24603,14 +24617,18 @@ static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_
 	if not spans is Array or not landscape is Array or not plants is Array: return {}
 	var property_tier: String=_yard_property_tier(orders)
 	var has_garden_orders: bool=orders.any(func(order: Dictionary)->bool: return Owner.WorkshopPurchase.GARDEN_ITEMS.has(order.item) or Owner.WorkshopPurchase.EXPANDED_GARDEN_ITEMS.has(order.item))
-	if not has_garden_orders and (not landscape.is_empty() or not plants.is_empty()):return {}
+	var has_live_orders: bool=orders.any(func(order: Dictionary)->bool:return Owner.WorkshopPurchase.LIVE_GROUND_ITEMS.has(order.item))
+	if not has_garden_orders and not landscape.is_empty():return {}
+	if not has_garden_orders and not has_live_orders and not plants.is_empty():return {}
 	var has_span_orders: bool=orders.any(func(order: Dictionary)->bool: return order.item==Owner.WorkshopPurchase.STRING_SPAN_ITEM)
 	if not has_span_orders and not spans.is_empty(): return {}
 	if not before.is_empty() and Codec.same(rows,before.placement.lights) \
 			and Codec.same(spans,old_spans) and Codec.same(landscape,old_landscape) and Codec.same(plants,old_plants) \
 			and modern_flag_site==before.placement.get("modern_flag_site","") and legacy_site.is_empty(): return {}
 	var place: Dictionary
-	if property_tier!="backyard":
+	if has_live_orders:
+		place=Owner.WorkshopApply.live_ground_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,spans,landscape,plants,property_tier,modern_flag_site)
+	elif property_tier!="backyard":
 		place=Owner.WorkshopApply.property_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,spans,landscape,plants,property_tier,modern_flag_site)
 	elif has_garden_orders:
 		place=Owner.WorkshopApply.garden_placement(carrier,extra,sign,flag,legacy,carrier.workshop_applied,orders,rows,spans,landscape,plants,modern_flag_site)

@@ -15,5 +15,10 @@ omits the rendered frame wait during cleanup in headless mode.
 54 checks, six contact histories, no games, no installed save writes.
 Previous property writer/menu regression passed.
 
-No installed entitlement or new visual proof; writer, reader, runtime
-and menu integration remain to be connected.
+Installed compact reader, exact purchase/placement writer and native
+fixture guard now support all six, with no legacy save fallback. Exact
+batch quote parity against the separate writer re-quote for first and
+paid histories; actual closed UI review, Cancel, stale and unbound write
+refusals. Atomic property expansion retains chosen live obstacles.
+All six actual contacts passed again on the exact guarded fixture ledger.
+No genuine installed owner purchase/paid game or new rendered proof.

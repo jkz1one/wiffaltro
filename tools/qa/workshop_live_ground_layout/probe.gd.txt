@@ -72,6 +72,10 @@ func run()->void:
 	var locked:=_owner(proof,1)
 	if not must(Purchase.live_ground_quote(locked,{},{},{},[],"ST-004").is_empty() and Purchase.live_ground_quote(owner,{},{},{},[],"ST-005").is_empty(),"earned and out-of-scope gates"):return
 	var orders:Array=[];var copies:Dictionary={}
+	var catalog_items: Array=Purchase.LIVE_GROUND_ITEMS+Purchase.GARDEN_ITEMS+[Purchase.YARD_POLE_ITEM,Purchase.STRING_SPAN_ITEM,"LAND:expanded","LAND:mogul","ST-018"]
+	var batch:=Purchase.live_ground_quotes(owner,{},{},{},[],catalog_items)
+	for item:String in catalog_items:
+		if not must(ClubCareer.same(batch.get(item,{}),Purchase.live_ground_quote(owner,{},{},{},[],item)),"initial shared batch/native writer quote match "+item):return
 	var prices:Dictionary={"ST-004":310,"ST-008":245,"ST-009":185,"ST-010":310,"ST-011":335,"ST-012":560}
 	var total:int=0
 	for item:String in Purchase.LIVE_GROUND_ITEMS:
@@ -83,6 +87,14 @@ func run()->void:
 		if not must(not paid.is_empty(),"exact copy order "+item):return
 		orders.append(paid);copies[item]=paid.copy;total+=paid.price
 		if not must(Purchase.issue_live_ground_order(owner,{},{},{},orders,offer).is_empty(),"stale quote refused"):return
+	if not must(Store._earned_dynasty_workshop_yard_orders_shape(orders,owner.ordinal),"exact v5 live copy order wire"):return
+	var wrong:=orders.duplicate(true);wrong[0].version=3
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape(wrong,owner.ordinal),"live disguised as old garden refused"):return
+	wrong=orders.duplicate(true);wrong[0].item="ST-005"
+	if not must(not Store._earned_dynasty_workshop_yard_orders_shape(wrong,owner.ordinal),"unadmitted car wire refused"):return
+	var batch_after:=Purchase.live_ground_quotes(owner,{},{},{},orders,catalog_items)
+	for item:String in catalog_items:
+		if not must(ClubCareer.same(batch_after.get(item,{}),Purchase.live_ground_quote(owner,{},{},{},orders,item)),"paid-history shared batch/native writer quote match "+item):return
 	var ledger:=Purchase.live_ground_order_ledger(owner,{},{},{},orders)
 	if not must(ledger!=null and total==1945 and ledger.balance()==base.balance()-total and Purchase.property_order_ledger(owner,{},{},{},orders)==null,"exact debit, old scope rejects live prop records"):return
 	var arrangements:Array=[
@@ -98,18 +110,77 @@ func run()->void:
 	var invalid:Array=arrangements[0].duplicate(true);invalid[0].copy="unowned"
 	if not must(Apply.live_ground_placement(owner,{},{},{},{},applied,orders,[],[],[],invalid,"backyard").is_empty(),"unowned prop rejected"):return
 	var checker:Node=load("res://workshop_live_ground_qa/contact_checks.gd").new();add_child(checker)
+	var first_application: Dictionary={}
 	for rows:Array in arrangements:
 		var record:=Apply.live_ground_placement(owner,{},{},{},{},applied,orders,[],[],[],rows,"backyard")
 		var snapshot:=Apply.restore_live_ground_placement(owner,{},{},{},{},applied,orders,record)
 		if not must(record.get("version")==6 and StadiumLayoutSnapshot.valid(snapshot) and ClubCareer.same(snapshot.layout.props,rows),"native legal four-unit arrangement"):return
 		var checked:=StadiumHomeLayout.validate(snapshot.layout,StadiumLayoutSnapshot.ownership(snapshot),"backyard")
 		if not must(checked.ok and checked.live_units==4 and checked.stored.size()>=Purchase.LIVE_GROUND_ITEMS.size()-rows.size(),"native capacity and inventory storage"):return
-		var paid_ledger:=Purchase.live_ground_order_ledger(owner,{},{},{},orders)
-		if not must(ClubCareer.same(Apply._freeze_layout(paid_ledger,snapshot.layout),snapshot),"exact paid arrangement replay"):return
+		if not must(Apply._yard_home_shape(snapshot) and Store._earned_dynasty_workshop_yard_placement_shape({"count":orders.size(),"placement":record},owner.ordinal),"exact native live layout and compact wrapper"):return
+		if first_application.is_empty():first_application={"count":orders.size(),"placement":record}
+		var season:=SeasonState.new();season.season_seed=7741;season.home_property=snapshot
+		var fixture:=Apply.fixture(season,{"id":3,"away":1,"home":0,"neutral":false})
+		var paid_ledger:=Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,orders,record,snapshot,fixture)
+		var forged:=orders.duplicate(true);forged[0].price+=1
+		if not must(paid_ledger!=null and StadiumLayoutSnapshot.matches(fixture,paid_ledger) and Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,forged,record,snapshot,fixture)==null,"exact paid live fixture and wrong-prefix refusal"):return
 		await checker._arrangement(paid_ledger,false)
 		if not must(checker._failures==0,"native contact and defender checks"):return
 	if not must(checker._histories.size()==6 and checker._checks>20,"six distinct native contact histories"):return
-	print("WORKSHOP_LIVE_GROUND_DETACHED_PASS items=6 debit=1945 arrangements=3 contacts=6 checks=",checker._checks," installed_write=false")
+	var land_offer:=Purchase.live_ground_quote(owner,{},{},{},orders,"LAND:expanded")
+	if not must(land_offer.get("price")==600,"expanded quote after live items"):return
+	var more:=orders.duplicate(true);more.append(Purchase.issue_live_ground_order(owner,{},{},{},more,land_offer))
+	var expanded:=Store._yard_land_application(owner,{},{},{},{},applied,more,first_application,"expanded")
+	if not must(expanded.get("placement",{}).get("version")==6 and ClubCareer.same(expanded.placement.props,arrangements[0]) and expanded.placement.tier=="expanded","atomic land application retains live obstacles"):return
+	if not await _menu(owner,base,orders,arrangements[0]):return
+	print("WORKSHOP_LIVE_GROUND_WRITER_MENU_PASS items=6 debit=1945 arrangements=3 contacts=6 checks=",checker._checks," wire=true batch_parity=true exact_review=true unbound_writes_refused=true installed_write=false")
 	checker.queue_free();await get_tree().process_frame
 	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no installed slot"):return
 	get_tree().quit(0)
+
+func _button(app: Node,label: String)->Button:
+	for node: Node in app.find_children("*","Button",true,false):
+		if node.text==label and node.is_visible_in_tree() and not node.disabled and not node.is_queued_for_deletion():return node
+	return null
+
+
+func _menu(owner: TestOwner,base: ClubAssetLedger,orders: Array,props: Array)->bool:
+	var offer:=Purchase.live_ground_quote(owner,{},{},{},[],"ST-004")
+	OS.set_environment("WIFFALTRO_DYNASTY_ENGINEERING","1")
+	var app:=App.new();add_child(app);await get_tree().process_frame
+	var revision: PackedByteArray="synthetic-live-ground-menu-only".to_utf8_buffer()
+	var view: Dictionary={"bytes":revision,"state":"dynasty_regular_done","ordinal":16,"picks":[],
+		"round":10,"postseason":"champion","dynasty_closed":true,"credits":base.balance(),"cash":0,
+		"completion":{"total":195},"workshop":{"balance":base.balance(),"owned":true,
+		"applied":true,"can_apply":false,"can_draft":false,"drafted":true,"yard_editable":true,
+		"yard_live_quotes":{"ST-004":offer},"yard_orders":[],"yard_lights":[],"yard_strings":[],
+		"yard_landscape":[],"yard_plants":[],"yard_flag_site":"","modern_flag":false}}
+	app._open_installed_dugout_d1(view);app.show_season();await get_tree().process_frame
+	var label:String="BUY OLD PUSH MOWER · 310 CLUB CREDITS"
+	var button:=_button(app,label)
+	if not must(button!=null and _button(app,"PLACE OLD PUSH MOWER · LEFT FIELD")==null,"native price and unowned placement hidden"):return false
+	app.request_installed_garden("stale".to_utf8_buffer(),"ST-004")
+	app.request_installed_garden(revision,"ST-005")
+	if not must(app._lifecycle_action.is_empty(),"stale and unsupported quote refused"):return false
+	var old_text:String=app._lifecycle_dialog.get_ok_button().text
+	button.pressed.emit();await get_tree().process_frame
+	if not must(app._lifecycle_dialog.visible and app._lifecycle_action=="installed_workshop_garden" and "310 Club Credits" in app._lifecycle_dialog.dialog_text and "storage" in app._lifecycle_dialog.dialog_text,"exact stored-only price review"):return false
+	app._lifecycle_dialog.canceled.emit();await get_tree().process_frame
+	if not must(app._lifecycle_action.is_empty() and not app._lifecycle_dialog.visible and app._lifecycle_dialog.get_ok_button().text==old_text and app.saved_bytes==revision,"cancel exact revision"):return false
+	button=_button(app,label)
+	if not must(button!=null,"review again"):return false
+	button.pressed.emit();await get_tree().process_frame
+	app._lifecycle_dialog.confirmed.emit();await get_tree().process_frame
+	if not must("not purchased" in app.notice and app.saved_bytes==revision and not FileAccess.file_exists(Store.INSTALLED_PATH),"unbound confirmed purchase refused"):return false
+	view.workshop.yard_orders=orders.duplicate(true);view.workshop.yard_plants=props.duplicate(true)
+	var ledger:=Purchase.live_ground_order_ledger(owner,{},{},{},orders)
+	view.workshop.yard_live_quotes={"ST-004":Purchase.live_ground_quote(owner,{},{},{},orders,"ST-004")}
+	view.workshop.balance=ledger.balance();view.credits=ledger.balance()
+	app._open_installed_dugout_d1(view);app.show_season();await get_tree().process_frame
+	var stored:=_button(app,"STORE OLD PUSH MOWER · LEFT FIELD")
+	if not must(stored!=null and _button(app,"STORE RED PICNIC COOLER · DEEP RIGHT FIELD")!=null and _button(app,"PLACE OLD PUSH MOWER · RIGHT FIELD")==null,"actual selected/owned rows and no extra mower"):return false
+	if not must(_button(app,"PLACE WEATHERED TIMBER SHED · LARGE LEFT FIELD")!=null,"stored shed placement option"):return false
+	stored.pressed.emit();await get_tree().process_frame
+	if not must("layout is unchanged" in app.notice and app.saved_bytes==revision and app.installed_dugout_d1_draft.workshop.yard_plants==props and not FileAccess.file_exists(Store.INSTALLED_PATH),"unbound placement preserves live rows"):return false
+	app.queue_free();await get_tree().process_frame
+	return true

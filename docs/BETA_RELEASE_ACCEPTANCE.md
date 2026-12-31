@@ -107,7 +107,9 @@ proof and its actual current two-season integration above.
   These are controlled menu/field checks, not genuine earned installed
   purchase/reopen. A later controlled candidate also wires the ordered
   Expanded/Club/Mogul property stages and native pond/rock-garden gates;
-  this remains pending genuine earned owner acceptance. The full 112-item
+  this remains pending genuine earned owner acceptance. Six live ground
+  obstacles now have controlled native contact, route, and settlement
+  tests plus compact quote, purchase and placement controls. The full 112-item
   authored register and Studio cost browser do not establish all-family
   placement/purchase in the installed Career. Those additional native
   layout, purchase and carry integrations remain in scope, not stripped
@@ -726,3 +728,15 @@ ZIP 65,428,774 bytes SHA256
 `f4f2424d7353c968991f70113b425acc9f62439ba3f4ac84f8faae00d9462b7c`.
 No transfer, no production notarization, no physical owner play or
 genuine later-Career Workshop purchase. Delivered app unchanged.
+
+## December 31 property package verification
+
+Native Intel 52931597927 (job 163875559333, exact `6764513`) passed
+universal core/bridge, full-pack audit, 8-file local ad-hoc QA ZIP
+extraction and actual LaunchServices owner boot with the higher
+Doubleheader feature. PCK SHA256
+`d5df0f9bd1d88f8b485d8fe143cc6153908489f761028049c12bc61396af2b1d`,
+ZIP 65,430,836 bytes SHA256
+`f8c1a5f1882c8573ecdf09fc7815478c4269a019fbd69f6708cfe005462b4733`.
+No transfer, notarization, physical owner play or genuine later-Career
+land purchase. Delivered app unchanged.
