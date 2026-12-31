@@ -38,6 +38,9 @@ func _ready() -> void:
 		UI._navigate(app, true, app.visit)
 		app.action.call()
 		check(app.visits == before + 1, route + " confirmation navigates once")
+	var stock: Dictionary = {"copy-a":{"item":"ST-080"},"copy-b":{"item":"ST-080"},"copy-c":{"item":"ST-001"}}
+	check(UI._copy_caption(stock,"copy-a",true).ends_with("#1") and UI._copy_caption(stock,"copy-b",true).ends_with("#2"), "player captions distinguish identical owned copies")
+	check(not UI._copy_caption(stock,"copy-c",true).contains("copy-c") and UI._copy_caption(stock,"copy-c",false).ends_with("copy-c"), "player caption hides raw ID only in compact mode")
 	app.free()
 	print("SHARED_STADIUM_NAVIGATION checks=%d failures=%d physical_games=0" % [checks, failures])
 	get_tree().quit(0 if failures == 0 else 1)

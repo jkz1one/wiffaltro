@@ -38,3 +38,38 @@ No stadium, replay, fixture, physics, gameplay catalog, broad source pin or
 runtime verification rule is changed. This is not a blanket pin refresh; an
 unreviewed changed or missing resource must still fail. Native Mac package
 acceptance is separate and must be rerun for the new revision.
+
+## December 31: full Dynasty stadium editor
+
+Mac UI run 52958620978 stopped at the reviewed source gate, before
+rendering. An independent Godot scan of all 1,246 merged source pins on the
+assembled forward project (with its original config) identified exactly
+four changed presentation files; the other 1,242 were byte-identical.
+
+| Resource | Previously reviewed SHA-256 | Reviewed successor SHA-256 |
+| --- | --- | --- |
+| shared_stadium_pool_ui.gd | 519674780f424f9deccf23c328c002fa7e223862996e2f3515411b8841a940c5 | 39392fb0f9e43eebb94e10ad9f21d12d6755621b0d758c682b9cadf5ce8df6aa |
+| shared_stadium_workshop_ui.gd | db47d6d010b97d445d71799e0de985a5b9d8122b8ef10215ecefded3ad6d17e3 | 23bdf08d7fda56263d3cba4de45643ee8073a7100e2364f3cf82441a5526c64a |
+| stadium_advanced_wall_ui.gd | 60409e727cace2d19aea9c79df8fb36e9c72e313a1982b8bf61aba89c89f77cf | 050963615cf9208f9ec70e120db03ffca2384d26624e09a720f2d8baa085acc0 |
+| stadium_career_access.gd | df32a1db8706b9981b1afac37993ed6b57b843be322dc8216360ce33ec8f2cd8 | bc843155637101cd7a60bf13b77f1fe0ae24bec600ed6ffbee30863d5deb1f23 |
+
+All four paths are under src/presentation/stadium. Review: the compact
+Dynasty entry uses checked installed App context instead of a fictitious
+live season. Native catalog, wall and pool panels preserve the native
+proposal and validation functions, with one explicit Apply for the
+selected future layout. Unbound context, purchases and Apply refuse;
+the controlled detached purchased chair and advanced wall preview render
+without an installed save. Compact captions use item names and numbered
+copies, true milestone requirements, and plain language; legacy shared
+discard wording remains unchanged (19 navigation checks passed).
+Native visible full-editor captions are additionally checked by the
+targeted Mac navigation probe.
+
+Only these four literal pins and the forward inventory digest change:
+27c83ad5f49a90ffb8c987f307c57f90e20a69b4051bfa400c6aec3a5df07954 ->
+b90c426e3c658459dedc642198aacadb61fd3614c666a6af50893ca806775291.
+The unchanged package source audit passed all 1,246 pins with the
+new sorted digest independently recomputed. The baseline profile,
+broad Pool Party pin, gameplay rules and source gate are unchanged.
+This is an exact pin review, not a general refresh or a Mac package
+pass; fresh native package and visual checks are required.

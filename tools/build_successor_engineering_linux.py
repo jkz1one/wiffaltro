@@ -24,8 +24,9 @@ TEMPLATE_ARCHIVE_SHA = 'da606b61c10157844f8300172df374472665f95015495cb1a7cd132c
 PROFILE_SHA = 'c519442994b2ec1f2defc18dac5534b5c74b1823493efc104fb6eda39e3199fe'
 # The forward profile includes the exact four-pole eligibility change in 2ad4ee3a.
 # Also includes the explicitly reviewed two presentation-only changes documented
-# in docs/WIFFALTRO_UI_SOURCE_PIN_REVIEW.md. All other exact pins remain unchanged.
-FORWARD_PROFILE_SHA = '27c83ad5f49a90ffb8c987f307c57f90e20a69b4051bfa400c6aec3a5df07954'
+# in docs/WIFFALTRO_UI_SOURCE_PIN_REVIEW.md, and the four reviewed stadium editor UI files.
+# All other exact pins remain unchanged.
+FORWARD_PROFILE_SHA = 'b90c426e3c658459dedc642198aacadb61fd3614c666a6af50893ca806775291'
 PINNED_CONFIG_SHA = '9650ccc2ce6957eda9f088663597bd754098dc05d42d0a00c9fa25c7085e35fd'
 TEMPLATE = 'templates/linux_release.x86_64'
 LINUX_RELEASE_SHA = '2c78919325d7f29fa7607287c7c1eeac367ea4c94e7b8b6f5f4c6b20492f73d0'

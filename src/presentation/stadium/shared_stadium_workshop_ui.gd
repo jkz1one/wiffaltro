@@ -74,13 +74,13 @@ static func _show_context(app: Node, context: Dictionary, draft: Dictionary, rev
 			var item: String = copies[copy].item
 			if item == "ST-112" or not StadiumOutfieldPlazaItemsUI.placement(draft, copy).is_empty():
 				var card: VBoxContainer = SeasonPlayerCard.panel(menu._body)
-				menu._label(card, StadiumFieldLabels.item_name(item) + " • " + copy, 18)
+				menu._label(card, _copy_caption(copies, copy, compact), 18)
 				StadiumOutfieldPlazaItemsUI.card(menu, card, draft, copy, revision,
 					editable and not stale, paid, _preview.bind(app, menu._body))
 				continue
 			if item == StadiumMasteryBannerItems.ITEM or item == "ST-005" or StadiumMountedDisplayItems.ITEMS.has(item) or StadiumStringLightItems.ITEMS.has(item):
 				var card: VBoxContainer = SeasonPlayerCard.panel(menu._body)
-				menu._label(card, StadiumFieldLabels.item_name(item) + " • " + copy, 18)
+				menu._label(card, _copy_caption(copies, copy, compact), 18)
 				if item == StadiumMasteryBannerItems.ITEM:
 					StadiumMasteryBannerItemsUI.card(menu, card, draft, copy, revision, editable and not stale, paid, _preview.bind(app, menu._body))
 				elif item == "ST-005":
@@ -91,12 +91,12 @@ static func _show_context(app: Node, context: Dictionary, draft: Dictionary, rev
 					StadiumStringLightItemsUI.card(menu, card, draft, copy, revision, editable and not stale, paid, _preview.bind(app, menu._body))
 			elif StadiumSmallYardSceneryItems.ITEMS.has(item):
 				var card: VBoxContainer = SeasonPlayerCard.panel(menu._body)
-				menu._label(card, StadiumFieldLabels.item_name(item) + " • " + copy, 18)
+				menu._label(card, _copy_caption(copies, copy, compact), 18)
 				StadiumSmallYardSceneryItemsUI.card(menu, card, draft, copy, item, revision,
 					editable and not stale, paid, _preview.bind(app, menu._body))
 			elif item == "ST-043" or StadiumGroundPropsItems.PRICES.has(item) or StadiumFloodlightOwnedItems.PRICES.has(item) or StadiumLandscapeOwnedItems.PRICES.has(item) or StadiumLiveFurnishingItems.PRICES.has(item):
 				var card: VBoxContainer = SeasonPlayerCard.panel(menu._body)
-				menu._label(card, StadiumFieldLabels.item_name(item) + " • " + copy, 18)
+				menu._label(card, _copy_caption(copies, copy, compact), 18)
 				if item == "ST-043":
 					StadiumClubItemsUI.flag_card(menu, card, draft, copy, revision, editable and not stale, paid, _preview.bind(app, menu._body))
 				elif StadiumGroundPropsItems.PRICES.has(item):
@@ -109,17 +109,17 @@ static func _show_context(app: Node, context: Dictionary, draft: Dictionary, rev
 					StadiumLiveFurnishingItemsUI.card(menu, card, draft, copy, item, revision, editable and not stale, paid, _preview.bind(app, menu._body))
 			elif StadiumPurchases.SEATING.has(item):
 				var card: VBoxContainer = SeasonPlayerCard.panel(menu._body)
-				menu._label(card, StadiumFieldLabels.item_name(item) + " • " + copy, 18)
+				menu._label(card, _copy_caption(copies, copy, compact), 18)
 				StadiumSeatingEditorUI.card(menu, card, draft, copy, item, revision,
 					editable and not stale, view.land, _preview.bind(app, menu._body))
 			elif StadiumPurchases.DISPLAYS.has(item):
 				var card: VBoxContainer = SeasonPlayerCard.panel(menu._body)
-				menu._label(card, StadiumFieldLabels.item_name(item) + " • " + copy, 18)
+				menu._label(card, _copy_caption(copies, copy, compact), 18)
 				StadiumClubItemsUI.card(menu, card, draft, copy, item, revision,
 					editable and not stale, _preview.bind(app, menu._body))
 			elif StadiumPurchases.BLEACHERS.has(item) or item in ["ST-026", "ST-025", "ST-037"]:
 				var card: VBoxContainer = SeasonPlayerCard.panel(menu._body)
-				menu._label(card, StadiumFieldLabels.item_name(item) + " • " + copy, 18)
+				menu._label(card, _copy_caption(copies, copy, compact), 18)
 				var return_preview: Callable = _preview.bind(app, menu._body)
 				if StadiumPurchases.BLEACHERS.has(item):
 					StadiumBleacherItemsUI.card(menu, card, draft, copy, item, revision,
@@ -132,12 +132,12 @@ static func _show_context(app: Node, context: Dictionary, draft: Dictionary, rev
 					StadiumLightItemsUI.card(menu, card, draft, copy, revision, editable and not stale, return_preview)
 			elif _structure_card(item).is_valid():
 				var card: VBoxContainer = SeasonPlayerCard.panel(menu._body)
-				menu._label(card, StadiumFieldLabels.item_name(item) + " • " + copy, 18)
+				menu._label(card, _copy_caption(copies, copy, compact), 18)
 				_structure_card(item).call(menu, card, draft, copy, item, revision,
 					editable and not stale, paid, _preview.bind(app, menu._body))
 			elif _assembly_card(item).is_valid():
 				var card: VBoxContainer = SeasonPlayerCard.panel(menu._body)
-				menu._label(card, StadiumFieldLabels.item_name(item) + " • " + copy, 18)
+				menu._label(card, _copy_caption(copies, copy, compact), 18)
 				_assembly_card(item).call(menu, card, draft, copy, revision,
 					editable and not stale, paid, _preview.bind(app, menu._body))
 		if StadiumMoldedSeatItems.has_pad(draft) or copies.values().any(func(row: Dictionary) -> bool: return row.item == "ST-051"):
@@ -215,8 +215,20 @@ static func _show_context(app: Node, context: Dictionary, draft: Dictionary, rev
 	_guard_controls(app)
 
 
+static func _copy_caption(copies: Dictionary, copy: String, compact: bool) -> String:
+	var item: String = copies[copy].item
+	var name_value: String = StadiumFieldLabels.item_name(item)
+	if not compact:
+		return name_value + " • " + copy
+	var matching: Array = copies.keys().filter(func(id: String) -> bool: return copies[id].item == item)
+	matching.sort()
+	return name_value if matching.size() == 1 else "%s #%d" % [name_value, matching.find(copy) + 1]
+
+
 static func _slot(menu: SeasonMenu, app: Node, draft: Dictionary, revision: int, paid: ClubAssetLedger, site: String, enabled: bool) -> void:
-	menu._label(menu._body, site, 18)
+	var compact: bool = Access.compact(app)
+	var place: String = {"RECEIVER-PRIMARY":"Backstop", "O-L1":"Near left field", "O-L2":"Deep left field", "O-R1":"Near right field", "O-R2":"Deep right field"}.get(site, site)
+	menu._label(menu._body, place if compact else site, 18)
 	var choices: Array[String] = [""]
 	var current: String = draft.receiver if site == "RECEIVER-PRIMARY" else ""
 	for row: Dictionary in draft.obstacles:
@@ -231,7 +243,7 @@ static func _slot(menu: SeasonMenu, app: Node, draft: Dictionary, revision: int,
 		if (site == "RECEIVER-PRIMARY" and copies[id].item == "ST-079") \
 			or (site != "RECEIVER-PRIMARY" and copies[id].item in ["ST-001", "ST-003"]):
 			choices.append(id)
-			select.add_item("%s • %s" % [StadiumFieldLabels.item_name(copies[id].item), id])
+			select.add_item(_copy_caption(copies, id, compact))
 	select.select(maxi(0, choices.find(current)))
 	select.disabled = not enabled
 	select.set_meta("shared_stadium_site", site)
@@ -318,7 +330,7 @@ static func _bought(result: Dictionary, app: Node) -> void:
 
 static func _navigate(app: Node, changed: bool, destination: Callable) -> void:
 	if changed:
-		app._confirm("Discard your unsaved park changes?", _route_action(app, destination))
+		app._confirm("Discard unsaved park changes?" if Access.compact(app) else "Discard unsaved shared stadium preview edits?", _route_action(app, destination))
 	else:
 		destination.call()
 
@@ -346,10 +358,13 @@ static func show_catalog(app: Node, item: String = "ST-080") -> void:
 		var entry: Dictionary = StadiumCatalog.item(item)
 		var requirements: Dictionary = entry.get("requires", {})
 		if not requirements.is_empty():
-			SeasonPages.wrapped(menu._body, "Unlocks after %d completed seasons and %d regular-season wins." % [int(requirements.get("seasons", 0)), int(requirements.get("wins", 0))])
-			for metric: String in ["hits", "home_runs", "strikeouts"]:
+			var goals: Array[String] = []
+			if int(requirements.get("seasons", 0)) > 0: goals.append("%d completed seasons" % int(requirements.seasons))
+			if int(requirements.get("wins", 0)) > 0: goals.append("%d regular-season wins" % int(requirements.wins))
+			if not goals.is_empty(): SeasonPages.wrapped(menu._body, "Unlocks after " + " and ".join(goals) + ".")
+			for metric: String in ["hits", "homers", "strikeouts"]:
 				if int(requirements.get(metric, 0)) > 0:
-					SeasonPages.wrapped(menu._body, "%d career %s required." % [int(requirements[metric]), metric.replace("_", " ")])
+					SeasonPages.wrapped(menu._body, "%d career %s required." % [int(requirements[metric]), "home runs" if metric == "homers" else metric])
 	var quote: Dictionary = Access.copy_quote(app, item)
 	if quote.ok:
 		menu._label(menu._body, ("TOTAL • %d CLUB CREDITS" if compact else "ONE COPY • %d CB TOTAL") % quote.cost, 24)
@@ -400,7 +415,7 @@ static func show_upgrades(app: Node, selection: int = 0, quantity: int = 1) -> v
 	choice.select(selection)
 	choice.item_selected.connect(_upgrade_select.bind(app))
 	menu._body.add_child(choice)
-	if selected.op in ["stadium_buy", "stadium_wall_piece", "stadium_scoreboard"] :
+	if selected.op in ["stadium_buy", "stadium_wall_piece", "stadium_scoreboard"]:
 		var count: SpinBox = SpinBox.new()
 		count.min_value = 1
 		count.max_value = 32 if compact else 64
