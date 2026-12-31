@@ -976,3 +976,11 @@ stat-bearing receipt admission are still separate pending work.
   dispatcher connected. Controlled v3 and complete14 native fixtures
   passed, including duplicate/missing-receipt refusals. No installed
   advanced purchase writer or player-facing editor enabled yet.
+
+- Advanced compact editor transaction bridge: exact bound source,
+  detached native ledger and selected layout, native/legacy quote
+  dispatch, exact quote confirmation and single-field compare-and-
+  replace write for order or applied layout. Controlled native quote
+  equality and unbound context/quote/buy/apply refusal passed.
+  Player-facing editor wiring and real installed purchase/reopen
+  remain distinct.

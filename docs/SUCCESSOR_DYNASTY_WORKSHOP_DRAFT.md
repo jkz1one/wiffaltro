@@ -592,3 +592,18 @@ native played-field integrity dispatcher rather than the old
 chair-only check. Controlled native v3 and complete14 mounted field,
 receipt/source shape, cold and old-reader refusal checks passed.
 Actual installed writer and editor admission remain separate.
+
+### Guarded advanced compact transaction bridge
+The closed installed Career now has an explicit advanced-editor
+context: a detached paid native ledger, exact selected layout and
+current revision. Native and legacy quote requests go through the
+same qualified compact owner and exact source. The purchase writer
+re-derives the quote, replaces only its current paid-order list,
+checks the unchanged source again and uses the existing compare-and-
+replace save. Native layout Apply similarly replaces only the exact
+selected v11 placement with its complete paid prefix. Advanced land
+is intentionally stored until a compatible future layout is applied;
+legacy land retains the existing atomic carry. Old compact placement
+cannot silently overwrite an advanced order. The controlled native
+quote dispatcher and actual unbound context/quote/buy/apply guards
+passed; no actual installed Career write or editor exposure yet.

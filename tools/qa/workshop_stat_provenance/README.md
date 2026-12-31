@@ -134,3 +134,11 @@ the existing v10 stat menu probe checks old structural routing.
 The installed Store binds the exact v11 predecessor and native
 played-field check, but these controlled tests do not create an
 installed player Career.
+
+The --native-writer-guard mode exercises the actual Store context,
+quote, buy and Apply entry points with an unbound synthetic app.
+All refuse, preserve its revision and leave no installed save.
+--native-gate now also verifies Store's exact native manual-board
+and legacy land quote dispatch against the existing native reducer.
+The actual installed transaction writer is connected but has not
+been tested with an earned closed Career or exposed to a menu yet.

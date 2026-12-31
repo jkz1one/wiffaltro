@@ -24652,6 +24652,126 @@ static func installed_workshop_stat_quotes(app:Variant,expected:PackedByteArray)
 	return {"offers":offers}
 
 
+# Compact advanced editor: the existing native UI gets a detached
+# paid ledger and the current selected field. It never owns a live season
+# or calls ordinary/shared save paths.
+static func _advanced_workshop_ready(app:Variant,expected:PackedByteArray,busy:bool=false)->bool:
+	return DYNASTY_WORKSHOP_YARD_ENABLED and not saving and _ticket==null and _installed_dugout_d1_entry_app(app) \
+		and app.season==null and app.saved_bytes==expected and not expected.is_empty() and app._busy==busy \
+		and app.retained==null and app._lifecycle_action.is_empty() and not app.installed_dugout_d1_reading() \
+		and app.menu!=null and app.menu.visible and app.menu.page in ["home","shared_stadium","shared_stadium_catalog","shared_stadium_upgrades","shared_stadium_pool"] \
+		and app.installed_dugout_d1_draft.get("dynasty_closed",false)
+
+
+static func _advanced_workshop_data(source:Dictionary)->Dictionary:
+	if source.is_empty():return {}
+	var first:SeasonState=_installed_dugout_d1_bound.get("dynasty")
+	var current:SeasonState=_installed_dugout_d1_bound.get("dynasty_third")
+	if first==null or current==null:return {}
+	var wire:Dictionary=source.dynasty_third
+	var base:Dictionary=wire.get("workshop_applied",source.dynasty_inherited_application)
+	if base.is_empty():return {}
+	var owner:=_earned_dynasty_workshop_owner(wire.close,int(first.career.start_basis.genesis.genesis.seed),current)
+	if owner==null:return {}
+	owner.workshop_applied=base
+	owner.workshop_chair_purchase=wire.get("workshop_chair",source.dynasty_inherited_chair)
+	var extra:Dictionary=wire.get("workshop_extra",source.dynasty_inherited_extra)
+	var sign:Dictionary=wire.get("workshop_sign",source.dynasty_inherited_sign)
+	var flag:Dictionary=wire.get("workshop_stored_copy",source.dynasty_inherited_stored)
+	var legacy:Dictionary=wire.get("workshop_flag_site",source.dynasty_inherited_flag_site)
+	var orders:Array=source.dynasty_inherited_yard_orders+wire.get("workshop_yard_orders",[])
+	var placement:Dictionary=wire.get("workshop_yard_placement",source.dynasty_inherited_yard_placement)
+	var stats:=_earned_dynasty_required_workshop_stats(source,true)
+	if stats.is_empty():return {}
+	var selected:=_earned_dynasty_workshop_yard_application(wire.close,int(first.career.start_basis.genesis.genesis.seed),current,owner.workshop_chair_purchase,extra,sign,flag,base,legacy,orders,placement,stats)
+	if not StadiumLayoutSnapshot.valid(selected.get("snapshot",{})):return {}
+	var ledger:ClubAssetLedger
+	if orders.is_empty():
+		ledger=Owner.WorkshopPurchase._stored_catalog_base(owner,extra,sign,owner.ordinal).get("ledger") if flag.is_empty() else Owner.WorkshopPurchase.stored_copy_ledger(owner,extra,sign,flag)
+	else:ledger=Owner.WorkshopPurchase.park_order_ledger(owner,extra,sign,flag,orders,stats)
+	if ledger==null:return {}
+	return {"owner":owner,"extra":extra,"sign":sign,"flag":flag,"legacy":legacy,"base":base,"orders":orders,"placement":placement,"stats":stats,"ledger":ledger,"layout":selected.snapshot.layout.duplicate(true),"current":current}
+
+
+static func installed_advanced_workshop_context(app:Variant,expected:PackedByteArray)->Dictionary:
+	if not _advanced_workshop_ready(app,expected):return {}
+	var data:=_advanced_workshop_data(_earned_dynasty_later_source(app))
+	if data.is_empty() or not _advanced_workshop_ready(app,expected):return {}
+	return {"ledger":data.ledger,"layout":data.layout,"revision":data.ledger.revision(),"editable":true,"has_advanced_order":data.orders.any(func(row:Dictionary)->bool:return Codec.whole(row.get("version"),9,9))}
+
+
+# Legacy compact copies and land still use their established receipts.
+# Every other operation uses the already qualified native v9 envelope.
+static func _advanced_workshop_quote_data(data:Dictionary,operation:String,item:String,quantity:int)->Dictionary:
+	if data.is_empty():return {}
+	if operation=="stadium_land" and quantity==1:
+		return Owner.WorkshopPurchase.park_quote(data.owner,data.extra,data.sign,data.flag,data.orders,"LAND:"+item,data.stats)
+	if operation=="stadium_buy" and quantity==1 and Owner.WorkshopPurchase._lighting_item(item,true,true,true,true,true,true):
+		return Owner.WorkshopPurchase.park_quote(data.owner,data.extra,data.sign,data.flag,data.orders,item,data.stats)
+	return Owner.WorkshopPurchase.native_quote(data.owner,data.extra,data.sign,data.flag,data.orders,operation,item,quantity,data.stats)
+
+
+static func installed_advanced_workshop_quote(app:Variant,expected:PackedByteArray,operation:String,item:String,quantity:int=1)->Dictionary:
+	if not _advanced_workshop_ready(app,expected):return {}
+	var data:=_advanced_workshop_data(_earned_dynasty_later_source(app))
+	var quote:=_advanced_workshop_quote_data(data,operation,item,quantity)
+	if quote.is_empty() or not _advanced_workshop_ready(app,expected):return {}
+	return quote
+
+
+# Atomic replacement of exactly one current compact journal field. No
+# existing selected field changes as a side effect of a stored purchase.
+static func _advanced_workshop_write(app:Variant,source:Dictionary,expected:PackedByteArray,field:String,replacement:Variant)->Dictionary:
+	if not _advanced_workshop_ready(app,expected,true) or field not in ["workshop_yard_orders","workshop_yard_placement"]:return {}
+	var prior:Dictionary=_installed_dugout_d1_bound.duplicate()
+	var value:=_earned_dynasty_compact_head(Owner._bytes_value(expected))
+	if value.is_empty():return {}
+	var wire:=_earned_dynasty_compact_wire(value)
+	if not Codec.same(wire,source.dynasty_third):return {}
+	wire[field]=replacement
+	var staged:=_native_materialize(value)
+	if staged.is_empty() or _earned_dynasty_compact_head(staged.value).is_empty():return {}
+	var unchanged:=_earned_dynasty_compact_wire(staged.value).duplicate()
+	if not Codec.same(unchanged.get(field),replacement):return {}
+	unchanged.erase(field)
+	var before:Dictionary=source.dynasty_third.duplicate();before.erase(field)
+	if not Codec.same(unchanged,before):return {}
+	var again:=_earned_dynasty_later_source(app)
+	if again.is_empty() or again.pages!=source.pages or again.pin!=source.pin or not Codec.same(again.dynasty_compact_history,source.dynasty_compact_history) or not Codec.same(again.dynasty_inherited_yard_orders,source.dynasty_inherited_yard_orders) or not Codec.same(again.dynasty_inherited_yard_placement,source.dynasty_inherited_yard_placement):return {}
+	saving=true
+	var saved:bool=_write_exact_bytes(staged.bytes,expected)
+	saving=false
+	return _bind_installed_earned_dynasty_third(staged.bytes,prior,prior.dynasty_third) if saved else {}
+
+
+static func buy_installed_advanced_workshop(app:Variant,expected:PackedByteArray,operation:String,item:String,quantity:int,confirmed:Dictionary)->Dictionary:
+	if not _advanced_workshop_ready(app,expected,true) or confirmed.is_empty():return {}
+	var source:=_earned_dynasty_later_source(app)
+	var data:=_advanced_workshop_data(source)
+	var quote:=_advanced_workshop_quote_data(data,operation,item,quantity)
+	if quote.is_empty() or not Codec.same(quote,confirmed):return {}
+	# Until advanced orders exist, keep the original atomic land carry.
+	# Advanced land is a paid inventory upgrade; the chosen future field
+	# remains frozen until the editor explicitly applies a compatible layout.
+	if operation=="stadium_land" and not data.orders.any(func(row:Dictionary)->bool:return Codec.whole(row.get("version"),9,9)):
+		return buy_installed_earned_dynasty_yard_pole(app,confirmed)
+	var orders:Array=source.dynasty_third.get("workshop_yard_orders",[]).duplicate(true)
+	orders.append(quote)
+	return _advanced_workshop_write(app,source,expected,"workshop_yard_orders",orders)
+
+
+static func apply_installed_advanced_workshop(app:Variant,expected:PackedByteArray,layout:Dictionary,revision:int)->Dictionary:
+	if not _advanced_workshop_ready(app,expected,true):return {}
+	var source:=_earned_dynasty_later_source(app)
+	var data:=_advanced_workshop_data(source)
+	if data.is_empty() or data.ledger.revision()!=revision:return {}
+	var record:=Owner.WorkshopApply.native_placement(data.owner,data.extra,data.sign,data.flag,data.legacy,data.base,data.orders,layout,data.stats)
+	if record.is_empty():return {}
+	var placement:Dictionary={"count":data.orders.size(),"placement":record}
+	if Codec.same(placement,data.placement):return {}
+	return _advanced_workshop_write(app,source,expected,"workshop_yard_placement",placement)
+
+
 static func _yard_property_tier(orders: Array)->String:
 	var tier: String="backyard"
 	for order: Dictionary in orders:
@@ -24774,7 +24894,7 @@ static func place_installed_earned_dynasty_yard(app: Variant,rows: Array,modern_
 		legacy=Owner.WorkshopApply.stored_flag_placement(carrier,extra,sign,flag,carrier.workshop_applied,legacy_site)
 		if legacy.is_empty(): return {}
 	var orders: Array=source.dynasty_inherited_yard_orders+original.get("workshop_yard_orders",[])
-	if orders.is_empty(): return {}
+	if orders.is_empty() or orders.any(func(row:Dictionary)->bool:return Codec.whole(row.get("version"),9,9)): return {}
 	var before: Dictionary=original.get("workshop_yard_placement",source.dynasty_inherited_yard_placement)
 	var old_spans: Array=before.get("placement",{}).get("string_lights",[])
 	if spans==null: spans=old_spans
