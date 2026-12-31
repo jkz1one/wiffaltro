@@ -45,3 +45,14 @@ Local actual navigation, review/Cancel, preview and fixed-property
 checks passed. Native Intel now requires ten rendered frame hashes
 including the two unclipped stat-gate frames; the workflow remains
 a controlled unbound UI proof, not an installed purchase.
+
+Full native editor qualification extends the existing navigation probe:
+the closed applied menu exposes the guarded entry; an unbound real app
+refuses to open it. A separate 16-Close synthetic ledger buys one native
+spectator seat for 190 Club Credits and renders it through the full
+editor, with Catalog, Field Upgrades, an advanced-wall selector and a
+single Apply control. No installed save is authorized by the detached
+renderer. The Linux isolated navigation probe passed. The Intel Mac
+workflow requires two additional native full-editor frames (1280×720
+and 700×400) and actual nonblank park textures; no exported image or
+player save is produced. Mac run result remains pending until observed.
