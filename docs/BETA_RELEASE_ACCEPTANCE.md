@@ -284,6 +284,18 @@ size. Original scorebox colors and typography were preserved; typed Shop
 category labels and detached quote/cancel were verified. No paid round,
 artifact upload, subjective visual approval or final beta claim.
 
+Stock Mac QA qualification for this revised UI also passed at source
+`93d02fb` (native Intel run 52904344665, job 163786436168). The exact
+universal runtime and native bridge, full PCK audit, eight-file ad-hoc
+signed archive, extracted real Career-owner LaunchServices boot and
+higher Doubleheader feature checks all passed. PCK SHA-256
+`147184765050e1854a3aa0af20f7f149814ae6f2f37504b895519b9dbdb0eeb4`;
+ZIP 65,411,487 bytes, SHA-256
+`e985c23f8a1368d3923077b600335f1fee808480404ce0f429b14f27c5918f47`.
+This exact archive was discarded after native QA, without an artifact
+or transfer. No replacement of the previously delivered build, no new
+paid game, no subjective design approval or retail notarization claim.
+
 ### Parallel owner-facing Studio foundation
 
 The separate Studio workbench wraps the existing Godot runtime rather than
