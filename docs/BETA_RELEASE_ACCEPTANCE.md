@@ -405,6 +405,50 @@ These two controlled checks are not a native render or earned
 Scramble title proof. This incremental source follows, rather than
 changes, the separately approved game/screenshots delivery revision.
 
+### Player-readable copy and three-slot logo (owner review, Dec 31)
+
+The owner reviewed the exact native screenshots and asked to keep the
+original three visible ball holes, only bending them slightly, and to use
+plain video-game explanations throughout. The mark now retains the
+original three positions, rounded ends, width, ball angle and silhouette
+with a subtle curve; the approved field outline is unchanged. The
+storefront now separates the item name/price from its effect, makes the
+technical tuning language player-readable across 68 actual equipment,
+sponsor, tactical-supply and ability identities, and keeps the original
+catalog, costs, eligibility, balance and transaction rules unchanged.
+The original detailed tuning strings remain available in the source
+catalog and Studio. Copy is presentation only; quote and eligibility
+authority are not replaced. The hover preview stays within the scrolling
+product region and avoids fixed footer controls.
+
+Controlled Forward Shop test passed all 68 catalog identities, exact
+unchanged gameplay fingerprint, actual normal/compact browse, separate
+title and readable effect, 310×101 normal preview (previously 310×261),
+compact preview inside browse viewport, detail focus restored, fixed
+668×352 purchase review, zero spending during browsing and zero installed
+writes. The separate Scramble regression also passed its original fixed
+reveal, read-only details and zero-extra-Cash recipient review with
+zero failures or saves. Native 20-frame checks now include actual
+detached Scramble fixed-reveal, hover, detail and recipient views;
+this is not a paid or earned native Scramble Career. Native visual
+proof and broader player-facing menu, league, Workshop, progression
+and gameplay copy audit remain open. A readable description must never
+conceal a real cost, restriction, tradeoff or unavailable feature.
+
+Delivery record: the previously qualified 98d2e4e revision was privately
+delivered with its five actual home/Shop screenshots. Native game
+run 52915516849 passed the exact signed eight-file archive and extracted
+owner launch; 65,415,314-byte ZIP SHA-256
+`cf138c1beb4cc8e7618adfb053dd2eb4ec875498f957207577249842cc0c8531`.
+Screenshot run 52915516838 passed the 15-frame UI check and the exact
+five PNG archive, 272,779 bytes SHA-256
+`db29e959c2c64c3494a7de16bc687e2ecdb8095b07505f555bbdb7aeedaa7044`.
+Only encrypted artifacts were held on the public runner; private
+copies and exact hashes were independently verified, the one-time
+key removed, and the completed transfer workflow restored to QA-only.
+The subsequent three-hole and plain-language changes are not included
+in that already-delivered app.
+
 ### Parallel owner-facing Studio foundation
 
 The separate Studio workbench wraps the existing Godot runtime rather than

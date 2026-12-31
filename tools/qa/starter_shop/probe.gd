@@ -77,6 +77,20 @@ func exercise() -> void:
 		need(false,"controlled synthetic shop funding: "+build.last_error);app.free();get_tree().quit(1);return
 	app.season.build=build
 	print("STARTER_SHOP_SYNTHETIC_WALLET ",build.cash())
+	# Player copy covers the full current gear/sponsor/supply/ability
+	# storefront catalogs, but does not alter exact signed source effects.
+	var copy_ids:Dictionary={}
+	var ownership:Dictionary=SeasonSponsorCatalog.ownership_catalog()
+	for id:String in ownership:
+		var kind:String=ownership[id].get("kind","")
+		if kind in ["gear","sponsor"]:copy_ids[id]=true
+	for id:String in SeasonTacticalCatalog.catalog():copy_ids[id]=true
+	for id:String in SeasonAbilities.ITEMS:copy_ids[id]=true
+	for id:String in copy_ids:
+		need(not SuccessorShop.player_effect_copy(id).is_empty(),"plain effect for "+id)
+	need(copy_ids.size()==SuccessorShop.PLAYER_EFFECT_COPY.size(),"every mapped item matches a real catalog identity")
+	need(SeasonGearCatalog.item("A02").effect.contains("Smooth entry") and SuccessorShop.player_effect_copy("A02").contains("Power hits are 8% slower"),"raw tuning stays authored while player copy retains tradeoff")
+	print("SHOP_COPY_COVERAGE ",copy_ids.size()," catalog identities")
 	var window:=SuccessorShop.new();window.app=app
 	app.menu=SeasonMenu.new();add_child(app.menu);app.menu.add_child(window)
 	window.popup_centered();await _frames()
@@ -114,16 +128,24 @@ func exercise() -> void:
 		await _frames();await _frames()
 		print("SHOP_PREVIEW_LAYOUT source=",window._shop_preview_source==info," visible=",window._shop_preview.visible," alpha=",window._shop_preview.modulate.a," popup=",window._shop_preview.get_global_rect()," target=",info.get_global_rect()," scroll=",window._scroll.get_global_rect())
 		need(window._shop_preview.visible and window._shop_preview.modulate.a>0.9 and window._shop_preview_source==info and window._shop_preview_icon.texture!=null,"focus and hover reveal product preview")
-		need(Rect2(Vector2.ZERO,Vector2(window.size)).encloses(window._shop_preview.get_global_rect()),"preview remains inside shop")
+		need(window._scroll.get_global_rect().encloses(window._shop_preview.get_global_rect()),"preview stays inside offer viewport, not fixed controls")
+		need(not window._shop_preview_title.text.contains("\n") and not window._shop_preview_title.text.contains("Smooth entry"),"plain title separated from product effect")
 		need(build.to_data()==browse_before and window._pending.is_empty(),"hover never creates a quote or spends")
 		info.pressed.emit();await _frames()
 		need(window._shop_detail.visible and window._shop_shade.visible and not window._shop_preview.visible and window._shop_detail_icon.texture!=null,"read-only lightbox and backdrop")
 		need(not window._shop_detail_title.text.is_empty() and not window._shop_detail_text.text.is_empty() and window._pending.is_empty() and build.to_data()==browse_before,"lightbox uses real offer without quote or purchase")
+		need(not window._shop_detail_title.text.contains("\n") and not window._shop_detail_text.text.contains("Smooth entry"),"detail title and plain copy omit developer wording")
 		window._shop_detail.hide();await _frames()
 		need(not window._shop_shade.visible and window.gui_get_focus_owner()==info and build.to_data()==browse_before,"detail dismiss restores focus without changing wallet")
 		window._hide_shop_preview()
 	window.size=Vector2i(700,400);await _frames()
 	need(grid!=null and grid.columns==1 and grid.get_global_rect().end.x<=window.size.x,"compact offers no overflow")
+	if info!=null:
+		window._scroll.ensure_control_visible(info);await _frames()
+		info.grab_focus();info.mouse_entered.emit();await _frames();await _frames()
+		need(window._shop_preview.visible and window._scroll.get_global_rect().encloses(window._shop_preview.get_global_rect()),"compact popup stays above fixed footer")
+		need(not window._shop_preview.get_global_rect().intersects(window._back.get_global_rect()) and build.to_data()==browse_before,"compact popup does not cover back or spend")
+		window._hide_shop_preview()
 	var snapshot:=build.to_data()
 	var pack:=_button(window._body,"Open fixed development pack")
 	if pack==null: need(false,"actual legal pack quote");window.queue_free();await _frames();app.free();get_tree().quit(1);return
