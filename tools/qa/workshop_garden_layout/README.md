@@ -15,6 +15,8 @@ do not offer them on the compact backyard. No Night eligibility, native
 owner entitlement, installed purchase or installed rollover is claimed.
 
 A separately isolated run of the existing span writer/menu probe passed
-unchanged (including old v1/v2 placement and wire format). The new v3
-purchase and v4 compact placement helpers are detached; existing installed
-writer/reader continue to refuse garden orders until integrated.
+unchanged (including old v1/v2 placement and wire format). The v3 purchase and v4 compact placement now have guarded installed
+reader, fixture, writer and menu integration. The controlled actual closed
+menu test uses the real 175-Credit fern offer, confirms that Cancel, stale
+selection and unbound writes preserve the revision, and checks owned
+placement controls. No genuine installed Career purchase is claimed.

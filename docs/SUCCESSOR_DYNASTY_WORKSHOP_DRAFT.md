@@ -281,3 +281,18 @@ carry were checked. The five garden models mounted in a real detached
 daylight PitchBatLab and released a pitch. The separate existing span
 writer/menu regression also passed. No installed writer, earned owner
 transaction, cold resume, Night grant or larger property is claimed.
+
+
+Garden integration checkpoint: the compact reader admits the exact v3
+orders only for ST-013 through ST-017, with old v1/v2 receipts unchanged.
+The v4 layout record and exact owned home fixture are validated against
+the authentic paid prefix; wrong version, expanded-property entry,
+altered prefix and away/duplicate runtime scope are refused. The installed
+writer recalculates the exact quote and appends one order; placement
+preserves garden, lighting and flag rows unless explicitly selected.
+The actual closed menu shows owned/placed counts and native exact price,
+review and Cancel. The controlled unbound App view cannot create or
+write an installed Career even after confirming purchase/placement.
+All five actual garden models and a physical pitch passed again.
+No genuine earned purchase/reopen, paid rollover, expanded-property
+unlock or Night qualification is claimed.

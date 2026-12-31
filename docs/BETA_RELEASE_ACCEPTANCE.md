@@ -102,8 +102,10 @@ proof and its actual current two-season integration above.
   current compact installed Workshop provides the chair, cones, lawn
   chair, club sign, flag, yard-light pole and string-light span paths;
   span purchase/placement controls passed controlled native-ledger and
-  real menu/field checks at `10bb453`, not a genuine earned installed
-  purchase/reopen. The full 112-item
+  real menu/field checks at `10bb453`. A subsequent candidate also wires
+  five backyard garden items: tree, hedge, fern, wildflowers and flowerbed.
+  These are controlled menu/field checks, not genuine earned installed
+  purchase/reopen. Ponds/rock gardens require expanded property. The full 112-item
   authored register and Studio cost browser do not establish all-family
   placement/purchase in the installed Career. Those additional native
   layout, purchase and carry integrations remain in scope, not stripped

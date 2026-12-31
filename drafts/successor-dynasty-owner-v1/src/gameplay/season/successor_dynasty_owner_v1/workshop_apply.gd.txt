@@ -250,14 +250,16 @@ static func _yard_home_shape(snapshot: Dictionary) -> bool:
 			or not StadiumYardLightSites.validate(layout.get("lights"),stock,snapshot.tier).ok: return false
 	var count: int=0
 	var span_count: int=0
+	var garden_count: int=0
 	for copy: String in stock.copies:
 		if not copy.begins_with("purchase:"): continue
 		var row: Dictionary=stock.copies[copy]
-		if row.item not in [Purchase.ITEM,Purchase.EXTRA_ITEM,Purchase.DISPLAY_ITEM,Purchase.STORED_COPY_ITEM,Purchase.YARD_POLE_ITEM,Purchase.STRING_SPAN_ITEM]:
+		if row.item not in [Purchase.ITEM,Purchase.EXTRA_ITEM,Purchase.DISPLAY_ITEM,Purchase.STORED_COPY_ITEM,Purchase.YARD_POLE_ITEM,Purchase.STRING_SPAN_ITEM] and not Purchase.GARDEN_ITEMS.has(row.item):
 			return false
 		if row.item==Purchase.YARD_POLE_ITEM: count+=1
 		if row.item==Purchase.STRING_SPAN_ITEM:span_count+=1
-	if count<1 and span_count<1: return false
+		if Purchase.GARDEN_ITEMS.has(row.item):garden_count+=1
+	if count<1 and span_count<1 and garden_count<1: return false
 	if span_count>0 and not layout.get("string_lights") is Array:return false
 	var place:=extra_site(layout)
 	var display:=sign_site(layout)
@@ -271,6 +273,14 @@ static func _yard_home_shape(snapshot: Dictionary) -> bool:
 	# A span order permits only its separately validated fixed socket rows.
 	# Without one, keep the original empty string_lights field exact.
 	if span_count>0:expected.string_lights=layout.string_lights.duplicate(true)
+	if garden_count>0:
+		if not layout.get("landscape") is Array or not layout.get("props") is Array:return false
+		for row: Variant in layout.landscape:
+			if not row is Dictionary or not row.get("item") in ["ST-013","ST-014"]:return false
+		for row: Variant in layout.props:
+			if not row is Dictionary or not row.get("copy") is String or not StadiumGroundPropsItems.PLANTS.has(stock.copies.get(row.copy,{}).get("item","")):return false
+		expected.landscape=layout.landscape.duplicate(true)
+		expected.props=layout.props.duplicate(true)
 	return ClubCareer.same(expected,layout)
 
 
@@ -479,11 +489,12 @@ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag:
 static func restore_yard_match_ledger(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
 		flag_placement: Dictionary, applied: Dictionary, orders: Array, record: Dictionary,
 		home: Dictionary, fixture: Dictionary) -> ClubAssetLedger:
-	var checked:=restore_lighting_placement(owner,extra,sign,flag,flag_placement,applied,orders,record)
+	var checked:=restore_garden_placement(owner,extra,sign,flag,flag_placement,applied,orders,record)
 	if checked.is_empty() or not ClubCareer.same(checked,home) or not StadiumLayoutSnapshot.valid(fixture) \
 			or not ClubCareer.same(fixture.layout,checked.layout): return null
 	var spans:bool=SeasonOwnership._whole(record.get("version"),3,3)
-	var ledger:=Purchase.lighting_order_ledger(owner,extra,sign,flag,orders) if spans else Purchase.yard_pole_ledger(owner,extra,sign,flag,orders)
+	var garden:bool=SeasonOwnership._whole(record.get("version"),4,4)
+	var ledger:=Purchase.garden_order_ledger(owner,extra,sign,flag,orders) if garden else (Purchase.lighting_order_ledger(owner,extra,sign,flag,orders) if spans else Purchase.yard_pole_ledger(owner,extra,sign,flag,orders))
 	if ledger==null or not ClubCareer.same(_freeze_layout(ledger,checked.layout),checked) \
 			or not StadiumLayoutSnapshot.matches(fixture,ledger): return null
 	return ledger

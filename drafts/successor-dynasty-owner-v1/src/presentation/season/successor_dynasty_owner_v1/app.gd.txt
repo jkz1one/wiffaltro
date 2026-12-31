@@ -4361,6 +4361,7 @@ func _complete_installed_dugout_d1(expected: PackedByteArray) -> void:
 	show_season()
 
 var _installed_workshop_ok_text: String
+var _installed_garden_offer: Dictionary={}
 
 func request_installed_workshop_chair(expected: PackedByteArray) -> void:
 	if not _installed_dynasty_second_ready(expected) \
@@ -4511,6 +4512,75 @@ func choose_installed_span_site(expected: PackedByteArray,site: String) -> void:
 	_busy=false
 	if view.is_empty(): notice="These lights could not be moved. Your layout is unchanged."
 	else: _open_installed_dugout_d1(view)
+	show_season()
+
+
+func request_installed_garden(expected: PackedByteArray,item: String) -> void:
+	if not _installed_dynasty_second_ready(expected) or not Owner.WorkshopPurchase.GARDEN_ITEMS.has(item): return
+	var offer: Dictionary=installed_dugout_d1_draft.get("workshop",{}).get("yard_garden_quotes",{}).get(item,{})
+	if offer.get("item")!=item: return
+	_lifecycle_action="installed_workshop_garden"
+	_lifecycle_bytes=expected.duplicate()
+	_installed_garden_offer=offer.duplicate(true)
+	_lifecycle_dialog.title="Buy %s?"%StadiumFieldLabels.item_name(item).to_lower()
+	_lifecycle_dialog.dialog_text="Spend %d Club Credits. Your purchase stays in storage until you place it."%int(offer.price)
+	_installed_workshop_ok_text=_lifecycle_dialog.get_ok_button().text
+	_lifecycle_dialog.get_ok_button().text="Buy item"
+	_lifecycle_dialog.popup_centered(Vector2i(640,240))
+	_lifecycle_dialog.get_cancel_button().grab_focus()
+
+
+func _buy_installed_garden(expected: PackedByteArray,offer: Dictionary) -> void:
+	if not _installed_dynasty_second_ready(expected) or not Owner.WorkshopPurchase.GARDEN_ITEMS.has(offer.get("item","")): return
+	if not ClubCareer.same(offer,installed_dugout_d1_draft.get("workshop",{}).get("yard_garden_quotes",{}).get(offer.item,{})): return
+	_busy=true
+	var view:=Store.buy_installed_earned_dynasty_yard_pole(self,offer)
+	_busy=false
+	if view.is_empty(): notice="The item was not purchased. Use Continue to check your saved career."
+	else: _open_installed_dugout_d1(view)
+	show_season()
+
+
+func choose_installed_garden_site(expected: PackedByteArray,item: String,site: String) -> void:
+	if not _installed_dynasty_second_ready(expected) or not Owner.WorkshopPurchase.GARDEN_ITEMS.has(item):return
+	var landscape: bool=StadiumLandscapeOwnedItems.PRICES.has(item)
+	if landscape:
+		if not StadiumLandscapeOwnedItems.sites(item).has(site):return
+	elif not StadiumGroundPropsItems.SITES.get(site,{}).get("items",[]).has(item):return
+	var workshop: Dictionary=installed_dugout_d1_draft.get("workshop",{})
+	if not workshop.get("yard_editable",false):return
+	var land: Array=workshop.get("yard_landscape",[]).duplicate(true)
+	var plants: Array=workshop.get("yard_plants",[]).duplicate(true)
+	var rows: Array=land if landscape else plants
+	var used: Array=[]
+	var owned: Array=[]
+	for order: Dictionary in workshop.get("yard_orders",[]):
+		if order.item==item:owned.append(order.copy)
+	var held: int=-1
+	for i: int in range(rows.size()):
+		used.append(rows[i].copy)
+		if rows[i].site==site:
+			if not owned.has(rows[i].copy):return
+			held=i
+	if held>=0:rows.remove_at(held)
+	else:
+		var free: String=""
+		for copy: String in owned:
+			if not used.has(copy):
+				free=copy
+				break
+		if free.is_empty():return
+		var row: Dictionary={"site":site,"copy":free}
+		if landscape:
+			row.item=item
+			row.yaw=0
+		rows.append(row)
+		rows.sort_custom(func(left: Dictionary,right: Dictionary)->bool: return left.site<right.site)
+	_busy=true
+	var view:=Store.place_installed_earned_dynasty_yard(self,workshop.yard_lights,workshop.yard_flag_site,"",null,land,plants)
+	_busy=false
+	if view.is_empty():notice="That spot is unavailable. Your layout is unchanged."
+	else:_open_installed_dugout_d1(view)
 	show_season()
 
 
@@ -6211,7 +6281,8 @@ func request_lifecycle(action: String) -> void:
 func _cancel_lifecycle() -> void:
 	_installed_dynasty_sale_quote={}
 	_installed_dynasty_sale_ticket=null
-	var chair: bool=_lifecycle_action in ["installed_workshop_chair","installed_workshop_extra","installed_workshop_sign","installed_workshop_flag","installed_workshop_flag_place","installed_workshop_yard_pole","installed_workshop_span","installed_dynasty_equipped_sale"]
+	_installed_garden_offer={}
+	var chair: bool=_lifecycle_action in ["installed_workshop_chair","installed_workshop_extra","installed_workshop_sign","installed_workshop_flag","installed_workshop_flag_place","installed_workshop_yard_pole","installed_workshop_span","installed_workshop_garden","installed_dynasty_equipped_sale"]
 	_lifecycle_action="";_lifecycle_owner=null;_lifecycle_season=null;_lifecycle_bytes=PackedByteArray()
 	_lifecycle_scout=""
 	_installed_flag_site=""
@@ -6271,6 +6342,12 @@ func _confirm_lifecycle() -> void:
 		var site:=_installed_flag_site
 		_cancel_lifecycle()
 		_place_installed_workshop_flag(before,site)
+		return
+	if action=="installed_workshop_garden":
+		var before:=_lifecycle_bytes.duplicate()
+		var offer:=_installed_garden_offer.duplicate(true)
+		_cancel_lifecycle()
+		_buy_installed_garden(before,offer)
 		return
 	if action=="installed_workshop_span":
 		var before:=_lifecycle_bytes.duplicate()
