@@ -28,3 +28,12 @@ well as Control resize. The controlled probe keeps logical grid width
 the normal and compact layout/model/callback tests remain required.
 See Godot 4.6 multiple resolutions and Window content scaling:
 https://docs.godotengine.org/en/4.6/tutorials/rendering/multiple_resolutions.html
+
+Owner-directed visual refinement: the exact player name action receives a
+native sports credential banner, the same masthead face and stronger
+left-aligned text, and the actual four ratings now use compact 0–10 grade
+strips plus exact numeric cells. Neither offers, rating values, repertoire
+nor guarded draft callbacks change. Controlled real Forward draft test
+passed normal/compact geometry, four exact rating bars and values per
+card, exact choice/stale-action guard, unchanged fingerprint, no save.
+No claim about rendered Mac pixels or character design.

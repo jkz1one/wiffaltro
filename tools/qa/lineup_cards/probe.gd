@@ -66,7 +66,9 @@ func exercise() -> void:
 			chosen.append(card.get_meta("lineup_id"))
 			var found_inspection:=false
 			for child: Node in card.find_children("*","Button",true,false):
-				if child.get_meta("inspect_player","")==String(player.id): found_inspection=true
+				if child.get_meta("inspect_player","")==String(player.id):
+					found_inspection=true
+					need(child.get_meta("scouting_name",false),"actual labelled player credential banner")
 				if child.get_meta("lineup_action","")!="swap":continue
 				var indices: Array=child.get_meta("lineup_indices")
 				need(indices[0]==index and child.disabled==(indices[1]<0 or indices[1]>=4),"swap indices and boundary")
@@ -77,6 +79,8 @@ func exercise() -> void:
 			for k in range(4):
 				var row: Node=stats.get_child(k)
 				need(row.get_meta("rating_name")==labels[k] and row.get_meta("rating")==values[k],"exact effective match values")
+				var bar: ProgressBar=row.find_child("ScoutingGrade",true,false)
+				need(bar!=null and bar.max_value==10 and int(bar.value)==values[k],"grade strip exact actual match rating")
 			var pitch_ids: Array[String]=[]
 			for pitch: PitchDefinition in player.starting_pitches:pitch_ids.append(String(pitch.id))
 			var found_pitch:=false

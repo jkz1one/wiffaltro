@@ -37,3 +37,11 @@ columns=4 all_cards=true both_roles=true` marker, a real saved roster
 reorder in 928 ms, rendered 1280×720 and 700×393 frames and the overall
 `MAC_QA_UI_PASS`. No paid game or original profile was used; the rendered
 frames were witnessed by hash, not delivered as a replacement build.
+
+The same scouting credential styling distinguishes assigned roles with
+an accent and leaves the existing actual card name, batting order and
+pitching/fielding assignment unchanged. The controlled lineup test passed
+four complete cards and both assignments visible at 1280×720 (grid
+1232×344), two compact columns at 700×400, exact rating strips and values,
+inspector, swap/role/Play callbacks and stale guard, no installed save.
+Actual native render sign-off remains separate.

@@ -67,6 +67,9 @@ func exercise() -> void:
 			need(ratings!=null and ratings.get_child_count()==4,"four effective ratings")
 			for row: Node in ratings.get_children():
 				need(row.get_meta("rating")==stats[row.get_meta("stat")],"exact authored effective rating")
+				var bar: ProgressBar=row.find_child("ScoutingGrade",true,false)
+				need(bar!=null and bar.max_value==10 and int(bar.value)==int(row.get_meta("rating")),"grade strip exact authored effective rating")
+			need(buttons.size()==1 and buttons[0].get_meta("scouting_name",false),"actual labelled player credential banner")
 			var pitch_ids: Array[String]=[]
 			for pitch: PitchDefinition in player.starting_pitches: pitch_ids.append(String(pitch.id))
 			var found:=false
