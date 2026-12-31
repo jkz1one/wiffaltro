@@ -561,3 +561,20 @@ passed; the old workspace was refused, no installed Career write. The
 review remains synthetic, not a tuning recommendation. The previous Contact review proof stays valid; the distinct
 native workflow now qualifies Pitching and cold return to the unchanged
 original rating of 4. Production publishing remains unavailable.
+
+Native Intel qualification for this correction completed on 5492dc7.
+Stock Studio run 52924154834 (job 163851122406) passed 3,145 exact packed
+sources, the existing authoring controls, signed seven-file ZIP and
+actual extracted LaunchServices launch. The 65,145,100-byte ZIP
+SHA-256 was 7d94928d1de65e3f35ea9faf76a577d06797741a1fce4d6396430cda71ba29cd.
+Distinct reviewed-exhibition run 52924154820 (job 163851122042) used the
+actual exported creator to edit Pitching 4→10, save/reopen, independently
+regenerate the review and stage the verified roster; the 3,124-resource
+preview mounted the actual reviewed pitcher and released a real pitch.
+Its pack SHA-256 was
+98082eed4dc83a23e31d7c330a53eefe76a0bfcb1d247f444b903d471e9afb7e.
+Native LaunchServices and cold return to original Pitching 4, exact
+saved draft Pitching 10, unchanged original pack and review bytes all
+passed. Both artifact inventories were empty, no transfer or Career
+write. This fixes an existing supported rating-preview route, not a
+new production publisher or balance edit.

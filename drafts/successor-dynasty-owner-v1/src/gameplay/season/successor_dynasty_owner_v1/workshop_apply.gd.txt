@@ -348,14 +348,42 @@ static func yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag
 		applied, orders, record).is_empty() else {}
 
 
+# Detached string-span placement record v3. No current installed writer,
+# save reader or game entitlement calls this until all carry gates qualify.
+static func lighting_placement(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
+		flag_placement: Dictionary,applied: Dictionary,orders: Array,poles: Array,spans: Array,
+		modern_flag_site: String="")->Dictionary:
+	if owner==null or owner.active!="dynasty" or owner.status!="closed" \
+			or not SeasonOwnership._whole(owner.ordinal,1,ClubCareer.MAX_RUNS-1):return {}
+	var record: Dictionary={"version":3,"lineage":Life.lineage(owner),"closed_ordinal":int(owner.ordinal),
+		"base":Life.digest(applied),"flag":Life.digest(flag_placement),"orders":Life.digest(orders),
+		"lights":poles.duplicate(true),"string_lights":spans.duplicate(true),"modern_flag_site":modern_flag_site}
+	return record if not restore_lighting_placement(owner,extra,sign,flag,flag_placement,applied,orders,record).is_empty() else {}
+
+
+static func restore_lighting_placement(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
+		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary)->Dictionary:
+	return _restore_light_record(owner,extra,sign,flag,flag_placement,applied,orders,record,true)
+
+
 static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
 		flag_placement: Dictionary, applied: Dictionary, orders: Array, record: Dictionary) -> Dictionary:
+	return _restore_light_record(owner,extra,sign,flag,flag_placement,applied,orders,record,false)
+
+
+static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
+		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary,allow_spans: bool)->Dictionary:
 	var fields: Array=["version","lineage","closed_ordinal","base","flag","orders","lights"]
+	var spans: bool=allow_spans and SeasonOwnership._whole(record.get("version"),3,3)
 	var modern: bool=SeasonOwnership._whole(record.get("version"),2,2)
-	if modern: fields.append("modern_flag_site")
+	if spans:
+		fields.append_array(["string_lights","modern_flag_site"])
+		if not record.get("modern_flag_site") is String or not record.get("string_lights") is Array:return {}
+		modern=not record.modern_flag_site.is_empty()
+	elif modern: fields.append("modern_flag_site")
 	if owner == null or owner.active != "dynasty" or not ClubCareer.same(owner.workshop_applied, applied) \
 		or not SeasonOwnership._keys(record,fields) \
-		or not SeasonOwnership._whole(record.version,1,2) or record.lineage != Life.lineage(owner) \
+		or not SeasonOwnership._whole(record.version,1,3 if allow_spans else 2) or record.lineage != Life.lineage(owner) \
 		or not SeasonOwnership._whole(record.closed_ordinal, 1, mini(ClubCareer.MAX_RUNS - 1, int(owner.ledger.get("closed", 0)))) \
 		or not SeasonOwnership._whole(applied.get("closed_ordinal"), 1, int(record.closed_ordinal)) \
 		or not Life.digest_matches(record.base, applied) or not Life.digest_matches(record.flag, flag_placement) \
@@ -374,8 +402,10 @@ static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictiona
 		base = restore_stored_flag_placement(owner, extra, sign, flag, applied, flag_placement)
 	if not StadiumLayoutSnapshot.valid(base) or base.tier != "backyard":
 		return {}
-	var ledger := Purchase.yard_pole_ledger(owner, extra, sign, flag, orders)
+	var ledger := Purchase.lighting_order_ledger(owner,extra,sign,flag,orders) if spans else Purchase.yard_pole_ledger(owner,extra,sign,flag,orders)
 	if ledger == null:
+		return {}
+	if spans and not orders.any(func(row: Dictionary)->bool:return row.item==Purchase.STRING_SPAN_ITEM):
 		return {}
 	# The native layout upgrader keeps the original receiver, ground,
 	# decorations and exact flag. Unplaced purchased copies stay in inventory.
@@ -385,6 +415,9 @@ static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictiona
 	if not StadiumYardLightSites.validate(record.lights, ledger.construction(), base.tier).ok:
 		return {}
 	layout.lights = record.lights.duplicate(true)
+	if spans:
+		if not layout.get("string_lights") is Array or not layout.string_lights.is_empty():return {}
+		layout.string_lights=record.string_lights.duplicate(true)
 	if modern:
 		if not record.modern_flag_site is String or not StadiumFlagItems.SITES.has(record.modern_flag_site) \
 				or not flag.is_empty() or not flag_placement.is_empty() or not layout.flags.is_empty():

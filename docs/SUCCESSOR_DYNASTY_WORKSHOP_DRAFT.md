@@ -208,3 +208,29 @@ not fabricated credit. Run `apply`, `cold`, `next`, and `home-cold` in
 separate Godot processes against the same scratch profile. This checks the
 native App write/reopen and projected home MatchState, not a subsequently
 played paid-layout baseball game, receiver collision, or a rendered pass.
+
+## Detached versioned light-span extension (December 31)
+
+The current compact native pole/flag contract is extended in a detached
+candidate, using the existing ClubAssetLedger quote and exact historical
+prefix replay rather than another wallet. The authored warm-bulb ST-036
+span is a v2 order, while pole/flag receipts remain byte-identical v1.
+The detached v3 application binds exact old base, flag, paid prefix, fixed
+poles and native string-light rows; the legacy installed readers and
+writers still refuse V2 span orders and V3 placement. The existing native
+three-completed-season/eight-win gate, 260 blueprint and 45 copy cost,
+native fixed sockets/conflict checks, inventory, geometry and complete
+preset detection are unchanged.
+
+Controlled current Forward tests passed both native festoon (six spans,
+530 Credits) and mixed (three spans/two rear poles; additional poles
+430 Credits) layouts. The old v1/v2 record replay, legacy four-pole
+560 debit/spare carry, unowned/forged/conflicting data refusal, stored
+spare and historical paid-prefix replay passed, with the exact original
+field and gameplay fingerprint unchanged. The mixed property mounted
+the three exact span models in a real detached daylight PitchBatLab,
+released a pitch and wrote no installed Career. No night grant, installed
+purchase, carry/Continue or native rendered visual is claimed. The next
+slice binds this candidate to the existing strict compact save shape,
+actual home fixture and paid-prefix runtime guard before any real UI
+purchase can appear. Do not switch to the legacy full Workshop writer.
