@@ -1,0 +1,124 @@
+extends "res://src/tests/stadium_junk_car_runtime_test.gd"
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_applied: Dictionary={}
+	var workshop_draft: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=("synthetic-property-close-"+str(i)).sha256_text()
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool,label: String)->bool:
+	if not ok:
+		printerr("WORKSHOP_CAR_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+
+func run()->void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-car-proof/" in OS.get_user_data_dir(),"isolated proof only"):return
+	if not must(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc" and not FileAccess.file_exists(Store.INSTALLED_PATH),"unchanged catalog and no installed slot"):return
+	var proof:=_proof()
+	var owner:=_owner(proof,16)
+	var locked:=_owner(proof,6)
+	if not must(Purchase.park_quote(locked,{},{},{},[],"ST-005").is_empty(),"native seven-season gate"):return
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	owner.workshop_draft=Apply.paid_draft(owner,true,{},Apply.EXTRA_CONE_SITE,true)
+	var applied:=Apply.issue(owner);owner.workshop_applied=applied
+	if not must(StadiumLayoutSnapshot.valid(applied.get("snapshot",{})),"exact starter foundation"):return
+	var base:=Purchase.placement_ledger(owner)
+	var offer:=Purchase.park_quote(owner,{},{},{},[],"ST-005")
+	var batch:=Purchase.park_quotes(owner,{},{},{},[],["ST-005","ST-002","ST-004","ST-006"])
+	if not must(offer.get("version")==7 and offer.get("price")==810 and ClubCareer.same(offer,batch.get("ST-005",{})) and not batch.has("ST-006"),"native first price and batch parity, unrelated pool refused"):return
+	if not must(ClubCareer.same(batch["ST-002"],Purchase.furnishing_quote(owner,{},{},{},[],"ST-002")) and ClubCareer.same(batch["ST-004"],Purchase.live_ground_quote(owner,{},{},{},[],"ST-004")),"old quote exact parity"):return
+	var paid:=Purchase.issue_park_order(owner,{},{},{},[],offer)
+	var orders:Array=[paid]
+	var repeat:=Purchase.park_quote(owner,{},{},{},orders,"ST-005")
+	if not must(not paid.is_empty() and repeat.get("price")==190 and Purchase.issue_park_order(owner,{},{},{},orders,offer).is_empty(),"exact 190 repeat and stale refusal"):return
+	var ledger:=Purchase.park_order_ledger(owner,{},{},{},orders)
+	if not must(ledger!=null and ledger.balance()==base.balance()-810 and Purchase.furnishing_order_ledger(owner,{},{},{},orders)==null,"exact 810 debit, old reader refuses new copy"):return
+	var cars:Array=[{"copy":paid.copy,"site":StadiumSalvageCarItems.SITE}]
+	var stored:Array=[Apply.STARTER_CONE,Apply.STARTER_LAWN_CHAIR];stored.sort()
+	if not must(Apply.park_placement(owner,{},{},{},{},applied,orders,[],[],[],[],[],[],cars,[],"backyard").is_empty(),"car cannot silently remove other live items"):return
+	var invalid:Array=[Apply.STARTER_CONE]
+	if not must(Apply.park_placement(owner,{},{},{},{},applied,orders,[],[],[],[],[],[],cars,invalid,"backyard").is_empty(),"car with remaining live lawn chair refused"):return
+	var record:=Apply.park_placement(owner,{},{},{},{},applied,orders,[],[],[],[],[],[],cars,stored,"backyard")
+	_snapshot=Apply.restore_park_placement(owner,{},{},{},{},applied,orders,record)
+	if not must(record.get("version")==9 and StadiumLayoutSnapshot.valid(_snapshot) and Apply._yard_home_shape(_snapshot),"native v9 exact paid car layout"):return
+	var stock:=StadiumLayoutSnapshot.ownership(_snapshot)
+	var checked:=StadiumHomeLayout.validate(_snapshot.layout,stock,"backyard")
+	if not must(checked.ok and checked.live_units==4 and checked.salvage_car_placements.size()==1 and _snapshot.layout.obstacles.is_empty() and not checked.night_qualified,"four-unit car, explicit original storage, daylight only"):return
+	var restored:=Apply.restore_park_placement(owner,{},{},{},{},applied,orders,JSON.parse_string(JSON.stringify(record)))
+	if not must(ClubCareer.same(restored,_snapshot) and Apply.restore_scenery_placement(owner,{},{},{},{},applied,orders,record).is_empty(),"cold exact placement, older reader refuses v9"):return
+	var bad:Array=[{"copy":"not-owned","site":StadiumSalvageCarItems.SITE}]
+	if not must(Apply.park_placement(owner,{},{},{},{},applied,orders,[],[],[],[],[],[],bad,stored,"backyard").is_empty(),"fake car refusal"):return
+	var returned:=Apply.park_placement(owner,{},{},{},{},applied,orders,[],[],[],[],[],[],[],[],"backyard")
+	var restored_home:=Apply.restore_park_placement(owner,{},{},{},{},applied,orders,returned)
+	if not must(StadiumLayoutSnapshot.valid(restored_home) and ClubCareer.same(restored_home.layout.obstacles,applied.snapshot.layout.obstacles),"store car and explicitly restore original foundation"):return
+	var season:=SeasonState.new();season.season_seed=7741;season.home_property=_snapshot
+	var fixture:=Apply.fixture(season,{"id":3,"away":1,"home":0,"neutral":false})
+	var actual:=Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,orders,record,_snapshot,fixture)
+	if not must(actual!=null and StadiumLayoutSnapshot.matches(fixture,actual),"native exact match ledger"):return
+	_property=StadiumPropertyGeometry.new();add_child(_property)
+	if not must(_property.build("backyard",_snapshot.layout,stock),"native property build"):return
+	_boundary=StadiumBoundaryRuntime.assemble(_property) as StadiumBoundaryOwnedRuntime
+	if not must(_boundary!=null and _property.objects.has(paid.copy),"native sealed paid car"):return
+	var routes:=_property.route_obstacles()
+	var car_routes:=routes.filter(func(row: Dictionary)->bool:return row.copy==paid.copy)
+	if not must(car_routes.size()==1 and routes.all(func(row: Dictionary)->bool:return row.copy in [paid.copy,Purchase.COPY]),"one car detour alongside retained paid backstop"):return
+	_model=_property.objects[paid.copy]
+	await get_tree().physics_frame;await get_tree().physics_frame
+	_geometry_and_admission()
+	for foul:bool in [false,true]:
+		for floor_value:int in [BallPlayState.ResultFloor.NONE,BallPlayState.ResultFloor.SINGLE,BallPlayState.ResultFloor.DOUBLE,BallPlayState.ResultFloor.TRIPLE,BallPlayState.ResultFloor.HOME_RUN]:
+			_terminal(foul,floor_value)
+	await _stale_and_rebound()
+	await _native_probe("body-ricochet",Vector3(-1.8,0.55,0),Vector3(7,0,0),false)
+	await _native_probe("underbody-pass-through",Vector3(-1.1,0.10,0),Vector3(7,0,0),false)
+	await _native_probe("settled-underbody",Vector3(-0.67,0.10,0),Vector3(0.8,0,0),true)
+	if not must(_failures==0 and _property.props_intact() and _boundary.intact(),"native body rebound, open aperture, trapped ball, fair/foul floors and exact contact evidence"):return
+	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save"):return
+	print("WORKSHOP_CAR_DETACHED_PASS debit=810 repeat=190 four_units=true native_flights=3 checks=",_checks," exact_fixture=true installed_write=false")
+	get_tree().quit(0)

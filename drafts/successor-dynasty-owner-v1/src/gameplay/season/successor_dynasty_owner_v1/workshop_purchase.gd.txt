@@ -328,6 +328,8 @@ const EXPANDED_GARDEN_ITEMS: Array[String]=["ST-018","ST-019"]
 const PROPERTY_ITEMS: Array[String]=["LAND:expanded","LAND:club","LAND:mogul"]
 const LIVE_GROUND_ITEMS: Array[String]=["ST-004","ST-008","ST-009","ST-010","ST-011","ST-012"]
 const FURNISHING_ITEMS: Array[String]=["ST-002","ST-007"]
+# Explicit native fixed-site park assets, separate from earlier receipt versions.
+const PARK_ITEMS: Array[String]=["ST-005"]
 
 
 static func yard_pole_quote(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
@@ -406,19 +408,39 @@ static func issue_furnishing_order(owner,extra: Dictionary,sign: Dictionary,flag
 	return expected if not expected.is_empty() and C.same(expected,confirmed) else {}
 
 
-static func _yard_quotes(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array,items: Array,furnishing: bool)->Dictionary:
+static func park_quote(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array,item: String)->Dictionary:
+	return _lighting_quote(owner,extra,sign,flag,orders,item,true,true,true,true,true,true)
+
+
+static func park_quotes(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array,items: Array)->Dictionary:
+	return _yard_quotes(owner,extra,sign,flag,orders,items,true,true)
+
+
+static func park_order_ledger(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array)->ClubAssetLedger:
+	if orders.is_empty():return null
+	return _yard_pole_history(owner,extra,sign,flag,orders,true,YARD_POLE_ITEM,true,true,true,true,true).get("ledger")
+
+
+static func issue_park_order(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array,confirmed: Dictionary)->Dictionary:
+	var item: Variant=confirmed.get("item")
+	if not item is String:return {}
+	var expected:=park_quote(owner,extra,sign,flag,orders,item)
+	return expected if not expected.is_empty() and C.same(expected,confirmed) else {}
+
+
+static func _yard_quotes(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array,items: Array,furnishing: bool,park: bool=false)->Dictionary:
 	if owner.active!="dynasty" or owner.status!="closed" or int(owner.ordinal)!=int(owner.ledger.get("closed",0)) or orders.size()>=ClubAssetLedger.MAX_EVENTS:return {}
 	var ledger: ClubAssetLedger
 	if orders.is_empty():
 		if flag.is_empty():ledger=_stored_catalog_base(owner,extra,sign,int(owner.ordinal)).get("ledger")
 		else:ledger=stored_copy_ledger(owner,extra,sign,flag)
 	else:
-		ledger=furnishing_order_ledger(owner,extra,sign,flag,orders) if furnishing else live_ground_order_ledger(owner,extra,sign,flag,orders)
+		ledger=park_order_ledger(owner,extra,sign,flag,orders) if park else (furnishing_order_ledger(owner,extra,sign,flag,orders) if furnishing else live_ground_order_ledger(owner,extra,sign,flag,orders))
 	if ledger==null:return {}
 	var quotes: Dictionary={}
 	for item: Variant in items:
-		if not item is String or not _lighting_item(item,true,true,true,true,furnishing) or (item==STORED_COPY_ITEM and orders.is_empty()):continue
-		var next:=_yard_pole_step(owner,ledger,int(owner.ordinal),item,true,true,true,true,furnishing)
+		if not item is String or not _lighting_item(item,true,true,true,true,furnishing,park) or (item==STORED_COPY_ITEM and orders.is_empty()):continue
+		var next:=_yard_pole_step(owner,ledger,int(owner.ordinal),item,true,true,true,true,furnishing,park)
 		if not next.is_empty() and next.record.source==owner.last_close.get("session_sha256"):quotes[item]=next.record
 	return quotes
 
@@ -436,17 +458,17 @@ static func issue_live_ground_order(owner,extra: Dictionary,sign: Dictionary,fla
 
 
 static func _lighting_quote(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
-		orders: Array, item: String, spans: bool,garden: bool=false,property: bool=false,live_ground: bool=false,furnishing: bool=false) -> Dictionary:
-	if not _lighting_item(item,spans,garden,property,live_ground,furnishing) or (item == STORED_COPY_ITEM and orders.is_empty()):
+		orders: Array, item: String, spans: bool,garden: bool=false,property: bool=false,live_ground: bool=false,furnishing: bool=false,park: bool=false) -> Dictionary:
+	if not _lighting_item(item,spans,garden,property,live_ground,furnishing,park) or (item == STORED_COPY_ITEM and orders.is_empty()):
 		return {}
 	if owner.active != "dynasty" or owner.status != "closed" \
 		or not C.whole(owner.ordinal, 1, int(owner.ledger.get("closed", 0))) \
 		or int(owner.ordinal) != int(owner.ledger.get("closed", 0)) or orders.size() >= ClubAssetLedger.MAX_EVENTS:
 		return {}
-	var state := _yard_pole_history(owner, extra, sign, flag, orders, spans, item,garden,property,live_ground,furnishing)
+	var state := _yard_pole_history(owner, extra, sign, flag, orders, spans, item,garden,property,live_ground,furnishing,park)
 	if state.is_empty():
 		return {}
-	var next := _yard_pole_step(owner, state.ledger, int(owner.ordinal), item, spans,garden,property,live_ground,furnishing)
+	var next := _yard_pole_step(owner, state.ledger, int(owner.ordinal), item, spans,garden,property,live_ground,furnishing,park)
 	if next.is_empty() or next.record.source != owner.last_close.get("session_sha256"):
 		return {}
 	return next.record
@@ -481,12 +503,12 @@ static func lighting_order_ledger(owner, extra: Dictionary, sign: Dictionary, fl
 	return _yard_pole_history(owner,extra,sign,flag,orders,true).get("ledger")
 
 
-static func _lighting_item(item: String, spans: bool,garden: bool=false,property: bool=false,live_ground: bool=false,furnishing: bool=false) -> bool:
-	return item in [YARD_POLE_ITEM, STORED_COPY_ITEM] or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item)) or (property and (PROPERTY_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item))) or (live_ground and LIVE_GROUND_ITEMS.has(item)) or (furnishing and FURNISHING_ITEMS.has(item))
+static func _lighting_item(item: String, spans: bool,garden: bool=false,property: bool=false,live_ground: bool=false,furnishing: bool=false,park: bool=false) -> bool:
+	return item in [YARD_POLE_ITEM, STORED_COPY_ITEM] or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item)) or (property and (PROPERTY_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item))) or (live_ground and LIVE_GROUND_ITEMS.has(item)) or (furnishing and FURNISHING_ITEMS.has(item)) or (park and PARK_ITEMS.has(item))
 
 
 static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
-		orders: Array, spans: bool=false, requested: String=YARD_POLE_ITEM,garden: bool=false,property: bool=false,live_ground: bool=false,furnishing: bool=false) -> Dictionary:
+		orders: Array, spans: bool=false, requested: String=YARD_POLE_ITEM,garden: bool=false,property: bool=false,live_ground: bool=false,furnishing: bool=false,park: bool=false) -> Dictionary:
 	if orders.size() > ClubAssetLedger.MAX_EVENTS:
 		return {}
 	var history: Script = preload("workshop_close_history.gd")
@@ -509,6 +531,7 @@ static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag:
 			elif garden and candidate is String and GARDEN_ITEMS.has(candidate):first_item=candidate
 			elif live_ground and candidate is String and LIVE_GROUND_ITEMS.has(candidate):first_item=candidate
 			elif furnishing and candidate is String and FURNISHING_ITEMS.has(candidate):first_item=candidate
+			elif park and candidate is String and PARK_ITEMS.has(candidate):first_item=candidate
 		# A land purchase does not require a copy purchase to be affordable.
 		var context: Dictionary
 		if property and candidate is String and PROPERTY_ITEMS.has(candidate):
@@ -529,16 +552,16 @@ static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag:
 		var item: Variant = saved.get("item")
 		if not item is String or (item == STORED_COPY_ITEM and not seen_light):
 			return {}
-		var expected := _yard_pole_step(owner, ledger, previous, item, spans,garden,property,live_ground,furnishing)
-		seen_light = seen_light or item == YARD_POLE_ITEM or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item)) or (property and (PROPERTY_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item))) or (live_ground and LIVE_GROUND_ITEMS.has(item)) or (furnishing and FURNISHING_ITEMS.has(item))
+		var expected := _yard_pole_step(owner, ledger, previous, item, spans,garden,property,live_ground,furnishing,park)
+		seen_light = seen_light or item == YARD_POLE_ITEM or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item)) or (property and (PROPERTY_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item))) or (live_ground and LIVE_GROUND_ITEMS.has(item)) or (furnishing and FURNISHING_ITEMS.has(item)) or (park and PARK_ITEMS.has(item))
 		if expected.is_empty() or not C.same(saved, expected.record):
 			return {}
 		ledger = expected.ledger
 	return {"ledger": ledger}
 
 
-static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int, item: String, spans: bool=false,garden: bool=false,property: bool=false,live_ground: bool=false,furnishing: bool=false) -> Dictionary:
-	if not _lighting_item(item,spans,garden,property,live_ground,furnishing):return {}
+static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int, item: String, spans: bool=false,garden: bool=false,property: bool=false,live_ground: bool=false,furnishing: bool=false,park: bool=false) -> Dictionary:
+	if not _lighting_item(item,spans,garden,property,live_ground,furnishing,park):return {}
 	if PROPERTY_ITEMS.has(item):return _property_step(owner,prior,ordinal,item)
 	if EXPANDED_GARDEN_ITEMS.has(item) and prior.view().land=="backyard":return {}
 	if item == STORED_COPY_ITEM and prior.construction().copies.values().any(
@@ -571,7 +594,7 @@ static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int, item: S
 	after.erase(copy)
 	if not C.same(after, holdings):
 		return {}
-	return {"ledger": ledger, "record": {"version": 6 if FURNISHING_ITEMS.has(item) else (5 if LIVE_GROUND_ITEMS.has(item) else (3 if GARDEN_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item) else (2 if item==STRING_SPAN_ITEM else 1))), "lineage": Life.lineage(owner),
+	return {"ledger": ledger, "record": {"version": 7 if PARK_ITEMS.has(item) else (6 if FURNISHING_ITEMS.has(item) else (5 if LIVE_GROUND_ITEMS.has(item) else (3 if GARDEN_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item) else (2 if item==STRING_SPAN_ITEM else 1)))), "lineage": Life.lineage(owner),
 		"ordinal": ordinal, "item": item, "copy": copy, "price": int(quote.price),
 		"source": basis.source, "prefix_sha256": basis.sha256}}
 

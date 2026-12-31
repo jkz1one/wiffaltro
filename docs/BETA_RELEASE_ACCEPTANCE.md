@@ -807,3 +807,13 @@ the real closed menu exposed all five owned item controls and their
 current locations, and refused an unbound placement without writing
 a slot. Land-only starter proof passed with the extended source.
 This is not an actual earned installed purchase or season rollover.
+
+Detached fixed salvage car: native ST-005 first copy 810, repeat 190,
+exact seven-season/twenty-win native gate. The v9 placement demands
+explicit storage of original live pieces rather than silently
+removing them, preserves purchased backstop and earlier asset
+channels, uses the exact four-unit native car site and daylight
+restriction. Actual three native moving-body probes plus fair/foul,
+higher result floors, stale and forged contact checks passed (100
+assertions); native exact match ledger and v8 starter regression
+passed. Guarded purchase/menu/rollover integration is still pending.

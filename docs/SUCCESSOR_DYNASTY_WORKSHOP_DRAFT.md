@@ -435,3 +435,12 @@ An item in scenery cannot also be placed live. Selected rows persist
 through other group updates and atomic land expansion. Controlled
 native expanded-to-Club carry, exact current-site menu, and unbound
 placement refusal passed; no installed Career write was performed.
+
+Fixed car detached increment: new explicit park-copy purchase
+receipt v7 and placement v9 preserve earlier quote/record versions.
+The native ST-005 810/190 Credit cost, earned gate and fixed
+four-unit site are unchanged. Other live pieces must be explicitly
+stored, not silently cleared; old foundation can be restored.
+Native moving-body ricochet, underbody passage and settled trap
+passed with the exact paid fixture (100 cumulative runtime controls).
+No earned installed purchase/placement or next-season game claimed.
