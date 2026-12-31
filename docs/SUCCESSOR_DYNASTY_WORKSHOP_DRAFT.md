@@ -416,7 +416,7 @@ unplaced stock. The native read-only preview has field/item cameras
 and day/night when qualified. It never edits the layout or writes a
 save. Controlled expanded-yard native geometry and close/focus
 passed locally; a fabricated menu was refused by the actual Store.
-Installed earned preview and native rendering remain separate gates.
+Native Intel 52939321867 passed actual two-size preview rendering and controls. Installed earned preview remains a separate gate.
 
 Small-yard scenery detached increment: compact v8 placement moves the
 existing cone, lawn chair, mower, grill and cooler copies through
@@ -428,3 +428,10 @@ Actual native registered moving-ball pass-throughs for all five
 models passed without collision or scoring, with one live beach ball
 still mounted. Detached only; installed controls and atomic carry
 remain to be connected.
+
+The guarded v8 reader/writer/menu path is connected: the Obstacles
+category exposes compact owned-copy scenery choices after expansion.
+An item in scenery cannot also be placed live. Selected rows persist
+through other group updates and atomic land expansion. Controlled
+native expanded-to-Club carry, exact current-site menu, and unbound
+placement refusal passed; no installed Career write was performed.

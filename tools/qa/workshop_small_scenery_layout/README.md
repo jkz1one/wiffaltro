@@ -20,3 +20,11 @@ installed save. A narrow --starter-only path confirms the free
 starter items need only an earned expanded-yard purchase, not an
 additional furnishing purchase. No actual installed Career writer or
 earned game is claimed; those remain separate.
+
+The --integrated path reuses the detached exact fixture without
+repeating the five physical flights. It verifies actual native
+Club expansion quote/carry from later authenticated synthetic
+Close history, and the real guarded menu's five owned-copy choices,
+current site, and refusal to write an unbound placement. Both this
+and the land-only starter path passed with the extended source.
+No earned installed save or new paid game is implied.

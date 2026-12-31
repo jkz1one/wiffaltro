@@ -3490,7 +3490,7 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 							var gate: Dictionary=StadiumCatalog.LAND[target]
 							_note("%s requires %d completed seasons, %d wins and %d Club Credits."%[StadiumLand.NAMES[target],int(gate.seasons),int(gate.wins),int(gate.price)])
 				elif category in ["garden","obstacles"]:
-					var prop_rows: Array=workshop.get("yard_landscape",[])+workshop.get("yard_plants",[])
+					var prop_rows: Array=workshop.get("yard_landscape",[])+workshop.get("yard_plants",[])+workshop.get("yard_scenery",[])
 					var groups: Array=[{"title":"GARDEN","quotes":"yard_garden_quotes","items":GardenPurchase.GARDEN_ITEMS+GardenPurchase.EXPANDED_GARDEN_ITEMS},
 						{"title":"FIELD OBSTACLES","quotes":"yard_live_quotes","items":GardenPurchase.LIVE_GROUND_ITEMS}]
 					for group: Dictionary in groups:
@@ -3515,7 +3515,7 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 									Callable(app,"request_installed_garden").bind(draft.bytes.duplicate(),item))
 							var owned: Array=group_orders.filter(func(order: Dictionary)->bool: return order.item==item).map(func(order: Dictionary)->String: return order.copy)
 							if owned.is_empty() or not workshop.get("yard_editable",false):continue
-							if group.title=="FIELD OBSTACLES":_note("%s uses %d obstacle units."%[name,int(StadiumCatalog.LIVE_UNITS[item])])
+							if group.title=="FIELD OBSTACLES":_note("%s uses %d obstacle units on the field."%[name,int(StadiumCatalog.LIVE_UNITS[item])])
 							var placed: int=prop_rows.filter(func(row: Dictionary)->bool:return owned.has(row.copy)).size()
 							var sites: Array=[]
 							if StadiumLandscapeOwnedItems.PRICES.has(item):sites=StadiumLandscapeOwnedItems.sites(item)
@@ -3530,6 +3530,8 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 									var place: String={"TREE-L":"LEFT TREE","TREE-R":"RIGHT TREE","HEDGE-L1":"LEFT HEDGE 1","HEDGE-L2":"LEFT HEDGE 2","HEDGE-L3":"LEFT HEDGE 3","HEDGE-R1":"RIGHT HEDGE 1","HEDGE-R2":"RIGHT HEDGE 2","HEDGE-R3":"RIGHT HEDGE 3","PLANT-L1":"LEFT PLANT 1","PLANT-L2":"LEFT PLANT 2","PLANT-R1":"RIGHT PLANT 1","PLANT-R2":"RIGHT PLANT 2","BED-L":"LEFT FLOWERBED","BED-R":"RIGHT FLOWERBED","LAND-L":"LEFT GARDEN","LAND-R":"RIGHT GARDEN","OM-L":"LEFT FIELD","OM-R":"RIGHT FIELD","O-L1":"NEAR LEFT FIELD","O-L2":"DEEP LEFT FIELD","O-R1":"NEAR RIGHT FIELD","O-R2":"DEEP RIGHT FIELD","OL-L":"LARGE LEFT FIELD","OL-R":"LARGE RIGHT FIELD"}.get(site,site)
 									_bound_button(_body,("STORE " if mounted else "PLACE ")+name.to_upper()+" · "+place,
 										Callable(app,"choose_installed_garden_site").bind(draft.bytes.duplicate(),item,site))
+					if category=="obstacles" and property_tier!="backyard" and workshop.get("yard_editable",false):
+						_small_scenery_controls(workshop,draft.bytes)
 				elif category=="furnishings":
 					var furnishing_quotes: Dictionary=workshop.get("yard_furnishing_quotes",{})
 					var furnishing_rows: Array=workshop.get("yard_furnishings",[])
@@ -3591,6 +3593,10 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 						var starter_cone: bool=workshop.get("starter_cone",false)
 						var extra_cone: bool=workshop.get("extra_placed",false)
 						var lawn: bool=workshop.get("lawn_chair",false)
+						for scene_row: Dictionary in workshop.get("yard_scenery",[]):
+							if scene_row.copy=="starter-v1:ST-001":starter_cone=false
+							elif scene_row.copy=="starter-v1:ST-003":lawn=false
+							elif scene_row.copy==GardenPurchase.EXTRA_COPY:extra_cone=false
 						if starter_cone and extra_cone: plan="Chair and two cones"
 						elif starter_cone: plan="Chair and free starter cone"
 						elif extra_cone: plan="Chair and purchased orange cone"
@@ -4569,6 +4575,39 @@ func _bound_button(parent: Node,text: String,action: Callable) -> Button:
 	if app.starter_player():_decorate_action(button,text)
 	return button
 const EarnedUnlocks = preload("res://src/gameplay/season/league_unlocks.gd")
+func _small_scenery_controls(workshop: Dictionary,expected: PackedByteArray) -> void:
+	_label(_body,"YARD SCENERY",18)
+	_note("Move items outside the field. Scenery does not affect the ball or use obstacle units. Daylight games only. Removing scenery restores the original cone and lawn chair layout. Other items return to storage.")
+	var owned: Dictionary={preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd").STARTER_CONE:"ST-001",
+		preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd").STARTER_LAWN_CHAIR:"ST-003"}
+	if workshop.get("extra_owned",false):owned[GardenPurchase.EXTRA_COPY]="ST-001"
+	for order: Dictionary in workshop.get("yard_orders",[]):
+		if StadiumSmallYardSceneryItems.ITEMS.has(order.item):owned[order.copy]=order.item
+	var scenery: Array=workshop.get("yard_scenery",[])
+	var furnished: Array=workshop.get("yard_furnishings",[])
+	for copy: String in owned:
+		var item: String=owned[copy]
+		var name: String=StadiumFieldLabels.item_name(item)
+		if copy==GardenPurchase.EXTRA_COPY:name="Extra orange cone"
+		var row: Array=scenery.filter(func(value: Dictionary)->bool:return value.copy==copy)
+		_label(_body,name,16)
+		var choice:=OptionButton.new()
+		choice.add_item("Not in scenery")
+		choice.set_item_metadata(0,"")
+		choice.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+		_body.add_child(choice)
+		for site: String in StadiumSmallYardSceneryItems.sites(item):
+			if scenery.any(func(value: Dictionary)->bool:return value.site==site and value.copy!=copy) or furnished.any(func(value: Dictionary)->bool:return value.site==site):continue
+			var label: String="Left yard " if site.begins_with("YS-L") else "Right yard "
+			choice.add_item(label+site.right(1))
+			choice.set_item_metadata(choice.item_count-1,site)
+			if not row.is_empty() and row[0].site==site:choice.select(choice.item_count-1)
+		var button:=_bound_button(_body,"APPLY "+name.to_upper()+" LOCATION",func()->void:
+			if is_instance_valid(choice) and choice.selected>=0:
+				app.call("choose_installed_small_scenery_site",expected,copy,item,str(choice.get_item_metadata(choice.selected))))
+		button.set_meta("yard_scenery_copy",copy)
+
+
 # The explicit preview builds a private native 3D world only on request.
 # It is not an editor, never changes the selected layout, and is retired
 # with the rest of this render when the player changes screens.

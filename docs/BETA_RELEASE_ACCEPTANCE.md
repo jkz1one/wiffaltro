@@ -784,8 +784,12 @@ field. The controls change only this camera/lighting, and closing
 returns focus to the action. Local actual menu probe passed an unbound
 Store/action refusal, detached expanded park with native purchased
 beach-ball geometry, item/overview cameras, close/focus and unchanged
-bytes/snapshot. No earned installed preview, new paid game, native
-render or owner transfer claimed; focused two-size Mac proof pending.
+bytes/snapshot. Focused native Intel run 52939321867/job 163901258841
+(exact 104bcbf) passed six actual frames at 1280x720 and 700x393,
+including nonblank 3D preview textures, camera controls and focus
+restoration. No earned installed preview, paid game or transfer.
+Park frame SHA256: 26cabf457911e676952cf40b26a82d53bb5bfe6e8d1717bc09ecbe5e09cd29b8
+and 7815e486e7bcf36ccf34e0237fc1ce3bdccccf4f46098ed468682c8af2f3100f.
 
 Detached compact small-yard scenery: the five existing small models
 can move to native scenery sites without repurchase or collision.
@@ -795,3 +799,11 @@ five registered native ball pass-throughs, and rejection of duplicate,
 unowned, occupied or simultaneous live/scene copies. Land-only free
 starter scenery also passed. Installed writer/menu and next-season
 carry remain unverified.
+
+The v8 guarded Career path now preserves scenery across ordinary
+changes and property expansion. Actual isolated expanded-to-Club
+atomic application retained all five scenery rows and the beach ball;
+the real closed menu exposed all five owned item controls and their
+current locations, and refused an unbound placement without writing
+a slot. Land-only starter proof passed with the extended source.
+This is not an actual earned installed purchase or season rollover.
