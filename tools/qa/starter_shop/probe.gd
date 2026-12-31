@@ -3,6 +3,7 @@ extends Node
 var failures:=0
 const SuccessorApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
 const SuccessorShop=preload("res://src/presentation/season/successor_dynasty_owner_v1/shop_window.gd")
+const PlayerCopy=preload("res://src/presentation/season/successor_dynasty_owner_v1/player_item_copy.gd")
 const CatalogContext=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
 const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
 class StarterApp extends "res://src/presentation/season/successor_dynasty_owner_v1/app.gd":
@@ -161,6 +162,36 @@ func exercise() -> void:
 	window._refresh();await _frames()
 	var refreshed:=window._starter_first_action()
 	need(refreshed!=null and window._scroll.get_node_or_null(window._scroll.focus_next)==refreshed and window._scroll.get_node_or_null(window._scroll.focus_neighbor_bottom)==refreshed and build.to_data()==snapshot,"refreshed browse path names current offer, no purchase")
+	# One controlled detached purchase solely to exercise the actual
+	# Equipped inventory projection. Never call an App or Store writer.
+	var gear_button:Button=null
+	for button:Node in window._body.find_children("*","Button",true,false):
+		if button.has_meta("gear_offer") and not button.disabled and button.has_meta("shop_command") and button.get_meta("shop_quote",{}).get("ok",false):
+			gear_button=button;break
+	need(gear_button!=null,"legal authored gear offer for Equipped projection")
+	if gear_button!=null:
+		var selected:Dictionary=gear_button.get_meta("shop_command")
+		var item_id:String=build.view().shop.offers.get(selected.offer,"")
+		need(build.commit(selected).get("ok",false),"controlled detached gear purchase to demonstrate Equipped")
+		var ledger_snapshot:=build.to_data()
+		var original:Dictionary=SeasonLoadoutData.pages(app)
+		var original_snapshot:=original.duplicate(true)
+		var plain:Dictionary=PlayerCopy.loadout_pages(original)
+		var found:bool=false
+		for i:int in range(original.gear.size()):
+			var row:Dictionary=plain.gear[i]
+			var raw:Dictionary=original.gear[i]
+			if row.get("icon_code","")==item_id:
+				found=true
+				need(not raw.receipt.is_empty() and row.effect==PlayerCopy.player_effect_copy(item_id) and row.effect!=raw.effect,"actual owned item uses same Shop description in Equipped")
+				var identity:=row.duplicate(true);identity.effect=raw.effect
+				need(identity==raw,"receipt, name, slot, and status remain exact")
+				var live_text:Dictionary=original.duplicate(true)
+				live_text.gear[i].effect+="\nLive status: two uses"
+				var live_plain:Dictionary=PlayerCopy.loadout_pages(live_text)
+				need(live_plain.gear[i].effect==row.effect+"\nLive status: two uses","dynamic detail suffix preserved")
+		need(found and original==original_snapshot and build.to_data()==ledger_snapshot,"read-only Equipped projection preserves original data and actual ledger")
+		print("EQUIPPED_PLAYER_COPY_CONTROLLED item=",item_id," receipt_identity=true live_suffix=true writes=false")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	window.queue_free();await _frames();app.menu.queue_free();await _frames();app.free()
 	print("STARTER_SHOP_CONTROLLED failures=",failures," visual_render=false installed_writer=false")

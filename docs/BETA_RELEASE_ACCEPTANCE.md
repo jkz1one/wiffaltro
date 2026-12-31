@@ -428,12 +428,28 @@ compact preview inside browse viewport, detail focus restored, fixed
 668×352 purchase review, zero spending during browsing and zero installed
 writes. The separate Scramble regression also passed its original fixed
 reveal, read-only details and zero-extra-Cash recipient review with
-zero failures or saves. Native 20-frame checks now include actual
-detached Scramble fixed-reveal, hover, detail and recipient views;
-this is not a paid or earned native Scramble Career. Native visual
-proof and broader player-facing menu, league, Workshop, progression
-and gameplay copy audit remain open. A readable description must never
-conceal a real cost, restriction, tradeoff or unavailable feature.
+zero failures or saves. Native Intel run 52917866759 on `e876d5e`
+(job 163830652801) passed all 20 actual rendered frames, including
+native three-slot home, 68 plain effect identities, separate Shop title,
+compact hover inside the browse region and clear footer, details
+(650×352), receipt (668×352), exact 780 ms lineup reorder, original
+scorebug, plus the distinct detached Scramble sealed receipt, paid
+fixed pack, hover, details and zero-extra-Cash recipient review.
+The original real generated Career slots stayed unchanged during the
+detached test; no gameplay payment, title or entitlement was made.
+Stock native Intel run 52917866708 (job 163830652472) passed universal
+core/bridge, exact full pack and staged bridge, signed eight-file
+archive and actual extracted LaunchServices owner boot with higher
+Doubleheader feature. PCK SHA-256
+`d747abef6baa0a7506804a76a47e34910111e2db39301f075be9fac91be9f2eb`;
+ZIP 65,419,486 bytes SHA-256
+`4525e4674257ea8a8f1fcf418f4107f3c0558d748f8175b7c59ca7893051379d`.
+Independent artifact inventories were empty; new candidate was not
+transferred. Neither run substitutes for subsequent Career copy source
+or an actual earned higher-tier title, physical Mac play, or final
+visual approval. Broader player-facing menu, Workshop, development
+and field copy remain open. A readable description must never conceal
+a real cost, restriction, tradeoff or unavailable feature.
 
 Delivery record: the previously qualified 98d2e4e revision was privately
 delivered with its five actual home/Shop screenshots. Native game
@@ -466,6 +482,21 @@ controls, nine league requirements and zero saves verified. Broader
 review of individual Workshop items, player development and field
 feedback remains; this is a first Career language slice, not a claim
 that every screen has been rewritten.
+
+Equipped inspection now uses the same 68 player-facing item descriptions
+as the Shop, via one successor presentation helper. The helper replaces
+only authored effect text in a detached display copy, preserves receipt
+IDs, slot labels, state and dynamically appended live information, and
+keeps the existing Shop/Equipped sale and pause guards. The real catalog
+and Studio are unchanged. Actual detached Shop test selected and bought
+the real Alley Bat offer in the model, then projected Equipped using
+the actual SeasonLoadoutData. Its plain description was identical to the
+Shop, receipt identity and every non-effect field matched, a live-status
+suffix survived, and the original projected rows and ledger did not
+change. Ordinary Shop controls and all 68 mappings passed zero failures,
+no installed writes. Clean source assembly included the new helper with
+its verified manifest hash. This proves the local projection, not an
+installed paid Equipped sale, live match or rendered native view.
 
 ### Parallel owner-facing Studio foundation
 
