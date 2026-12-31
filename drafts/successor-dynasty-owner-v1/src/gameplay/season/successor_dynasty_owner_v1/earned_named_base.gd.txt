@@ -1874,6 +1874,17 @@ static func stage_equipment_d3_rollover(value: Dictionary,draft: SeasonState,bef
 	return _equipment_d3_draft_from_entitlement(_equipment_d3_rollover_grant(value,draft,before))
 
 
+# A CPU-only playoff journal is distinct from a managed postseason.
+# Shape alone never grants admission; the projection replays each report.
+static func equipment_cpu_playoff_rows_shape(rows: Variant) -> bool:
+	if not rows is Array or rows.is_empty() or rows.size()>3: return false
+	for i: int in rows.size():
+		var row: Variant=rows[i]
+		if not Archive.C.keys(row,["fixture","request","report"]) or not Archive.C.primitive(row) \
+				or not Archive.C.whole(row.fixture,30+i,30+i) or not Archive._digest(row.request) or not row.report is Dictionary: return false
+	return true
+
+
 # Materialize only an isolated candidate from an independently checked close.
 # Neither this preview nor its returned immutable page may write a save.
 # The carrier adds one opening-round journal to the frozen birth. Shape
@@ -1901,6 +1912,9 @@ static func equipment_d4_draft_pins(value: Variant) -> Array:
 			prefix_paid=value[key].paid
 		else:
 			prefix_paid=false
+	if value.has("cpu_playoffs"):
+		keys.append("cpu_playoffs")
+		if not prefix_paid or value.has("semifinal") or value.has("final") or not equipment_cpu_playoff_rows_shape(value.cpu_playoffs): return []
 	if value.has("semifinal"):
 		keys.append("semifinal")
 		var semi: Variant=value.semifinal
@@ -2013,7 +2027,7 @@ static func _equipment_d4_prefix(value: Dictionary,stop: int) -> SeasonState:
 
 
 static func equipment_d4_semifinal_pair(value: Dictionary,draft: SeasonState) -> Dictionary:
-	if value.has("semifinal") or not value.get(equipment_d4_date_key(9),{}).get("paid",false): return {}
+	if value.has("cpu_playoffs") or value.has("semifinal") or not value.get(equipment_d4_date_key(9),{}).get("paid",false): return {}
 	return Archive._owner().Adapter.OrdinaryFixtures.equipment_d4_managed_semifinal_pair(draft)
 
 
@@ -2047,7 +2061,47 @@ static func equipment_d4_round_plan(value: Dictionary) -> Dictionary:
 		Equipment.project_equipment_d4_regular(prefix,date,row.human,row.reports)
 
 
+static func equipment_d4_cpu_playoff_plan(value: Dictionary) -> Dictionary:
+	if equipment_d4_draft_pins(value).is_empty() or value.has("semifinal") or value.has("final") or value.has("managed_close") \
+			or not value.get(equipment_d4_date_key(9),{}).get("paid",false): return {}
+	var prefix:=_equipment_d4_prefix(value,EQUIPMENT_D4_REGULAR_DATES)
+	return Equipment.project_equipment_cpu_playoffs(prefix,value.get("cpu_playoffs",[]),4)
+
+
+static func stage_equipment_d4_cpu_playoff(value: Dictionary,plan: Dictionary,request: String,report: Dictionary) -> Dictionary:
+	var fixture: Dictionary=plan.get("fixture",{})
+	if fixture.is_empty() or not Archive._digest(request) or not Archive.C.primitive(report): return {}
+	var fixtures: Script=Archive._owner().Adapter.OrdinaryFixtures
+	if fixtures.request_key(plan.candidate,fixture)!=request: return {}
+	var row: Variant=Archive._owner()._bytes_value(Archive._wire({"fixture":fixture.id,"request":request,"report":report}))
+	if not fixtures.envelope(row,fixtures.catalog_for(plan.candidate)): return {}
+	var staged:=value.duplicate()
+	var rows: Array=value.get("cpu_playoffs",[]).duplicate()
+	rows.append(row)
+	staged.cpu_playoffs=rows
+	var verified:=local_equipment_d4(staged)
+	return {} if verified==null else {"value":staged,"draft":verified}
+
+
+static func equipment_d4_cpu_playoff_next(prior: Dictionary,value: Dictionary) -> bool:
+	if prior.has("managed_close") or prior.has("semifinal") or prior.has("final") or not equipment_cpu_playoff_rows_shape(value.get("cpu_playoffs")) \
+			or not _equipment_d4_same_except(prior,value,"cpu_playoffs"): return false
+	var old: Array=prior.get("cpu_playoffs",[])
+	var rows: Array=value.cpu_playoffs
+	return rows.size()==old.size()+1 and Archive.C.same(rows.slice(0,-1),old)
+
+
 static func local_equipment_d4(value: Dictionary) -> SeasonState:
+	if value.has("cpu_playoffs"):
+		if equipment_d4_draft_pins(value).is_empty(): return null
+		var terminal:=value.duplicate()
+		terminal.erase("managed_close")
+		var plan:=equipment_d4_cpu_playoff_plan(terminal)
+		var draft: SeasonState=plan.get("candidate")
+		if draft!=null and plan.has("fixture"):
+			draft.physical.projecting=false
+			draft.remove_meta("equipment_d4_cpu_playoff_projection")
+		return draft
 	var date:=equipment_d4_active_date(value)
 	if date<0: return local_equipment_d4_draft(value)
 	var row: Dictionary=value[equipment_d4_date_key(date)]
@@ -2208,27 +2262,37 @@ static func _equipment_d4_close_shape(value: Dictionary) -> bool:
 	var c:=Archive.C
 	var basis: Dictionary=value.descriptor.basis
 	var final: bool=value.has("final")
-	if not value.get("semifinal",{}).get("paid",false) or value.semifinal.reports.size()!=(1 if final else 2) \
-			or (final and not value.final.paid) \
-			or not c.keys(close,["version","id","terminal_sha256","aggregate","award"]) or not c.whole(close.version,1,1) \
+	var missed: bool=value.has("cpu_playoffs")
+	if missed:
+		if not equipment_cpu_playoff_rows_shape(value.cpu_playoffs) or value.cpu_playoffs.size()!=3 or value.has("semifinal") or final: return false
+	elif not value.get("semifinal",{}).get("paid",false) or value.semifinal.reports.size()!=(1 if final else 2) or (final and not value.final.paid): return false
+	if not c.keys(close,["version","id","terminal_sha256","aggregate","award"]) or not c.whole(close.version,1,1) \
 			or close.id!="%s:%d:close"%[basis.lineage,int(basis.ordinal)] or not Progress.valid(close.aggregate) \
 			or close.aggregate.closed!=basis.ordinal: return false
 	var award: Variant=close.award
 	if not c.keys(award,["version","finish","wins","finish_award","record_bonus","first_bonus","total"]) \
-			or award.version!=5 or award.finish not in (["runner_up","champion"] if final else ["semifinal"]) \
+			or award.version!=5 or award.finish not in (["missed"] if missed else (["runner_up","champion"] if final else ["semifinal"])) \
 			or (award.finish=="champion" and not close.aggregate.titles.get("equipment:4",false)) \
 			or not c.whole(award.wins,0,10) or not c.whole(award.finish_award,1,10000) \
 			or not c.whole(award.record_bonus,0,15) \
 			or (award.first_bonus!=0 and (award.finish!="champion" or award.first_bonus!=25)) \
 			or award.total!=int(award.finish_award)+int(award.record_bonus)+int(award.first_bonus) \
 			or close.aggregate.currency!=int(value.descriptor.credits)+int(award.total): return false
+	if missed and (award.finish_award!=42 or award.record_bonus!=int(15*int(award.wins)/10.0) or award.first_bonus!=0): return false
 	var terminal:=value.duplicate()
 	terminal.erase("managed_close")
 	return close.terminal_sha256==Life.digest(terminal)
 
 
 static func equipment_d4_close_ready(value: Dictionary,draft: SeasonState) -> bool:
-	if value.has("managed_close") or not value.get("semifinal",{}).get("paid",false): return false
+	if value.has("managed_close") or draft==null: return false
+	if value.has("cpu_playoffs"):
+		return equipment_cpu_playoff_rows_shape(value.cpu_playoffs) and value.cpu_playoffs.size()==3 \
+			and not value.has("semifinal") and not value.has("final") and draft.phase==SeasonState.Phase.COMPLETE \
+			and draft.champion in [1,2,3,4,5] and not draft.playoff_seeds.has(0) \
+			and Progress.Ordinary._equipment_cpu_missed_counts_scope(draft,4) \
+			and Archive.C.same(draft.physical.reports.slice(20),value.cpu_playoffs)
+	if not value.get("semifinal",{}).get("paid",false): return false
 	if value.has("final"):
 		return value.final.paid and not Equipment.DugoutTitle.managed_final_destination(draft).is_empty()
 	return Equipment.DugoutTitle.settled_semifinal(draft)=="semifinal_exit"
@@ -2237,11 +2301,12 @@ static func equipment_d4_close_ready(value: Dictionary,draft: SeasonState) -> bo
 static func seal_equipment_d4_close(value: Dictionary,draft: SeasonState,before: Dictionary) -> Dictionary:
 	if not equipment_d4_close_ready(value,draft) or equipment_d4_draft_pins(value).is_empty() \
 			or draft.career==null or not Archive.C.same(draft.career.start_basis,value.descriptor.basis) \
-			or not Archive.C.same(draft.picks,value.picks) or not Archive.C.same(draft.physical.reports.slice(20),value.semifinal.reports) \
+			or not Archive.C.same(draft.picks,value.picks) or draft.physical==null \
+			or not Archive.C.same(draft.physical.reports.slice(20),value.cpu_playoffs if value.has("cpu_playoffs") else value.semifinal.reports) \
 			or before.get("currency")!=value.descriptor.credits: return {}
 	var basis: Dictionary=value.descriptor.basis
 	var id: String="%s:%d:close"%[basis.lineage,int(basis.ordinal)]
-	var folded:=Progress.fold_installed_equipment_d4_managed(before,draft,id)
+	var folded:=Progress.fold_installed_equipment_cpu_missed(before,draft,id,4) if value.has("cpu_playoffs") else Progress.fold_installed_equipment_d4_managed(before,draft,id)
 	if folded.is_empty(): return {}
 	var titles: Dictionary=before.titles.duplicate()
 	if folded.receipt.finish=="champion": titles["equipment:4"]=true

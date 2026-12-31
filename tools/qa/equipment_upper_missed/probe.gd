@@ -4,6 +4,9 @@ extends Node
 const Fixtures=preload("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd")
 const Equipment=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_equipment_base.gd")
 const Playoffs=preload("res://src/gameplay/season/successor_live_play_v1/playoffs.gd")
+const Named=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_named_base.gd")
+const Progress=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_progress.gd")
+const Ordinary=preload("res://src/gameplay/season/successor_live_play_v1/progress.gd")
 const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
 var failures:=0
 var checks:=0
@@ -42,6 +45,23 @@ func exercise()->void:
 		season.playoff_seeds[0]=0
 		need(Fixtures._equipment_cpu_playoff_bracket_fixture(season,22).is_empty(),"managed bracket refused")
 		need(Fixtures.equipment_cpu_playoff_fixture(season,1).is_empty() and Equipment.project_equipment_cpu_playoffs(null,[],tier).is_empty(),"wrong tier or absent physical prefix refused")
+	var rows: Array=[]
+	for i:int in range(3):
+		rows.append({"fixture":30+i,"request":"a".repeat(64),"report":{}})
+		need(Named.equipment_cpu_playoff_rows_shape(rows),"bounded chronological journal shape")
+	var reorder:=rows.duplicate(true);reorder[1].fixture=32
+	need(not Named.equipment_cpu_playoff_rows_shape(reorder),"wrong chronological index refused")
+	var missing:=rows.duplicate(true);missing[0].erase("request")
+	need(not Named.equipment_cpu_playoff_rows_shape(missing),"missing request refused")
+	var extra:=rows.duplicate(true);extra.append(rows[2])
+	need(not Named.equipment_cpu_playoff_rows_shape(extra),"extra CPU report refused")
+	need(Named.equipment_d4_cpu_playoff_next({},{"cpu_playoffs":rows.slice(0,1)}) and Named.equipment_d4_cpu_playoff_next({"cpu_playoffs":rows.slice(0,2)},{"cpu_playoffs":rows}),"single row append shape")
+	need(not Named.equipment_d4_cpu_playoff_next({"cpu_playoffs":rows.slice(0,1)},{"cpu_playoffs":rows}) and not Named.equipment_d4_cpu_playoff_next({"semifinal":{}},{"semifinal":{},"cpu_playoffs":rows.slice(0,1)}),"skip or managed mixing refused")
+	need(Named.equipment_d4_cpu_playoff_plan({"cpu_playoffs":rows}).is_empty() and Named.stage_equipment_d4_cpu_playoff({},{},"",{}).is_empty(),"no bound native projection")
+	need(not Named.equipment_d4_close_ready({"cpu_playoffs":rows},null) and Named.seal_equipment_d4_close({"cpu_playoffs":rows},null,{}).is_empty(),"no physical close")
+	for tier:int in [2,3,4]:
+		need(Progress.fold_installed_equipment_cpu_missed({},null,"",tier).is_empty(),"no detached close entitlement")
+		if tier>2: need(not Ordinary._equipment_cpu_missed_counts_scope(null,tier),"no contribution capture without physical season")
 	need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"),"no installed save")
 	print("EQUIPMENT_UPPER_MISSED_CONTROLLED checks=",checks," failures=",failures," physical=false installed=false")
 	get_tree().quit(0 if failures==0 else 1)

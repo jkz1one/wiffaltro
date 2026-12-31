@@ -163,7 +163,7 @@ static func _capture_games(season: SeasonState) -> Dictionary:
 		and starts.detached_equipment_d3_draft(basis) and starts.valid(basis) \
 		and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",3)) \
 		and season.build.d3_sponsors_valid() and not season.build.d4_sponsors_valid() \
-		and _equipment_d3_postseason_counts_scope(season)
+		and (_equipment_d3_postseason_counts_scope(season) or _equipment_cpu_missed_counts_scope(season,3))
 	var sponsors: Dictionary
 	# The retry shop uses the authored D4 catalog, including development
 	# cards. Reuse the exact D4 reward/closure reducer once both round-two
@@ -171,7 +171,7 @@ static func _capture_games(season: SeasonState) -> Dictionary:
 	var equipment_d4_postseason: bool=season.league_career and season.league_live \
 		and starts.detached_equipment_d4_draft(basis) and starts.valid(basis) \
 		and ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",4)) and season.build.d4_sponsors_valid() \
-		and season.player_results.size() in [11,12] and _equipment_postseason_counts_scope(season,4)
+		and (_equipment_postseason_counts_scope(season,4) or _equipment_cpu_missed_counts_scope(season,4))
 	if ((sponsor_d4_regular or (academy_upper and academy_tier==4) or (earnings_upper and earnings_tier==4) or (scramble_upper and scramble_tier==4) or (paired_upper and paired_tier==4)) and season.round_index>0) or equipment_d4_paid or equipment_d4_postseason or dugout_d4_regular or (dugout_d4_round_two and preload("common_start.gd").detached_dugout_d4_retry_opening(basis)):
 		sponsors=_dugout_d4_later_sponsor_counts(season)
 	elif standard_d4 or dugout_d4_opening or dugout_d4_round_two or retry_preview or equipment_d4_draft or sponsor_d4_regular or (academy_upper_draft and academy_tier==4) or (earnings_upper and earnings_tier==4 and season.round_index==0) or (scramble_upper and scramble_tier==4 and season.round_index==0) or (paired_upper and paired_tier==4 and season.round_index==0):
@@ -406,6 +406,37 @@ static func row(season: SeasonState) -> Dictionary:
 	if season.league_rules.is_empty(): result.erase("league_rules")
 	return result
 
+
+
+# Computer-only D3/D4 postseason capture uses the exact ten paid player
+# games, all 23 chronological physical reports and native neutral final.
+# This permits contribution capture, not title admission or writing a save.
+static func _equipment_cpu_missed_counts_scope(season: SeasonState,tier: int) -> bool:
+	if tier not in [3,4] or season==null or season.career==null or season.build==null or season.physical==null \
+			or not ClubCareer.same(season.league_rules,LeagueRules.capture_tier("equipment",tier)) \
+			or season.round_index!=10 or season.picks.size()!=4 or season.schedule.size()!=30 \
+			or season.phase!=SeasonState.Phase.COMPLETE or season.champion not in [1,2,3,4,5] \
+			or season.player_results.size()!=10 or season.results.size()!=33 or season.playoff_seeds.has(0) \
+			or season.playoff_seeds.size()!=4 or season.semifinals.size()!=2: return false
+	var p: SeasonPhysicalFixtures=season.physical
+	var fixtures:=preload("physical_fixtures.gd")
+	if p.projecting or not p.pending.is_empty() or not p.needed.is_empty() or not p.error.is_empty() \
+			or p.cursor!=23 or p.reports.size()!=23 or not fixtures._equipment_d2_regular_fixture_prefix(season,p): return false
+	for i: int in 2:
+		var fixture: Dictionary={"id":30+i,"round":10,"home":season.playoff_seeds[i],"away":season.playoff_seeds[3-i]}
+		if not ClubCareer.same(fixture,season.semifinals[i]) or not fixtures._dugout_d4_same_playoff_result(season.results[30+i],fixture): return false
+	for i: int in 3:
+		if not p.reports[20+i] is Dictionary or p.reports[20+i].get("fixture")!=30+i: return false
+	var playoffs:=preload("playoffs.gd")
+	var winners: Array[int]=playoffs.winners(season,playoffs.semifinal_results(season))
+	if winners.size()!=2 or winners.has(0): return false
+	winners.sort_custom(func(a: int,b: int)->bool:return season.playoff_seeds.find(a)<season.playoff_seeds.find(b))
+	var final: Dictionary={"id":32,"round":11,"home":winners[0],"away":winners[1],"neutral":true}
+	if not ClubCareer.same(final,season.final_fixture) or not fixtures._dugout_d4_same_playoff_result(season.results[32],final) \
+			or season.results[32].get("neutral")!=true or season.champion!=SeasonState._winner(season.results[32]): return false
+	var rewards: Dictionary={}
+	for game: Dictionary in season.player_results: rewards[str(int(game.id))]=SeasonState._winner(game)==0
+	return season.build._bank!=null and ClubCareer.same(season.build._bank.view().rewards,rewards)
 
 
 # This is only the D3 sponsor-count journal for a completed semifinal

@@ -1140,3 +1140,21 @@ refusal, tied scores, wrong final and refusal of score-only inputs to the
 physical projection at D2/D3/D4. The exact existing Forward gameplay
 signature was unchanged. This is foundation coverage, not an earned
 missed-playoff season or proof of a fully playable installed route.
+
+The next D4-only journal foundation adds exactly one chronological
+computer report at a time, exclusive of managed semifinal/final records.
+Replay accepts only the bound paid prefix and exact native request/report;
+no missing, reordered or extra report can close the season. A complete
+CPU-only close uses the same installed once-only receipt fold with 42
+base Club Credits plus the existing record bonus, zero first-title bonus,
+unchanged titles and exact whole native history. Ordinary progression
+capture now recognizes the complete D3/D4 CPU-only proof without treating
+computer games as player rewards. D4 reuses the established close/rollover
+record structure; the native Store write and menu actions are still open.
+
+The extended isolated probe passed 47 controlled checks, including the
+new journal append/mixing/refusal cases and rejection of score-only or
+absent physical progression, contribution and close authority. No
+physical game, installed slot, earned title or user Career was created.
+The Forward gameplay signature was unchanged. Actual paid-prefix replay,
+Store write, cold reopen, close payout and rollover must still be qualified.
