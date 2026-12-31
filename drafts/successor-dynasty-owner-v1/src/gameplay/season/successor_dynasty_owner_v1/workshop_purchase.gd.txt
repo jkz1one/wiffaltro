@@ -196,13 +196,9 @@ static func catalog_copy_ledger(owner,extra: Dictionary,record: Dictionary) -> C
 	return ClubAssetLedger.from_data(record.ledger,owner.birth_seed,basis.credits,basis.progress,{})
 
 
-# Storage-only context. Never reprice a receipt using later earnings.
-static func _stored_catalog_context(owner, extra: Dictionary, sign: Dictionary, item: String, ordinal: int) -> Dictionary:
-	if not C.whole(ordinal,1,int(owner.ledger.get("closed",0))):
-		return {}
-	var assets: Script=preload("res://src/gameplay/season/dynasty_stadium_assets.gd")
-	if not assets.copy_enabled(item):
-		return {}
+# Shared native starting balance/ownership at the exact authenticated prefix.
+static func _stored_catalog_base(owner,extra: Dictionary,sign: Dictionary,ordinal: int)->Dictionary:
+	if not C.whole(ordinal,1,int(owner.ledger.get("closed",0))):return {}
 	var history: Script=preload("workshop_close_history.gd")
 	if not history.valid_history(owner.workshop_close_history,owner.ledger,Life.lineage(owner),{}):
 		return {}
@@ -225,8 +221,18 @@ static func _stored_catalog_context(owner, extra: Dictionary, sign: Dictionary, 
 	if prior==null:
 		return {}
 	var ledger:=ClubAssetLedger.from_data(prior.to_data(),owner.birth_seed,basis.credits,basis.progress,{})
-	if ledger==null:
-		return {}
+	if ledger==null:return {}
+	return {"basis":basis,"ledger":ledger}
+
+
+# Storage-only context. Never reprice a receipt using later earnings.
+static func _stored_catalog_context(owner, extra: Dictionary, sign: Dictionary, item: String, ordinal: int) -> Dictionary:
+	var assets: Script=preload("res://src/gameplay/season/dynasty_stadium_assets.gd")
+	if not assets.copy_enabled(item):return {}
+	var context:=_stored_catalog_base(owner,extra,sign,ordinal)
+	if context.is_empty():return {}
+	var basis: Dictionary=context.basis
+	var ledger: ClubAssetLedger=context.ledger
 	var catalog:=ClubConstruction.copy_catalog(item)
 	var revision:=ledger.revision()
 	var command: Dictionary={"id":"stadium-buy:%d"%revision,"rev":revision,"op":"stadium_buy",
@@ -318,6 +324,8 @@ const STRING_SPAN_ITEM: String = "ST-036"
 # The two LAND pockets (ST-018/019) require expanded property; do not
 # expose them through the current compact backyard contract.
 const GARDEN_ITEMS: Array[String] = ["ST-013","ST-014","ST-015","ST-016","ST-017"]
+const EXPANDED_GARDEN_ITEMS: Array[String]=["ST-018","ST-019"]
+const PROPERTY_ITEMS: Array[String]=["LAND:expanded","LAND:club","LAND:mogul"]
 
 
 static func yard_pole_quote(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
@@ -349,18 +357,34 @@ static func issue_garden_order(owner,extra: Dictionary,sign: Dictionary,flag: Di
 	return expected if not expected.is_empty() and C.same(expected,confirmed) else {}
 
 
+static func property_quote(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array,item: String)->Dictionary:
+	return _lighting_quote(owner,extra,sign,flag,orders,item,true,true,true)
+
+
+static func property_order_ledger(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array)->ClubAssetLedger:
+	if orders.is_empty():return null
+	return _yard_pole_history(owner,extra,sign,flag,orders,true,YARD_POLE_ITEM,true,true).get("ledger")
+
+
+static func issue_property_order(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,orders: Array,confirmed: Dictionary)->Dictionary:
+	var item: Variant=confirmed.get("item")
+	if not item is String:return {}
+	var expected:=property_quote(owner,extra,sign,flag,orders,item)
+	return expected if not expected.is_empty() and C.same(expected,confirmed) else {}
+
+
 static func _lighting_quote(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
-		orders: Array, item: String, spans: bool,garden: bool=false) -> Dictionary:
-	if not _lighting_item(item,spans,garden) or (item == STORED_COPY_ITEM and orders.is_empty()):
+		orders: Array, item: String, spans: bool,garden: bool=false,property: bool=false) -> Dictionary:
+	if not _lighting_item(item,spans,garden,property) or (item == STORED_COPY_ITEM and orders.is_empty()):
 		return {}
 	if owner.active != "dynasty" or owner.status != "closed" \
 		or not C.whole(owner.ordinal, 1, int(owner.ledger.get("closed", 0))) \
 		or int(owner.ordinal) != int(owner.ledger.get("closed", 0)) or orders.size() >= ClubAssetLedger.MAX_EVENTS:
 		return {}
-	var state := _yard_pole_history(owner, extra, sign, flag, orders, spans, item,garden)
+	var state := _yard_pole_history(owner, extra, sign, flag, orders, spans, item,garden,property)
 	if state.is_empty():
 		return {}
-	var next := _yard_pole_step(owner, state.ledger, int(owner.ordinal), item, spans,garden)
+	var next := _yard_pole_step(owner, state.ledger, int(owner.ordinal), item, spans,garden,property)
 	if next.is_empty() or next.record.source != owner.last_close.get("session_sha256"):
 		return {}
 	return next.record
@@ -395,12 +419,12 @@ static func lighting_order_ledger(owner, extra: Dictionary, sign: Dictionary, fl
 	return _yard_pole_history(owner,extra,sign,flag,orders,true).get("ledger")
 
 
-static func _lighting_item(item: String, spans: bool,garden: bool=false) -> bool:
-	return item in [YARD_POLE_ITEM, STORED_COPY_ITEM] or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item))
+static func _lighting_item(item: String, spans: bool,garden: bool=false,property: bool=false) -> bool:
+	return item in [YARD_POLE_ITEM, STORED_COPY_ITEM] or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item)) or (property and (PROPERTY_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item)))
 
 
 static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag: Dictionary,
-		orders: Array, spans: bool=false, requested: String=YARD_POLE_ITEM,garden: bool=false) -> Dictionary:
+		orders: Array, spans: bool=false, requested: String=YARD_POLE_ITEM,garden: bool=false,property: bool=false) -> Dictionary:
 	if orders.size() > ClubAssetLedger.MAX_EVENTS:
 		return {}
 	var history: Script = preload("workshop_close_history.gd")
@@ -417,11 +441,16 @@ static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag:
 		# A span-only layout must not be required to afford or own a pole.
 		# For every legacy order the same original pole context is used.
 		var first_item: String=YARD_POLE_ITEM
+		var candidate: Variant=orders[0].get("item") if not orders.is_empty() and orders[0] is Dictionary else requested
 		if spans:
-			var candidate: Variant=orders[0].get("item") if not orders.is_empty() and orders[0] is Dictionary else requested
 			if candidate==STRING_SPAN_ITEM:first_item=STRING_SPAN_ITEM
 			elif garden and candidate is String and GARDEN_ITEMS.has(candidate):first_item=candidate
-		var context := _stored_catalog_context(owner, extra, sign, first_item, int(first))
+		# A land purchase does not require a copy purchase to be affordable.
+		var context: Dictionary
+		if property and candidate is String and PROPERTY_ITEMS.has(candidate):
+			context=_stored_catalog_base(owner,extra,sign,int(first))
+		else:
+			context=_stored_catalog_context(owner, extra, sign, first_item, int(first))
 		ledger = context.get("ledger")
 	elif C.whole(flag.get("ordinal"), 1, int(first)):
 		ledger = stored_copy_ledger(owner, extra, sign, flag)
@@ -436,17 +465,18 @@ static func _yard_pole_history(owner, extra: Dictionary, sign: Dictionary, flag:
 		var item: Variant = saved.get("item")
 		if not item is String or (item == STORED_COPY_ITEM and not seen_light):
 			return {}
-		var expected := _yard_pole_step(owner, ledger, previous, item, spans,garden)
-		seen_light = seen_light or item == YARD_POLE_ITEM or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item))
+		var expected := _yard_pole_step(owner, ledger, previous, item, spans,garden,property)
+		seen_light = seen_light or item == YARD_POLE_ITEM or (spans and item == STRING_SPAN_ITEM) or (garden and GARDEN_ITEMS.has(item)) or (property and (PROPERTY_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item)))
 		if expected.is_empty() or not C.same(saved, expected.record):
 			return {}
 		ledger = expected.ledger
 	return {"ledger": ledger}
 
 
-static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int, item: String, spans: bool=false,garden: bool=false) -> Dictionary:
-	if not _lighting_item(item,spans,garden):
-		return {}
+static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int, item: String, spans: bool=false,garden: bool=false,property: bool=false) -> Dictionary:
+	if not _lighting_item(item,spans,garden,property):return {}
+	if PROPERTY_ITEMS.has(item):return _property_step(owner,prior,ordinal,item)
+	if EXPANDED_GARDEN_ITEMS.has(item) and prior.view().land=="backyard":return {}
 	if item == STORED_COPY_ITEM and prior.construction().copies.values().any(
 			func(copy: Dictionary) -> bool: return copy.item == STORED_COPY_ITEM):
 		return {}
@@ -477,6 +507,33 @@ static func _yard_pole_step(owner, prior: ClubAssetLedger, ordinal: int, item: S
 	after.erase(copy)
 	if not C.same(after, holdings):
 		return {}
-	return {"ledger": ledger, "record": {"version": 3 if GARDEN_ITEMS.has(item) else (2 if item==STRING_SPAN_ITEM else 1), "lineage": Life.lineage(owner),
+	return {"ledger": ledger, "record": {"version": 3 if GARDEN_ITEMS.has(item) or EXPANDED_GARDEN_ITEMS.has(item) else (2 if item==STRING_SPAN_ITEM else 1), "lineage": Life.lineage(owner),
 		"ordinal": ordinal, "item": item, "copy": copy, "price": int(quote.price),
 		"source": basis.source, "prefix_sha256": basis.sha256}}
+
+# Distinct non-copy receipt, native order and exact historical earned prefix.
+static func _property_step(owner,prior: ClubAssetLedger,ordinal: int,item: String)->Dictionary:
+	if not PROPERTY_ITEMS.has(item):return {}
+	var basis:=_basis(owner.workshop_close_history,ordinal)
+	if basis.is_empty() or basis.through<=0:return {}
+	var ledger:=ClubAssetLedger.from_data(prior.to_data(),owner.birth_seed,basis.credits,basis.progress,{})
+	if ledger==null:return {}
+	var from: String=ledger.view().land
+	var tier: String=item.trim_prefix("LAND:")
+	if StadiumLand.next_tier(from)!=tier:return {}
+	var rev:=ledger.revision()
+	var request: String="stadium-land:%d"%rev
+	var command: Dictionary={"id":request,"rev":rev,"op":"stadium_land","tier":tier,"price_version":StadiumLand.VERSION,
+		"through":basis.through,"progress_through":basis.progress.size()}
+	var balance:=ledger.balance()
+	var holdings:=ledger.construction().to_data()
+	var before: Dictionary=ledger.view()
+	var quote:=ledger.preview(command)
+	if not quote.get("ok",false) or quote.get("replayed",true):return {}
+	var paid:=ledger.commit(command)
+	var after: Dictionary=ledger.view()
+	if not paid.get("ok",false) or paid.get("replayed",true) or ledger.balance()!=balance-int(quote.price) or after.land!=tier \
+			or not C.same(ledger.construction().to_data(),holdings) or not C.same(after.stadium_active,before.stadium_active) \
+			or not C.same(after.stadium_draft,before.stadium_draft):return {}
+	return {"ledger":ledger,"record":{"version":4,"lineage":Life.lineage(owner),"ordinal":ordinal,"item":item,
+		"from":from,"tier":tier,"request":request,"price":int(quote.price),"source":basis.source,"prefix_sha256":basis.sha256}}

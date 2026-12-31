@@ -296,3 +296,20 @@ write an installed Career even after confirming purchase/placement.
 All five actual garden models and a physical pitch passed again.
 No genuine earned purchase/reopen, paid rollover, expanded-property
 unlock or Night qualification is claimed.
+
+### Detached property expansion
+
+The native land ledger is used for all three ordered property stages,
+600 Expanded / 1600 Club / 4200 Mogul, with the original earned season
+and win restrictions. A v4 land receipt is explicitly not a copy and
+cannot grant inventory. The v5 application binds the exact prefix and
+tier; the original backyard application stays frozen. The native layout
+capture/geometry now uses the ledger's actual tier, retaining identical
+backyard behavior. In controlled isolated tests all three stages were
+quoted, bought and captured; attempts to skip, repeat, alter or apply an
+unearned tier failed. The native koi pond and rock garden (940 and 450
+Credits) were refused before expansion, then mounted on the actual
+expanded daylight field and a pitch released. Old garden/menu regression
+also passed. This is not an installed save-write, earned owner
+transaction, Night grant or cold Continue. Next: bind the compact
+reader and writer to the precise land receipt/application.

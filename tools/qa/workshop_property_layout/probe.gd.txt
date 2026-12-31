@@ -1,0 +1,144 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_applied: Dictionary={}
+	var workshop_draft: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=("synthetic-property-close-"+str(i)).sha256_text()
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("WORKSHOP_PROPERTY_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+
+
+func run()->void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-property-layout-proof/" in OS.get_user_data_dir(),"isolated proof only"):return
+	if not must(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc" and not FileAccess.file_exists(Store.INSTALLED_PATH),"unchanged gameplay and empty slot"):return
+	var proof:=_proof()
+	var locked:=_owner(proof,3)
+	if not must(Purchase.property_quote(locked,{},{},{},[],"LAND:expanded").is_empty(),"native four-season gate"):return
+	var owner:=_owner(proof,16)
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	owner.workshop_draft=Apply.paid_draft(owner)
+	var applied:=Apply.issue(owner)
+	if not must(not applied.is_empty(),"exact native chair application"):return
+	owner.workshop_applied=applied
+	var base:=Purchase.placement_ledger(owner)
+	var before:=base.construction().to_data()
+	for item:String in ["LAND:club","LAND:mogul","LAND:backyard","LAND:random","ST-018","ST-019"]:
+		if not must(Purchase.property_quote(owner,{},{},{},[],item).is_empty(),"prior tier or expanded-only catalog refused "+item):return
+	var offer:=Purchase.property_quote(owner,{},{},{},[],"LAND:expanded")
+	if not must(offer.get("version")==4 and offer.get("price")==600 and offer.get("from")=="backyard" and offer.get("tier")=="expanded" and not offer.has("copy"),"exact native land quote; not a copy"):return
+	var wrong:=offer.duplicate(true);wrong.price+=1
+	if not must(Purchase.issue_property_order(owner,{},{},{},[],wrong).is_empty(),"tampered land order refused"):return
+	wrong=offer.duplicate(true);wrong.tier="mogul"
+	if not must(Purchase.issue_property_order(owner,{},{},{},[],wrong).is_empty(),"wrong tier refused"):return
+	var paid:=Purchase.issue_property_order(owner,{},{},{},[],offer)
+	var orders:Array=[paid]
+	var land_ledger:=Purchase.property_order_ledger(owner,{},{},{},orders)
+	if not must(land_ledger!=null and land_ledger.view().land=="expanded" and land_ledger.balance()==base.balance()-600 and ClubCareer.same(land_ledger.construction().to_data(),before) and Purchase.garden_order_ledger(owner,{},{},{},orders)==null,"600 debit, no free copies, legacy ledger refuses new land"):return
+	if not must(Purchase.issue_property_order(owner,{},{},{},orders,offer).is_empty(),"stale duplicate expansion refused"):return
+	var expanded_record:=Apply.property_placement(owner,{},{},{},{},applied,orders,[],[],[],[],"expanded")
+	var expanded:=Apply.restore_property_placement(owner,{},{},{},{},applied,orders,expanded_record)
+	if not must(expanded_record.get("version")==5 and StadiumLayoutSnapshot.valid(expanded) and expanded.tier=="expanded" and applied.snapshot.tier=="backyard" and Apply.restore_garden_placement(owner,{},{},{},{},applied,orders,expanded_record).is_empty(),"native expanded field and unchanged old application"):return
+	if not must(Apply.property_placement(owner,{},{},{},{},applied,orders,[],[],[],[],"club").is_empty(),"unearned application tier refused"):return
+	# The two native LAND sites are purchased only after expanding.
+	var landscape:Array=[]
+	for item:String in ["ST-018","ST-019"]:
+		var q:=Purchase.property_quote(owner,{},{},{},orders,item)
+		if not must(q.get("price")== (940 if item=="ST-018" else 450) and q.get("version")==3,"native expanded-only quote "+item):return
+		var receipt:=Purchase.issue_property_order(owner,{},{},{},orders,q)
+		if not must(not receipt.is_empty(),"exact expanded-only order"):return
+		orders.append(receipt)
+		landscape.append({"copy":receipt.copy,"item":item,"site":"LAND-L" if item=="ST-018" else "LAND-R","yaw":0})
+	var mixed:=Apply.property_placement(owner,{},{},{},{},applied,orders,[],[],landscape,[],"expanded")
+	var snapshot:=Apply.restore_property_placement(owner,{},{},{},{},applied,orders,mixed)
+	if not must(StadiumLayoutSnapshot.valid(snapshot) and snapshot.tier=="expanded" and ClubCareer.same(snapshot.layout.landscape,landscape),"native pond and rock garden on expanded property"):return
+	var ledger:=Purchase.property_order_ledger(owner,{},{},{},orders)
+	if not must(ledger!=null and ledger.balance()==base.balance()-1990,"all actual combined 1990 credits"):return
+	var late:=_owner(proof,50)
+	late.workshop_chair_purchase=owner.workshop_chair_purchase.duplicate(true);late.workshop_applied=applied.duplicate(true)
+	if not must(ClubCareer.same(Apply.restore_property_placement(late,{},{},{},{},applied,orders,mixed),snapshot),"later earned rows do not reprice old application"):return
+	var later_orders:=orders.duplicate(true)
+	for target:String in ["club","mogul"]:
+		var q:=Purchase.property_quote(late,{},{},{},later_orders,"LAND:"+target)
+		if not must(q.get("price")== (1600 if target=="club" else 4200) and q.get("tier")==target,"native later property quote "+target):return
+		var receipt:=Purchase.issue_property_order(late,{},{},{},later_orders,q)
+		if not must(not receipt.is_empty(),"later property order"):return
+		later_orders.append(receipt)
+		var layout:=Apply.property_placement(late,{},{},{},{},applied,later_orders,[],[],landscape,[],target)
+		var checked:=Apply.restore_property_placement(late,{},{},{},{},applied,later_orders,layout)
+		if not must(StadiumLayoutSnapshot.valid(checked) and checked.tier==target and ClubCareer.same(checked.layout.landscape,landscape),"later property capture "+target):return
+	# Actual detached expanded property and the original baseball field.
+	var field_ledger:=Purchase.property_order_ledger(owner,{},{},{},orders)
+	var frozen:=Apply._freeze_layout(field_ledger,snapshot.layout)
+	if not must(ClubCareer.same(frozen,snapshot),"rebuilt exact expanded snapshot"):return
+	var season:=SeasonState.new();season.season_seed=7741;season.home_property=snapshot
+	var fixture:=StadiumLayoutSnapshot.for_fixture(season,{"id":3,"away":1,"home":0,"neutral":false})
+	if not must(StadiumLayoutSnapshot.matches(fixture,field_ledger),"expanded fixture exact ledger"):return
+	var state:=MatchLabSupport.create_match(PitchBatLab.DEBUG_PLAYER_ID,"Visiting Rivets","Home Club")
+	state.stadium=fixture
+	var lab:=PitchBatLab.new();lab._configured_match=state;lab._stadium_ledger=field_ledger;lab._player_home=true;lab._managed_match=true
+	add_child(lab);await get_tree().process_frame
+	if not must(lab.has_meta("stadium_property") and lab.get_meta("stadium_environment")=="day","native expanded daylight field"):return
+	var property:StadiumPropertyGeometry=lab.get_meta("stadium_property")
+	for i:int in [1,2]:
+		if not must(property.objects.has(orders[i].copy) and property.objects[orders[i].copy].get_meta("stadium_item","")==orders[i].item,"actual expanded model "+orders[i].item):return
+	PitchBatLabFeelSupport.skip_match_presentation(lab)
+	var press:=InputEventAction.new();press.action=&"pitch_release";press.pressed=true;lab._unhandled_input(press)
+	if not must(lab._release_controller.active,"actual home pitcher windup"):return
+	await get_tree().create_timer(0.15).timeout
+	var release:=InputEventAction.new();release.action=&"pitch_release";release.pressed=false;lab._unhandled_input(release)
+	if not must(lab._pitch_actor.running and lab._throw_number>0,"actual pitch on expanded field"):return
+	lab.queue_free();await get_tree().process_frame
+	await TestAudioDrain.finish(get_tree())
+	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no installed slot"):return
+	print("WORKSHOP_PROPERTY_DETACHED_PASS expanded=600 club=1600 mogul=4200 pond_rock=1390 no_free_copies=true old_prefix=true actual_pitch=true installed_write=false")
+	get_tree().quit(0)

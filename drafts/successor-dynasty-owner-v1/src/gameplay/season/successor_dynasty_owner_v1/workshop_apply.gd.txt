@@ -79,12 +79,13 @@ static func _freeze_layout(ledger: ClubAssetLedger,layout: Dictionary) -> Dictio
 	var revision: int=ledger.revision()
 	var balance: int=ledger.balance()
 	var legacy: bool=layout.get("version")==1
-	var checked:=StadiumStarterLayout.validate(layout,ledger.construction()) if legacy else StadiumHomeLayout.validate(layout,ledger.construction(),"backyard")
+	var tier: String=ledger.view().land
+	var checked:=StadiumStarterLayout.validate(layout,ledger.construction()) if legacy else StadiumHomeLayout.validate(layout,ledger.construction(),tier)
 	if not checked.ok: return {}
 	if not ledger.commit({"id":"stadium-draft:%d"%revision,"rev":revision,"op":"stadium_draft","layout":layout}).ok: return {}
 	revision+=1
 	if not ledger.commit({"id":"stadium-apply:%d"%revision,"rev":revision,"op":"stadium_apply","layout":layout,
-		"geometry":StadiumOwnedLayout.geometry("backyard",layout) if legacy else StadiumHomeLayout.geometry("backyard",layout)}).ok: return {}
+		"geometry":StadiumOwnedLayout.geometry(tier,layout) if legacy else StadiumHomeLayout.geometry(tier,layout)}).ok: return {}
 	var result:=StadiumLayoutSnapshot.capture(ledger)
 	if result.is_empty() or not StadiumLayoutSnapshot.matches(result,ledger) or ledger.balance()!=balance: return {}
 	return result
@@ -391,6 +392,25 @@ static func garden_placement(owner,extra: Dictionary,sign: Dictionary,flag: Dict
 	return record if not restore_garden_placement(owner,extra,sign,flag,flag_placement,applied,orders,record).is_empty() else {}
 
 
+# Property application v5 explicitly binds the purchased tier and prefix;
+# existing applications remain immutable until a new placement is chosen.
+static func property_placement(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
+		flag_placement: Dictionary,applied: Dictionary,orders: Array,poles: Array,spans: Array,
+		landscape: Array,props: Array,tier: String,modern_flag_site: String="")->Dictionary:
+	if owner==null or owner.active!="dynasty" or owner.status!="closed" \
+			or not SeasonOwnership._whole(owner.ordinal,1,ClubCareer.MAX_RUNS-1):return {}
+	var record: Dictionary={"version":5,"lineage":Life.lineage(owner),"closed_ordinal":int(owner.ordinal),
+		"base":Life.digest(applied),"flag":Life.digest(flag_placement),"orders":Life.digest(orders),
+		"lights":poles.duplicate(true),"string_lights":spans.duplicate(true),"modern_flag_site":modern_flag_site,
+		"landscape":landscape.duplicate(true),"props":props.duplicate(true),"tier":tier}
+	return record if not restore_property_placement(owner,extra,sign,flag,flag_placement,applied,orders,record).is_empty() else {}
+
+
+static func restore_property_placement(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
+		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary)->Dictionary:
+	return _restore_light_record(owner,extra,sign,flag,flag_placement,applied,orders,record,true,true,true)
+
+
 static func restore_garden_placement(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
 		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary)->Dictionary:
 	return _restore_light_record(owner,extra,sign,flag,flag_placement,applied,orders,record,true,true)
@@ -407,9 +427,10 @@ static func restore_yard_pole_placement(owner, extra: Dictionary, sign: Dictiona
 
 
 static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag: Dictionary,
-		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary,allow_spans: bool,allow_garden: bool=false)->Dictionary:
+		flag_placement: Dictionary,applied: Dictionary,orders: Array,record: Dictionary,allow_spans: bool,allow_garden: bool=false,allow_property: bool=false)->Dictionary:
 	var fields: Array=["version","lineage","closed_ordinal","base","flag","orders","lights"]
-	var garden: bool=allow_garden and SeasonOwnership._whole(record.get("version"),4,4)
+	var property: bool=allow_property and SeasonOwnership._whole(record.get("version"),5,5)
+	var garden: bool=property or (allow_garden and SeasonOwnership._whole(record.get("version"),4,4))
 	var spans: bool=garden or (allow_spans and SeasonOwnership._whole(record.get("version"),3,3))
 	var modern: bool=SeasonOwnership._whole(record.get("version"),2,2)
 	if spans:
@@ -420,9 +441,12 @@ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag:
 	if garden:
 		fields.append_array(["landscape","props"])
 		if not record.get("landscape") is Array or not record.get("props") is Array:return {}
+	if property:
+		fields.append("tier")
+		if not record.get("tier") in ["expanded","club","mogul"]:return {}
 	if owner == null or owner.active != "dynasty" or not ClubCareer.same(owner.workshop_applied, applied) \
 		or not SeasonOwnership._keys(record,fields) \
-		or not SeasonOwnership._whole(record.version,1,4 if allow_garden else (3 if allow_spans else 2)) or record.lineage != Life.lineage(owner) \
+		or not SeasonOwnership._whole(record.version,1,5 if allow_property else (4 if allow_garden else (3 if allow_spans else 2))) or record.lineage != Life.lineage(owner) \
 		or not SeasonOwnership._whole(record.closed_ordinal, 1, mini(ClubCareer.MAX_RUNS - 1, int(owner.ledger.get("closed", 0)))) \
 		or not SeasonOwnership._whole(applied.get("closed_ordinal"), 1, int(record.closed_ordinal)) \
 		or not Life.digest_matches(record.base, applied) or not Life.digest_matches(record.flag, flag_placement) \
@@ -441,10 +465,13 @@ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag:
 		base = restore_stored_flag_placement(owner, extra, sign, flag, applied, flag_placement)
 	if not StadiumLayoutSnapshot.valid(base) or base.tier != "backyard":
 		return {}
-	var ledger := Purchase.garden_order_ledger(owner,extra,sign,flag,orders) if garden else (Purchase.lighting_order_ledger(owner,extra,sign,flag,orders) if spans else Purchase.yard_pole_ledger(owner,extra,sign,flag,orders))
+	var ledger := Purchase.property_order_ledger(owner,extra,sign,flag,orders) if property else (Purchase.garden_order_ledger(owner,extra,sign,flag,orders) if garden else (Purchase.lighting_order_ledger(owner,extra,sign,flag,orders) if spans else Purchase.yard_pole_ledger(owner,extra,sign,flag,orders)))
 	if ledger == null:
 		return {}
-	if garden and not orders.any(func(row: Dictionary)->bool:return Purchase.GARDEN_ITEMS.has(row.item)):
+	var tier: String=ledger.view().land
+	if property and (tier!=record.tier or not orders.any(func(row: Dictionary)->bool:return Purchase.PROPERTY_ITEMS.has(row.item))):return {}
+	if not property and tier!="backyard":return {}
+	if garden and not property and not orders.any(func(row: Dictionary)->bool:return Purchase.GARDEN_ITEMS.has(row.item)):
 		return {}
 	if spans and not garden and not orders.any(func(row: Dictionary)->bool:return row.item==Purchase.STRING_SPAN_ITEM):
 		return {}
@@ -453,7 +480,7 @@ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag:
 	var layout := StadiumSalvageCarItems.upgrade(base.layout, ledger.surface_owned())
 	if not StadiumSalvageCarItems.is_family(layout) or not layout.lights.is_empty():
 		return {}
-	if not StadiumYardLightSites.validate(record.lights, ledger.construction(), base.tier).ok:
+	if not StadiumYardLightSites.validate(record.lights, ledger.construction(), tier).ok:
 		return {}
 	layout.lights = record.lights.duplicate(true)
 	if spans:
@@ -464,7 +491,7 @@ static func _restore_light_record(owner,extra: Dictionary,sign: Dictionary,flag:
 		# Only garden purchases can populate these channels; native validation
 		# checks exact own copy, site, collisions and canonical order.
 		for row: Variant in record.landscape:
-			if not row is Dictionary or not row.get("item") in ["ST-013","ST-014"]:return {}
+			if not row is Dictionary or not (row.get("item") in ["ST-013","ST-014"] or (property and Purchase.EXPANDED_GARDEN_ITEMS.has(row.get("item","")))):return {}
 		for row: Variant in record.props:
 			if not row is Dictionary or not row.get("copy") is String or not StadiumGroundPropsItems.PLANTS.has(ledger.construction().copies.get(row.copy,{}).get("item","")):return {}
 		layout.landscape=record.landscape.duplicate(true)
