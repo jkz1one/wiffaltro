@@ -37,6 +37,10 @@ func exercise() -> void:
 		for node: Node in panel.find_children("*","Button",true,false):
 			if node.text=="PLAY NEXT GAME":play=node
 		need(play!=null and play.get_global_rect().end.y<=size.y+1,"next game visible")
+		need(play!=null and play.icon!=null and play.get_meta("clubhouse_glyph","")=="play","labelled play glyph")
+		for node: Node in panel.find_children("*","Button",true,false):
+			if node.text=="LINEUP & DEFENSE":need(node.icon!=null and node.get_meta("clubhouse_glyph","")=="lineup","labelled lineup diamond")
+			if node.text=="SHOP":need(node.icon!=null and node.get_meta("clubhouse_glyph","")=="shop","labelled shop bag")
 		if play!=null:
 			var count:=app.observed.size()
 			play.pressed.emit()
@@ -66,6 +70,7 @@ func exercise() -> void:
 		for node: Node in panel.find_children("*","Button",true,false):
 			if node.text=="RESUME SAVED ROUND":resume=node
 		need(resume!=null and resume.get_global_rect().end.y<=root.size.y+1,"held action stays visible at compact size")
+		need(resume!=null and resume.icon!=null and resume.get_meta("clubhouse_glyph","")=="resume","labelled resume glyph")
 		if resume!=null:resume.pressed.emit();need(app.observed.back()=="resume","same resume callback")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save touched")
 	root.queue_free();await get_tree().process_frame;app.free()

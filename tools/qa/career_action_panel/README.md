@@ -15,3 +15,9 @@ scorecard, actual zero balance and visible Resume at compact size. The
 held result is a detached UI fixture, not earned scores or an installed
 save test. Gameplay fingerprint unchanged, no installed write, no rendered
 visual sign-off.
+
+The owner-directed icon pass uses labelled, original 24-pixel play,
+resume, lineup diamond and shop bag glyphs where these real actions are
+present. It preserves all button captions, guarded callbacks, actual
+reparenting and stale-action rejection. Minor and destructive controls
+remain text-only. No scorebox style, rule, save or gameplay changes.

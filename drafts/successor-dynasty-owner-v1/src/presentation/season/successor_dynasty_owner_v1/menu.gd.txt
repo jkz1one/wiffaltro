@@ -8,6 +8,8 @@ var _round_resume: Button
 var _round_progress: Label
 var _next_round_refresh: int = 0
 var _league_directory_open: bool = false
+var _action_icons: Dictionary = {}
+var _masthead_font: FontVariation
 
 # The shipping project uses canvas_items stretch. Logical Control width
 # can remain 1280 while the Mac window is only 700 pixels wide. Observe
@@ -4117,6 +4119,21 @@ func _screen(key: String,title: String,subtitle: String) -> void:
 	if app.starter_player():
 		var header: Label=_layout.get_child(1)
 		header.add_theme_font_size_override("font_size",40 if key=="home" else 30)
+		# An editorial sports masthead: heavier letterforms and a narrow
+		# painted stripe. No extra row, no change to navigation or game HUD.
+		if _masthead_font==null:
+			_masthead_font=FontVariation.new()
+			_masthead_font.base_font=header.get_theme_font("font")
+			_masthead_font.variation_embolden=0.75
+			_masthead_font.variation_transform=Transform2D(Vector2(0.94,0.0),Vector2(-0.07,1.0),Vector2.ZERO)
+		header.add_theme_font_override("font",_masthead_font)
+		var masthead:=StyleBoxFlat.new()
+		masthead.bg_color=ClubhouseTheme.SURFACE
+		masthead.border_color=ClubhouseTheme.GOLD
+		masthead.border_width_left=4
+		masthead.content_margin_left=12
+		masthead.content_margin_right=8
+		header.add_theme_stylebox_override("normal",masthead)
 		_layout.add_theme_constant_override("separation",8)
 		_body.add_theme_constant_override("separation",10)
 		var compact: StyleBoxFlat=get_theme_stylebox("panel").duplicate()
@@ -4207,15 +4224,62 @@ func _equipment_d3_pregame_actions(draft: Dictionary,later: bool) -> void:
 			_bound_button(_body,"SCOUT "+PitchCatalogPresentation.recipe(StringName(recipe)).display_name.to_upper(),Callable(app,"request_installed_equipment_d3_scout").bind(recipe,draft.bytes.duplicate()))
 
 
+# A small original two-tone glyph set. White inner strokes read on ink;
+# dark outlines remain clear on the gold primary action. Use real labels
+# alongside glyphs and leave minor, repeated or destructive actions plain.
+static func _action_icon_kind(caption: String) -> String:
+	if caption.begins_with("NEW ") and caption.ends_with(" BASE CAREER"):return "draft"
+	if caption.begins_with("CONTINUE SAVED") or caption.begins_with("RESUME SAVED"):return "resume"
+	if caption.begins_with("PLAY ") and not caption.contains("CPU"):return "play"
+	if caption in ["LINEUP & DEFENSE","LINEUP","OPEN LINEUP"]:return "lineup"
+	if caption in ["SHOP","OPEN SHOP","OPEN SEASON SHOP","OPEN DYNASTY SHOP","OPEN PITCH SHOP"] or caption.ends_with(" SEASON SHOP"):return "shop"
+	if caption in ["VIEW LEAGUE PROGRESSION","HIDE LEAGUE PROGRESSION"]:return "trophy"
+	if caption in ["SEASON HUB","CLUBHOUSE"]:return "home"
+	if caption in ["OPEN STADIUM WORKSHOP","STADIUM WORKSHOP","OPEN WORKSHOP"]:return "workshop"
+	return ""
+
+func _action_icon(kind: String) -> Texture2D:
+	if kind.is_empty():return null
+	if _action_icons.has(kind):return _action_icons[kind]
+	var geometry: String=""
+	match kind:
+		"play":geometry="<path d='M7 4L20 12L7 20Z'/>"
+		"resume":geometry="<path d='M5 8A8 8 0 1 1 5 17M5 3V8H10M10 8L16 12L10 16Z'/>"
+		"draft":geometry="<path d='M5 3H15L19 7V21H5Z M15 3V7H19 M8 11H16 M8 15H16 M8 18H13'/>"
+		"lineup":geometry="<path d='M12 3L21 12L12 21L3 12Z M12 7V7.1 M7 12H7.1 M17 12H17.1 M12 17V17.1'/>"
+		"shop":geometry="<path d='M5 9H19L21 21H3Z M8 9V7A4 4 0 0 1 16 7V9'/>"
+		"trophy":geometry="<path d='M8 4H16V9C16 13 14 15 12 15S8 13 8 9Z M8 6H4V9C4 12 6 13 9 13 M16 6H20V9C20 12 18 13 15 13 M12 15V20 M8 20H16'/>"
+		"home":geometry="<path d='M3 11L12 3L21 11 M6 10V21H18V10 M10 21V15H14V21'/>"
+		"workshop":geometry="<path d='M4 20V6H20V20 M4 11H20 M8 11V20 M12 11V20 M16 11V20 M3 20H21 M4 6L12 3L20 6'/>"
+		_:return null
+	var svg: String="<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'><g fill='none' stroke-linecap='round' stroke-linejoin='round'><g stroke='#0c1918' stroke-width='4'>%s</g><g stroke='#f3eedc' stroke-width='1.8'>%s</g></g></svg>"%[geometry,geometry]
+	var image:=Image.new()
+	if image.load_svg_from_string(svg)!=OK:return null
+	var texture:=ImageTexture.create_from_image(image)
+	_action_icons[kind]=texture
+	return texture
+
+func _decorate_action(button: Button,caption: String) -> void:
+	var kind: String=_action_icon_kind(caption)
+	var icon: Texture2D=_action_icon(kind)
+	if icon==null:return
+	button.icon=icon
+	button.icon_alignment=HORIZONTAL_ALIGNMENT_LEFT
+	button.add_theme_constant_override("h_separation",9)
+	button.add_theme_constant_override("icon_max_width",24)
+	button.set_meta("clubhouse_glyph",kind)
+
 func _bound_button(parent: Node,text: String,action: Callable) -> Button:
 	var token: RefCounted=_render_token
 	var envelope: RefCounted=app.get("career_owner")
 	var state: SeasonState=app.season
 	var bytes: PackedByteArray=app.get("saved_bytes").duplicate()
-	return SeasonMenu._button(parent,text,func() -> void:
+	var button:=SeasonMenu._button(parent,text,func() -> void:
 		if is_queued_for_deletion() or not visible or token!=_render_token: return
 		if app.get("career_owner")!=envelope or app.season!=state or app.get("saved_bytes")!=bytes: return
 		action.call())
+	if app.starter_player():_decorate_action(button,text)
+	return button
 const EarnedUnlocks = preload("res://src/gameplay/season/league_unlocks.gd")
 func _toggle_league_directory() -> void:
 	_league_directory_open=not _league_directory_open

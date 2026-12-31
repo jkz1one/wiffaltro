@@ -60,6 +60,13 @@ func exercise() -> void:
 			if child.text=="NEW STANDARD BASE CAREER": action=child; break
 		need(action!=null and not action.disabled and action.get_theme_stylebox("focus").border_color==ClubhouseTheme.INK,
 			"selected new career is primary")
+		need(action!=null and action.icon!=null and action.icon.get_size()==Vector2(24,24) and action.get_meta("clubhouse_glyph","")=="draft","new career has an explicit labelled draft glyph")
+		var disclosure: Button=null
+		for child: Node in menu._body.get_children():
+			if child is Button and child.text=="VIEW LEAGUE PROGRESSION":disclosure=child;break
+		need(disclosure!=null and disclosure.icon!=null and disclosure.get_meta("clubhouse_glyph","")=="trophy","league directory uses labelled trophy glyph")
+		var header: Label=menu._layout.get_child(1)
+		need(header.get_theme_font("font") is FontVariation and header.get_theme_stylebox("normal").border_width_left==4,"native styled masthead without additional row")
 		var board: GridContainer=menu.find_child("CareerStartBoard",true,false)
 		need(board!=null and board.columns==(2 if size.x>=920 else 1) and board.get_global_rect().end.x<=size.x+1,"fresh board responsive without overflow")
 		var scroll: ScrollContainer=menu._body.get_parent()

@@ -44,3 +44,16 @@ two_starter_choices=true nine_leagues=true no_games=true` and overall
 `MAC_QA_UI_PASS native_home=true draft=true gameplay_paid=false`.
 Actual frames: home 1280×720 and 700×393, Draft Room 1280×720.
 No new app or image was transferred; prior owner download is unchanged.
+
+### Dec 30: owner-directed style and navigation
+
+Original broadcast scorebox is locked separately; these are menu-only
+changes. A condensed, heavier native font variation and a narrow painted
+accent mark the masthead without adding a layout row. Original two-tone
+vector symbols mark new Career, league directory and key navigation
+buttons, with their text retained. No external art, fonts, UI kit or
+additional resource dependencies. The symbol cache is confined to the
+menu; no saved state or action semantics change. Reference: Godot Button
+icon and FontVariation APIs, Microsoft XAG 112 and 103 (consistent
+navigation and readable text alongside symbols). Actual normal/compact
+render and owner approval remain separate from controlled checks.
