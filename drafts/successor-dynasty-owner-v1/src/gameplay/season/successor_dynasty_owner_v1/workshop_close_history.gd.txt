@@ -60,6 +60,96 @@ static func matches_current(value: Dictionary, season: SeasonState, close: Dicti
 	var rows: Variant=value.get("rows")
 	return rows is Array and not rows.is_empty() and rows[-1] is Dictionary and C.same(rows[-1].get("proof"),ClubSeasonRecord.capture(season))
 
+# Transient stat projection from the exact sealed session image. This
+# is not an admission, purchase or persisted Close rewrite: Store must
+# separately prove the archive/typed session before trusting a row.
+# Unknown historic game performance or roster stays unknown.
+static func stat_row_from_image(image: Dictionary,row: Dictionary) -> Dictionary:
+	if not C.keys(row,["ordinal","source","reason","proof","receipt"]) or not C.whole(row.ordinal,1,ClubCareer.MAX_RUNS) \
+			or not _digest(row.source) or not Life.digest_matches(row.source,image):return {}
+	if not row.proof is Dictionary or not row.reason in ["complete","abandon"] or not image.get("state") is Dictionary:return {}
+	var summary:=ClubSeasonRecord.analyze(row.proof)
+	if summary.is_empty() or (row.reason=="complete")!=(summary.finish!="unfinished"):return {}
+	var state: Dictionary=image.state
+	if not C.whole(state.get("phase"),SeasonState.Phase.DRAFT,SeasonState.Phase.COMPLETE) or (row.reason=="complete")!=(int(state.phase)==SeasonState.Phase.COMPLETE):return {}
+	if not C.same(state.get("league_rules"),row.proof.get("league_rules")) or not C.same(state.get("league_rules"),LeagueRules.capture("dynasty")):return {}
+	if not state.get("teams") is Array or state.teams.size()!=6 or not state.get("results") is Array or not state.get("player_results") is Array:return {}
+	var draws: Array=[]
+	for team: Variant in state.teams:
+		if not team is Dictionary or not team.has("draw"):return {}
+		draws.append(team.draw)
+	if not C.same(draws,row.proof.draws):return {}
+	var scores: Array=[]
+	var own_games: Dictionary={}
+	for game: Variant in state.results:
+		if not game is Dictionary or not C.whole(game.get("id"),0,32) or not C.whole(game.get("away"),0,5) \
+				or not C.whole(game.get("home"),0,5) or not C.whole(game.get("away_runs"),0,9999) or not C.whole(game.get("home_runs"),0,9999):return {}
+		scores.append([int(game.id),int(game.away),int(game.home),int(game.away_runs),int(game.home_runs)])
+		if 0 in [int(game.away),int(game.home)]:
+			if own_games.has(int(game.id)):return {}
+			own_games[int(game.id)]=game
+	scores.sort_custom(func(a:Array,b:Array)->bool:return a[0]<b[0])
+	if not C.same(scores,row.proof.scores) or state.player_results.size()!=own_games.size():return {}
+	var seen: Dictionary={}
+	var hits: int=0
+	var homers: int=0
+	var strikeouts: int=0
+	var known: int=0
+	for game: Variant in state.player_results:
+		if not game is Dictionary or not C.whole(game.get("id"),0,32) or seen.has(int(game.id)) or not own_games.has(int(game.id)) \
+				or not C.same(game,own_games[int(game.id)]):return {}
+		seen[int(game.id)]=true
+		# Incomplete historic evidence never gets a roster or a stat
+		# total reconstructed from the current roster or the score.
+		if not game.has("club_roster") or not game.has("performance"):continue
+		var own: Variant=game.club_roster
+		var performance: Variant=game.performance
+		if not ClubPlayerLegend._roster(own) or not performance is Dictionary or performance.size()!=8 \
+				or not SeasonPerformance.valid(performance,performance.keys()):return {}
+		var game_homers: int=0
+		var game_hits: int=0
+		var game_strikeouts: int=0
+		for id: String in own:
+			if not performance.has(id):return {}
+			game_homers+=int(performance[id].hr)
+			game_hits+=int(performance[id].h)
+			game_strikeouts+=int(performance[id].p_k)
+		if game_homers>int(game.home_runs if game.home==0 else game.away_runs):return {}
+		homers+=game_homers;hits+=game_hits;strikeouts+=game_strikeouts;known+=1
+	var metrics: Dictionary={}
+	if homers>0:metrics.homers=homers
+	if hits>0:metrics.hits=hits
+	if strikeouts>0:metrics.strikeouts=strikeouts
+	return {"ordinal":int(row.ordinal),"source":row.source,"known_games":known,"metrics":metrics}
+
+
+# Validate a complete ordered projection against the existing exact
+# score/Close provenance. Metrics are optional positive observations.
+# This never replaces the authentic Close history or its legacy digest.
+static func stat_prefix_valid(rows: Variant,history: Dictionary,ordinal: int) -> bool:
+	if not rows is Array or not history.get("rows") is Array or not C.whole(ordinal,1,ClubCareer.MAX_RUNS):return false
+	var opening: Variant=history.get("opening")
+	if not opening is Dictionary or not C.whole(opening.get("closed"),0,ordinal-1):return false
+	var count:int=ordinal-int(opening.closed)
+	if rows.size()!=count or history.rows.size()<count:return false
+	for i:int in range(count):
+		var row: Variant=rows[i]
+		var close: Variant=history.rows[i]
+		if not C.keys(row,["ordinal","source","known_games","metrics"]) or not close is Dictionary \
+				or not C.whole(row.ordinal,int(opening.closed)+i+1,int(opening.closed)+i+1) \
+				or row.ordinal!=close.get("ordinal") or not _digest(row.source) or row.source!=close.get("source") \
+				or not C.whole(row.known_games,0,12) or not row.metrics is Dictionary:return false
+		var own_games:int=0
+		for score:Variant in close.get("proof",{}).get("scores",[]):
+			if score is Array and score.size()==5 and 0 in [int(score[1]),int(score[2])]:own_games+=1
+		if row.known_games>own_games:return false
+		for stat:Variant in row.metrics:
+			if not stat in ["homers","hits","strikeouts"] or row.known_games==0 \
+					or not C.whole(row.metrics[stat],1,12*4*1000000):return false
+		if int(row.metrics.get("homers",0))>int(row.metrics.get("hits",0)):return false
+	return true
+
+
 static func _digest(value: Variant) -> bool:
 	if not value is String or value.length()!=64: return false
 	for char: String in value:

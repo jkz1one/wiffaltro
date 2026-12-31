@@ -1,0 +1,22 @@
+# Workshop stat provenance (detached projection only)
+
+The existing compact Workshop history deliberately retains scores,
+Close-source digests and credit receipts, not player statistics. Do
+not infer hits, homers or strikeouts from scores, current rosters or
+scalar career totals. The new transient projection checks an exact
+closed-session image digest against its original Close row, reconstructs
+the exact league/draw/score proof, requires the same unique club results,
+and uses the existing native roster and SeasonPerformance validator.
+Only explicitly witnessed eight-player performance with the historical
+four-player club roster contributes positive hit/HR/strikeout totals.
+Unknown historic data remains unknown; it does not become an earned
+stat. The ordered statistic prefix must match each original source,
+ordinal and game count. This helper grants no purchase or save access;
+Store must independently authenticate the session and archive.
+
+The isolated synthetic event fixture uses real MatchPerformance
+event accounting (one HR, one single, two pitcher strikeouts) with
+an expressly fabricated Close score proof, not a played season.
+Exact digest, known-only totals, full-precision cold JSON,
+changed-image/score/roster refusal, ordered source prefix, and unknown
+legacy evidence tests passed. No installed slot or purchase.

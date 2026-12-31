@@ -867,3 +867,13 @@ Earlier car v9 guarded menu/carry passed again. The native focused
 Workshop UI driver now includes the fixed-property card at both
 window sizes (local menu passed; actual Mac rendering pending).
 No earned installed purchase or next-season paid game claimed.
+
+Stat-dependent Workshop unlock foundation: the existing score-only
+Close journal is unchanged. A transient stat projection checks the
+exact closed native image/source and original score proof, unique
+club result and existing eight-player performance validator with
+the actual historical four-player roster; only positively witnessed
+hits, home runs and strikeouts contribute. Missing legacy data is
+unknown. Synthetic event-accounting proof, full-precision cold
+round trip, mismatch/unknown/order controls passed. No actual
+owner stat purchase, archive replay integration or unlock claimed.

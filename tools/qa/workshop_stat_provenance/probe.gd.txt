@@ -1,0 +1,101 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+
+const History=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_close_history.gd")
+const Life=preload("res://src/gameplay/season/successor_dynasty_owner_v1/lifecycle.gd")
+
+func must(ok:bool,label:String)->bool:
+	if not ok:
+		printerr("WORKSHOP_STAT_PROVENANCE_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+func _synthetic_image(proof:Dictionary)->Dictionary:
+	var teams:Array=proof.draws.map(func(draw:float)->Dictionary:return {"draw":draw})
+	var ids:Array=SeasonPlayerCatalog.ROWS.keys();ids.sort()
+	var own:Array=ids.slice(0,4)
+	var other:Array=ids.slice(4,8)
+	var performance:=MatchPerformance.new()
+	for id:String in own+other:performance.players[id]=MatchPerformance.empty_line()
+	performance.complete(StringName(own[0]),StringName(other[0]),"hr",1)
+	performance.complete(StringName(own[1]),StringName(other[0]),"single",0)
+	performance.complete(StringName(other[1]),StringName(own[2]),"strikeout",0)
+	performance.complete(StringName(other[2]),StringName(own[2]),"strikeout",0)
+	var results:Array=[]
+	var player:Array=[]
+	var detailed:bool=false
+	for score:Array in proof.scores:
+		var game:Dictionary={"id":score[0],"away":score[1],"home":score[2],"away_runs":score[3],"home_runs":score[4]}
+		if 0 in [score[1],score[2]]:
+			if not detailed and int(score[4] if score[2]==0 else score[3])>=1:
+				game.club_roster=own.duplicate()
+				game.performance=performance.players.duplicate(true)
+				detailed=true
+			player.append(game.duplicate(true))
+		results.append(game)
+	return {"fixture_only":true,"state":{"phase":SeasonState.Phase.COMPLETE,"teams":teams,"league_rules":proof.league_rules,"results":results,"player_results":player}}
+
+func _row(proof:Dictionary,image:Dictionary,ordinal:int)->Dictionary:
+	return {"ordinal":ordinal,"source":Life.digest(image),"reason":"complete","proof":proof.duplicate(true),"receipt":ClubSeasonRecord.receipt(proof,ordinal==1)}
+
+func run()->void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-stat-provenance-proof/" in OS.get_user_data_dir(),"isolated only"):return
+	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot"):return
+	var proof:=_proof()
+	var image:=_synthetic_image(proof)
+	var close:=_row(proof,image,1)
+	var row:=History.stat_row_from_image(image,close)
+	if not must(row.get("metrics",{})=={"homers":1,"hits":2,"strikeouts":2} and row.get("known_games")==1,"only native eight-player event totals observed, unknown games not inflated"):return
+	var history:Dictionary={"opening":{"closed":0},"rows":[close]}
+	if not must(History.stat_prefix_valid([row],history,1),"exact provenance prefix"):return
+	var cold:Dictionary=JSON.parse_string(JSON.stringify(image,"",true,true))
+	if not must(ClubCareer.same(row,History.stat_row_from_image(cold,close)),"cold JSON exact projection"):return
+	var tamper:=image.duplicate(true);tamper.state.player_results[0].away_runs+=1
+	if not must(History.stat_row_from_image(tamper,close).is_empty(),"changed image digest refused"):return
+	var wrong:=close.duplicate(true);wrong.proof.scores[0][3]+=1
+	if not must(History.stat_row_from_image(image,wrong).is_empty(),"wrong score proof refused"):return
+	tamper=image.duplicate(true);tamper.state.player_results[0].club_roster=["bad","bad","bad","bad"]
+	var bad_close:=_row(proof,tamper,1)
+	if not must(History.stat_row_from_image(tamper,bad_close).is_empty(),"mismatched human result refused even with rehashed fixture"):return
+	var altered:=row.duplicate(true);altered.source="0".repeat(64)
+	if not must(not History.stat_prefix_valid([altered],history,1),"wrong source commitment refused"):return
+	altered=row.duplicate(true);altered.known_games=0
+	if not must(not History.stat_prefix_valid([altered],history,1),"unknown cannot carry known positive stats"):return
+	# Missing legacy roster and performance are unknown, not zero-stat proof.
+	var missing:=image.duplicate(true)
+	for game:Dictionary in missing.state.player_results:
+		game.erase("club_roster");game.erase("performance")
+	for game:Dictionary in missing.state.results:
+		game.erase("club_roster");game.erase("performance")
+	var missing_close:=_row(proof,missing,2)
+	var unknown:=History.stat_row_from_image(missing,missing_close)
+	if not must(unknown.get("metrics",{"invalid":true}).is_empty() and unknown.get("known_games")==0,"legacy missing game evidence remains unknown"):return
+	history.rows.append(missing_close)
+	if not must(History.stat_prefix_valid([row,unknown],history,2) and not History.stat_prefix_valid([unknown,row],history,2),"ordered exact source prefix and unknown retention"):return
+	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot or purchase"):return
+	print("WORKSHOP_STAT_PROVENANCE_PASS synthetic_event_fixture=true exact_source=true known_only=true cold=true unknown_preserved=true installed_write=false")
+	get_tree().quit(0)

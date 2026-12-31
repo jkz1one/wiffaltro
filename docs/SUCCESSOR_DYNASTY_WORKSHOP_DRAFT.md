@@ -471,3 +471,13 @@ the exact treehouse. Exact six owned-copy controls, repeat treehouse
 quote/Cancel and unbound refusal passed; earlier v9 car regression
 and extended navigation/preview local proof passed. Mac focused
 rendered qualification pending; no actual earned installed write.
+
+Stat-gated items require authenticated historical performance,
+not score-derived values. The v1 score/credit Close journal remains
+byte-compatible. New detached transient projection binds exact
+closed-session image digest and original score proof, unique club
+results and native roster/performance validation, retaining only
+positively observed hits, home runs and strikeouts. Unknown legacy
+data remains unknown; ordered source prefix remains exact. The
+synthetic native event-accounting/control fixture passed; Store
+archive/purchase authority still to be connected.
