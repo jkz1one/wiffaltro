@@ -68,16 +68,18 @@ func _render_frame(label: String, viewport: Viewport=null) -> Image:
 	hash.start(HashingContext.HASH_SHA256);hash.update(png)
 	var digest:=hash.finish().hex_encode()
 	print("MAC_QA_RENDER_FRAME ",label," ",img.get_width(),"x",img.get_height()," sampled_colors=",metrics.colors," sha256=",digest)
-	if not _check(label in ["home","draft","lineup","field"],"only approved capture labels"):return null
-	var path: String="user://qa-mac-ui-captures/"+label+".png"
-	if not _check(not FileAccess.file_exists(path),"fresh exact PNG path"):return null
-	var output:=FileAccess.open(path,FileAccess.WRITE)
-	if not _check(output!=null,"fresh native frame writer"):return null
-	output.store_buffer(png)
-	output.flush()
-	var write_error:=output.get_error()
-	output.close()
-	if not _check(write_error==OK and FileAccess.get_sha256(path)==digest,"actual native frame saved"):return null
+	# Save exactly the five approved current native viewport frames; the
+	# other qualification frames stay in memory and are never transferred.
+	var captures: Dictionary={"home-1280x720":"home","draft-1280x720":"draft","lineup-1280x720":"lineup","field-1280x720":"field","shop-normal":"shop"}
+	if captures.has(label):
+		var path: String="user://qa-mac-ui-captures/"+str(captures[label])+".png"
+		if not _check(not FileAccess.file_exists(path),"fresh PNG path"):return null
+		var output:=FileAccess.open(path,FileAccess.WRITE)
+		if not _check(output!=null,"fresh native frame writer"):return null
+		output.store_buffer(png);output.flush()
+		var write_error:=output.get_error()
+		output.close()
+		if not _check(write_error==OK and FileAccess.get_sha256(path)==digest,"actual native PNG saved"):return null
 	return img
 
 func _primary_ink(im: Image)->bool:
@@ -126,22 +128,50 @@ func _draft_button(app: Node,id: String) -> Button:
 		if child.get_meta("draft_id","")==id and child.is_visible_in_tree() and not child.disabled: return child
 	return null
 
+func _labelled_glyph(button: Button,kind: String)->bool:
+	return button!=null and not button.text.is_empty() and button.icon!=null and button.icon.get_size()==Vector2(24,24) and button.get_meta("clubhouse_glyph","")==kind
+
+func _credential_grid(grid: GridContainer,ratings_name: String) -> bool:
+	if grid==null or grid.get_child_count()==0:return false
+	for card: Node in grid.get_children():
+		var banner:=false
+		for button: Node in card.find_children("*","Button",true,false):
+			if button.get_meta("scouting_name",false):banner=true
+		var stats: GridContainer=card.find_child(ratings_name,true,false)
+		if not banner or stats==null or stats.get_child_count()!=4:return false
+		for row: Node in stats.get_children():
+			var meter: ProgressBar=row.find_child("ScoutingGrade",true,false)
+			if meter==null or meter.max_value!=10 or int(meter.value)!=int(row.get_meta("rating",-1)):return false
+	return true
+
 func _launch() -> void:
 	if not _check(OS.get_name()=="macOS" and Admission.mac_career_profile() and Admission.installed_career_owned() and FileAccess.get_file_as_string(ALLOW)=="disposable github mac runner\n" and not MatchStore.occupied(),"isolated native owner"):return
 	if not _check(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","unchanged gameplay identity"): return
+	if not _check(DirAccess.make_dir_absolute(ProjectSettings.globalize_path("user://qa-mac-ui-captures"))==OK,"fresh capture folder"):return
 	var app: Variant=MatchApp.new()
 	add_child(app);await _frames()
 	var root:=get_tree().root
 	root.size=Vector2i(1280,720);await _frames()
+	# Owner-directed visual source changed on these screens; render the
+	# current actual home and draft once at each supported window size.
 	var before:=_pair()
-	var start:=_button(app,"NEW STANDARD BASE CAREER")
-	if not _check(start!=null and _inside(start,root) and _pair()==before,"native visible fresh entry"):return
-	if not _check(DirAccess.make_dir_absolute(ProjectSettings.globalize_path("user://qa-mac-ui-captures"))==OK,"fresh capture folder"):return
-	if await _render_frame("home")==null:return
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		var start:=_button(app,"NEW STANDARD BASE CAREER")
+		var directory:=_button(app,"VIEW LEAGUE PROGRESSION")
+		var masthead: Label=app.menu._layout.get_child(1)
+		if not _check(_inside(start,root) and _pair()==before and _labelled_glyph(start,"draft") and _labelled_glyph(directory,"trophy") and masthead.get_theme_font("font") is FontVariation,"native styled fresh home and labelled glyphs"):return
+		var home_img: Image=await _render_frame("home-%dx%d"%[requested.x,requested.y])
+		if home_img==null or not _check(_primary_ink(_button_frame(home_img,start)),"primary control readable after glyph added"):return
 	app.select_league("standard");app.create_fresh(7741);await _frames()
 	if not _check(app.season!=null and app.season.picks.is_empty(),"native fresh Standard owner"):return
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		var offers: GridContainer=app.menu.find_child("DraftOffers",true,false)
+		if not _check(offers!=null and offers.columns==(3 if requested.x>=1000 else 2) and offers.get_child_count()==app.season.offers().size() and _credential_grid(offers,"CareerRatings"),"native draft credentials, exact grade strips and responsive columns"):return
+		if await _render_frame("draft-%dx%d"%[requested.x,requested.y])==null:return
 	root.size=Vector2i(1280,720);await _frames()
-	if await _render_frame("draft")==null:return
+	print("MAC_QA_UI_CLUBHOUSE_VISUAL_PASS labelled_glyphs=true masthead=true grade_strips=true both_sizes=true")
 	for index: int in range(4):
 		var choices: Array[String]=app.season.offers()
 		if not _check(not choices.is_empty(),"actual draft offer"):return
@@ -155,7 +185,7 @@ func _launch() -> void:
 	# conditional. The actual native owner decides whether it is needed.
 	var lineup:=_button(app,"LINEUP & DEFENSE")
 	print("MAC_QA_UI_LINEUP_ADMISSION visible=",lineup!=null," allowed=",app.lineup_allowed()," owned=",app._owned())
-	if not _check(lineup!=null and app.lineup_allowed() and not is_instance_valid(app.lab),"normal native Standard lineup button"):return
+	if not _check(_labelled_glyph(lineup,"lineup") and app.lineup_allowed() and not is_instance_valid(app.lab),"normal native Standard labelled lineup button"):return
 	lineup.pressed.emit();await _frames()
 	var swap: Button=null
 	for node: Node in app.menu.find_children("*","Button",true,false):
@@ -167,12 +197,22 @@ func _launch() -> void:
 	var swapped: Array=app.season.teams[0].roster
 	if not _check(swapped.size()==4 and swapped[0]==roster[1] and swapped[1]==roster[0] and swapped[2]==roster[2] and swapped[3]==roster[3] and app._owned() and _pair()!=draft,"actual native saved lineup swap"):return
 	print("MAC_QA_UI_LINEUP_SAVE exact_reorder=true elapsed_ms=",Time.get_ticks_msec()-swap_started)
-	for requested: Vector2i in [Vector2i(1280,720)]:
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
 		root.size=requested;await _frames()
 		var grid: GridContainer=app.menu.find_child("LineupCards",true,false)
 		var play:=_button(app,"PLAY GAME")
-		if not _check(grid!=null and grid.get_child_count()==4 and _inside(play,root),"native lineup and persistent play action"):return
-		if await _render_frame("lineup")==null:return
+		if not _check(grid!=null and grid.get_child_count()==4 and grid.columns==(4 if requested.x>=1120 else 2) and _inside(play,root) and _labelled_glyph(play,"play") and _credential_grid(grid,"LineupRatings"),"native responsive lineup credentials and persistent labelled play action"):return
+		if requested.x>=1120:
+			var pitcher: OptionButton=null
+			var fielder: OptionButton=null
+			for node: Node in app.menu.find_children("*","OptionButton",true,false):
+				if node.get_meta("lineup_action","")=="starter": pitcher=node
+				if node.get_meta("lineup_action","")=="fielder": fielder=node
+			var scroll: ScrollContainer=grid.get_parent().get_parent()
+			var bounds:=scroll.get_global_rect()
+			if not _check(pitcher!=null and fielder!=null and bounds.encloses(grid.get_global_rect()) and bounds.encloses(pitcher.get_global_rect()) and bounds.encloses(fielder.get_global_rect()),"four batting cards and both roles unscrolled"):return
+			print("MAC_QA_UI_LINEUP_COMPLETE_BOARD_PASS columns=4 all_cards=true both_roles=true")
+		if await _render_frame("lineup-%dx%d"%[requested.x,requested.y])==null:return
 	# Verify real managed field using the guarded lineup action; no full
 	# repeat of the previously qualified paid round.
 	var launch:=_button(app,"PLAY GAME")
@@ -191,9 +231,89 @@ func _launch() -> void:
 		if not lab._match_presentation_director.blocks_gameplay():break
 		await get_tree().physics_frame
 	if not _check(not lab._match_presentation_director.blocks_gameplay(),"intro returns control"):return
-	for requested: Vector2i in [Vector2i(1280,720)]:
+	var score: MatchScorebug=lab._scorebug
+	var original_bands: Array[Color]=[]
+	for child: Node in score._away_name.get_parent().get_children():
+		if child is ColorRect and child.position.y in [7.0,32.0]:original_bands.append(child.color)
+	if not _check(original_bands==[Color(0.10,0.28,0.48,0.96),Color(0.62,0.18,0.14,0.96)] and score._home_score.get_theme_font_size("font_size")==17 and score._home_score.get_theme_color("font_color")==Color(0.97,0.98,1.0),"owner-original broadcast scorecard bands and score type"):return
+	print("MAC_QA_UI_ORIGINAL_SCOREBUG_PASS original_bands=true original_score_type=true")
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
 		root.size=requested;await _frames()
 		if not _check(_inside(lab._scorebug,root),"native scorebug in viewport"):return
-		if await _render_frame("field")==null:return
-	print("MAC_QA_UI_CAPTURE_PASS home=true draft=true lineup=true field=true")
+		if await _render_frame("field-%dx%d"%[requested.x,requested.y])==null:return
+	# A detached, synthetic 18-Cash Shop is only a rendered presentation
+	# witness. It cannot dispatch purchases or write the genuine draft.
+	var owned_before:=_pair()
+	var detached: RefCounted=app.career_owner.fork()
+	if not _check(detached!=null,"detached shop owner"):return
+	var detached_app:=ReadOnlyShopApp.new()
+	detached_app.career_owner=detached;detached_app.season=detached.session
+	var drafted: SeasonBuild=detached.session.build
+	var build:=SeasonBuild.new(4,drafted._initial_roster,drafted._pool,drafted._blocked)
+	if not _check(build.commit({"id":"ui-reward","rev":0,"op":"reward","game":0,"win":true}).ok and build.commit({"id":"ui-open","rev":1,"op":"open"}).ok,"synthetic shop funding"):return
+	detached.session.build=build
+	detached_app.menu=SeasonMenu.new()
+	add_child(detached_app.menu)
+	var shop:=Shop.new();shop.app=detached_app;detached_app.menu.add_child(shop)
+	root.size=Vector2i(1280,720);await _frames()
+	shop.popup_centered();await _frames()
+	shop.size=Vector2i(1000,650);await _frames()
+	var normal_offers: GridContainer=shop.find_child("ShopOffers",true,false)
+	if not _check(normal_offers!=null and normal_offers.columns==2 and shop._balance.text=="18 SEASON CASH","normal rendered Shop panel"):return
+	if await _render_frame("shop-normal",shop)==null:return
+	shop.size=Vector2i(700,400);await _frames()
+	var offers: GridContainer=shop.find_child("ShopOffers",true,false)
+	if not _check(offers!=null and offers.columns==1 and shop._balance.text=="18 SEASON CASH","native compact shop"):return
+	for card: Node in offers.get_children():
+		var offer: String=card.get_meta("shop_offer","")
+		var category: HBoxContainer=card.find_child("ShopCategory",true,false)
+		var item: String=build.view().shop.offers.get(offer,"")
+		if not _check(category!=null and category.get_meta("shop_glyph","")==Shop._shop_glyph_kind(item) and category.get_child_count()==2 and category.get_child(0).texture!=null and category.get_child(1) is Label,"native exact typed labelled shop category"):return
+	print("MAC_QA_UI_SHOP_GLYPHS_PASS typed_categories=true real_labels=true")
+	if await _render_frame("shop-compact",shop)==null:return
+	var buy: Button=null
+	for node: Node in shop._body.find_children("*","Button",true,false):
+		if not node.disabled and node.text.begins_with("Open fixed development pack"):buy=node;break
+	if not _check(buy!=null,"exact purchase review action"):return
+	var snapshot:=build.to_data()
+	buy.pressed.emit();await _frames()
+	var dialog:=shop._confirm
+	if not _check(dialog.visible and _inside(shop._review_summary,dialog) and _inside(dialog.get_ok_button(),dialog) and _inside(dialog.get_cancel_button(),dialog) and dialog.gui_get_focus_owner()==dialog.get_cancel_button(),"native compact review controls"):return
+	if await _render_frame("shop-receipt",dialog)==null:return
+	dialog.canceled.emit();dialog.hide();await _frames()
+	if not _check(shop._pending.is_empty() and build.to_data()==snapshot and _pair()==owned_before,"cancel and genuine save unchanged"):return
+	shop.queue_free();await _frames();detached_app.menu.queue_free();await _frames();detached_app.free()
+	# Close the genuine managed view WITHOUT settling. Build a wholly
+	# separate terminal presentation fixture. No installed result or title
+	# is made, and the actual generated owner bytes must remain identical.
+	app.queue_free();await _frames()
+	if not _check(_pair()==owned_before,"real generated Career retained after field close"):return
+	var adapter=preload("res://src/gameplay/season/successor_league_general_v2/match_adapter.gd")
+	var ids:=SeasonPlayerCatalog.ids()
+	var away: Array[PlayerDefinition]=[]
+	var home: Array[PlayerDefinition]=[]
+	for index: int in range(8):
+		var player: PlayerDefinition=adapter.from_profile(SeasonPlayerCatalog.profile(ids[index]),7)
+		if not _check(player!=null,"actual detached final profile"):return
+		if index<4:away.append(player)
+		else:home.append(player)
+	var state:=MatchState.create(TeamMatchState.create("Visiting Rivets",away),TeamMatchState.create("Home Club",home))
+	var terminal:=PitchBatLab.new()
+	terminal._configured_match=state;terminal._player_home=true;terminal._managed_match=true
+	add_child(terminal)
+	PitchBatLabFeelSupport.skip_match_presentation(terminal)
+	var wrapper:=MatchApp.StarterMatchControls.new()
+	wrapper.install(terminal);await _frames()
+	state.phase=MatchState.Phase.GAME_END
+	state.away_team.runs=6;state.home_team.runs=7
+	state.winner_name=state.home_team.display_name
+	PitchBatLabPresentation.show_match_outro(terminal,true)
+	wrapper._refresh_player_hud(terminal)
+	for requested: Vector2i in [Vector2i(1280,720),Vector2i(700,400)]:
+		root.size=requested;await _frames()
+		if not _check(_inside(wrapper._result_card,root) and wrapper._result_away_score.text=="6" and wrapper._result_home_score.text=="7" and wrapper._result_title.text=="FINAL  /  WIN","controlled final scorecard bounds and exact synthetic scores"):return
+		if await _render_frame("detached-final-%dx%d"%[requested.x,requested.y])==null:return
+	if not _check(_pair()==owned_before,"no fabricated installed result"):return
+	print("MAC_QA_UI_PASS real_native_screen_flow=true detached_shop=true detached_final=true gameplay_paid=false")
+	print("MAC_QA_UI_CAPTURE_PASS home=true draft=true lineup=true field=true shop=true gameplay_paid=false")
 	get_tree().quit()

@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   native-pictures:
-    if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116' && github.event_name == 'push' && github.event.before == 'c1951d59c0bbea8c33b374b8ced22c61ab92210c'
+    if: github.repository == 'jkz1one/wiffaltro' && github.event.repository.private == false && github.ref == 'refs/heads/backup/recovered-r6-source-20261116' && github.event_name == 'push' && github.event.before == 'e5a48244c980a4654c865aefafb3866d0e4ad94d'
     runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
@@ -104,15 +104,21 @@ jobs:
               fi
               if grep -aq '^MAC_QA_UI_FAIL ' "$log"; then exit 1; fi
               if grep -aq '^MAC_QA_UI_CAPTURE_PASS ' "$log" && ! "$w/owner" "$profile" "$exe" >/dev/null; then
-                test "$(grep -ac '^MAC_QA_RENDER_FRAME ' "$log")" -eq 4
+                test "$(grep -ac '^MAC_QA_RENDER_FRAME ' "$log")" -eq 13
                 grep -aq '^MAC_QA_UI_LINEUP_SAVE exact_reorder=true' "$log"
-                # Archive exactly the four native viewport PNGs, never the
+                grep -aq '^MAC_QA_UI_CLUBHOUSE_VISUAL_PASS labelled_glyphs=true masthead=true grade_strips=true both_sizes=true' "$log"
+                grep -aq '^MAC_QA_UI_ORIGINAL_SCOREBUG_PASS original_bands=true original_score_type=true' "$log"
+                grep -aq '^MAC_QA_UI_SHOP_GLYPHS_PASS typed_categories=true real_labels=true' "$log"
+                grep -aq '^MAC_QA_UI_PASS real_native_screen_flow=true detached_shop=true detached_final=true gameplay_paid=false' "$log"
+                # Archive exactly the five native viewport PNGs, never the
                 # owner directory, saves, log files, executable or any keys.
                 python3 -B - "$profile/qa-mac-ui-captures" "$w/screens.zip" "$log" <<'PYTHON'
           from pathlib import Path
           import hashlib, re, stat, struct, sys, zipfile
           root, target, log = map(Path, sys.argv[1:])
-          names = ["home", "draft", "lineup", "field"]
+          names = ["home", "draft", "lineup", "field", "shop"]
+          labels = {n: n+"-1280x720" for n in names if n!="shop"}
+          labels["shop"]="shop-normal"
           assert root.is_dir() and not root.is_symlink()
           assert sorted(p.name for p in root.iterdir()) == sorted(n+".png" for n in names)
           text=log.read_bytes().decode("utf-8", "replace").replace("\x00","")
@@ -125,12 +131,12 @@ jobs:
                   assert data.startswith(b"\x89PNG\r\n\x1a\n") and data[12:16]==b"IHDR"
                   width,height=struct.unpack(">II",data[16:24])
                   digest=hashlib.sha256(data).hexdigest()
-                  assert re.search(r"(?m)^MAC_QA_RENDER_FRAME "+n+r" "+str(width)+"x"+str(height)+r" sampled_colors=\d+ sha256="+digest+r"$", text)
-                  assert 640<=width<=2560 and 360<=height<=1440
+                  assert re.search(r"(?m)^MAC_QA_RENDER_FRAME "+labels[n]+r" "+str(width)+"x"+str(height)+r" sampled_colors=\d+ sha256="+digest+r"$", text)
+                  assert (width,height)==(1280,720) if n!="shop" else (500<=width<=2560 and 300<=height<=1440)
                   out.writestr(n+".png",data)
           with zipfile.ZipFile(target) as z:
               assert sorted(z.namelist())==sorted(n+".png" for n in names) and z.testzip() is None
-          print("MAC_UI_PICTURES_EXACT_FOUR_PASS",target.stat().st_size,hashlib.sha256(target.read_bytes()).hexdigest())
+          print("MAC_UI_PICTURES_EXACT_FIVE_PASS",target.stat().st_size,hashlib.sha256(target.read_bytes()).hexdigest())
           PYTHON
                 curl --fail --silent --show-error --location --retry 2 --max-time 120 \
                   https://github.com/FiloSottile/age/releases/download/v1.3.1/age-v1.3.1-darwin-amd64.tar.gz -o "$w/age.tar.gz"
@@ -138,7 +144,7 @@ jobs:
                 tar -xzf "$w/age.tar.gz" -C "$w" age/age
                 ciphertext="$RUNNER_TEMP/Wiffaltro-ui-pictures.zip.age"
                 test ! -e "$ciphertext" && test ! -L "$ciphertext"
-                "$w/age/age" -r age1flpcjxr5n0cl9ruje0qy9z3ylmvxf7axjehkydvrsnnhjqzumaaquvrx3a -o "$ciphertext" "$w/screens.zip"
+                "$w/age/age" -r age12jzlyalat06rxhz0q4p57czmnf89nf7zuwprmjrzrt032kmnl59smmaatd -o "$ciphertext" "$w/screens.zip"
                 test -s "$ciphertext"
                 head -n 1 "$ciphertext" | grep -Fx 'age-encryption.org/v1'
                 shasum -a 256 "$ciphertext"
@@ -161,7 +167,7 @@ jobs:
           test -f "$proof"
           test "$(cat "$proof")" = "$GITHUB_SHA"
       - name: Retain the approved encrypted screenshots for one day
-        if: github.event_name == 'push' && github.event.before == 'c1951d59c0bbea8c33b374b8ced22c61ab92210c'
+        if: github.event_name == 'push' && github.event.before == 'e5a48244c980a4654c865aefafb3866d0e4ad94d'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Wiffaltro-private-ui-screenshots-age
