@@ -786,3 +786,12 @@ Store/action refusal, detached expanded park with native purchased
 beach-ball geometry, item/overview cameras, close/focus and unchanged
 bytes/snapshot. No earned installed preview, new paid game, native
 render or owner transfer claimed; focused two-size Mac proof pending.
+
+Detached compact small-yard scenery: the five existing small models
+can move to native scenery sites without repurchase or collision.
+Controlled v8 restoration proved original starter placements,
+unchanged prior v7 and live beach ball, exact paid fixture ledger,
+five registered native ball pass-throughs, and rejection of duplicate,
+unowned, occupied or simultaneous live/scene copies. Land-only free
+starter scenery also passed. Installed writer/menu and next-season
+carry remain unverified.

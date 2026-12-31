@@ -1,0 +1,134 @@
+extends Node
+const Purchase=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_purchase.gd")
+const Apply=preload("res://src/gameplay/season/successor_dynasty_owner_v1/workshop_apply.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+class TestOwner extends RefCounted:
+	var active: String="dynasty"
+	var status: String="closed"
+	var ordinal: int=0
+	var birth_seed: int=7741
+	var ledger: Dictionary={}
+	var last_close: Dictionary={}
+	var workshop_chair_purchase: Dictionary={}
+	var workshop_close_history: Dictionary={}
+	var workshop_applied: Dictionary={}
+	var workshop_draft: Dictionary={}
+
+func _ready() -> void:
+	call_deferred("run")
+
+func _score(season: SeasonState,id: int,away: int,home: int,winner: int) -> void:
+	season.results.append({"id":id,"away":away,"home":home,"away_runs":3 if winner==away else 0,"home_runs":3 if winner==home else 0})
+
+func _proof() -> Dictionary:
+	var season:=SeasonState.new()
+	for index: int in range(6):
+		season.teams.append({"draw":float(index)/6.0})
+	season._build_schedule()
+	season.league_rules=LeagueRules.capture("dynasty")
+	for fixture: Dictionary in season.schedule:
+		_score(season,fixture.id,fixture.away,fixture.home,fixture.away if fixture.home!=0 else 0)
+	var seeds: Array=season.standings().slice(0,4).map(func(row: Dictionary) -> int: return row.team)
+	_score(season,30,seeds[3],seeds[0],seeds[0])
+	_score(season,31,seeds[2],seeds[1],seeds[1])
+	_score(season,32,seeds[1],seeds[0],seeds[0])
+	return ClubSeasonRecord.capture(season)
+
+func _owner(proof: Dictionary, count: int) -> TestOwner:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var cash:=0
+	for i: int in range(1,count+1):
+		var receipt:=ClubSeasonRecord.receipt(proof,i==1)
+		var source:=("synthetic-property-close-"+str(i)).sha256_text()
+		cash+=int(receipt.total)
+		owner.workshop_close_history.rows.append({"ordinal":i,"source":source,"reason":"complete","proof":proof.duplicate(true),"receipt":receipt})
+		owner.last_close={"session_sha256":source}
+	owner.ordinal=count
+	owner.ledger={"closed":count,"completed":count,"currency":cash,"titles":{"dynasty":true}}
+	return owner
+
+func must(ok: bool,label: String)->bool:
+	if not ok:
+		printerr("WORKSHOP_SMALL_SCENERY_FAIL ",label)
+		get_tree().quit(1)
+	return ok
+
+func run()->void:
+	if not must(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and "/workshop-small-scenery-proof/" in OS.get_user_data_dir(),"isolated proof only"):return
+	if not must(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc" and not FileAccess.file_exists(Store.INSTALLED_PATH),"same catalog and no slot"):return
+	var owner:=_owner(_proof(),16)
+	owner.workshop_chair_purchase=Purchase.issue(owner)
+	owner.workshop_draft=Apply.paid_draft(owner,true,{},Apply.EXTRA_CONE_SITE,true)
+	var applied:=Apply.issue(owner)
+	if not must(not applied.is_empty(),"existing foundation with both live starter pieces"):return
+	owner.workshop_applied=applied
+	var land:=Purchase.furnishing_quote(owner,{},{},{},[],"LAND:expanded")
+	var orders:Array=[Purchase.issue_furnishing_order(owner,{},{},{},[],land)]
+	# Land-only owner already has both free original copies, so this does
+	# not require a beach ball or any new item purchase.
+	var starter_rows:Array=[{"copy":Apply.STARTER_CONE,"item":"ST-001","site":"YS-L1","yaw":0},
+		{"copy":Apply.STARTER_LAWN_CHAIR,"item":"ST-003","site":"YS-R1","yaw":90}]
+	var starter:=Apply.scenery_placement(owner,{},{},{},{},applied,orders,[],[],[],[],[],starter_rows,"expanded")
+	var starter_home:=Apply.restore_scenery_placement(owner,{},{},{},{},applied,orders,starter)
+	if not must(StadiumLayoutSnapshot.valid(starter_home) and Apply._yard_home_shape(starter_home) and starter_home.layout.obstacles.is_empty(),"land-only starter scenery supported without furnishing purchase"):return
+	if "--starter-only" in OS.get_cmdline_user_args():
+		print("WORKSHOP_SMALL_SCENERY_STARTER_PASS land_only=true no_new_copy=true installed_write=false")
+		get_tree().quit(0)
+		return
+	var copies:Dictionary={"ST-001":Apply.STARTER_CONE,"ST-003":Apply.STARTER_LAWN_CHAIR}
+	for item:String in ["ST-004","ST-008","ST-009","ST-002"]:
+		var offer:=Purchase.furnishing_quote(owner,{},{},{},orders,item)
+		var paid:=Purchase.issue_furnishing_order(owner,{},{},{},orders,offer)
+		if not must(not paid.is_empty(),"exact native paid copy "+item):return
+		orders.append(paid);copies[item]=paid.copy
+	var prior:=Apply.furnishing_placement(owner,{},{},{},{},applied,orders,[],[],[],[],
+		[{"copy":copies["ST-002"],"item":"ST-002","site":"O-R2","yaw":0}],"expanded")
+	var old:=Apply.restore_furnishing_placement(owner,{},{},{},{},applied,orders,prior)
+	if not must(StadiumLayoutSnapshot.valid(old) and Apply._yard_home_shape(old),"old v7 exact property"):return
+	var rows:Array=[]
+	var items:Array=["ST-001","ST-003","ST-004","ST-008","ST-009"]
+	var sites:Array=["YS-L1","YS-L2","YS-L3","YS-R1","YS-R2"]
+	for i:int in range(items.size()):
+		rows.append({"copy":copies[items[i]],"item":items[i],"site":sites[i],"yaw":0})
+	var record:=Apply.scenery_placement(owner,{},{},{},{},applied,orders,[],[],[],[],prior.live_furnishings,rows,"expanded")
+	var snapshot:=Apply.restore_scenery_placement(owner,{},{},{},{},applied,orders,record)
+	if not must(record.get("version")==8 and StadiumLayoutSnapshot.valid(snapshot) and Apply._yard_home_shape(snapshot),"v8 exact native scenery placement"):return
+	var stock:=StadiumLayoutSnapshot.ownership(snapshot)
+	var checked:=StadiumHomeLayout.validate(snapshot.layout,stock,"expanded")
+	if not must(checked.ok and checked.yard_scenery_placements.size()==5 and checked.live_units==1 and not checked.night_qualified,"five scenery models, one existing live beach ball, native night restriction"):return
+	if not must(snapshot.layout.obstacles.is_empty() and ClubCareer.same(snapshot.layout.live_furnishings,prior.live_furnishings),"starter copies moved rather than duplicated; furnishing preserved"):return
+	var again:=Apply.restore_scenery_placement(owner,{},{},{},{},applied,orders,JSON.parse_string(JSON.stringify(record)))
+	if not must(ClubCareer.same(again,snapshot) and Apply.restore_furnishing_placement(owner,{},{},{},{},applied,orders,record).is_empty(),"cold record restoration and old reader refusal"):return
+	var returned:=Apply.scenery_placement(owner,{},{},{},{},applied,orders,[],[],[],[],prior.live_furnishings,[],"expanded")
+	if not must(ClubCareer.same(Apply.restore_scenery_placement(owner,{},{},{},{},applied,orders,returned),old),"removing scenery restores original starter placements, no new purchase"):return
+	var forged:=rows.duplicate(true);forged[0].copy="invented-copy"
+	if not must(Apply.scenery_placement(owner,{},{},{},{},applied,orders,[],[],[],[],prior.live_furnishings,forged,"expanded").is_empty(),"unowned copy refused"):return
+	forged=rows.duplicate(true);forged[1].site=forged[0].site
+	if not must(Apply.scenery_placement(owner,{},{},{},{},applied,orders,[],[],[],[],prior.live_furnishings,forged,"expanded").is_empty(),"occupied cell refused"):return
+	forged=rows.duplicate(true);forged[1].copy=forged[0].copy;forged[1].item=forged[0].item
+	if not must(Apply.scenery_placement(owner,{},{},{},{},applied,orders,[],[],[],[],prior.live_furnishings,forged,"expanded").is_empty(),"same copy twice refused"):return
+	var live_props:Array=[{"copy":copies["ST-004"],"site":"OM-L"}]
+	if not must(Apply.scenery_placement(owner,{},{},{},{},applied,orders,[],[],[],live_props,prior.live_furnishings,rows,"expanded").is_empty(),"same copy in live props and scenery refused"):return
+	var season:=SeasonState.new();season.season_seed=7741;season.home_property=snapshot
+	var fixture:=Apply.fixture(season,{"id":3,"home":0,"away":1,"neutral":false})
+	var ledger:=Apply.restore_yard_match_ledger(owner,{},{},{},{},applied,orders,record,snapshot,fixture)
+	if not must(ledger!=null and StadiumLayoutSnapshot.matches(fixture,ledger),"exact paid fixture ledger"):return
+	var checker:Node=load("res://src/tests/stadium_small_yard_scenery_rebuild_checks.gd").new()
+	add_child(checker)
+	var root:Node3D=checker._world()
+	var property:=StadiumPropertyGeometry.new()
+	if not must(property.build(snapshot.tier,snapshot.layout,stock),"native complete property"):return
+	var boundary:=StadiumBoundaryRuntime.assemble(property) as StadiumBoundaryOwnedRuntime
+	if not must(boundary!=null,"native owned boundary"):return
+	root.add_child(property);await get_tree().physics_frame;await get_tree().physics_frame
+	for row:Dictionary in checked.yard_scenery_placements:
+		if not must(property.objects.has(row.copy) and property.objects[row.copy].find_children("*","CollisionObject3D",true,false).is_empty(),"actual scenery model has no collision "+row.item):return
+	await checker._pass_throughs(root,boundary,property,checked.yard_scenery_placements)
+	if not must(checker._failures==0 and checker._contact_cases.size()==5 and property.props_intact() and boundary.intact(),"five actual moving-ball pass-throughs no scoring or rebound"):return
+	checker.queue_free();await get_tree().process_frame
+	if not must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot"):return
+	print("WORKSHOP_SMALL_SCENERY_DETACHED_PASS five_items=true native_flights=5 same_copy=true old_v7=true exact_fixture=true installed_write=false")
+	get_tree().quit(0)

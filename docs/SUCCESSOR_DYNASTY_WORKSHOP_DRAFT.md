@@ -417,3 +417,14 @@ and day/night when qualified. It never edits the layout or writes a
 save. Controlled expanded-yard native geometry and close/focus
 passed locally; a fabricated menu was refused by the actual Store.
 Installed earned preview and native rendering remain separate gates.
+
+Small-yard scenery detached increment: compact v8 placement moves the
+existing cone, lawn chair, mower, grill and cooler copies through
+native small-yard placement, without a new debit or duplicate copy.
+The exact foundation, prior paid order prefix and all other native
+channels remain bound. Existing v7 layout/restore remains exact;
+native scenery conflict and day-only restriction are retained.
+Actual native registered moving-ball pass-throughs for all five
+models passed without collision or scoring, with one live beach ball
+still mounted. Detached only; installed controls and atomic carry
+remain to be connected.
