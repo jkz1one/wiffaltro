@@ -363,7 +363,17 @@ checks, mounted Career-only backdrop, original gameplay signature, existing
 whole-source qualification (1,246 pins, Forward digest
 `27c83ad5f49a90ffb8c987f307c57f90e20a69b4051bfa400c6aec3a5df07954`),
 recursive asset digest and exact raw project configuration; zero failures and
-zero saves. Native proof of this new increment and subjective visual review remain open.
+zero saves. Native Intel run 52911655546 on `9c2b82e` (job
+163810306095) then passed all 15 actual rendered frames, including the
+mounted Career-only mark, original scorebug, and exact saved lineup
+reorder (2,652 ms). The compact Shop (700×400) rendered hover preview,
+details (650×352) and receipt (668×352), all within bounds; the native
+lightbox marker confirmed restored focus and no purchase. Normal Shop
+(1000×650) and compact top browsing both passed with no spend. Detached
+final display also passed. No paid game, archive upload or screenshot
+transfer occurred; subjective aesthetic acceptance remains the owner's
+decision. The next stock-package check will qualify the exact normal
+app without the presentation test driver.
 
 ### Parallel owner-facing Studio foundation
 
