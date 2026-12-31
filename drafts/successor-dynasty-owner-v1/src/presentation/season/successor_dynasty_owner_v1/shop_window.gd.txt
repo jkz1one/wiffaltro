@@ -80,6 +80,7 @@ func _refresh() -> void:
 			_heading.text="CLUBHOUSE SHOP  /  VISIT %d"%int(app.season.build.view().shop.number)
 			_balance.text="%d SEASON CASH"%app.season.build.cash()
 			_arrange_starter_offers()
+		if styled and is_instance_valid(_shop_detail):_decorate_scramble_storefront()
 		_clear_quote_scope()
 
 
@@ -137,18 +138,7 @@ func _install_starter_shop_chrome() -> void:
 	_review_scroll.size_flags_vertical=Control.SIZE_EXPAND_FILL
 	_confirm.get_ok_button().text="CONFIRM & SAVE"
 	ClubhouseTheme.primary(_confirm.get_ok_button())
-	# The existing purchase confirmation remains the exclusive authority.
-	# Only the presentation is darkened below the modal.
-	var review_style:=ClubhouseTheme.surface(true,16)
-	review_style.bg_color=Color("142725")
-	review_style.shadow_color=Color(0,0,0,0.65)
-	review_style.shadow_size=12
-	_confirm.add_theme_stylebox_override("panel",review_style)
-	_confirm.title="REVIEW TRANSACTION"
-	# AcceptDialog defaults to wrapping its contents. Our scroll keeps the
-	# body bounded, so do not let a long label grow the native Window.
-	_confirm.wrap_controls=false
-	_install_shop_detail()
+	_install_transaction_lightbox()
 	size_changed.connect(_layout_starter_offers)
 	_layout_starter_offers()
 	# On first presentation, a tall product description must not cause the
@@ -163,6 +153,28 @@ func _install_starter_shop_chrome() -> void:
 	_scroll.focus_entered.connect(func()->void:_scroll.draw_focus_border=true)
 	_scroll.focus_exited.connect(func()->void:_scroll.draw_focus_border=false)
 	_scroll.gui_input.connect(_starter_browse_input)
+
+# Scramble already owns its wallet and fixed-reveal grid. Reuse the
+# same modal presentation without replacing any receipt or pick controls.
+func _install_transaction_lightbox() -> void:
+	# The existing purchase confirmation remains the exclusive authority.
+	# Only the presentation is darkened below the modal.
+	var review_style:=ClubhouseTheme.surface(true,16)
+	review_style.bg_color=Color("142725")
+	review_style.shadow_color=Color(0,0,0,0.65)
+	review_style.shadow_size=12
+	_confirm.add_theme_stylebox_override("panel",review_style)
+	_confirm.title="REVIEW TRANSACTION"
+	# AcceptDialog defaults to wrapping its contents. Our scroll keeps the
+	# body bounded, so do not let a long label grow the native Window.
+	_confirm.wrap_controls=false
+	_install_shop_detail()
+
+func _install_scramble_shop_chrome() -> void:
+	_confirm.get_ok_button().text="CONFIRM & SAVE"
+	ClubhouseTheme.primary(_confirm.get_ok_button())
+	_install_transaction_lightbox()
+	if app.get("retained")==null:_decorate_scramble_storefront()
 
 func _install_shop_detail() -> void:
 	_shop_shade=ColorRect.new()
@@ -342,6 +354,8 @@ func _decorate_shop_offer(card:Control)->void:
 	for action:Node in content.find_children("*","Button",true,false):
 		if action.has_meta("shop_quote_message"):
 			detail+="\n\n"+str(action.text)+"\n"+str(action.get_meta("shop_quote_message"))
+		elif action.disabled and not action.tooltip_text.is_empty():
+			detail+="\n\n"+str(action.tooltip_text)
 	if detail.is_empty():detail=title_text
 	var summary:String=labels[1] if labels.size()>1 else "View the exact offer and available actions."
 	if summary.length()>150:summary=summary.left(147)+"..."
@@ -361,10 +375,12 @@ func _decorate_shop_offer(card:Control)->void:
 	info.focus_entered.connect(_show_shop_preview.bind(info,title_text,summary,kind))
 	info.focus_exited.connect(_hide_shop_preview_for.bind(info))
 	info.add_theme_color_override("font_color",ClubhouseTheme.MUTED)
-	var hover_style:=ClubhouseTheme.surface(true,14)
-	hover_style.set_border_width_all(1)
+	var original_style:StyleBoxFlat=card.get_theme_stylebox("panel").duplicate()
+	var hover_style:StyleBoxFlat=original_style.duplicate()
+	hover_style.border_color=ClubhouseTheme.GOLD
+	hover_style.bg_color=ClubhouseTheme.RAISED
 	card.mouse_entered.connect(func()->void: card.add_theme_stylebox_override("panel",hover_style))
-	card.mouse_exited.connect(func()->void: card.add_theme_stylebox_override("panel",ClubhouseTheme.surface(false,14)))
+	card.mouse_exited.connect(func()->void: card.add_theme_stylebox_override("panel",original_style))
 
 # The same typed catalog used by the original offer header determines
 # the icon. No inferred equipment effect, quote or purchase command.
@@ -397,18 +413,20 @@ func _shop_glyph(kind: String) -> Texture2D:
 
 func _offer_card(offer: String,id: String) -> void:
 	super._offer_card(offer,id)
-	if not _starter_shop_style() or not is_instance_valid(_offer_body) or _offer_body.get_child_count()!=1:return
+	if not (_starter_shop_style() or _scramble_style) or not is_instance_valid(_offer_body) or _offer_body.get_child_count()!=1:return
 	var tag: Label=_offer_body.get_child(0) as Label
 	if tag==null:return
-	var kind: String=_shop_glyph_kind(id)
+	_label_shop_category(_offer_body,tag,_shop_glyph_kind(id))
+
+func _label_shop_category(content:VBoxContainer,tag:Label,kind:String)->void:
 	var glyph: Texture2D=_shop_glyph(kind)
 	if glyph==null:return
 	var row:=HBoxContainer.new()
 	row.name="ShopCategory"
 	row.set_meta("shop_glyph",kind)
 	row.add_theme_constant_override("separation",7)
-	_offer_body.add_child(row)
-	_offer_body.move_child(row,0)
+	content.add_child(row)
+	content.move_child(row,0)
 	var icon:=TextureRect.new()
 	icon.texture=glyph
 	icon.custom_minimum_size=Vector2(30,30)
@@ -419,6 +437,33 @@ func _offer_card(offer: String,id: String) -> void:
 	tag.reparent(row)
 	if _shop_title_font!=null:tag.add_theme_font_override("font",_shop_title_font)
 	tag.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+
+# Existing fixed pack choices and unlike ordinary Shop panels retain their
+# original grouping, action, eligibility and chronology. Add read-only
+# information only once per rendered card.
+func _decorate_scramble_storefront()->void:
+	for card:Node in _body.find_children("*","PanelContainer",true,false):
+		if card.find_child("ShopDetails",true,false)!=null:continue
+		if card.has_meta("shop_offer"):
+			_decorate_shop_offer(card)
+			continue
+		if not card.has_meta("fixed_pack_card") and not card.has_meta("scramble_sealed_pack"):continue
+		var content:VBoxContainer=card.get_child(0) as VBoxContainer
+		if content==null or content.get_child_count()==0:continue
+		var tag:Label=content.get_child(0) as Label
+		if tag==null:continue
+		if card.has_meta("fixed_pack_card"):
+			_label_shop_category(content,tag,_shop_glyph_kind(str(card.get_meta("fixed_pack_card"))))
+		else:
+			# Keep the authored sealed-pack title and exact nested quote;
+			# the added label identifies only its development category.
+			var category:=Label.new()
+			category.text="DEVELOPMENT"
+			category.add_theme_font_size_override("font_size",14)
+			category.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+			content.add_child(category)
+			_label_shop_category(content,category,"development")
+		_decorate_shop_offer(card)
 
 func _arrange_starter_offers() -> void:
 	# Only full offer panels are moved. All prices, item effects, availability
@@ -517,6 +562,7 @@ func _ready() -> void:
 	_bind_origin()
 	super._ready()
 	if _starter_shop_style(): _install_starter_shop_chrome()
+	elif _scramble_style:_install_scramble_shop_chrome()
 	if _base_archive_marked():
 		if _confirm.confirmed.is_connected(_commit): _confirm.confirmed.disconnect(_commit)
 		_confirm.confirmed.connect(_base_archive_confirm_signal)
@@ -584,7 +630,7 @@ func _preview(command: Dictionary,description: String) -> void:
 		# Read the same bound, current quote; no commit or save is triggered.
 		var quote: Dictionary=app.season.build.preview(_pending)
 		if quote.get("ok",false): _update_review_cash(quote)
-		if _starter_shop_style():_fit_shop_modal(_confirm,Vector2i(mini(760,size.x-32),mini(440,size.y-48)))
+		if _starter_shop_style() or _scramble_style:_fit_shop_modal(_confirm,Vector2i(mini(760,size.x-32),mini(440,size.y-48)))
 	if _base_archive_visible() and _base_archive_action!=null and _confirm.visible and not _pending.is_empty():
 		_base_archive_quote=_pending.duplicate(true)
 func _commit() -> void:

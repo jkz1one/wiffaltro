@@ -387,6 +387,24 @@ was empty (QA_ONLY_NO_TRANSFER). This is a new qualified development
 candidate, not the earlier delivered app, physical owner playtest,
 retail signing or complete beta acceptance.
 
+The separate Scramble storefront uses its own paid reveal layout and
+should not be left behind by the shared UI work. The next presentation
+increment reuses the ordinary read-only item preview/details, typed
+category symbols, dimmed confirmation and bounded modal on its
+existing sealed and fixed-reveal cards. Its original pack quote,
+specific training card, recipient, remaining picks, zero additional
+Cash, eligibility, order and callback remain unchanged. The controlled
+actual successor Shop path passed the sealed details/quote and Cancel,
+a single detached paid pack, fixed card details, preserved reveal and
+zero-Cash recipient review, 700×400 compact dialogs (668×352),
+restored focus, no purchase during browsing and no installed save.
+The ordinary starter Shop regression also passed zero failures and
+exact unchanged 18 Cash during browsing, same 310×261 popup and
+668×352 compact receipt. Existing gameplay fingerprint unchanged.
+These two controlled checks are not a native render or earned
+Scramble title proof. This incremental source follows, rather than
+changes, the separately approved game/screenshots delivery revision.
+
 ### Parallel owner-facing Studio foundation
 
 The separate Studio workbench wraps the existing Godot runtime rather than

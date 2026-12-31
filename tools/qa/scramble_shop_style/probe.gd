@@ -58,6 +58,23 @@ func _compact_review(window: SeasonShopWindow,phase: String) -> void:
 		need(fixed[i].get_global_rect()==before[i] and fixed[i].is_visible_in_tree(),phase+" fixed controls remain during scroll")
 	print("SCRAMBLE_SHOP_COMPACT ",phase," dialog=",dialog.size," visible_receipt=",receipt.get_global_rect()," actions=",ok.get_global_rect(),"/",cancel.get_global_rect()," scroll=",window._review_scroll.scroll_vertical)
 
+# Read-only details are shared with ordinary storefronts, but the
+# already-paid reveal and its original action remain the only authority.
+func _details_probe(window:Variant,card:Node,build:SeasonBuild,title_fragment:String,body_fragment:String)->void:
+	var info:Button=card.find_child("ShopDetails",true,false)
+	need(info!=null and info.icon!=null and info.has_meta("shop_details"),"typed Scramble details action")
+	if info==null:return
+	var snapshot:=build.to_data()
+	window._scroll.ensure_control_visible(info);await _frames()
+	info.grab_focus();info.mouse_entered.emit();await _frames();await _frames()
+	need(window._shop_preview.visible and window._shop_preview.modulate.a>0.9 and window._shop_preview_source==info and Rect2(Vector2.ZERO,Vector2(window.size)).encloses(window._shop_preview.get_global_rect()),"Scramble hover/focus preview stays within compact Shop")
+	info.pressed.emit();await _frames();await _frames()
+	need(window._shop_detail.visible and window._shop_shade.visible and not window._shop_preview.visible and window._shop_detail_title.text.contains(title_fragment) and window._shop_detail_text.text.contains(body_fragment),"read-only Scramble item dialogue with real title and cost")
+	need(window._pending.is_empty() and build.to_data()==snapshot,"Scramble details cannot spend or select a card")
+	window._shop_detail.hide();await _frames()
+	need(not window._shop_shade.visible and window.gui_get_focus_owner()==info and build.to_data()==snapshot,"Scramble details return restores focus and exact paid state")
+	window._hide_shop_preview()
+
 func exercise() -> void:
 	var successor: bool=OS.get_environment("WIFFALTRO_SHOP_STYLE_SUCCESSOR")=="1"
 	get_tree().root.size=Vector2i(1280,720)
@@ -102,13 +119,19 @@ func exercise() -> void:
 	var expected_after: int=int(quote.after.wallet.cash)
 	need(window._balance.text=="18 SEASON CASH" and pack_button.text.contains("%d Cash"%build.pack_price()),"sticky native wallet and exact pack price")
 	need(pack_button.get_parent().get_parent().get_parent().has_meta("scramble_sealed_pack") or window._body.find_children("*","PanelContainer",true,false).any(func(n: Node)->bool:return n.has_meta("scramble_sealed_pack")),"sealed fixed pack grouped")
+	if successor:
+		var sealed:Node=null
+		for panel:Node in window._body.find_children("*","PanelContainer",true,false):
+			if panel.has_meta("scramble_sealed_pack"):sealed=panel;break
+		need(sealed!=null,"sealed pack panel before detail")
+		if sealed!=null:await _details_probe(window,sealed,build,"DEVELOPMENT PACK","%d Cash"%build.pack_price())
 	pack_button.pressed.emit();await _frames()
-	need(window._confirm.visible and window._pending==command and window._review_summary.visible and not window._review_scroll.is_ancestor_of(window._review_summary),"fixed cash quote outside scroll")
+	need(window._confirm.visible and (not successor or window.get("_shop_shade").visible) and window._pending==command and window._review_summary.visible and not window._review_scroll.is_ancestor_of(window._review_summary),"fixed cash quote outside scroll")
 	need(window._review_summary.text.contains("18 → %d"%expected_after) and window._review_summary.text.contains("COST %d"%build.pack_price()),"summary exactly matches verified quote")
 	need(window._confirm.get_ok_button().visible and window._confirm.get_cancel_button().visible,"review controls visible")
 	await _compact_review(window,"sealed")
 	window._confirm.canceled.emit();window._confirm.hide();await _frames()
-	need(window._pending.is_empty() and build.to_data()==snapshot,"cancel preserves exact ledger")
+	need(window._pending.is_empty() and build.to_data()==snapshot and (not successor or not window.get("_shop_shade").visible),"cancel preserves exact ledger and clears shade")
 	# A real model commit in this disposable, synthetic build is used only to
 	# display its paid fixed reveal. No app/Store writer is called.
 	need(build.commit(command).get("ok",false) and build.cash()==expected_after,"controlled fixed reveal paid once")
@@ -127,10 +150,17 @@ func exercise() -> void:
 	window.size=Vector2i(1000,650);window._layout_pack_grid();await _frames()
 	need(window._pack_grid.columns==3,"normal window shows three fixed-choice columns")
 	window.size=Vector2i(700,400);window._layout_pack_grid();await _frames()
+	if successor:
+		for card:Node in window._pack_grid.get_children():
+			var id:String=card.get_meta("fixed_pack_card")
+			var title:String=SuccessorItems.display_item(id).name
+			need(card.find_child("ShopCategory",true,false)!=null,"fixed reveal retains labelled glyph")
+			if card.get_index()==0:await _details_probe(window,card,build,title,"0 EXTRA SEASON CASH")
+		need(build.to_data()==opened and build.view().shop.cards==reveal,"view details never changes fixed pack")
 	var selected: Button=null
 	for card: Node in window._pack_grid.get_children():
 		for node: Node in card.find_children("*","Button",true,false):
-			if node is Button and not node.disabled:
+			if node is Button and not node.disabled and not node.has_meta("shop_details"):
 				selected=node;break
 		if selected!=null: break
 	if selected==null:
@@ -145,7 +175,7 @@ func exercise() -> void:
 		if target==null: need(false,"actual recipient control")
 		else:
 			target.pressed.emit();await _frames()
-			need(window._confirm.visible and window._review_summary.text.contains("NO EXTRA CASH") and window._review_summary.text.contains("%d → %d"%[expected_after,expected_after]),"paid pack recipient review has zero additional cost")
+			need(window._confirm.visible and (not successor or window.get("_shop_shade").visible) and window._review_summary.text.contains("NO EXTRA CASH") and window._review_summary.text.contains("%d → %d"%[expected_after,expected_after]),"paid pack recipient review has zero additional cost")
 			await _compact_review(window,"paid recipient")
 			window._confirm.canceled.emit();window._confirm.hide();await _frames()
 			need(window._pending.is_empty() and build.to_data()==opened,"cancel recipient review is inert")
