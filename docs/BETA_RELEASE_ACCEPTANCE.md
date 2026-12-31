@@ -913,3 +913,13 @@ paired native Close source adapter preserves both local and exact
 canonical image commitments where recapture differs; no arbitrary
 alternate digest is accepted. Actual installed archive use and
 stat-bearing receipt admission are still separate pending work.
+
+- Stat-gated park placement: detached four-item native group
+  (robot, apple, bullpen, batting cage) passes exact paid-copy/site,
+  native contact role, cold v10 and match-ledger checks. No stat
+  context refuses the exact application; earlier six-model v10 group
+  still passes. This uses synthetic native event evidence, not an
+  earned player season; installed purchase/continue integration is open.
+  The apple's native mounted match runtime additionally passed one
+  bounded confirmed home run, one score, rise/hold/reset and exact
+  paid seals with the same detached fixture. No installed payout.

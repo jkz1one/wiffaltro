@@ -41,3 +41,23 @@ and rejects changed predecessor image or closed prefix. This helper
 uses the existing checked archive member reader for real later
 seasons when called by a verified Store route. No installed path
 or real archive was read by the controlled proof.
+
+The --stat-placement mode uses the same controlled native event
+fixture across 65 synthetic Close rows, buys the three land tiers and
+four stat-gated assets through the existing native ledger, then
+reconstructs each exact fixed site and all four together. It mounts
+the actual robot, apple, bullpen and batting cage, verifies retained
+after-terminal contacts cannot score or add a live route obstacle,
+rejects a forged live contact and duplicate site, and checks the cold
+v10 record and exact native match ledger. Missing stat context is
+refused for both layout and fixture. The existing six-model v10 group
+regression also passed unchanged. No installed slot or purchase.
+
+The --apple-runtime mode uses the exact grouped fixture/ledger above
+through the ordinary mounted Pitch/Bat Lab, launches one bounded
+physical home-run flight, observes exactly one confirmed event and
+one run, the native 3.2m rise/hold and reset before the next pitch.
+The first probe compared the double-precision literal directly with
+the native Vector3 ordinate; using the existing native test's exact
+Vector3 representation corrected the test only. The native paid
+seals stayed intact throughout. No installed save or payout.

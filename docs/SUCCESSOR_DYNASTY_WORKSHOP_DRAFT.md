@@ -499,3 +499,17 @@ unclosed active-season progress. A controlled three-season source
 projection and altered-image/prefix refusal passed. It is not called
 on ordinary resume and is not yet connected to installed receipt
 admission or purchase authority.
+
+### Stat-gated native park placement (detached)
+The existing v10 fixed rows now admit the native robot, home-run
+apple, bullpen and batting cage families, with exact tier, owned
+copy, site and native placement validation. Their receipt replay and
+match ledger require the committed stat prefix. The four models
+passed individual and combined native geometry, contact, cold
+layout and exact fixture checks; the previous six-model v10
+regression passed. The controlled history is synthetic; the installed
+Store reader, purchase and placement routes still require integration.
+The apple also installs through the native match property runtime
+using this exact detached paid fixture and ledger; one bounded
+ordinary confirmed home run scored once and triggered the native
+rise, hold and reset, preserving paid seals.
