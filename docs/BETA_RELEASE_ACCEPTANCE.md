@@ -1411,3 +1411,31 @@ Dugout D4 fixture was not found by the scoped search; do not manufacture
 a title or reroll a full season for it. Separately audit the remaining
 compact Standard D3/D4 title/close routes, which do not yet expose all
 earned Dynasty entry actions.
+
+### Standard D3 champion to Dynasty (compact candidate)
+
+The native Standard D3 final-champion menu previously offered only D4.
+It now offers the normal guarded Dynasty confirmation without taking
+away the D4 choice. The reader/writer reuse the original verified D3
+terminal, exact paid close and Common fold that already authorize D4,
+and preserve all immutable original journal pages. The old D4 offer is
+derived from the same verified terminal with its unchanged fields.
+Standard uses a dedicated read-only parked origin image rather than
+relaxing the ordinary live codec's intentionally incompatible pricing
+scope. The exact native Standard terminal is rederived from the immutable
+raw source and prior pages; result proof and progress/physical/wallet
+digests are rechecked before later bound Dynasty writes. No title is
+issued by a shape check, detached view, unclosed or runner-up D3 season.
+
+677 controlled typed/title/refusal and 231 actual detached menu/control
+checks passed on the pinned Forward catalog. No current-rules Standard
+D3 earned entry was created. The archival generated CP720 D3 Grand II
+championship was found: genuine old qualified championship, ordinal 5,
+168 old Cash, 950 Credits, both original slots and 53 pages. Its recorded
+pitch catalog is the older b8586bb7 context, not the current Forward
+gameplay rules. CP698 is a missed D3 season, not a championship. Preserve
+both exact histories; do not rewrite fingerprints or present historical
+verification as current-rules proof. The separate old CP759 Standard D4
+championship archive also exists but compatibility and current entry are
+not qualified. The Standard D4 final-close entry is the next separate
+candidate; do not repeat full seasons just to generate titles.

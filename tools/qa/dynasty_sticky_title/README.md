@@ -4,9 +4,9 @@ Copy probe.gd and probe.tscn into res://dynasty_sticky_title/ in an isolated
 Forward assembly. Use pinned Godot 4.6.3, fresh HOME/XDG, and both
 WIFFALTRO_ISOLATED_TEST=1 and WIFFALTRO_DYNASTY_ENGINEERING=1.
 
-611 controlled checks cover the historical D3 title in ordinary leagues,
+677 controlled checks cover the historical D3 title in ordinary leagues,
 current Base/D3/D4 and completed finish types, Common and Equipment
-typed v2 origins, the distinct completed Dugout D4/retry origin and the full installed linked v7 carrier, exact tier and
+typed v2 origins, the distinct completed Dugout D4/retry and Standard D3 title origins and the full installed linked v7 carrier, exact tier and
 page shape, prior-title retention, invalid/missing title and pin refusal,
 and the original v1 current-D3-champion shape. Structurally plausible
 fabricated metadata is rejected by full native replay or the unbound
@@ -49,3 +49,16 @@ pages plus one immutable source page. Fresh process Continue to the same
 draft 11.066 s and exact two slots/ten pages independently unchanged.
 Neither earlier strict timing is an ordinary repeat-resume time. No
 Equipment/Dugout D4 earned entry, actual opener or Mac gameplay claim.
+
+Standard D3 earned entry introduces a separate parked proof image, since
+the installed Standard pricing dialect intentionally cannot use the named
+ordinary live-save codec. The original ordered native Standard journal
+still proves the exact terminal champion and the paid close via the
+existing D4 admission fold. The typed Dynasty reader repeats that proof;
+bound parked comparisons use the exact Standard result proof and native
+progress, physical-report and wallet hashes. No new live ordinary codec
+authority is granted. The same controlled test rejects a fabricated
+Standard head, missing historical title, wrong source tier, and unbound
+writer. The D4 admission reuses the same verified D3 terminal proof with
+its unchanged offer fields. No actual current-rules Standard D3 birth was
+created by the probe.

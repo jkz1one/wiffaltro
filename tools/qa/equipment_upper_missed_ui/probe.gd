@@ -108,6 +108,18 @@ func exercise()->void:
 			app._busy=true
 			need(not app._dugout_d4_dynasty_start_ready(app.saved_bytes),"busy D4 refuses")
 			app._busy=false
+	for has_title:bool in [false,true]:
+		app.installed_dugout_d1_draft={"state":"standard_d3_postseason_closed","tier":3,"bytes":app.saved_bytes.duplicate(),"credits":1400,"cash":142,
+			"d3_final_close":{"title":has_title,"final_score":[32,2,5],"award":{"total":88}}}
+		menu.render();await get_tree().process_frame
+		need((find_button(menu,"START DYNASTY DRAFT…")!=null)==has_title,"Standard D3 title menu")
+		need(app._standard_d3_dynasty_start_ready(app.saved_bytes)==has_title,"Standard D3 exact App guard")
+		need(not app._standard_d3_dynasty_start_ready(PackedByteArray([0])),"Standard D3 stale request refuses")
+		need((find_button(menu,"START STANDARD D4 DRAFT")!=null)==has_title,"Standard D4 choice retained")
+		need(Store.write_installed_standard_d3_dynasty_birth(app,app.saved_bytes).is_empty(),"detached Standard cannot write")
+		app._busy=true
+		need(not app._standard_d3_dynasty_start_ready(app.saved_bytes),"busy Standard refuses")
+		app._busy=false
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")

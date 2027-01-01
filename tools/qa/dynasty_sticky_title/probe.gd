@@ -80,6 +80,38 @@ func dugout_d4_checks()->void:
 					head.source_tier=3
 					need(not Store._dynasty_dugout_d4_origin_head(head),"wrong source tier refused")
 	need(Store.write_installed_dugout_d4_dynasty_birth(null,PackedByteArray()).is_empty(),"unbound D4 writer refused")
+func standard_d3_checks()->void:
+	for ordinal:int in [4,5,7]:
+		var raw: PackedByteArray=(Store.INSTALLED_STANDARD_D3_DRAFT+JSON.stringify({"version":21})).to_utf8_buffer()
+		var pin:=Store.BaseArchive._hash(raw)
+		var score_rows:Array=[]
+		for i:int in 33: score_rows.append([])
+		for finish:String in ["missed","semifinal","runner_up","champion"]:
+			for title:bool in [false,true]:
+				var titles:Dictionary={"3":true} if title else {"2":true}
+				var head:Dictionary={"kind":Store.DYNASTY_STANDARD_ORIGIN_KIND,"version":1,"league":"standard","source_tier":3,"ordinal":ordinal,"pages":[pin],"bytes":raw.size()}
+				var parked:Dictionary={"kind":"standard-dynasty-parked-v1","tier":3,"basis":{},"score_proof":{"scores":score_rows},
+					"progress_sha256":pin,"physical_sha256":pin,"wallets_sha256":pin,"cash":100,"picks":["a","b","c","d"]}
+				var current:Dictionary={"kind":"dynasty-standard-origin-projection-v1","ordinary":parked,"source_sha256":pin,
+					"ordinary_state":{"ordinal":ordinal,"last_close":{"id":"test-close"}},
+					"common":{"aggregate":{"titles":titles},"last_fold":{"id":"test-close","side":"ordinary","ordinal":ordinal,"sequence":ordinal,"receipt":{"finish":finish}},"cursors":{"ordinary":ordinal,"dynasty":0},"sequence":ordinal}}
+				var supported:bool=title and finish=="champion"
+				need(Store._dynasty_standard_origin_head(head),"exact Standard D3 origin carrier")
+				need((not Store._installed_dugout_d1_parts(carrier(head,current)).is_empty())==supported,"Standard title-only carrier")
+				if supported:
+					var source:=Store._dynasty_standard_origin_parts(head,current)
+					source.pages=[raw]
+					need(source.tier==3 and source.pin==pin,"correct Standard origin identity")
+					need(Store._dynasty_typed_origin_replay(source,[]).is_empty(),"fake Standard raw head cannot earn Dynasty")
+					need(not Store._dynasty_origin_ordinary_matches(null,source),"null parked source refused")
+					current.source_sha256=Store.BaseArchive._hash(PackedByteArray([8]))
+					need(Store._dynasty_standard_origin_parts(head,current).is_empty(),"changed source pin refused")
+					current.source_sha256=pin
+					head.source_tier=4
+					need(not Store._dynasty_standard_origin_head(head),"unimplemented D4 refused")
+	need(Store._verified_standard_d3_terminal({}).is_empty(),"unverified close refused")
+	need(Store._dynasty_standard_parked_image(SeasonState.new(),3).is_empty(),"nonterminal Standard state refused")
+	need(Store.write_installed_standard_d3_dynasty_birth(null,PackedByteArray()).is_empty(),"unbound Standard writer refused")
 func exercise()->void:
 	need(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","gameplay signature unchanged")
 	for league:String in Unlocks.IDS:
@@ -116,6 +148,7 @@ func exercise()->void:
 	need(Store._dynasty_common_origin_parts(h,fake).is_empty(),"abandoned season not admitted")
 	equipment_checks()
 	dugout_d4_checks()
+	standard_d3_checks()
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
 	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)
