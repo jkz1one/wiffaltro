@@ -1306,3 +1306,28 @@ bytes SHA-256
 pack `5a298bca982074e1de51ae6b76d67dec494417cdfd6d4e513d6f8893e5d6f7e1`.
 The scope is the reviewed Studio foundation and descriptive revision
 captions, not an installed production publishing workflow.
+
+### January 1 native follow-up to the Workshop move
+
+The stock Mac native run 53205742591 / job 164762934332 on `cd22331`
+passed full pack and actual extracted LaunchServices owner boot.
+The 65,454,501-byte ZIP SHA-256 was
+`e725bcaca2272dd7d523c4d420b10b169b466bd3f2a9a24ac5e4012838c9760a`,
+PCK `4c6c95de4f34f7e9533295fe76d0d7043b6a67acbdb2139f1abaa7dcd64e8770`.
+The opt-in controlled native optical run 53205742509 / job 164762934155
+passed the actual day/night mounted field and batted ball, both optical
+pairs, exact paid prefix and old fixture keys, with no installed owner.
+
+Two separate native workflows stopped on their outdated literal profile
+assertions after successful audited pack generation: opt-in package
+53205742559 / job 164762934222 and prior-save compatibility
+53205742518 / job 164762934171. The latter was running its existing
+disposable driver variant; it did not reach the cross-pack Continue.
+No stock failure or save corruption was observed. Corrected only the
+three stale workflow digest literals to the independently reviewed
+1,246/1,251-profile maps already accepted by the native builders.
+Extracted exact Python checks pass the real emitted pack metadata and
+reject wrong digest/flag/count (and same-pack identity for compatibility);
+YAML and shell syntax pass. The count, correct distinct pack, native
+signature/launch and readback gates are not relaxed. Both workflows
+must rerun; this correction alone does not qualify reopen or launch.
