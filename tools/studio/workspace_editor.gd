@@ -14,6 +14,7 @@ var document: Dictionary={}
 var _saved: String=""
 var _pickers: Dictionary={}
 var _loaded: Dictionary={}
+var _revision_captions: Dictionary={}
 var _history: Array[Dictionary]=[]
 var _updating:=false
 var _shell: PanelContainer
@@ -103,6 +104,45 @@ func _domain_open(domain: String,id: String)->Dictionary:
 	if domain=="league":return League.open_revision(id)
 	return Economy.open_revision(id)
 
+# A caption is presentation only. The full content-addressed ID remains
+# the OptionButton metadata and the existing revision reader revalidates it.
+static func _revision_caption(changes: Array[Dictionary],id: String)->String:
+	var suffix: String=" / "+id.substr(0,8)
+	if changes.is_empty():return "Authored baseline"+suffix
+	var first: Dictionary=changes[0]
+	var name_text: String=first.name
+	if first.domain=="Leagues":
+		var parts: PackedStringArray=name_text.split(":")
+		if parts.size()==2:name_text=parts[0].capitalize()+(" Base" if parts[1]=="0" else " D"+parts[1])
+	var field: String=first.field
+	var caption: String=name_text+" · "+str({
+		"nominal_velocity_mps":"Release speed","nominal_spin_rpm":"Spin",
+		"perforation_influence":"Hole influence","instability_strength":"Instability",
+		"instability_frequency_hz":"Instability frequency","control_difficulty":"Command difficulty",
+		"execution_difficulty":"Execution difficulty","stamina_cost":"Stamina cost",
+		"bats":"Batting hand","throws":"Throwing hand","switch_hitter":"Switch hitting",
+		"capacity":"Pitch capacity","active":"Pitch repertoire","mastery":"Pitch mastery",
+		"receiver":"Backstop chair","cone_site":"Cone position","chair_site":"Lawn chair position",
+		"chair_yaw":"Chair rotation","cleared":"Practice yard","win_delta":"Win reward adjustment","loss_delta":"Loss reward adjustment"
+	}.get(field,field.capitalize()))
+	if field in ["bats","throws"]:
+		caption+=" "+("Left" if int(first.after)==PlayerDefinition.Handedness.LEFT else "Right")
+	elif field=="name":caption+=" → "+str(first.after).left(24)
+	elif typeof(first.before)==TYPE_BOOL and typeof(first.after)==TYPE_BOOL:
+		caption+=" "+("On" if first.after else "Off")
+	elif typeof(first.before) in [TYPE_INT,TYPE_FLOAT] and typeof(first.after) in [TYPE_INT,TYPE_FLOAT]:
+		caption+=" "+String.num(float(first.before),2)+"→"+String.num(float(first.after),2)
+	if changes.size()>1:caption+=" +%d"%(changes.size()-1)
+	return caption+suffix
+
+func _component_caption(domain: String,id: String,saved: Dictionary,base: Dictionary)->String:
+	var key: String=domain+":"+id
+	if not _revision_captions.has(key):
+		var candidate:=base.duplicate()
+		candidate[domain]=saved
+		_revision_captions[key]=_revision_caption(Workspace.diff(candidate),id)
+	return _revision_captions[key]
+
 func _refresh_selectors()->void:
 	_updating=true
 	var base:=Workspace.baseline()
@@ -118,7 +158,7 @@ func _refresh_selectors()->void:
 		for id: String in _domain_revisions(domain):
 			var saved:=_domain_open(domain,id)
 			if saved.is_empty():continue
-			picker.add_item("%s / %s"%[domain.capitalize(),id.substr(0,10)])
+			picker.add_item(_component_caption(domain,id,saved,base))
 			picker.set_item_metadata(picker.item_count-1,id)
 		picker.select(1 if not document.has(domain) or document.get(domain)==base.get(domain) else 0)
 	_updating=false
@@ -169,7 +209,8 @@ func _refresh_revisions()->void:
 	_revisions.clear();_revisions.add_item("Choose workspace")
 	for id: String in Workspace.revisions():
 		var saved:=Workspace.open_revision(id)
-		_revisions.add_item("%d changes / %s"%[Workspace.diff(saved).size(),id.substr(0,8)])
+		if saved.is_empty():continue
+		_revisions.add_item(_revision_caption(Workspace.diff(saved),id))
 		_revisions.set_item_metadata(_revisions.item_count-1,id)
 
 func _save()->void:

@@ -78,3 +78,12 @@ pitcher, launches the selected pitch via ordinary windup/release, returns
 with the same draft and no Career save. Pinned Godot 4.6.3 passes the
 compact minimum geometry and close protection checks. Native visual
 and human-operated input remain unqualified.
+
+
+Workspace saved and component revision pickers display concrete change
+labels, a remaining-change count when useful, and a short fingerprint.
+The full immutable ID remains the selection metadata and is revalidated
+on open. The existing controlled Workspace probe now distinguishes two
+same-count Workspace and two roster revisions, selects each exactly, and
+reopens the original mixed document. This changes captions only; no
+draft migration or new publication support.

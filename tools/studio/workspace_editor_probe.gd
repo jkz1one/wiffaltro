@@ -83,6 +83,8 @@ func exercise()->void:
 	for domain: String in ["pitch","economy","venue","league"]:
 		var picker: OptionButton=ui._pickers[domain]
 		need(picker.item_count>=3,"actual saved component picker")
+		var caption: String=picker.get_item_text(2)
+		need("Release speed" in caption if domain=="pitch" else ("Price" in caption if domain=="economy" else ("Starter yard" in caption if domain=="venue" else "Earnings D3" in caption)),"component picker has meaningful subject "+domain)
 		picker.select(2);picker.item_selected.emit(2)
 	need(Workspace.diff(ui.document).size()==10 and ui._diff.get_child_count()==10 and ui._dirty(),"combined actual visible diff")
 	var encoding:=Workspace.encode(ui.document)
@@ -109,11 +111,61 @@ func exercise()->void:
 		need(ui._lab==null and Workspace.encode(ui.document)==encoding,"return retains workspace")
 	ui._save();need(not ui._dirty() and ui._revisions.item_count==2,"save portable workspace")
 	var saved_id: String=str(ui._revisions.get_item_metadata(1))
+	need("Bailey Quinn" in ui._revisions.get_item_text(1) and "Contact" in ui._revisions.get_item_text(1) and "+9" in ui._revisions.get_item_text(1),"saved mixed workspace shows first real change and remainder")
 	ui._pickers.pitch.select(1);ui._pickers.pitch.item_selected.emit(1)
 	need(Workspace.diff(ui.document).size()==9 and ui._dirty(),"component selection removes only selected draft")
 	ui._import_path(ProjectSettings.globalize_path(Workspace.ROOT+"/"+saved_id+".json"))
 	need(Workspace.encode(ui.document)==encoding,"validated portable import exact")
 	ui._revisions.select(1);ui._open_saved();need(not ui._dirty(),"open saved exact workspace")
+	# Two same-count, same-player drafts with different actual values:
+	# display identifies the change without relying on a memorized hash.
+	var revision_ids: Array[String]=[]
+	var revision_encodings: Array[String]=[]
+	var component_ids: Array[String]=[]
+	var captions: Array[String]=[]
+	for value: int in [8,9]:
+		var proposal:=Workspace.baseline()
+		var stats: Dictionary=Roster.catalog()["player.bailey_quinn"].stats.duplicate()
+		stats.contact=value
+		proposal.roster=Roster.set_stats(proposal.roster,"player.bailey_quinn",stats)
+		var exact:=Workspace.encode(proposal)
+		var component_path:=Roster.save_revision(proposal.roster)
+		need(not component_path.is_empty(),"independent saved roster")
+		component_ids.append(component_path.get_file().get_basename())
+		need(Workspace.diff(proposal).size()==1,"one rating in distinct draft")
+		ui._apply(proposal);ui._save()
+		need(not ui._dirty(),"save distinct draft through actual workspace control")
+		revision_ids.append(exact.sha256_text());revision_encodings.append(exact)
+		var found: int=-1
+		for i: int in range(1,ui._revisions.item_count):
+			if str(ui._revisions.get_item_metadata(i))==revision_ids.back():found=i;break
+		need(found>0,"full revision ID retained")
+		if found>0:
+			var caption: String=ui._revisions.get_item_text(found)
+			captions.append(caption)
+			need("Bailey Quinn" in caption and "Contact" in caption and "→"+str(value) in caption and "+" not in caption,"same-count draft has exact human value")
+	need(captions.size()==2 and captions[0].get_slice(" / ",0)!=captions[1].get_slice(" / ",0),"different content labels distinguish equal counts")
+	for j: int in revision_ids.size():
+		for i: int in range(1,ui._revisions.item_count):
+			if str(ui._revisions.get_item_metadata(i))==revision_ids[j]:
+				ui._revisions.select(i);ui._open_saved();break
+		need(Workspace.encode(ui.document)==revision_encodings[j] and not ui._dirty(),"open exact selected full ID")
+	ui._refresh_selectors()
+	for j: int in component_ids.size():
+		var picker: OptionButton=ui._pickers.roster
+		var found: int=-1
+		for i: int in range(3,picker.item_count):
+			if str(picker.get_item_metadata(i))==component_ids[j]:found=i;break
+		need(found>0,"full roster component ID preserved")
+		if found>0:
+			need("Contact" in picker.get_item_text(found) and "→"+str(8+j) in picker.get_item_text(found),"roster component description distinguishes values")
+			picker.select(found);picker.item_selected.emit(found)
+			need(Roster.encode(ui.document.roster).sha256_text()==component_ids[j],"actual component choice reopens exact independently saved file")
+	for i: int in range(1,ui._revisions.item_count):
+		if str(ui._revisions.get_item_metadata(i))==saved_id:
+			ui._revisions.select(i);ui._open_saved();break
+	need(Workspace.encode(ui.document)==encoding and not ui._dirty(),"original mixed revision still reopens")
+	if failures==0:print("WORKSPACE_REVISION_LABELS_PASS equal_count_workspaces=2 equal_count_rosters=2 mixed_reopen=true full_ids=true")
 	ui.request_return();await get_tree().process_frame
 	need(editor._workspace_editor==null and Roster.encode(editor.document)==roster_before,"return retains original roster draft")
 	need(not FileAccess.file_exists("user://wiffaltro-installed-career-v1.json"),"no installed Career save")

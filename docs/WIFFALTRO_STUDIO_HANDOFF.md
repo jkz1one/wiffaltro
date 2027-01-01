@@ -562,8 +562,8 @@ review remains synthetic, not a tuning recommendation. The previous Contact revi
 native workflow now qualifies Pitching and cold return to the unchanged
 original rating of 4. Production publishing remains unavailable.
 
-Native Intel qualification for this correction completed on 5492dc7.
-Stock Studio run 52924154834 (job 163851122406) passed 3,145 exact packed
+Native qualification for this correction completed on 5492dc7.
+Apple Silicon stock Studio run 52924154834 (job 163851122406) passed 3,145 exact packed
 sources, the existing authoring controls, signed seven-file ZIP and
 actual extracted LaunchServices launch. The 65,145,100-byte ZIP
 SHA-256 was 7d94928d1de65e3f35ea9faf76a577d06797741a1fce4d6396430cda71ba29cd.
@@ -596,3 +596,24 @@ field pitch, save/import/reopen, original roster preservation and no
 installed Career save. The result was zero failures, headless (not a new
 native visual acceptance). No compiler, review format, authored content,
 production game or save rule changed.
+
+
+### Descriptive saved Workspace revisions (January 1)
+
+Saved Workspace and component selectors now show the first changed
+player, pitch, price, yard or league item and its actual change. For
+example, Bailey Quinn · Contact 2→8 and Bailey Quinn · Contact 2→9 are
+distinct even though each has one change. Larger proposals show a
+remaining-change count and short revision fingerprint; the full exact
+content-addressed identifier stays in the control metadata. Component
+captions are derived from the already validated saved document and
+cached by immutable revision for the current Studio session. No file
+name, revision ID, draft schema, source review or gameplay rule changes.
+
+The pinned Godot 4.6.3 isolated Workspace control test passed with zero
+failures. It saved/opened two same-count Workspace revisions and two
+independent same-count roster revisions through the real selectors,
+reopened the original mixed workspace exactly, and retained previous
+field-preview and review-scope controls. No installed Career save was
+created. Native stock packaging and physical owner feedback remain
+separate; no new Studio app was transferred.
