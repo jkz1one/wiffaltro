@@ -1241,3 +1241,19 @@ PCK `82c711e2c30694f1ca9cd2d4e634a365b062a928fe86ace54dba2ab574a84b01`.
 No app artifact was retained or transferred for that run. The earlier
 81 controlled D3/D4 menu checks are not actual earned missed-bracket play,
 close, cold reopen or retry; those gates remain explicit.
+
+## Equipment player-facing wording follow-up
+
+D3/D4 computer-only missed playoffs now use Simulate Semifinal/Final and
+Cancel Simulation, leaving the actual guarded actions unchanged. Film Room
+regular-game and managed D3 semifinal menus explain the exact pitch-name
+release cue (including relievers), with no aim or accuracy bonus; regular
+choices and confirmation explain that locking the pick closes the Shop.
+Full pitch names remain intact. The semifinal has no regular Shop cutoff
+warning. The expanded isolated Forward Career probe on pinned Godot 4.6.3
+passed 111 checks at 1000×650 and 700×400, preserved the exact reviewed
+gameplay signature and created no installed saves. The earlier legacy-only
+assembly passed the new presentation checks but was correctly refused by
+the Forward signature assertion; re-running with the production overlay
+resolved this test setup mismatch. This is UI/control proof, not a new
+earned-season result or a newly transferred Mac build.

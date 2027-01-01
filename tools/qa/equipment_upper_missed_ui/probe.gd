@@ -22,6 +22,10 @@ func find_button(menu:Node,text:String)->Button:
 	for node:Node in menu.find_children("*","Button",true,false):
 		if node.text==text and node.visible:return node
 	return null
+func has_note(menu:Node,fragment:String)->bool:
+	for node:Node in menu.find_children("*","Label",true,false):
+		if node.visible and node.text.contains(fragment):return true
+	return false
 func _ready()->void:call_deferred("exercise")
 func exercise()->void:
 	need(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","unchanged gameplay signature")
@@ -37,11 +41,12 @@ func exercise()->void:
 				for i:int in count:scores.append([i+3,i+5])
 				app.installed_dugout_d1_draft={"state":"equipment_d%d_cpu_playoffs"%tier,"bytes":app.saved_bytes.duplicate(),"credits":1200,"cash":80,"missed_playoff_scores":scores,"missed_playoff_available":count<3,"close_available":count==3}
 				menu.render();await get_tree().process_frame
-				var action:String="CLOSE EQUIPMENT D%d SEASON"%tier if count==3 else ("PLAY FINAL" if count==2 else "PLAY SEMIFINAL %d"%(count+1))
+				var action:String="CLOSE EQUIPMENT D%d SEASON"%tier if count==3 else ("SIMULATE FINAL" if count==2 else "SIMULATE SEMIFINAL %d"%(count+1))
 				var button:=find_button(menu,action)
 				need(button!=null,"correct distinct next action %s"%action)
 				need(find_button(menu,"SETTLE EQUIPMENT D%d REGULAR"%tier) == null,"no extra payout/settle button")
 				need(find_button(menu,"PLAY EQUIPMENT D%d SEMIFINAL"%tier)==null,"no managed semifinal")
+				need(find_button(menu,"PLAY FINAL")==null and find_button(menu,"PLAY SEMIFINAL 1")==null and find_button(menu,"PLAY SEMIFINAL 2")==null,"no misleading play label")
 				if button!=null:
 					var previous:=app.observed.size();button.pressed.emit()
 					need(app.observed.size()==previous+1 and app.observed.back()==("close" if count==3 else "cpu"),"correct bound callback")
@@ -49,10 +54,25 @@ func exercise()->void:
 			app.installed_dugout_d1_draft.close_available=false
 			app.ai_runner=Node.new()
 			menu.render();await get_tree().process_frame
-			var cancel:=find_button(menu,"CANCEL CPU GAME")
-			need(cancel!=null and find_button(menu,"PLAY FINAL")==null,"busy cancel only")
+			var cancel:=find_button(menu,"CANCEL SIMULATION")
+			need(cancel!=null and find_button(menu,"SIMULATE FINAL")==null and find_button(menu,"CANCEL CPU GAME")==null,"busy cancel only")
 			if cancel!=null:cancel.pressed.emit();need(app.observed.back()=="cancel","actual cancel state")
 			app.ai_runner.free();app.ai_runner=null
+	# Same menu render path and exact authored pitch name; no selection/write.
+	var recipe: String="pitch.sidearm_slider"
+	var caption: String="SCOUT "+PitchCatalogPresentation.recipe(StringName(recipe)).display_name.to_upper()
+	for size:Vector2 in [Vector2(1000,650),Vector2(700,400)]:
+		root.size=size
+		for tier:int in [3,4]:
+			var stub:Dictionary={"state":"equipment_d3_later_paid" if tier==3 else "equipment_d4_regular_paid","bytes":app.saved_bytes.duplicate(),"credits":1200,"cash":80,"last_game":5,"last_score":[3,5],"last_cpu_scores":[],"game":5,"score":[3,5],"cpu_scores":[],"shop_available":true,"scout_choices":[recipe],"scout_game":6}
+			app.installed_dugout_d1_draft=stub
+			menu.render();await get_tree().process_frame
+			need(find_button(menu,caption)!=null and find_button(menu,"OPEN SEASON SHOP")!=null,"full pitch and shop action D%d"%tier)
+			need(has_note(menu,"at release") and has_note(menu,"reliever") and has_note(menu,"No aim or accuracy bonus"),"real Film Room effect D%d"%tier)
+			need(has_note(menu,"closes the Shop for this game"),"regular shop cutoff D%d"%tier)
+		app.installed_dugout_d1_draft={"state":"equipment_d3_later_paid","bytes":app.saved_bytes.duplicate(),"credits":1200,"cash":80,"last_game":10,"last_score":[3,5],"last_cpu_scores":[],"regular_seeded":true,"regular_seeds":[0,1,2,3],"semifinal_pregame":{"away_name":"Yard Club","home_name":"Rivets","sibling_away":"A","sibling_home":"B","scout":""},"scout_choices":[recipe]}
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,caption)!=null and has_note(menu,"at release") and not has_note(menu,"closes the Shop for this game"),"semifinal effect without regular shop cutoff")
 	need(not Store.start_installed_dugout_d1_cpu(app) and Store.complete_installed_equipment_d4_managed(app).is_empty() and Store.complete_installed_equipment_d3_managed(app).is_empty(),"detached UI cannot write or launch native CPU")
 	for titles:Dictionary in [{"equipment:2":true},{"equipment:2":true,"equipment:3":true},{"equipment:2":true,"equipment:3":true,"equipment:4":true}]:
 		app.installed_dugout_d1_draft={"state":"equipment_d3_closed","bytes":app.saved_bytes.duplicate(),"credits":1240,"cash":80,"equipment_d3_rollover_available":true,
