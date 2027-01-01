@@ -1509,3 +1509,25 @@ refusals. Reviewed opt-in night isolated assembly/enrollment passed
 runner-up, paid retry and cold reopen remain unverified. Next distinct
 Standard progression blockers are D4 missed playoff brackets, qualified
 semifinal losses and the same-tier D4 next-season route.
+
+### Standard D4: CPU-only physical postseason foundation
+
+The detached Standard upper-tier physical helpers now support D4's
+missed-playoff two-CPU semifinal bracket and qualified semifinal loss.
+They keep the existing D3 pins and old Grand II results unchanged. D4
+requires the verified complete 30-result regular receipt and closed D4
+sponsor bank; its real neutral Grand III job uses the original authored
+draft venue (seed, ordinal, selection), the correct 22 or 21 prior CPU
+witnesses and final fixture with no player club. Replaying a D4 CPU
+final requires actual physical evidence and a single exact sponsor
+completion for each finalist, preserving every earlier reward and
+nonparticipant build. The authored missed/semifinal award is derived
+from the native season record, not a supplied score or title.
+
+815 controlled checks passed on unchanged Forward, including a real
+detached D4 sponsor-bank reward/closure boundary, D3 distinction,
+and missing/forged postseason refusal. The reviewed isolated opt-in
+night source enrollment passed (1,251 files). The D4 native CPU
+helpers are foundations only: installed chronological page/runner/
+close/menu and same-tier retry still need connection and actual native
+verification. No current-rules played postseason or cold read proved.

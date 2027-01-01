@@ -423,20 +423,27 @@ static func _qualified_semifinal_rewards(season: SeasonState,before: Dictionary,
 # The missed D3 route derives both authored CPU semifinals from the
 # independently replayed final regular receipt. No lease or writes here.
 static func prepare_d3_missed_semifinals(source: SeasonState, receipt: Dictionary) -> Array[Dictionary]:
+	return _prepare_upper_missed_semifinals(source,receipt,3)
+
+static func prepare_d4_missed_semifinals(source: SeasonState, receipt: Dictionary) -> Array[Dictionary]:
+	return _prepare_upper_missed_semifinals(source,receipt,4)
+
+static func _prepare_upper_missed_semifinals(source: SeasonState,receipt: Dictionary,tier: int) -> Array[Dictionary]:
+	if tier not in [3,4]: return []
 	if source==null or source.get_script()!=FinalRegularSeedFork or source.phase!=SeasonState.Phase.SEMIFINAL \
 			or source.round_index!=10 or source.results.size()!=30 or source.player_results.size()!=10 \
 			or source.champion!=-1 or not source.final_fixture.is_empty() or source.ownership==null \
 			or source.playoff_seeds.has(0) or source.build==null or not source.build.d1_pricing_valid() \
-			or not source.build.d3_sponsors_valid() or source.build.pack_pending() or source.career==null \
-			or source.career.active_tier()!=3 or source.opponents==null or not source.league_rules.is_empty() \
+			or not (_upper_sponsor_scope(source.build,tier)) or source.build.pack_pending() or source.career==null \
+			or source.career.active_tier()!=tier or source.opponents==null or not source.league_rules.is_empty() \
 			or source.opponents._format!=13 or source.opponents.draft_rule!=SeasonOpponentDraft.D2_RULE \
 			or source.opponents.clubs.size()!=5: return []
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
-	if not api.d3_offer_shape(source.career.start_basis) or source.season_seed!=source.career.start_basis.basis.seed: return []
+	if not (api.d4_offer_shape(source.career.start_basis) if tier==4 else api.d3_offer_shape(source.career.start_basis)) or source.season_seed!=source.career.start_basis.basis.seed: return []
 	for club: Dictionary in source.opponents.clubs.values():
-		if not club.build is SeasonBuild or not club.build.d3_sponsors_valid(): return []
+		if not club.build is SeasonBuild or not _upper_sponsor_scope(club.build,tier): return []
 	var bracket:=Npc.Opening.seeded_bracket(source.playoff_seeds,source.semifinals)
-	if bracket.is_empty() or not bracket.club.is_empty() or receipt.get("kind")!="standard-d3-final-regular-seeded-v1" \
+	if bracket.is_empty() or not bracket.club.is_empty() or receipt.get("kind")!=("standard-d4-final-regular-seeded-v1" if tier==4 else "standard-d3-final-regular-seeded-v1") \
 			or receipt.get("round_index")!=10 or receipt.get("cash")!=source.build.cash() \
 			or receipt.get("credits")!=source.career.start_basis.credits \
 			or not Codec.same(receipt.get("playoff_seeds"),source.playoff_seeds) \
@@ -445,10 +452,15 @@ static func prepare_d3_missed_semifinals(source: SeasonState, receipt: Dictionar
 	for row: Dictionary in source.results.slice(27,30):
 		scores.append([int(row.id),int(row.away_runs),int(row.home_runs)])
 	if not Codec.same(receipt.get("scores"),scores): return []
-	var body: String=Contract._slot_text({"lane":"standard-d3-missed-semifinals-v1",
+	if tier==4:
+		var complete: Array=[]
+		for row: Dictionary in source.results:
+			complete.append([int(row.id),int(row.away),int(row.home),int(row.away_runs),int(row.home_runs)])
+		if not Codec.same(receipt.get("regular_results"),complete): return []
+	var body: String=Contract._slot_text({"lane":"standard-d4-missed-semifinals-v1" if tier==4 else "standard-d3-missed-semifinals-v1",
 		"offer":source.career.start_basis,"seeded":receipt})
 	if body.is_empty(): return []
-	var context: SeasonState=api._opening_venues(source,3)
+	var context: SeasonState=api._opening_venues(source,tier)
 	if context==null: return []
 	context.semifinals.assign(bracket.games.duplicate(true))
 	var jobs: Array[Dictionary]=[]
@@ -458,11 +470,21 @@ static func prepare_d3_missed_semifinals(source: SeasonState, receipt: Dictionar
 		jobs.append(job)
 	return jobs
 
+# D4 has a closed sponsor completion record for each paid calendar game.
+static func _upper_sponsor_scope(build: SeasonBuild,tier: int) -> bool:
+	return build!=null and (build.d4_sponsors_valid() and build._bank.completion_closed() if tier==4 else build.d3_sponsors_valid())
+
 # Project native AI rewards and neutral seeding without changing the
 # source, replaying a game, or paying the managed club on a missed berth.
 static func project_d3_missed_semifinals(source: SeasonState, regular_receipt: Dictionary, reports: Array) -> Dictionary:
+	return _project_upper_missed_semifinals(source,regular_receipt,reports,3)
+
+static func project_d4_missed_semifinals(source: SeasonState, regular_receipt: Dictionary, reports: Array) -> Dictionary:
+	return _project_upper_missed_semifinals(source,regular_receipt,reports,4)
+
+static func _project_upper_missed_semifinals(source: SeasonState,regular_receipt: Dictionary,reports: Array,tier: int) -> Dictionary:
 	if reports.size()!=2: return {}
-	var jobs:=prepare_d3_missed_semifinals(source,regular_receipt)
+	var jobs:=_prepare_upper_missed_semifinals(source,regular_receipt,tier)
 	if jobs.size()!=2: return {}
 	var rows: Array[Dictionary]=[]
 	for i in range(2):
@@ -476,17 +498,18 @@ static func project_d3_missed_semifinals(source: SeasonState, regular_receipt: D
 	for club in range(6):
 		var build:=_club_build(season,club)
 		var events:=_reward_events(build)
-		if not build.d1_pricing_valid() or not build.d3_sponsors_valid() or events.size()!=10: return {}
+		if not build.d1_pricing_valid() or not _upper_sponsor_scope(build,tier) or events.size()!=10: return {}
 		var budget: bool=club!=0 and season.opponents._format>=12 and not SeasonSchoolSponsors.active(build,"E08").is_empty()
 		before[str(club)]={"build":build.to_data(),"cash":build.cash(),"events":events.duplicate(true),
 			"wallet":build._bank.view().rewards.duplicate(true),"revision":build.revision(),
-			"budget":budget,"pregames":build._pregames.keys()}
+			"budget":budget,"pregames":build._pregames.keys(),
+			"sponsor_closes":_d4_semifinal_closes(build) if tier==4 else []}
 	season.results.append_array(rows)
 	var playoffs:=preload("playoffs.gd")
 	playoffs.settle_semifinals(season)
-	var rewards:=_qualified_semifinal_rewards(season,before,rows)
+	var rewards:=_qualified_semifinal_rewards(season,before,rows,tier==4)
 	if rewards.size()!=4 or rewards.has("0") or not playoffs.seed_final(season) or not season.career.sync(season) \
-			or season.career.active_tier()!=3 or season.phase!=SeasonState.Phase.FINAL or season.champion!=-1 \
+			or season.career.active_tier()!=tier or season.phase!=SeasonState.Phase.FINAL or season.champion!=-1 \
 			or season.player_results.size()!=10 or season.results.size()!=32 \
 			or not Codec.same(season.player_results,source.player_results) or not Codec.same(season.results.slice(0,30),source.results): return {}
 	var scores: Array=[]
@@ -499,8 +522,14 @@ static func project_d3_missed_semifinals(source: SeasonState, regular_receipt: D
 # A missed D3 berth still finishes at the authored neutral Grand II.
 # The physical replay must cover every opponent game and both semifinals.
 static func prepare_d3_missed_grand_ii(source: SeasonState, receipt: Dictionary, semis: Array, regular: Array) -> Dictionary:
+	return _prepare_upper_missed_final(source,receipt,semis,regular,3,{})
+
+static func prepare_d4_missed_grand_iii(source: SeasonState,receipt: Dictionary,semis: Array,regular: Array,authored: Dictionary) -> Dictionary:
+	return _prepare_upper_missed_final(source,receipt,semis,regular,4,authored)
+
+static func _prepare_upper_missed_final(source: SeasonState,receipt: Dictionary,semis: Array,regular: Array,tier: int,authored: Dictionary) -> Dictionary:
 	if regular.size()!=20: return {}
-	var projected:=project_d3_missed_semifinals(source,receipt,semis)
+	var projected:=_project_upper_missed_semifinals(source,receipt,semis,tier)
 	if projected.is_empty(): return {}
 	var season: SeasonState=projected.season
 	var resolver:=SeasonPhysicalFixtures.new()
@@ -521,23 +550,29 @@ static func prepare_d3_missed_grand_ii(source: SeasonState, receipt: Dictionary,
 		resolver.reports.append({"fixture":id,"report":{"away_runs":int(score.away_runs),"home_runs":int(score.home_runs)}})
 	resolver.cursor=used.size()
 	if resolver.cursor!=22: return {}
-	var pin: String=Contract._slot_text({"lane":"standard-d3-missed-grand-ii-v1","offer":source.career.start_basis,
+	var pin: String=Contract._slot_text({"lane":"standard-d4-missed-grand-iii-v1" if tier==4 else "standard-d3-missed-grand-ii-v1","offer":source.career.start_basis,
 		"regular":receipt,"semis":semis,"rewards":projected.rewards,"fixture":season.final_fixture})
 	if pin.is_empty(): return {}
-	var job:=_d3_grand_ii_cpu_job(season,resolver,pin.sha256_text())
+	var job:=_upper_grand_cpu_job(season,resolver,pin.sha256_text(),tier,authored)
 	return {"job":job,"season":season,"semifinal_rewards":projected.rewards} if not job.is_empty() else {}
 
 # Exact same authored neutral venue for the two legal CPU-only outcomes.
 # The caller has already rebuilt its appropriate full physical prefix.
 static func _d3_grand_ii_cpu_job(season: SeasonState,resolver: SeasonPhysicalFixtures,pin: String) -> Dictionary:
-	if season==null or resolver==null or season.career==null or season.career.active_tier()!=3 or pin.is_empty(): return {}
+	return _upper_grand_cpu_job(season,resolver,pin,3,{})
+
+static func _upper_grand_cpu_job(season: SeasonState,resolver: SeasonPhysicalFixtures,pin: String,tier: int,authored: Dictionary) -> Dictionary:
+	if tier not in [3,4] or season==null or resolver==null or season.career==null or season.career.active_tier()!=tier or pin.is_empty(): return {}
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
-	var context: SeasonState=api._opening_venues(season,3)
+	var context: SeasonState=api._opening_venues(season,tier)
 	if context==null: return {}
-	var authored:=SeasonFinalVenue.capture_grand_ii(context.season_seed,context._npc_replay_run)
-	if authored.is_empty(): return {}
-	authored.selection=SeasonFinalVenue.STANDARD_D3_SELECTION
-	context.final_venue=SeasonFinalVenue.normalized(authored,context.season_seed,context._npc_replay_run)
+	var venue:=SeasonFinalVenue.capture_grand_iii(context.season_seed,context._npc_replay_run) if tier==4 else SeasonFinalVenue.capture_grand_ii(context.season_seed,context._npc_replay_run)
+	if venue.is_empty(): return {}
+	var selection: String=SeasonFinalVenue.STANDARD_D4_SELECTION if tier==4 else SeasonFinalVenue.STANDARD_D3_SELECTION
+	venue.selection=selection
+	context.final_venue=SeasonFinalVenue.normalized(venue,context.season_seed,context._npc_replay_run)
+	# D4 retains the exact draft-assigned authored Grand III venue.
+	if tier==4 and (not Codec.same(context.final_venue,authored) or (not season.final_venue.is_empty() and not Codec.same(season.final_venue,authored))): return {}
 	if context.final_venue.is_empty(): return {}
 	context.round_index=season.round_index
 	context.phase=season.phase
@@ -554,8 +589,8 @@ static func _d3_grand_ii_cpu_job(season: SeasonState,resolver: SeasonPhysicalFix
 	var fixture:=context.final_fixture
 	if not SeasonFinalVenue.standard_base_final_ready(context,fixture): return {}
 	var job:=Npc._prepare_match(season,context,fixture,pin)
-	if job.is_empty() or job.state.stadium.get("version")!=StadiumNpcSnapshot.GRAND_II_FINAL_FIXTURE_VERSION \
-			or job.state.stadium.binding.selection!=SeasonFinalVenue.STANDARD_D3_SELECTION \
+	if job.is_empty() or job.state.stadium.get("version")!=(StadiumNpcSnapshot.GRAND_III_FINAL_FIXTURE_VERSION if tier==4 else StadiumNpcSnapshot.GRAND_II_FINAL_FIXTURE_VERSION) \
+			or job.state.stadium.binding.selection!=selection \
 			or job.state.stadium.binding.career_run!=int(season.career.start_basis.basis.ordinal): return {}
 	return job
 
@@ -650,6 +685,23 @@ static func prepare_d3_qualified_grand_ii(paid: Dictionary,regular: Array,siblin
 	if pin.is_empty(): return {}
 	var job:=_d3_grand_ii_cpu_job(season,resolver,pin.sha256_text())
 	return {"job":job,"season":season,"qualified":true} if not job.is_empty() else {}
+
+static func prepare_d4_qualified_grand_iii(paid: Dictionary,regular: Array,sibling: Dictionary,authored: Dictionary) -> Dictionary:
+	var resolver:=_qualified_grand_resolver(paid,regular,sibling,false)
+	if resolver==null: return {}
+	var season: SeasonState=paid.season
+	if season.career==null or season.career.active_tier()!=4 or not _upper_sponsor_scope(season.build,4): return {}
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+	if not api.d4_offer_shape(season.career.start_basis): return {}
+	var pin: String=Contract._slot_text({"lane":"standard-d4-qualified-grand-iii-v1","offer":season.career.start_basis,
+		"receipt":paid.receipt,"fixture":season.final_fixture})
+	if pin.is_empty(): return {}
+	var job:=_upper_grand_cpu_job(season,resolver,pin.sha256_text(),4,authored)
+	return {"job":job,"season":season,"qualified":true} if not job.is_empty() else {}
+
+static func project_d4_qualified_cpu_close(paid: Dictionary,regular: Array,sibling: Dictionary,report: Dictionary,authored: Dictionary) -> Dictionary:
+	var terminal:=prepare_d4_qualified_grand_iii(paid,regular,sibling,authored)
+	return {} if terminal.is_empty() else _close_cpu_final(terminal,report,4)
 
 static func project_d3_qualified_cpu_close(paid: Dictionary,regular: Array,sibling: Dictionary,report: Dictionary) -> Dictionary:
 	var terminal:=prepare_d3_qualified_grand_ii(paid,regular,sibling)
@@ -787,10 +839,14 @@ static func project_d3_missed_career_close(source: SeasonState, regular_receipt:
 	var terminal:=prepare_d3_missed_grand_ii(source,regular_receipt,semis,regular)
 	return {} if terminal.is_empty() else _close_cpu_final(terminal,report,3)
 
+static func project_d4_missed_career_close(source: SeasonState,regular_receipt: Dictionary,semis: Array,regular: Array,report: Dictionary,authored: Dictionary) -> Dictionary:
+	var terminal:=prepare_d4_missed_grand_iii(source,regular_receipt,semis,regular,authored)
+	return {} if terminal.is_empty() else _close_cpu_final(terminal,report,4)
+
 static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1) -> Dictionary:
 	var source: SeasonState=terminal.get("season")
 	var qualified: bool=terminal.get("qualified")==true
-	if tier not in [1,3]: return {}
+	if tier not in [1,3,4]: return {}
 	if source==null or source.phase!=SeasonState.Phase.FINAL or source.round_index!=10 or source.results.size()!=32 \
 			or source.career==null or source.career.active_tier()!=tier or source.career.runs.size()!=1 \
 			or source.champion!=-1 or not source.league_rules.is_empty() \
@@ -803,10 +859,11 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1
 	elif source.get_script()!=FinalRegularSeedFork or source.player_results.size()!=10 or source.playoff_seeds.has(0): return {}
 	var job: Dictionary=terminal.get("job",{})
 	if job.is_empty(): return {}
-	if tier==3:
+	if tier in [3,4]:
 		var stadium: Dictionary=job.state.stadium
-		if not source.build.d3_sponsors_valid() or stadium.get("version")!=StadiumNpcSnapshot.GRAND_II_FINAL_FIXTURE_VERSION \
-				or stadium.binding.selection!=SeasonFinalVenue.STANDARD_D3_SELECTION or job.context.physical.cursor!=(21 if qualified else 22): return {}
+		if not _upper_sponsor_scope(source.build,tier) or stadium.get("version")!=(StadiumNpcSnapshot.GRAND_III_FINAL_FIXTURE_VERSION if tier==4 else StadiumNpcSnapshot.GRAND_II_FINAL_FIXTURE_VERSION) \
+				or stadium.binding.selection!=(SeasonFinalVenue.STANDARD_D4_SELECTION if tier==4 else SeasonFinalVenue.STANDARD_D3_SELECTION) or job.context.physical.cursor!=(21 if qualified else 22): return {}
+		if tier==4 and not SeasonFinalVenue.standard_d4_context(job.context): return {}
 	var result:=_npc_result(report,job)
 	if result.is_empty() or result.get("id")!=32 or result.get("round")!=11 or result.get("neutral")!=true \
 			or result.away_runs==result.home_runs or 0 in [result.away,result.home] \
@@ -817,20 +874,30 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1
 	if qualified:
 		season=_detach_projection(source,QualifiedSemifinalFork.new())
 		if season==null: return {}
-	elif tier==3:
+	elif tier in [3,4]:
 		season=_detach_projection(source,FinalRegularSeedFork.new())
 		if season==null: return {}
 	var before_player:=season.build.to_data()
 	var prefix:=season.results.duplicate(true)
 	var prior: Dictionary={}
+	var d4_before: Dictionary={}
 	for club in range(6):
 		var bank: Dictionary=_club_build(season,club)._bank.view()
 		if bank.rewards.has("32"): return {}
 		prior[str(club)]=bank.rewards.duplicate()
+		if tier==4:
+			var build:=_club_build(season,club)
+			var closes:=_d4_semifinal_closes(build)
+			if not _upper_sponsor_scope(build,4) or closes.size()!=bank.rewards.size(): return {}
+			d4_before[str(club)]={"build":build.to_data(),"cash":build.cash(),"closes":closes.duplicate(true)}
 	var resolver:=OpeningResolver.new()
 	resolver._owner=season;resolver._first_id=32
 	resolver._rows.assign([result]);resolver.projecting=true
 	season.physical=resolver
+	if tier==4:
+		season.final_venue=job.context.final_venue.duplicate(true)
+		season._npc_replay_run=job.context._npc_replay_run
+		season.npc_venues=job.context.npc_venues.duplicate(true)
 	var playoffs:=preload("playoffs.gd")
 	var complete: bool=playoffs.prepare_final(season)
 	resolver._owner=null;resolver.projecting=false
@@ -847,6 +914,15 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1
 			var events:=_reward_events(bank)
 			if events.is_empty() or events[-1].get("game")!=32 or events[-1].get("win")!=ledger["32"]: return {}
 			awards[key]=events[-1].duplicate(true)
+			if tier==4:
+				var closures:=_d4_semifinal_closes(bank)
+				var old: Dictionary=d4_before[key]
+				if not _upper_sponsor_scope(bank,4) or closures.size()!=12 or old.closes.size()!=11 \
+						or not Codec.same(closures.slice(0,11),old.closes) or int(closures[11].game)!=32 \
+						or int(closures[11].rev)<=int(events[-1].rev): return {}
+				awards[key]={"reward_event":events[-1].duplicate(true),"sponsor_close":closures[11].duplicate(true),
+					"opening_cash":old.cash,"cash":bank.cash()}
+		elif tier==4 and not Codec.same(_club_build(season,club).to_data(),d4_before[key].build): return {}
 		if not Codec.same(_club_build(season,club)._bank.view().rewards,ledger): return {}
 	if awards.size()!=2 or not season.career.sync(season): return {}
 	# The live projection intentionally keeps its one-session row active even
@@ -855,15 +931,15 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1
 	var native: Dictionary=season.career.runs[-1]
 	var carried: Dictionary=season.career.start_basis
 	var proof:=ClubSeasonRecord.capture(season)
-	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd") if tier==3 else null
-	if not (api.d3_offer_shape(carried) if tier==3 else Contract.valid(carried)) \
+	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd") if tier in [3,4] else null
+	if not (api.d4_offer_shape(carried) if tier==4 else (api.d3_offer_shape(carried) if tier==3 else Contract.valid(carried))) \
 			or native.get("status")!="active" or native.get("tier")!=tier \
 			or native.get("league")!="standard" or not native.get("receipt",{}).is_empty() \
 			or not Codec.same(native.proof,proof) or season.career.cleared(tier,"standard"): return {}
 	var receipt:=ClubSeasonRecord.receipt(proof,true,tier)
 	var finish: String="semifinal" if qualified else "missed"
 	if receipt.is_empty() or receipt.finish!=finish: return {}
-	var predecessor: String=String(carried.title) if tier==3 else String(carried.entitlement.title_key)
+	var predecessor: String=String(carried.title) if tier in [3,4] else String(carried.entitlement.title_key)
 	if predecessor!=LeagueCareer.title_key("standard",tier-1): return {}
 	var titles: Dictionary={predecessor:true}
 	var record: Dictionary=native.duplicate(true)

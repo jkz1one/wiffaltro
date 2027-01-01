@@ -81,3 +81,7 @@ was created or advanced by this controlled probe.
 D3 managed-final runner-up adds exact receipt and final pairing checks,
 champion exclusion from retry and refusal of fabricated folds. 803
 controlled checks total passed; no installed Career created or advanced.
+
+Standard D4 CPU-only foundations: 815 checks total after real detached
+D4 sponsor-bank completion gate and unverified postseason refusal.
+No installed D4 postseason execution or paid rollover is claimed.
