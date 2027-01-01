@@ -80,6 +80,18 @@ func exercise()->void:
 		menu.render();await get_tree().process_frame
 		need((find_button(menu,"DRAFT EQUIPMENT D4")!=null)==titles.has("equipment:3"),"prior D4 choice retained, no new unlock from a miss")
 		need(find_button(menu,"DRAFT NEXT EQUIPMENT D3 SEASON")!=null,"same-tier retry always offered")
+	for tier:int in [3,4]:
+		for finish:String in ["missed","semifinal","runner_up","champion"]:
+			for has_title:bool in [false,true]:
+				app.installed_dugout_d1_draft={"state":"equipment_d%d_closed"%tier,"bytes":app.saved_bytes.duplicate(),"credits":1240,"cash":80,
+					"season_close":{"award":{"total":40,"finish":finish},"aggregate":{"titles":{"equipment:3":true} if has_title else {"equipment:2":true}}}}
+				app.installed_dugout_d1_draft["equipment_d%d_rollover_available"%tier]=true
+				menu.render();await get_tree().process_frame
+				need((find_button(menu,"START DYNASTY DRAFT…")!=null)==has_title,"earned Dynasty remains available D%d %s"%[tier,finish])
+				need(app._equipment_dynasty_start_ready(app.saved_bytes)==has_title,"correct real App guard")
+				need(not app._equipment_dynasty_start_ready(PackedByteArray([9])),"stale bytes refused")
+				need(find_button(menu,"DRAFT NEXT EQUIPMENT D%d SEASON"%tier)!=null,"retry preserved")
+				need(Store.write_installed_equipment_dynasty_birth(app,app.saved_bytes).is_empty(),"detached view cannot birth")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")

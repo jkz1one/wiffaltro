@@ -21,6 +21,39 @@ func head_for(current:Dictionary,version:int)->Dictionary:
 	var head:Dictionary={"kind":Store.DYNASTY_COMMON_ORIGIN_KIND,"version":version,"league":close.league,"ordinal":7,"pages":[Store.BaseArchive._hash(raw)],"bytes":raw.size()}
 	if version==2:head.source_tier=close.tier
 	return head
+func carrier(head:Dictionary,origin:Dictionary,version:int=7)->Dictionary:
+	return {"kind":Store.INSTALLED_DUGOUT_D1_KIND,"version":version,"head":head,"current":{"active":"dynasty",
+		"ordinary_origin":origin,"dynasty":{"state":{"picks":[]},"physical":{"pending":{}}}}}
+func equipment_image(finish:String,titles:Dictionary)->Dictionary:
+	return {"kind":"dynasty-equipment-origin-projection-v1","ordinary":{},"compact_sha256":Store.BaseArchive._hash(PackedByteArray([1])),
+		"ordinary_state":{"ordinal":7,"last_close":{"id":"test-close"}},
+		"common":{"aggregate":{"titles":titles},"last_fold":{"id":"test-close","side":"ordinary","receipt":{"finish":finish}},"cursors":{"ordinary":7,"dynasty":0},"sequence":7}}
+func equipment_checks()->void:
+	var fake_pages:Array=[]
+	var pins:Array=[]
+	for i:int in 7:
+		var page:=JSON.stringify({"kind":"fabricated","number":i}).to_utf8_buffer()
+		fake_pages.append(page);pins.append(Store.BaseArchive._hash(page))
+	for tier:int in [3,4]:
+		for finish:String in ["missed","semifinal","runner_up","champion"]:
+			var current:=equipment_image(finish,{"equipment:3":true})
+			var head:Dictionary={"kind":Store.DYNASTY_EQUIPMENT_ORIGIN_KIND,"version":2,"source_tier":tier,"league":"equipment","ordinal":7,"pages":pins.duplicate(),"bytes":fake_pages.back().size()}
+			need(Store._dynasty_equipment_origin_head(head),"valid Equipment v2 descriptor")
+			var source:=Store._dynasty_equipment_origin_parts(head,current)
+			need(not source.is_empty() and source.tier==3 and source.head.source_tier==tier,"D3 entitlement independent of current finish/tier")
+			need(not Store._installed_dugout_d1_parts(carrier(head,current)).is_empty(),"full linked v7 carrier admits v2 shape")
+			source["pages"]=fake_pages
+			need(Store._dynasty_equipment_origin_replay(source,[]).is_empty(),"fake exact pins refuse strict replay")
+			current.common.aggregate.titles={"equipment:2":true}
+			need(Store._installed_dugout_d1_parts(carrier(head,current)).is_empty(),"full carrier refuses no D3 title")
+			current.common.aggregate.titles={"equipment:3":true}
+			head.version=1;head.erase("source_tier")
+			need((not Store._installed_dugout_d1_parts(carrier(head,current)).is_empty())==(finish=="champion"),"legacy v1 only current champion")
+			head.version=2;head.source_tier=5
+			need(not Store._dynasty_equipment_origin_head(head),"invalid tier rejected")
+			head.source_tier=tier;head.pages[0]=head.pages[1]
+			need(not Store._dynasty_equipment_origin_head(head),"duplicate archive pin refused")
+	need(Store.write_installed_equipment_dynasty_birth(null,PackedByteArray()).is_empty(),"unbound Equipment writer refused")
 func exercise()->void:
 	need(Catalog.signature()=="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc","gameplay signature unchanged")
 	for league:String in Unlocks.IDS:
@@ -32,6 +65,7 @@ func exercise()->void:
 				need(Store._dynasty_common_origin_head(head),"exact v2 source tier")
 				var parts:=Store._dynasty_common_origin_parts(head,current)
 				need(not parts.is_empty() and parts.tier==3 and parts.head.source_tier==tier,"historic title retained across subsequent close "+league+str(tier)+finish)
+				need(not Store._installed_dugout_d1_parts(carrier(head,current)).is_empty(),"full linked v7 carrier admits Common v2")
 				current.common.aggregate.titles={"sponsorship:2":true}
 				need(Store._dynasty_common_origin_parts(head,current).is_empty(),"no D3 title refuses")
 				if tier!=3:
@@ -54,6 +88,7 @@ func exercise()->void:
 	need(not Store._dynasty_common_origin_head(wrong),"nonexistent source tier refused")
 	fake.ordinary_state.last_close.reason="abandoned"
 	need(Store._dynasty_common_origin_parts(h,fake).is_empty(),"abandoned season not admitted")
+	equipment_checks()
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
-	print("DYNASTY_STICKY_COMMON_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
+	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)

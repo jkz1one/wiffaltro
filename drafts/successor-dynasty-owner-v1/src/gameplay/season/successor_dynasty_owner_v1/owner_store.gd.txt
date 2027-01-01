@@ -6423,9 +6423,12 @@ static func _dynasty_common_origin_replay(source: Dictionary,picks: Array) -> Di
 const DYNASTY_EQUIPMENT_ORIGIN_KIND: String="dynasty-equipment-origin-v1"
 
 static func _dynasty_equipment_origin_head(head: Variant) -> bool:
-	if not Codec.keys(head,["kind","version","league","ordinal","pages","bytes"]) \
-			or head.kind!=DYNASTY_EQUIPMENT_ORIGIN_KIND or not Codec.whole(head.version,1,1) \
-			or head.league!="equipment" or not Codec.whole(head.ordinal,5,ClubCareer.MAX_RUNS) \
+	if not head is Dictionary or not Codec.whole(head.get("version"),1,2): return false
+	var keys: Array=["kind","version","league","ordinal","pages","bytes"]
+	if head.version==2: keys.append("source_tier")
+	if not Codec.keys(head,keys) or head.kind!=DYNASTY_EQUIPMENT_ORIGIN_KIND or head.league!="equipment" \
+			or (head.version==2 and not Codec.whole(head.source_tier,3,4)) \
+			or not Codec.whole(head.ordinal,6 if head.get("source_tier")==4 else 5,ClubCareer.MAX_RUNS) \
 			or not Codec.whole(head.bytes,1,MAX_BYTES) or not head.pages is Array or head.pages.size()!=int(head.ordinal): return false
 	var seen: Dictionary={}
 	for pin: Variant in head.pages:
@@ -6449,7 +6452,10 @@ static func _dynasty_equipment_origin_parts(head: Variant,current: Variant) -> D
 	if not aggregate is Dictionary or not aggregate.get("titles") is Dictionary \
 			or aggregate.titles.get("equipment:3")!=true or not row is Dictionary \
 			or row.get("id")!=current.ordinary_state.last_close.id or row.get("side")!="ordinary" \
-			or not row.get("receipt") is Dictionary or row.receipt.get("finish")!="champion": return {}
+			or not row.get("receipt") is Dictionary: return {}
+	if head.version==1:
+		if row.receipt.get("finish")!="champion": return {}
+	elif row.receipt.get("finish") not in ["missed","semifinal","runner_up","champion"]: return {}
 	return {"head":head,"current":current,"closed":true,"tier":3,"pin":head.pages.back()}
 
 static func _dynasty_equipment_origin_replay(source: Dictionary,picks: Array) -> Dictionary:
@@ -6460,12 +6466,16 @@ static func _dynasty_equipment_origin_replay(source: Dictionary,picks: Array) ->
 	var raw: PackedByteArray=source.pages.back()
 	if raw.size()!=int(source.head.bytes): return {}
 	var value: Variant=Owner._bytes_value(raw)
-	if not value is Dictionary or value.get("kind")!=EarnedNamedBase.EQUIPMENT_D3_DRAFT \
-			or not Codec.same(EarnedNamedBase.equipment_d3_draft_pins(value),source.head.pages.slice(0,-1)): return {}
-	var proof:=_equipment_d3_worker_archive(value,source.pages.slice(0,-1))
+	var d4: bool=source.head.get("source_tier")==4
+	if not value is Dictionary or value.get("kind")!=(EarnedNamedBase.EQUIPMENT_D4_DRAFT if d4 else EarnedNamedBase.EQUIPMENT_D3_DRAFT): return {}
+	var pins:=EarnedNamedBase.equipment_d4_draft_pins(value) if d4 else EarnedNamedBase.equipment_d3_draft_pins(value)
+	if not Codec.same(pins,source.head.pages.slice(0,-1)): return {}
+	var proof:=_equipment_d4_worker_archive(value,source.pages.slice(0,-1)) if d4 else _equipment_d3_worker_archive(value,source.pages.slice(0,-1))
 	if proof.is_empty(): return {}
-	var ordinary:=EarnedNamedBase.local_equipment_d3_draft(value)
-	var derived: Dictionary=preload("earned_dugout_d2.gd").dynasty_draft_from_equipment_verified(value,ordinary,proof.before,picks)
+	var ordinary:=EarnedNamedBase.local_equipment_d4(value) if d4 else EarnedNamedBase.local_equipment_d3_draft(value)
+	var earned: Script=preload("earned_dugout_d2.gd")
+	var derived: Dictionary=earned.dynasty_draft_from_equipment_verified(value,ordinary,proof.before,picks) if source.head.version==1 \
+		else earned.dynasty_draft_from_equipment_history_verified(value,ordinary,proof.before,picks)
 	return derived if not derived.is_empty() and Codec.same(derived.origin,source.current) else {}
 
 static func _dynasty_typed_origin_replay(source: Dictionary,picks: Array) -> Dictionary:
@@ -6516,7 +6526,7 @@ static func _installed_dugout_d1_parts(value: Variant) -> Dictionary:
 			or not value.kind is String or value.kind!=INSTALLED_DUGOUT_D1_KIND or not Codec.whole(value.version,1,20) \
 			or not value.head is Dictionary or not value.current is Dictionary \
 			or not value.head.get("kind") is String or not value.head.get("league") is String \
-			or not Codec.whole(value.head.get("version"),1,1): return {}
+			or (not Codec.whole(value.head.get("version"),1,1) and not _dynasty_typed_origin_head(value.head)): return {}
 	var format: int=int(value.version)
 	# The paired shapes reuse the exact v6 authority while keeping the
 	# Dynasty draft or its first unpaid game separate.
@@ -22379,8 +22389,11 @@ static func worker_equipment_d3_cold(source: Dictionary) -> Dictionary:
 
 static func worker_equipment_d4_cold(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or not source.has("equipment_d4"): return {}
-	var target: Dictionary=source.equipment_d4
-	var chain:=EarnedNamedBase.equipment_d4_opening_chain(target,source.pages)
+	var proof:=_equipment_d4_worker_archive(source.equipment_d4,source.pages)
+	return {} if proof.is_empty() else {"wire":proof.wire}
+
+static func _equipment_d4_worker_archive(target: Dictionary,pages: Array) -> Dictionary:
+	var chain:=EarnedNamedBase.equipment_d4_opening_chain(target,pages)
 	if chain.is_empty(): return {}
 	var prev: Dictionary=chain.ancestor
 	var origin:=_equipment_d3_worker_archive(prev,chain.ancestor_pages)
@@ -22396,8 +22409,9 @@ static func worker_equipment_d4_cold(source: Dictionary) -> Dictionary:
 		before=step.parent.managed_close.aggregate
 	var current:=EarnedNamedBase.local_equipment_d4(target)
 	if current==null or (target.has("managed_close") and not EarnedNamedBase.verified_equipment_d4_close(target,current,before)): return {}
-	# Only the immutable D1 origin is reusable, not the later closes or journal.
-	return {"wire":origin.wire}
+	# The worker exports only the immutable D1 origin; typed replay also
+	# needs the exact prior aggregate to independently verify the close.
+	return {"wire":origin.wire,"before":before}
 
 
 static func _equipment_d3_worker_archive(value: Dictionary,pages: Array) -> Dictionary:
@@ -22468,20 +22482,28 @@ static func write_installed_equipment_dynasty_birth(app: Variant,expected: Packe
 	if not _installed_dugout_d1_entry_app(app) or not app.INSTALLED_EQUIPMENT_DYNASTY_ENABLED \
 			or app.season!=null or _ticket!=null or not app._busy or app.saved_bytes!=expected \
 			or not app._lifecycle_action.is_empty() or not app._exit_mode.is_empty() \
-			or app.installed_dugout_d1_draft.get("state")!="equipment_d3_closed" \
+			or not app._equipment_dynasty_title_view(app.installed_dugout_d1_draft) \
 			or app.menu==null or not app.menu.visible or app.menu.page!="home": return {}
-	var source:=_bound_installed_equipment_d3(expected)
-	if source.is_empty() or not source.equipment_d3.has("managed_close"): return {}
-	var before:=_equipment_d3_verified_start_projection(source)
+	var d4: bool=app.installed_dugout_d1_draft.get("state")=="equipment_d4_closed"
+	var key: String="equipment_d4" if d4 else "equipment_d3"
+	var source:=_bound_installed_equipment_d4(expected) if d4 else _bound_installed_equipment_d3(expected)
+	if source.is_empty() or not source[key].has("managed_close"): return {}
+	var before:=_equipment_d4_verified_start_projection(source) if d4 else _equipment_d3_verified_start_projection(source)
 	if before.is_empty(): return {}
-	var birth: Dictionary=preload("earned_dugout_d2.gd").dynasty_draft_from_equipment_verified(source.equipment_d3,source.draft,before,[])
+	var value: Dictionary=source[key]
+	var ordinary: SeasonState=EarnedNamedBase.local_equipment_d4(value) if d4 else source.draft
+	var legacy: bool=not d4 and value.managed_close.award.finish=="champion"
+	var earned: Script=preload("earned_dugout_d2.gd")
+	var birth: Dictionary=earned.dynasty_draft_from_equipment_verified(value,ordinary,before,[]) if legacy \
+		else earned.dynasty_draft_from_equipment_history_verified(value,ordinary,before,[])
 	if birth.is_empty(): return {}
-	var pins: Array=source.equipment_d3.descriptor.head.pages.duplicate()
+	var pins: Array=value.descriptor.head.pages.duplicate()
 	pins.append(BaseArchive._hash(expected))
-	var head: Dictionary={"kind":DYNASTY_EQUIPMENT_ORIGIN_KIND,"version":1,"league":"equipment",\
-		"ordinal":source.equipment_d3.descriptor.basis.ordinal,"pages":pins,"bytes":expected.size()}
-	var again:=_bound_installed_equipment_d3(expected)
-	if again.is_empty() or not Codec.same(again.equipment_d3,source.equipment_d3) or again.pages!=source.pages: return {}
+	var head: Dictionary={"kind":DYNASTY_EQUIPMENT_ORIGIN_KIND,"version":1 if legacy else 2,"league":"equipment",\
+		"ordinal":value.descriptor.basis.ordinal,"pages":pins,"bytes":expected.size()}
+	if not legacy: head.source_tier=4 if d4 else 3
+	var again:=_bound_installed_equipment_d4(expected) if d4 else _bound_installed_equipment_d3(expected)
+	if again.is_empty() or not Codec.same(again[key],value) or again.pages!=source.pages: return {}
 	return _write_typed_dynasty_birth(head,birth.origin,birth,expected)
 
 static func start_installed_equipment_d3_rollover(app: Variant,expected: PackedByteArray) -> Dictionary:

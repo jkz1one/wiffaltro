@@ -1355,3 +1355,25 @@ v2 birth/reopen has been verified. Equipment-specific compact D3/D4
 entry remains a separate open connection. The opt-in night Store patch
 was rebased with its identical original two line edits and exact
 eight-file overlay/1,251-pin enrollment passed, no default lighting change.
+
+### Sticky Dynasty: compact Equipment and full linked carrier
+
+The compact Equipment path now preserves a verified D3 championship at
+subsequent D3 and D4 Season Close boundaries, including losses. D4 shows
+the same guarded Dynasty action; both tiers retain next-season retry.
+The original D3-champion v1 transport remains unchanged. The new v2
+Equipment descriptor binds the actual tier and ordered archive; strict
+replay dispatches to the corresponding D3/D4 journal, derives the full
+prior aggregate, verifies the exact paid terminal close and preserves
+the original title and credits. No unclosed or unbound source may grant
+an entitlement. The linked carrier's outer guard now accepts a v2
+descriptor **only** through the exact typed origin validator (including
+Common), rather than incorrectly rejecting every v2 before replay.
+
+On pinned Forward gameplay, 526 controlled title/linked-carrier/refusal
+checks and 191 native-script presentation/control checks passed. No real
+earned birth or save was produced by these probes. An independently
+backed generated Sponsorship D4 completed loss is available for a genuine
+Common v2 entry test. The historical Equipment D4 loss had a local-only
+archive; its exact current availability has not been established. Do not
+manufacture a title or repeat a season merely to fill the evidence gap.

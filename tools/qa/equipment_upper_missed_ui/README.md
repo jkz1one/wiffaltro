@@ -9,3 +9,8 @@ an unbound app. It also checks exact Film Room pitch names, release-cue
 explanation and Shop cutoff on regular games, with no Shop cutoff warning
 for the managed semifinal. It never launches the native runner or writes a
 save. This is a presentation test, not earned playoff or physical mouse proof.
+
+The same detached actual menu also checks both D3/D4 closed views across
+all four finishes, with and without an earned D3 title, the exact-byte
+request guard, retry availability and unbound writer refusal. All 191
+controlled checks passed; no earned title or installed birth was created.
