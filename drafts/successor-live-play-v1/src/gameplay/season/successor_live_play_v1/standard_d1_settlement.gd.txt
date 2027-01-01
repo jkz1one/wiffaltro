@@ -924,7 +924,14 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1
 					"opening_cash":old.cash,"cash":bank.cash()}
 		elif tier==4 and not Codec.same(_club_build(season,club).to_data(),d4_before[key].build): return {}
 		if not Codec.same(_club_build(season,club)._bank.view().rewards,ledger): return {}
-	if awards.size()!=2 or not season.career.sync(season): return {}
+	if awards.size()!=2: return {}
+	# D4 parked career proof carries the exact chronological physical
+	# witness headers, not the one-use detached final applicator.
+	if tier==4:
+		var carried_physical:=_d4_cpu_postseason_witnesses(season,job.context.physical,qualified)
+		if carried_physical==null: return {}
+		season.physical=carried_physical
+	if not season.career.sync(season): return {}
 	# The live projection intentionally keeps its one-session row active even
 	# at GAME_END. Its authenticated Base title supplies the prior progression
 	# gate; the closed row uses the actual carried ordinal, never the local 1.
@@ -949,6 +956,39 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1
 	var accepted:=ClubCareer._progression_record(record,titles)
 	if accepted.get("finish")!=finish or titles.has(LeagueCareer.title_key("standard",tier)): return {}
 	return {"season":season,"receipt":receipt,"awards":awards,"proof":proof,"run":record}
+
+# Consume the already independently verified physical prefix and actual
+# played CPU final on the detached terminal. No live save accepts headers.
+static func _d4_cpu_postseason_witnesses(season: SeasonState,prefix: SeasonPhysicalFixtures,qualified: bool) -> SeasonPhysicalFixtures:
+	if season==null or prefix==null or season.phase!=SeasonState.Phase.COMPLETE or season.results.size()!=33 \
+			or season.player_results.size()!=(11 if qualified else 10) or season.playoff_seeds.has(0)!=qualified \
+			or prefix.cursor!=(21 if qualified else 22) or prefix.reports.size()!=prefix.cursor: return null
+	var index: Dictionary={}
+	for row: Dictionary in season.results:
+		if index.has(row.get("id")): return null
+		index[row.id]=row
+	var ids:Array=[]
+	for i:int in range(20): ids.append(1+3*floori(float(i)*0.5)+(i%2))
+	if qualified:
+		var semi: Dictionary=season.player_results[-1]
+		if not Codec.whole(semi.get("id"),30,31) or 0 not in [semi.get("away"),semi.get("home")] or SeasonState._winner(semi)==0: return null
+		ids.append(61-int(semi.id))
+	else:
+		ids.append_array([30,31])
+	var result:=SeasonPhysicalFixtures.new()
+	for i:int in range(ids.size()):
+		var entry: Dictionary=prefix.reports[i]
+		var native: Dictionary=index.get(ids[i],{})
+		var report: Variant=entry.get("report")
+		if native.is_empty() or entry.get("fixture")!=ids[i] or not report is Dictionary \
+				or 0 in [native.get("away"),native.get("home")] or not Codec.same([report.get("away_runs"),report.get("home_runs")],[native.get("away_runs"),native.get("home_runs")]): return null
+		result.reports.append(entry.duplicate(true))
+	var final: Dictionary=index.get(32,{})
+	if final.is_empty() or final.get("neutral")!=true or 0 in [final.get("away"),final.get("home")] \
+			or final.get("away_runs")==final.get("home_runs") or SeasonState._winner(final)!=season.champion: return null
+	result.reports.append({"fixture":32,"report":{"away_runs":int(final.away_runs),"home_runs":int(final.home_runs)}})
+	result.cursor=result.reports.size()
+	return result
 
 static func _reward_events(build: SeasonBuild) -> Array:
 	return build._bank._events.filter(func(event: Dictionary)->bool: return event.get("op")=="reward")

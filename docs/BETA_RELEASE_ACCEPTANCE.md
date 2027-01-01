@@ -1587,3 +1587,20 @@ was performed by these probes. Remaining D4 work: fold the exact
 CPU/managed runner-up terminal into the career ledger, offer same-tier
 next season and retain earned Dynasty from D3; then actual native
 qualification. No new distribution.
+
+### Standard D4: retained physical witness and Common fold foundation
+
+A verified CPU-only terminal now retains its 22 (qualified loss) or
+23 (missed bracket) chronological CPU score headers, including actual
+final 32, rather than its one-use projection resolver. All previous
+headers are matched to exact already-replayed native scores. The
+new Common fold requires the exact paid D4 season, previous title
+0–3 admission, native seed/ledger/ordinal, closed sponsor bank,
+actual managed semifinal loss when qualified, and no player final
+reward or D4 title. This is a narrow foundation for existing Dynasty
+and same-tier retry; no new UI continuation is claimed yet.
+
+854 controlled checks passed, including detached CPU prefix/altered
+header/player-final refusal and unbound fold refusal. Reviewed
+compact-night enrollment (1,251 pins) passed. No installed native
+D4 CPU final, paid fold or cold reopen was demonstrated.

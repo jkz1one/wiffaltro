@@ -307,6 +307,30 @@ func exercise()->void:
 	need(Store._d4_cpu_final_close_bound(qhead),"qualified D4 loss close receipt and sponsor cash prefix")
 	qhead.cpu_final_close.cash=143
 	need(not Store._d4_cpu_final_close_bound(qhead),"qualified cash cannot be paid again")
+	# Deliberately detached score headers only; native physical evidence
+	# remains mandatory in the preceding runner/settlement path.
+	for qualified:bool in [false,true]:
+		var terminal:=SeasonState.new()
+		terminal.phase=SeasonState.Phase.COMPLETE
+		terminal.champion=1
+		terminal.playoff_seeds.assign([0,1,2,3] if qualified else [1,2,3,4])
+		var prefix:=SeasonPhysicalFixtures.new()
+		for i:int in range(33):
+			var managed:bool=(i<30 and i%3==0) or (qualified and i==30)
+			var header:Dictionary={"id":i,"round":10 if i in [30,31] else 11 if i==32 else floori(i/3.0),"away":0 if managed else 2,"home":1,"away_runs":2,"home_runs":5,"neutral":i==32}
+			terminal.results.append(header)
+			if managed: terminal.player_results.append(header)
+			elif i!=32: prefix.reports.append({"fixture":i,"report":{"away_runs":2,"home_runs":5}})
+		prefix.cursor=prefix.reports.size()
+		var preserved:SeasonPhysicalFixtures=api._d4_cpu_postseason_witnesses(terminal,prefix,qualified)
+		need(preserved!=null and preserved.cursor==(22 if qualified else 23) and preserved.reports[-1].fixture==32,"entire exact detached CPU prefix plus final")
+		need(preserved!=null and prefix.cursor==(21 if qualified else 22),"source witness prefix unchanged")
+		prefix.reports[0].report.away_runs=9
+		need(api._d4_cpu_postseason_witnesses(terminal,prefix,qualified)==null,"changed CPU header refused")
+		prefix.reports[0].report.away_runs=2
+		terminal.results[-1].away=0
+		need(api._d4_cpu_postseason_witnesses(terminal,prefix,qualified)==null,"player final cannot masquerade as CPU")
+	need(common.fold_installed_standard_d4_cpu_loss({},SeasonState.new(),"test",6).is_empty(),"unverified D4 CPU Common fold refused")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
 	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)

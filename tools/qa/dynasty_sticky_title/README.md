@@ -96,3 +96,7 @@ runner fixture-32 admission. No installed physical replay was run.
 D4 CPU close: 845 controlled checks total, exact missed/qualified
 receipt, awards, sponsor close, winner, credit/cash and prefix refusal.
 No installed save or physical final was created.
+
+D4 CPU witness/Common fold foundation: 854 controlled checks total,
+exact carried 21/22 prior headers + final, rejection of mutated
+headers and fake player final. No installed season was created.
