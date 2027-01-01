@@ -156,3 +156,21 @@ including Catalog, Field Upgrades and one Apply (no separate Save).
 The actual unbound app's full editor entry and Store operations
 refused without creating an installed save. This proves controlled
 rendering, not an earned installed purchase or Mac visual sign-off.
+
+## --legacy-native-carry
+
+Uses exactly three detached synthetic Close rows: buys the backstop chair
+and applies the starter cone/lawn chair in Season 1, buys a stored extra
+cone in Season 2, and buys a spectator chair for 190 Club Credits through
+the real v9 receipt reducer at Season 3. The earlier exact copy records
+are unchanged. Native v11 placement can move the starter cone, mount the
+paid cone and spectator seat, and retain the paid receiver and lawn
+chair. The cold JSON record reconstructs the exact fixture/ledger;
+the actual Pitch/Bat Lab mounts all five selected models and a receiver.
+An empty/stored arrangement preserves inventory without any debit.
+Both compact-window selector sets include the prior owned copies, but
+the unbound app cannot authorize a real transaction. This proof does not
+create an installed save, complete a real season or exercise an owner
+purchase. The native editor also requires the private isolated route
+environment (WIFFALTRO_DYNASTY_ENGINEERING=1 and WIFFALTRO_ISOLATED_TEST=1)
+with a fresh HOME/XDG and a workshop-stat-provenance-proof data directory.

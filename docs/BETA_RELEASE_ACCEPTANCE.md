@@ -1257,3 +1257,27 @@ assembly passed the new presentation checks but was correctly refused by
 the Forward signature assertion; re-running with the production overlay
 resolved this test setup mismatch. This is UI/control proof, not a new
 earned-season result or a newly transferred Mac build.
+
+## January 1 Workshop legacy-to-native carry check
+
+The exact follow-up Equipment source `7e7b968` passed native Mac Intel
+preflight run 53200260277 / job 164745539868, full package audit and actual
+extracted LaunchServices owner boot. PCK
+`41958e6e5fa024b2d9ac9c0f5fb716c9ba59ed0d9806fa8f9e70338ee58390e8`,
+65,454,344-byte QA ZIP SHA-256
+`8a5aa316774e142ab82f43d2d977596f9c4d6de40b5512d821636d4f84b6de07`.
+No game transfer, no earned progression implied.
+
+A focused three-Close synthetic Workshop proof reused the native receipt
+reducer: first-season paid backstop chair plus mounted starter cone/lawn
+chair, second-season separately paid stored cone, third-season v9 plastic
+spectator chair (exact 190 Club Credits debit). All original copy records
+remain byte-equivalent. Their native v11 layout can move/place/store the
+copies without repurchase, is reconstructed cold with the exact match
+ledger, and mounts all five selected objects and the actual receiver in
+Pitch/Bat Lab. Both window-size detached menu renders expose all earlier
+copies, with no installed write or authorization. Pinned Forward Godot
+4.6.3 proof passed `WORKSHOP_LEGACY_NATIVE_CARRY_PASS`. This is distinct
+controlled transition and field-mount evidence, not genuine earned
+Season 3+ purchase, Apply, Continue or next-season player acceptance.
+No runtime code or earlier coverage was removed.

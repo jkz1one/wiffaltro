@@ -124,6 +124,11 @@ func run()->void:
 		print("WORKSHOP_NATIVE_WRITER_GUARD_PASS unbound_context_refused=true quote_refused=true buy_refused=true apply_refused=true installed_write=false")
 		get_tree().quit(0)
 		return
+	if "--legacy-native-carry" in OS.get_cmdline_user_args():
+		if not await _legacy_native_carry(proof):return
+		print("WORKSHOP_LEGACY_NATIVE_CARRY_PASS early_receipts=true exact_debit=true old_placement=true selectors=true cold_layout=true fixture_ledger=true mounted_world=true installed_write=false")
+		get_tree().quit(0)
+		return
 	if "--native-mounted" in OS.get_cmdline_user_args():
 		if not await _native_mounted_fixture(proof):return
 		print("WORKSHOP_NATIVE_MOUNTED_PASS wall_recipe=true board=true paired_receiver=true native_match_ledger=true installed_world=true cold=true installed_write=false")
@@ -642,3 +647,109 @@ func _native_writer_guard()->bool:
 	var no_write:bool=app.saved_bytes==revision and not FileAccess.file_exists(Store.INSTALLED_PATH)
 	app.queue_free();await get_tree().process_frame
 	return must(no_write,"no installed write")
+
+
+# Three distinct synthetic Close rows, not installed Career authority.
+# First-season chair + free cone/lawn chair; a later paid cone stays
+# stored until the first native v9 purchase opens the full editor.
+func _legacy_native_carry(proof:Dictionary)->bool:
+	var owner:=TestOwner.new()
+	owner.workshop_close_history={"version":1,"lineage":"dynasty:7741","opening":{"closed":0,"completed":0,"currency":0,"champion":false},"rows":[]}
+	var stats:Array=[]
+	var cash:int=0
+	var extra:Dictionary={}
+	var applied:Dictionary={}
+	for ordinal:int in [1,2,3]:
+		var image:=_synthetic_image(proof,true);image.fixture_ordinal=ordinal
+		var close:=_row(proof,image,ordinal)
+		owner.workshop_close_history.rows.append(close);stats.append(History.stat_row_from_image(image,close));cash+=int(close.receipt.total)
+		owner.ordinal=ordinal;owner.last_close={"session_sha256":close.source}
+		owner.ledger={"closed":ordinal,"completed":ordinal,"currency":cash,"titles":{"dynasty":true}}
+		if ordinal==1:
+			owner.workshop_chair_purchase=Purchase.issue(owner)
+			if not must(owner.workshop_chair_purchase.get("ordinal")==1,"chair original first Close receipt"):return false
+			owner.workshop_draft=Apply.paid_draft(owner,true,{},Apply.EXTRA_CONE_SITE,true)
+			applied=Apply.issue(owner);owner.workshop_applied=applied
+			if not must(applied.get("closed_ordinal")==1 and StadiumLayoutSnapshot.valid(applied.get("snapshot",{})),"first paid chair and starter cone/lawn layout"):return false
+		elif ordinal==2:
+			extra=Purchase.issue_extra(owner)
+			if not must(extra.get("ordinal")==2,"separately paid second Close cone"):return false
+	var original_balance:int=cash-Purchase.PRICE-Purchase.extra_price()
+	var prior:=Purchase._stored_catalog_base(owner,extra,{},3).get("ledger") as ClubAssetLedger
+	if not must(prior!=null and prior.balance()==original_balance,"exact legacy cumulative balance"):return false
+	var old_stock:Dictionary=prior.construction().copies.duplicate(true)
+	var order:=Purchase.native_quote(owner,extra,{},{},[],"stadium_buy","ST-080",1,stats)
+	if not must(order.get("version")==9 and order.get("price")==190,"first advanced seat quote"):return false
+	var orders:Array=[order]
+	var paid:=Purchase.park_order_ledger(owner,extra,{}, {},orders,stats)
+	if not must(paid!=null and paid.balance()==original_balance-190 and paid.construction().copies.size()==old_stock.size()+1,"one exact v9 debit and only one new copy"):return false
+	for copy:String in old_stock:
+		if not must(ClubCareer.same(old_stock[copy],paid.construction().copies.get(copy,{})),"old exact copy and receipt "+copy):return false
+	var seat:String=""
+	for copy:String in paid.construction().copies:
+		if paid.construction().copies[copy].item=="ST-080":seat=copy;break
+	var layout:=StadiumFieldStyles.upgrade(applied.snapshot.layout)
+	layout.seating=[{"copy":seat,"site":"SC-L1"}]
+	# Move the starter cone, install the stored paid cone and keep the lawn
+	# chair and paid backstop exact. No construction purchase is involved.
+	for row:Dictionary in layout.obstacles:
+		if row.copy==Apply.STARTER_CONE:row.site="O-R1"
+	layout.obstacles.append({"copy":Purchase.EXTRA_COPY,"site":"O-R2","yaw":0})
+	layout.obstacles.sort_custom(func(a:Dictionary,b:Dictionary)->bool:return a.site<b.site)
+	var valid:=StadiumOwnedLayout.validate(layout,paid.construction(),paid.wall_pieces(),paid.surface_owned(),paid.view().land,paid.scoreboards())
+	if not must(valid.ok and layout.receiver==Purchase.COPY,"old paid and starter copies can coexist in native field "+str(valid.get("error",""))):return false
+	var record:=Apply.native_placement(owner,extra,{},{},{},applied,orders,layout,stats)
+	var snapshot:=Apply.restore_native_placement(owner,extra,{},{},{},applied,orders,record,stats)
+	if not must(record.get("version")==11 and StadiumLayoutSnapshot.valid(snapshot) and ClubCareer.same(snapshot.layout,layout),"native placement contains old and new copies"):return false
+	var cold:Dictionary=JSON.parse_string(JSON.stringify(record))
+	var restored:=Apply.restore_native_placement(owner,extra,{},{},{},applied,orders,cold,stats)
+	if not must(ClubCareer.same(restored,snapshot),"cold layout exact"):return false
+	var season:=SeasonState.new();season.home_property=restored;season.season_seed=owner.birth_seed
+	var fixture:=Apply.fixture(season,{"id":0,"away":1,"home":0,"neutral":false})
+	var bound:=Apply.restore_native_match_ledger(owner,extra,{},{},{},applied,orders,cold,restored,fixture,stats)
+	if not must(bound!=null and bound.balance()==paid.balance() and StadiumLayoutSnapshot.matches(fixture,bound),"next home field exact paid ledger and no additional spend"):return false
+	var lab:=PitchBatLab.new()
+	lab._automation=MatchAutomation.new()
+	lab._sky_backdrop_enabled=false
+	add_child(lab)
+	lab.set_process(false);lab.set_physics_process(false)
+	lab._match_state.stadium=fixture.duplicate(true)
+	lab._stadium_ledger=bound
+	if not must(StadiumPropertyRuntime.install_bound(lab),"real mounted old and new field copies"):return false
+	var property:StadiumPropertyGeometry=lab.get_meta("stadium_property")
+	for copy:String in [Purchase.COPY,Apply.STARTER_CONE,Apply.STARTER_LAWN_CHAIR,Purchase.EXTRA_COPY,seat]:
+		if not must(property.objects.has(copy) and is_instance_valid(property.objects[copy]),"live field contains "+copy):return false
+	if not must(lab._pitch_actor.receiver_router.get_object()!=null,"paid backstop receiver mounted"):return false
+	lab.queue_free();await get_tree().process_frame
+	var stored_layout:=layout.duplicate(true)
+	stored_layout.receiver=""
+	stored_layout.obstacles=[]
+	var stored_record:=Apply.native_placement(owner,extra,{},{},{},applied,orders,stored_layout,stats)
+	var stored:=Apply.restore_native_placement(owner,extra,{},{},{},applied,orders,stored_record,stats)
+	if not must(StadiumLayoutSnapshot.valid(stored) and StadiumLayoutSnapshot.ownership(stored).copies.size()==paid.construction().copies.size(),"store old copies without selling or deleting"):return false
+	var app:=App.new();add_child(app);await get_tree().process_frame
+	var ui=load("res://src/presentation/stadium/shared_stadium_workshop_ui.gd")
+	for size:Vector2i in [Vector2i(1000,650),Vector2i(700,400)]:
+		get_tree().root.size=size
+		ui._show_context(app,{"compact":true,"ledger":paid,"layout":layout,"editable":true,"has_advanced_order":true,"needs_apply":true},{},-1)
+		await get_tree().process_frame
+		var found:Dictionary={}
+		for node:Node in app.menu._body.find_children("*","OptionButton",true,false):
+			var site:String=node.get_meta("shared_stadium_site","")
+			if site.is_empty():continue
+			found[site]=node
+		if not must(found.size()==5,"all old item selector sites rendered"):return false
+		for site:String in found:
+			var option:OptionButton=found[site]
+			var choices:Array[String]=[]
+			for i:int in option.item_count:choices.append(option.get_item_text(i))
+			var expected:Array=[Purchase.COPY,"starter-v1:ST-079"] if site=="RECEIVER-PRIMARY" else [Apply.STARTER_CONE,Purchase.EXTRA_COPY,Apply.STARTER_LAWN_CHAIR]
+			if not must(choices.size()==1+expected.size(),"all existing owned copies offered at "+site):return false
+			for copy:String in expected:
+				# This deliberately unbound App cannot be treated as a real
+				# compact owner; accept its explicit inventory-ID caption.
+				var name:String=StadiumFieldLabels.item_name(paid.construction().copies[copy].item)
+				if not must(choices.has(name+" • "+copy) or choices.has(ui._copy_caption(paid.construction().copies,copy,true)),"old copy selectable "+copy+" at "+site):return false
+		if not must(not app.advanced_workshop_open() and app.advanced_workshop_context().is_empty(),"detached controls do not grant authority"):return false
+	app.queue_free();await get_tree().process_frame
+	return must(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
