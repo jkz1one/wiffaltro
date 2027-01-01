@@ -187,6 +187,21 @@ func exercise()->void:
 		app.installed_dugout_d1_draft.credits=1069
 		menu.render();await get_tree().process_frame
 		need(find_button(menu,"START NEXT STANDARD D3 SEASON")==null,"changed credits rejected")
+	for size:Vector2 in [Vector2(1000,650),Vector2(700,400)]:
+		root.size=size
+		for count:int in [0,1,2]:
+			var scores:Array=[]
+			for i:int in range(count): scores.append([30+i,2,5])
+			app.installed_dugout_d1_draft={"state":"standard_d4_round_ten_paid","tier":4,"bytes":app.saved_bytes.duplicate(),"cash":150,"credits":1068,
+				"d4_round_ten_settlement":{"scores":[[27,2,5],[28,2,5],[29,2,5]],"playoff_seeds":[1,2,3,4],"semifinals":[{"id":30,"round":10,"home":1,"away":4},{"id":31,"round":10,"home":2,"away":3}]},"d4_missed_semifinal_scores":scores}
+			menu.render();await get_tree().process_frame
+			need((find_button(menu,"SIMULATE SEMIFINAL %d"%(count+1))!=null)==(count<2),"D4 missed semifinal next action")
+			need(find_button(menu,"PLAY STANDARD D4 SEMIFINAL")==null,"no managed game for nonqualifier")
+			need(app._installed_standard_cpu_lane()=="standard_d4_semifinal_held","D4 existing CPU semifinal runner lane")
+			need(Store.write_installed_standard_d4_semifinal_cpu(app.saved_bytes,null,app.installed_dugout_d1_draft).is_empty(),"unbound missed writer refused")
+		app.installed_dugout_d1_draft={"state":"standard_d4_final_held","bytes":app.saved_bytes.duplicate(),"cash":150,"credits":1068,"d4_final_score":[32,2,5]}
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,"CLOSE SEASON")!=null and find_button(menu,"SETTLE STANDARD D4 TITLE")==null,"plain final close for win or loss")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")

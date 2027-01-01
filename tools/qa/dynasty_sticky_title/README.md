@@ -85,3 +85,6 @@ controlled checks total passed; no installed Career created or advanced.
 Standard D4 CPU-only foundations: 815 checks total after real detached
 D4 sponsor-bank completion gate and unverified postseason refusal.
 No installed D4 postseason execution or paid rollover is claimed.
+
+D4 missed-semifinal journal reference checks: 822 controlled checks
+passed, including wrong lane, duplicate and prior-page reuse refusals.

@@ -1531,3 +1531,20 @@ night source enrollment passed (1,251 files). The D4 native CPU
 helpers are foundations only: installed chronological page/runner/
 close/menu and same-tier retry still need connection and actual native
 verification. No current-rules played postseason or cold read proved.
+
+### Standard D4: missed-playoff semifinal journal and controls
+
+The installed missed-playoff screen now offers the first and second
+native CPU semifinals in order, using the existing D4 semifinal
+runner (fixture 30 or 31) with a distinct exact missed-bracket page tag.
+The actual report is revalidated against its seeded physical job before
+saving; cold view rederives both reports and preserves every paid
+regular-game result and Cash. Duplicate/mixed managed or prior archive
+references are refused. After both semifinal reports, CPU final and
+close/rollover integration are still required. The managed final button
+now says Close Season rather than Settle Title on both outcomes.
+
+822 controlled receipt/refusal and 317 detached menu checks passed;
+reviewed isolated compact-night enrollment passed 1,251 files. No
+actual installed Standard D4 missed playoff semifinal was played by
+these probes. No new distributable has been delivered.

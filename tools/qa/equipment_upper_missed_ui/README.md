@@ -40,3 +40,6 @@ cannot create or advance an installed save.
 D3 managed-final runner-up adds the detached next-season action at both
 menu sizes, no false promotion, busy/ordinal/changed Credits refusal.
 291 checks total passed; unbound writes remain refused.
+
+D4 missed-semifinal actual detached menu: 317 checks passed, both
+sizes and both ordered actions; no native installed game was played.

@@ -234,6 +234,19 @@ func exercise()->void:
 	need(api.project_d4_missed_career_close(null,{},[],[],{},{}).is_empty(),"unverified D4 CPU close refused")
 	need(api.prepare_d4_qualified_grand_iii({},[],{},{}).is_empty(),"missing qualified D4 witnesses refused")
 	need(api.project_d4_qualified_cpu_close({},[],{},{},{}).is_empty(),"unverified D4 qualified close refused")
+	# No installed save: distinct D4 journal references are structural
+	# admission only, and cannot stand in for actual physical reports.
+	var seed:Dictionary={"playoff_seeds":[1,2,3,4],"semifinals":[{"id":30,"round":10,"home":1,"away":4},{"id":31,"round":10,"home":2,"away":3}]}
+	var r1:Dictionary=contract.retry_page("detached structural probe one".to_utf8_buffer())
+	var r2:Dictionary=contract.retry_page("detached structural probe two".to_utf8_buffer())
+	need(Store.standard_d4_missed_semifinal_refs_valid(seed,[r1]) and Store.standard_d4_missed_semifinal_refs_valid(seed,[r1,r2]),"D4 missed ordered refs shape")
+	need(not Store.standard_d4_missed_semifinal_refs_valid(seed,[r1,r1]),"duplicate D4 report refused")
+	need(not Store.standard_d4_missed_semifinal_refs_valid(seed,[r1],[r1.source_sha256]),"prior paid page reuse refused")
+	need(not Store.standard_d4_missed_semifinal_refs_valid(seed,[r1,r2,r1]),"extra semifinal refused")
+	need(not Store.standard_d4_missed_semifinal_refs_valid(seed,[{}]),"malformed reference refused")
+	var qualified_seed:=seed.duplicate(true);qualified_seed.playoff_seeds[0]=0;qualified_seed.semifinals[0].home=0
+	need(not Store.standard_d4_missed_semifinal_refs_valid(qualified_seed,[r1]),"qualified club cannot enter missed lane")
+	need(Store.installed_standard_d4_semifinal_cpu_plan(PackedByteArray()).is_empty(),"unbound D4 worker refused")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
 	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)
