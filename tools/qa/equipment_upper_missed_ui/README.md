@@ -10,7 +10,13 @@ explanation and Shop cutoff on regular games, with no Shop cutoff warning
 for the managed semifinal. It never launches the native runner or writes a
 save. This is a presentation test, not earned playoff or physical mouse proof.
 
-The same detached actual menu also checks both D3/D4 closed views across
+The same detached actual menu also checks both D3/D4 Equipment closed views across
 all four finishes, with and without an earned D3 title, the exact-byte
-request guard, retry availability and unbound writer refusal. All 191
+request guard, retry availability and unbound writer refusal. All 219
 controlled checks passed; no earned title or installed birth was created.
+
+The two supported compact Dugout D4 closed menus (first qualified loss
+and completed retry) also show the guarded Dynasty control for a banked
+D3 title, alongside their original next-season preview. A stale request,
+ongoing next-season preview or busy app refuses; the unbound Store never
+writes. Other finishes and unclosed seasons are not inferred.

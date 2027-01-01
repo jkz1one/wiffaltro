@@ -4,12 +4,48 @@ Copy probe.gd and probe.tscn into res://dynasty_sticky_title/ in an isolated
 Forward assembly. Use pinned Godot 4.6.3, fresh HOME/XDG, and both
 WIFFALTRO_ISOLATED_TEST=1 and WIFFALTRO_DYNASTY_ENGINEERING=1.
 
-526 controlled checks cover the historical D3 title in ordinary leagues,
-current Base/D3/D4 and completed finish types, both Common and Equipment
-typed v2 origins and the full installed linked v7 carrier, exact tier and
+611 controlled checks cover the historical D3 title in ordinary leagues,
+current Base/D3/D4 and completed finish types, Common and Equipment
+typed v2 origins, the distinct completed Dugout D4/retry origin and the full installed linked v7 carrier, exact tier and
 page shape, prior-title retention, invalid/missing title and pin refusal,
 and the original v1 current-D3-champion shape. Structurally plausible
 fabricated metadata is rejected by full native replay or the unbound
 installed writer. No real entitlement, installed save, physical game or
 genuine earned birth is created. The actual archived Sponsorship D4 close
-and independent cold entry are a separate native qualification.
+and independent cold entry were separately qualified below.
+
+## Native historic title entry proof (Sponsorship D4)
+
+The exact native_entry.gd.txt driver was tested on recovery ad95ba8 using
+the pinned Godot 4.6.3 Linux Forward Career package. It is a QA bootstrap,
+not a release entry. Use the existing native package builder and the
+fixed-frame launcher patch from common_dynasty_native. The patched native
+launcher retains its normal owner lease and rejects every profile without
+the existing exact disposable marker and path. Rebuild only the QA
+bootstrap, preserving the stock entry scene, authored project, resource
+inventory, export plugin, original launcher worker behavior, and game
+sources; verify the mounted package has only that single bootstrap delta.
+
+Use only the exact independently verified generated closed Sponsorship D4
+fixture in a fresh private disposable profile. The driver pins both known
+synthetic slots, all nine archive pages through the request, legitimate
+earlier D3 title, D4 semifinal loss, 33 scores, 142 archived Cash and 1,677
+Credits. No original player saves or raw reports belong in this repo.
+Stage the private qa-common-dynasty-native.json with mode birth, exact
+pair and pages map from the independently checked archive; the existing
+qa-common-dynasty-synthetic-only marker must be present. Use the normal
+native launcher with WIFFALTRO_COMMON_DYNASTY_NATIVE_QA=1. After the birth,
+independently compare the exact new disk pair and ten pages to the
+generated qa-sticky-born.json, then use that witness as the next cold
+request. No opening game is needed to qualify this menu-to-save boundary.
+
+Actual installed native result: first strict Continue 217.833 s; normal
+cancel unchanged; actual confirmation verified and wrote the new v2
+typed Dynasty draft in 246.310 s, including strict source verification;
+duplicate confirmation inert. All 33 prior scores, 142 old Season Cash,
+1,677 Credits and earlier D3 championship preserved; zero new Cash and
+empty roster. Exact previous slot became backup; original nine archive
+pages plus one immutable source page. Fresh process Continue to the same
+draft 11.066 s and exact two slots/ten pages independently unchanged.
+Neither earlier strict timing is an ordinary repeat-resume time. No
+Equipment/Dugout D4 earned entry, actual opener or Mac gameplay claim.

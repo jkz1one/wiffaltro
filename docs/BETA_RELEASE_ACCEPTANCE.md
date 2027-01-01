@@ -1377,3 +1377,37 @@ backed generated Sponsorship D4 completed loss is available for a genuine
 Common v2 entry test. The historical Equipment D4 loss had a local-only
 archive; its exact current availability has not been established. Do not
 manufacture a title or repeat a season merely to fill the evidence gap.
+
+### Actual historic Common Dynasty entry and compact Dugout D4 candidate
+
+On exact recovery ad95ba8, the independently preserved generated
+Sponsorship D4 qualified semifinal loss cold-opened through the actual
+installed Linux native menu. The prior D3 championship still offered
+Dynasty although D4 had no title; cancellation was byte-inert. One real
+confirmation preserved all 33 predecessor scores, 142 archived Season
+Cash and 1,677 Club Credits, with zero new Cash and no picks. Duplicate
+confirmation was inert. The original archive's nine pages were unchanged
+and one immutable origin page added; the previous exact slot became the
+backup. Independent fresh native Continue retained the identical two slots
+and ten pages. First strict admission 217.833 s; actual confirmation with
+source verification and write 246.310 s; fresh new-draft Continue 11.066 s.
+The first two are distinct from ordinary resume. QA bootstrap and private
+summary backed up; no real player saves, opener, or Mac gameplay claim.
+
+The separate compact Dugout D4 closed and completed retry menus now use
+the same achieved D3 title principle. The distinct typed origin pins the
+exact complete D4 source body and reuses the existing strict native
+archive and witnessed journal readers to reconstruct the *actual* D4
+terminal/close, not an older D3 ancestor or an invented Common save.
+Writer checks the still-bound current closed view and rederives the exact
+terminal receipt; existing next-season preview and legacy formats stay.
+The current compact D4 code supports a qualified semifinal loss, including
+its banked retry, not every possible D4 finish. Its original terminal
+proof return path is unchanged for all existing readers. On pinned Forward
+gameplay, 611 controlled title/linked-shape/refusal checks and 219
+detached actual menu/control checks passed; no genuine compact Dugout D4
+or Equipment D4 earned entry was created by them. An exact archived
+Dugout D4 fixture was not found by the scoped search; do not manufacture
+a title or reroll a full season for it. Separately audit the remaining
+compact Standard D3/D4 title/close routes, which do not yet expose all
+earned Dynasty entry actions.

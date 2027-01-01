@@ -6436,8 +6436,98 @@ static func _dynasty_equipment_origin_head(head: Variant) -> bool:
 		seen[pin]=true
 	return true
 
+const DYNASTY_DUGOUT_D4_ORIGIN_KIND: String="dynasty-dugout-d4-origin-v1"
+
+static func _dynasty_dugout_d4_origin_head(head: Variant) -> bool:
+	return Codec.keys(head,["kind","version","league","source_tier","ordinal","pages","bytes"]) \
+		and head.kind==DYNASTY_DUGOUT_D4_ORIGIN_KIND and Codec.whole(head.version,1,1) \
+		and head.league=="dugout" and Codec.whole(head.source_tier,4,4) \
+		and Codec.whole(head.ordinal,5,ClubCareer.MAX_RUNS) and Codec.whole(head.bytes,1,MAX_BYTES) \
+		and head.pages is Array and head.pages.size()==1 and BaseArchive._digest(head.pages[0])
+
+static func _dynasty_dugout_d4_origin_parts(head: Variant,current: Variant) -> Dictionary:
+	if not _dynasty_dugout_d4_origin_head(head) \
+			or not Codec.keys(current,["kind","ordinary","common","ordinary_state","source_sha256"]) \
+			or current.kind!="dynasty-dugout-d4-origin-projection-v1" or current.source_sha256!=head.pages[0] \
+			or not current.ordinary is Dictionary or not current.common is Dictionary \
+			or not Codec.keys(current.ordinary_state,["ordinal","last_close"]) \
+			or current.ordinary_state.ordinal!=head.ordinal or not Codec.keys(current.ordinary_state.last_close,["id"]) \
+			or not _earned_dynasty_common_cursor(current.common,head.ordinal,0): return {}
+	var aggregate: Variant=current.common.get("aggregate")
+	var row: Variant=current.common.get("last_fold")
+	if not aggregate is Dictionary or not aggregate.get("titles") is Dictionary \
+			or aggregate.titles.get("dugout:3")!=true or not row is Dictionary \
+			or row.get("id")!=current.ordinary_state.last_close.id or row.get("side")!="ordinary" \
+			or row.get("ordinal")!=head.ordinal or row.get("sequence")!=head.ordinal \
+			or not row.get("receipt") is Dictionary or row.receipt.get("finish")!="semifinal": return {}
+	return {"head":head,"current":current,"closed":true,"tier":3,"pin":head.pages[0]}
+
+# The source body has to be the actual closed compact D4 or its completed
+# retry, not a new caller-supplied Common save. The body parser resolves all
+# original archive and retry-journal witnesses by their original hashes.
+static func _dynasty_dugout_d4_origin_source(raw: PackedByteArray) -> Dictionary:
+	if raw.is_empty(): return {}
+	var value: Variant=Owner._bytes_value(raw)
+	if not value is Dictionary or value.get("kind")!=INSTALLED_DUGOUT_D1_KIND \
+			or value.get("version") not in [INSTALLED_DUGOUT_D4_CLOSE_VERSION,INSTALLED_DUGOUT_D4_RETRY_DRAFT_VERSION]: return {}
+	var source:=_installed_dugout_d1_payload_source(raw)
+	if source.is_empty() or source.get("tier")!=4 or source.get("d4_close",{}).is_empty(): return {}
+	var retry: Dictionary=source.d4_retry
+	if not retry.is_empty() and (not retry.has("close") or retry.has("next_draft")): return {}
+	return source
+
+static func _dugout_d4_dynasty_close_eligible(close: Variant) -> bool:
+	return close is Dictionary and close.get("league")=="dugout" and close.get("tier")==4 \
+		and close.get("aggregate") is Dictionary and close.aggregate.get("titles") is Dictionary \
+		and close.aggregate.titles.get("dugout:3")==true and close.get("receipt") is Dictionary \
+		and close.receipt.get("finish")=="semifinal"
+
+# Caller has already rederived the native terminal season AND exact close
+# against the original journal. This candidate has no write authority.
+static func _dynasty_dugout_d4_birth_from_proof(source: Dictionary,ordinary: SeasonState,close: Dictionary,picks: Array) -> Dictionary:
+	if ordinary==null or ordinary.phase!=SeasonState.Phase.COMPLETE or ordinary.results.size()!=33 \
+			or ordinary.career==null or ordinary.league_rules.get("league")!="dugout" or ordinary.league_rules.get("tier")!=4 \
+			or not _dugout_d4_dynasty_close_eligible(close) or picks.size()>4: return {}
+	var parent: Dictionary=ordinary.career.start_basis
+	var count: int=int(close.ordinal)
+	if count<5 or count>ClubCareer.MAX_RUNS or parent.ordinal!=count or close.aggregate.closed!=count \
+			or close.sequence!=count or not Codec.same(close.cursors,{"ordinary":count,"dynasty":0}): return {}
+	var id: String=close.id
+	var seed_value: int=("dynasty:first:"+id).hash() & 0x7fffffff
+	var starts: Script=Adapter.OrdinaryRuntime.CommonStart
+	var projection: Dictionary=Owner.Common.projection_from(close.aggregate,parent)
+	var rights: Dictionary=starts.make(seed_value,parent.lineage,1,count,Owner.Life.digest(close.aggregate),projection)
+	var basis: Dictionary=Owner.Codec.CommonBirth.make(seed_value,rights)
+	var birth: Dictionary=preload("earned_dugout_d2.gd")._dynasty_draft_from_basis(basis,id,picks)
+	if birth.is_empty(): return {}
+	var image: Dictionary=Adapter.Ordinary.capture(ordinary)
+	if image.is_empty(): return {}
+	var common: Dictionary=source.current.common.duplicate(true)
+	common.sequence=count
+	common.cursors=close.cursors.duplicate(true)
+	common.aggregate=close.aggregate.duplicate(true)
+	common.last_fold={"id":id,"side":"ordinary","ordinal":count,"sequence":count,"source":close.source,
+		"aggregate_sha256":close.aggregate_sha256,"receipt":close.receipt.duplicate(true)}
+	birth.origin={"kind":"dynasty-dugout-d4-origin-projection-v1","ordinary":image,"common":common,
+		"ordinary_state":{"ordinal":count,"last_close":{"id":id}},"source_sha256":BaseArchive._hash(source.bytes)}
+	birth.ordinary=ordinary
+	return birth
+
+static func _dynasty_dugout_d4_origin_replay(source: Dictionary,picks: Array) -> Dictionary:
+	if _dynasty_dugout_d4_origin_parts(source.get("head"),source.get("current")).is_empty() \
+			or not source.get("pages") is Array or source.pages.size()!=1 or not source.pages[0] is PackedByteArray: return {}
+	var raw: PackedByteArray=source.pages[0]
+	if raw.size()!=int(source.head.bytes) or BaseArchive._hash(raw)!=source.head.pages[0]: return {}
+	var compact:=_dynasty_dugout_d4_origin_source(raw)
+	if compact.is_empty(): return {}
+	var ordinary:=_restore_installed_dugout_d1_source(compact,false,true)
+	if ordinary==null: return {}
+	var close: Dictionary=compact.d4_close if compact.d4_retry.is_empty() else compact.d4_retry.close
+	var birth:=_dynasty_dugout_d4_birth_from_proof(compact,ordinary,close,picks)
+	return birth if not birth.is_empty() and Codec.same(birth.origin,source.current) else {}
+
 static func _dynasty_typed_origin_head(head: Variant) -> bool:
-	return _dynasty_common_origin_head(head) or _dynasty_equipment_origin_head(head)
+	return _dynasty_common_origin_head(head) or _dynasty_equipment_origin_head(head) or _dynasty_dugout_d4_origin_head(head)
 
 static func _dynasty_equipment_origin_parts(head: Variant,current: Variant) -> Dictionary:
 	if not _dynasty_equipment_origin_head(head) \
@@ -6479,6 +6569,7 @@ static func _dynasty_equipment_origin_replay(source: Dictionary,picks: Array) ->
 	return derived if not derived.is_empty() and Codec.same(derived.origin,source.current) else {}
 
 static func _dynasty_typed_origin_replay(source: Dictionary,picks: Array) -> Dictionary:
+	if _dynasty_dugout_d4_origin_head(source.get("head")): return _dynasty_dugout_d4_origin_replay(source,picks)
 	return _dynasty_equipment_origin_replay(source,picks) if _dynasty_equipment_origin_head(source.get("head")) \
 		else _dynasty_common_origin_replay(source,picks)
 
@@ -6547,7 +6638,8 @@ static func _installed_dugout_d1_parts(value: Variant) -> Dictionary:
 				or not linked.dynasty.get("state") is Dictionary or not linked.dynasty.state.get("picks") is Array \
 				or linked.dynasty.state.picks.size()>4: return {}
 		var origin: Dictionary
-		if _dynasty_equipment_origin_head(value.head): origin=_dynasty_equipment_origin_parts(value.head,linked.ordinary_origin)
+		if _dynasty_dugout_d4_origin_head(value.head): origin=_dynasty_dugout_d4_origin_parts(value.head,linked.ordinary_origin)
+		elif _dynasty_equipment_origin_head(value.head): origin=_dynasty_equipment_origin_parts(value.head,linked.ordinary_origin)
 		elif _dynasty_common_origin_head(value.head): origin=_dynasty_common_origin_parts(value.head,linked.ordinary_origin)
 		else: origin=_installed_dugout_d1_parts({"kind":value.kind,"version":6,"head":value.head,"current":linked.ordinary_origin})
 		if origin.is_empty() or not linked.dynasty.get("physical") is Dictionary \
@@ -7891,7 +7983,12 @@ static func _installed_dugout_d1_source(worker: bool=false) -> Dictionary:
 	elif not _installed_dugout_d1_lane(): return {}
 	var stored:=_base_archive_member(INSTALLED_PATH)
 	if stored.is_empty() or not stored.present: return {}
-	var before:=_installed_payload(stored.bytes)
+	return _installed_dugout_d1_payload_source(_installed_payload(stored.bytes))
+
+# Data-only parser shared with a hash-verified archived D4 origin. All
+# referenced files retain their original exact path/digest/shape checks.
+# The native read and writer entry points still require their original lease.
+static func _installed_dugout_d1_payload_source(before: PackedByteArray) -> Dictionary:
 	var decoded: Variant=Owner._bytes_value(before)
 	if decoded is Dictionary and decoded.get("kind") in [EarnedNamedBase.DOUBLEHEADER_D2_DRAFT_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_HELD_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_PAID_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CONTINUATION_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CPU_POSTSEASON_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_SEMIFINAL_HELD_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_SEMIFINAL_PAID_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CLUB_CPU_FINAL_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CLUB_MANAGED_FINAL_HELD_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CLUB_MANAGED_FINAL_PAID_WIRE,EarnedNamedBase.DOUBLEHEADER_D2_CLOSE_WIRE]:
 		return _installed_doubleheader_d2_source(before)
@@ -8271,8 +8368,12 @@ static func _remember_dynasty_d3_ancestry(source: Dictionary,expected: PackedByt
 	if previous.size()!=32 or not crypto.constant_time_compare(previous,tag):
 		_doubleheader_private_publish(DYNASTY_D3_ANCESTRY_TAG,tag,true)
 
-static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: bool=false) -> SeasonState:
+static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: bool=false,terminal_only: bool=false) -> SeasonState:
 	if source.is_empty() or source.has("equipment"): return null
+	# Only an actual D4 terminal close may use the terminal projection.
+	# Existing readers still return the original bound opening image.
+	if terminal_only and (dugout_only or source.get("tier")!=4 or source.get("d4_close",{}).is_empty() \
+			or (not source.d4_retry.is_empty() and (not source.d4_retry.has("close") or source.d4_retry.has("next_draft")))): return null
 	if _dynasty_typed_origin_head(source.get("head")):
 		# Typed origins always use the serial authenticated reader.
 		if dugout_only or source.dynasty.is_empty(): return null
@@ -8294,12 +8395,12 @@ static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: 
 				draft=null
 		if draft==null:
 			draft=earned.restore_d4_draft(head,pages,source.current,source.d4_opening_held,source.d4_opening_paid,source.d4_opening_shop,source.d4_round_two,source.d4_round_two_paid,source.d4_regular_shop,source.d4_regular_game,source.d4_regular_paid,source.d4_next_shop)
-		if draft==null or source.d4_dated.is_empty(): return draft
+		if draft==null or source.d4_dated.is_empty(): return null if terminal_only else draft
 		var last: Dictionary=source.d4_dated.back()
 		var witness: Dictionary=source.d4_dated_witnesses.back()
 		var before:=_dugout_d4_date_start(draft,source,int(last.date))
 		if before==null: return null
-		if witness.is_empty(): return draft
+		if witness.is_empty(): return null if terminal_only else draft
 		var prior:=before.cash()
 		var checked: Dictionary=earned.d4_later_round_projection(before,witness)
 		if checked.is_empty(): return null
@@ -8318,13 +8419,18 @@ static func _restore_installed_dugout_d1_source(source: Dictionary,dugout_only: 
 						if source.d4_retry_opening.is_empty():
 							if _dugout_d4_retry_draft(source,source.d4_retry)==null: return null
 						elif source.d4_retry.has("regular"):
-							if _dugout_d4_retry_regular(source).is_empty(): return null
+							var retry_plan:=_dugout_d4_retry_regular(source)
+							if retry_plan.is_empty(): return null
+							if terminal_only:
+								return retry_plan.retry_terminal.candidate if retry_plan.has("retry_terminal") \
+									and Codec.same(retry_plan.get("retry_close_offer",{}),source.d4_retry.close) else null
 						elif source.d4_retry.has("game_two"):
 							if _dugout_d4_retry_game_two_replay(source,source.d4_retry_game_two).is_empty(): return null
 						elif source.d4_retry.has("shop"):
 							if _dugout_d4_retry_shop(source,false).is_empty(): return null
 						elif _dugout_d4_retry_round(source,source.d4_retry_opening,source.d4_retry_cpu).is_empty(): return null
-		return draft
+					elif terminal_only: return terminal.candidate
+		return null if terminal_only else draft
 	if source.tier==3:
 		var earned: Script=preload("earned_dugout_d2.gd")
 		var ordinary: SeasonState
@@ -10337,6 +10443,7 @@ static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dict
 				"credits":int(source.current.common.aggregate.currency) if source.d4_close.is_empty() else int(source.d4_close.aggregate.currency),
 				"cash":int(semi_paid.cash) if not semi_paid.is_empty() else (int(next_cash.get("cash",later_paid.cash)) if not later_paid.is_empty() else (regular_cash if not round_two_paid.is_empty() else (draft.cash() if receipt.is_empty() else int(source.d4_opening_shop.get("cash",receipt.cash))))),
 				"close_available":not source.d4_cpu_final.is_empty() and source.d4_close.is_empty(),
+				"d4_dynasty_available":_dugout_d4_dynasty_close_eligible(source.d4_close),
 				"d4_close_credits":int(source.d4_close.get("receipt",{}).get("total",0)),
 				"d4_close_titles":source.d4_close.get("aggregate",{}).get("titles",{}).duplicate(true),
 				"state":"dugout_d4_closed" if not source.d4_close.is_empty() else ("dugout_d4_cpu_final_complete" if not source.d4_cpu_final.is_empty() else (state_semi if not state_semi.is_empty() else ("dugout_d4_regular_paid" if not later_paid.is_empty() else ("dugout_d4_regular_held" if not later.is_empty() else ("dugout_d4_round_two_paid" if not round_two_paid.is_empty() else ("dugout_d4_round_two_held" if not round_two.is_empty() else ("dugout_d4_opening_held" if receipt.is_empty() else "dugout_d4_opening_paid"))))))),
@@ -25326,7 +25433,41 @@ static func _write_typed_dynasty_birth(head: Dictionary,current: Dictionary,birt
 	if not view.is_empty() and _dynasty_common_origin_head(head): _refresh_common_dynasty_checkpoint_after_commit(body)
 	return {"outcome":"renamed_unverified"} if view.is_empty() else {"outcome":"saved","view":view}
 
-# The installed D3 journal alone can issue the first Dynasty save. The
+# D4 compact loss/close uses its existing bound native journal to derive
+# the same terminal proof independently used by the cold typed reader.
+static func write_installed_dugout_d4_dynasty_birth(app: Variant,expected: PackedByteArray) -> Dictionary:
+	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or not app._busy \
+			or app.saved_bytes!=expected or not app._lifecycle_action.is_empty() or not app._exit_mode.is_empty() \
+			or not app._dugout_d4_retry_preview.is_empty() or app.menu==null or not app.menu.visible or app.menu.page!="home": return {}
+	var lane: String=app.installed_dugout_d1_draft.get("state","")
+	if lane not in ["dugout_d4_closed","dugout_d4_retry_closed"] or not app.installed_dugout_d1_draft.get("d4_dynasty_available",false): return {}
+	var source:=_bound_installed_dugout_d1(expected,false,true)
+	if source.is_empty() or source.tier!=4 or source.d4_close.is_empty() or not source.dynasty.is_empty(): return {}
+	var ordinary: SeasonState
+	var close: Dictionary
+	if lane=="dugout_d4_closed":
+		if not source.d4_retry.is_empty(): return {}
+		var terminal:=_dugout_d4_cpu_final_replay(source,source.d4_cpu_final,true)
+		if terminal.is_empty(): return {}
+		ordinary=terminal.candidate
+		close=_dugout_d4_close_receipt(source,ordinary,source.d4_close.source)
+		if close.is_empty() or not Codec.same(close,source.d4_close): return {}
+	else:
+		if not source.d4_retry.has("close") or source.d4_retry.has("next_draft"): return {}
+		var plan:=_dugout_d4_retry_regular(source)
+		if plan.is_empty() or not plan.has("retry_terminal") or not Codec.same(plan.retry_close_offer,source.d4_retry.close): return {}
+		ordinary=plan.retry_terminal.candidate
+		close=plan.retry_close_offer
+	var birth:=_dynasty_dugout_d4_birth_from_proof(source,ordinary,close,[])
+	if birth.is_empty(): return {}
+	var pin:=BaseArchive._hash(expected)
+	var head: Dictionary={"kind":DYNASTY_DUGOUT_D4_ORIGIN_KIND,"version":1,"league":"dugout","source_tier":4,
+		"ordinal":close.ordinal,"pages":[pin],"bytes":expected.size()}
+	var again:=_bound_installed_dugout_d1(expected,false,true)
+	if again.is_empty() or not Codec.same(again,source) or not _matches(expected): return {}
+	return _write_typed_dynasty_birth(head,birth.origin,birth,expected)
+
+# The installed D3 journal can issue the original first Dynasty save. The
 # prior 33 results, closed receipt, common account and pages are not rewritten.
 static func write_installed_earned_dynasty_birth(app: Variant) -> Dictionary:
 	if not _installed_dugout_d1_shop_app(app) or app.season!=null \
@@ -27044,6 +27185,7 @@ static func _dugout_d4_retry_regular_view(bytes: PackedByteArray,source: Diction
 					view.credits=int(plan.retry_close_offer.aggregate.currency)
 					view.titles=plan.retry_close_offer.aggregate.titles.duplicate(true)
 					view.retry_close_credits=int(plan.retry_close_offer.receipt.total)
+					view.d4_dynasty_available=not source.d4_retry.has("next_draft") and _dugout_d4_dynasty_close_eligible(plan.retry_close_offer)
 					if plan.has("next_draft"):
 						var fresh: SeasonState=plan.next_draft
 						view.state="dugout_d4_retry_next_draft"

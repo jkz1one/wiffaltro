@@ -1,0 +1,137 @@
+extends Node
+
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const EarnedD1=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const DYNASTY_NPC: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
+const INTEGRATED: String="res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn"
+
+func _ready() -> void:
+	if scene_file_path==Admission.CAREER_MAIN:
+		if Admission.installed_career_owned():
+			call_deferred("_launch")
+			return
+		if Admission.installed_career_worker():
+			if OS.has_feature(Admission.CAREER_FORWARD_FEATURE):
+				var args: PackedStringArray=OS.get_cmdline_user_args()
+				# Legacy and ordinary career workers do not load the pilot script.
+				if args.size()==1 and args[0].begins_with("--earned-dynasty-npc-v1="):
+					var api: Script=load(DYNASTY_NPC)
+					var dynasty_job: Dictionary=api.parse(args) if api!=null else {}
+					if dynasty_job.is_empty():
+						_refuse()
+						return
+					var fast: Node=api.new()
+					add_child(fast)
+					fast.call_deferred("worker",dynasty_job)
+					return
+				var read_job:=EarnedD1.parse(OS.get_cmdline_user_args())
+				if not read_job.is_empty():
+					var reader: Node=EarnedD1.new()
+					add_child(reader)
+					reader.call_deferred("worker",read_job)
+					return
+			var job:=Npc.parse(OS.get_cmdline_user_args())
+			if not job.is_empty():
+				var worker: Node=Npc.new()
+				add_child(worker)
+				worker.call_deferred("worker",job)
+				return
+	_refuse()
+
+func _refuse() -> void:
+	push_error("Wiffaltro Career Qualification launch refused. Start the Wiffaltro launcher.")
+	get_tree().quit(3)
+
+func _launch() -> void:
+	if OS.get_environment("WIFFALTRO_COMMON_DYNASTY_NATIVE_QA")!="1":
+		get_tree().quit(3);return
+	await _qa()
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const ROOT="user://wiffaltro-installed-dugout-d1-pages-v1/"
+const ORIGINAL_PRIMARY="c388216dbe44355a782af97e9d64c260b497022dedf61f76f9318cc7fac0e781"
+const ORIGINAL_BACKUP="c5aaabb8266b4e43d51a82e8ea236405309e651a1c9735d6275aeb740816c286"
+func need(ok:bool,label:String)->bool:
+	if not ok:
+		printerr("STICKY_COMMON_NATIVE_FAIL ",label);get_tree().quit(5)
+	return ok
+func pair()->Array[String]:
+	return [FileAccess.get_sha256(Store.INSTALLED_PATH),FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")]
+func pages()->Dictionary:
+	var result:Dictionary={}
+	for name:String in DirAccess.get_files_at(ROOT):
+		result[name]=FileAccess.get_sha256(ROOT+name)
+	return result
+func button(app:Variant,label:String)->Button:
+	for node:Node in app.menu.find_children("*","Button",true,false):
+		if node is Button and node.text==label and not node.disabled and node.is_visible_in_tree():return node
+	return null
+func source_matches(s:Dictionary,original:Dictionary,pin:String)->bool:
+	return not s.is_empty() and Store._dynasty_common_origin_head(s.get("head")) and s.head.version==2 and s.head.source_tier==4 and s.head.league=="sponsorship" \
+		and s.head.pages==[pin] and Store.Codec.same(s.current,original) and s.current.common.aggregate.currency==1677 \
+		and s.current.common.aggregate.titles.get("sponsorship:3")==true and s.current.common.aggregate.titles.get("sponsorship:4")!=true \
+		and s.current.ordinary_state.last_close.receipt.finish=="semifinal"
+func _qa()->void:
+	if not need(OS.get_name()=="Linux" and OS.has_feature(Admission.CAREER_FORWARD_FEATURE) and Admission.installed_career_owned() \
+		and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-common-dynasty-native.") \
+		and FileAccess.get_file_as_string("user://qa-common-dynasty-synthetic-only")=="generated disposable sponsorship title QA\n","isolated native owner"):return
+	var rq:Variant=JSON.parse_string(FileAccess.get_file_as_string("user://qa-common-dynasty-native.json"))
+	if not need(rq is Dictionary and rq.get("mode") in ["birth","cold"] and rq.get("pair")==pair() and rq.get("pages")==pages(),"exact QA pair/pages"):return
+	var before:=pair();var prior_pages:=pages()
+	var cold:bool=rq.mode=="cold"
+	if not need((before[1]==ORIGINAL_PRIMARY and prior_pages.size()==10) if cold else (before==[ORIGINAL_PRIMARY,ORIGINAL_BACKUP] and prior_pages.size()==9),"known archived D4 close"):return
+	var original_body:=Store._installed_payload(FileAccess.get_file_as_bytes(Store.INSTALLED_PATH+(".bak" if cold else "")))
+	var original:Variant=Store.Owner._bytes_value(original_body)
+	var pin:String=Store.BaseArchive._hash(original_body)
+	if not need(original is Dictionary and original.get("active")=="ordinary" and original.ordinary_state.last_close.tier==4 and original.ordinary_state.last_close.receipt.finish=="semifinal" \
+		and original.common.aggregate.currency==1677 and original.common.aggregate.titles.get("sponsorship:3")==true and original.common.aggregate.titles.get("sponsorship:4")!=true,"exact banked prior championship/D4 loss"):return
+	var app:=App.new();add_child(app);await get_tree().process_frame
+	var resume:=button(app,"CONTINUE SAVED CAREER")
+	if not need(resume!=null,"normal Continue available"):return
+	var started:=Time.get_ticks_msec();resume.pressed.emit()
+	await get_tree().process_frame
+	while app.installed_dugout_d1_reading() or app.mixed_continue_running() or app._busy:
+		if not need(Time.get_ticks_msec()-started<900000,"Continue bounded"):return
+		await get_tree().process_frame
+	var elapsed:=Time.get_ticks_msec()-started
+	print("STICKY_COMMON_NATIVE_CONTINUE_MS ",elapsed," mode=",rq.mode)
+	if not need(pair()==before and pages()==prior_pages,"Continue kept slots and pages bytes"):return
+	if cold:
+		var v:Dictionary=app.installed_dugout_d1_draft
+		var source:=Store._installed_dugout_d1_source()
+		var ordinary:SeasonState=Store._installed_dugout_d1_bound.get("draft")
+		if not need(v.get("state")=="dynasty_draft" and v.get("credits")==1677 and v.get("cash")==0 and v.get("picks")==[] and not v.get("offers",[]).is_empty() \
+			and source_matches(source,original,pin) and ordinary!=null and ordinary.results.size()==33 and ordinary.cash()==142 \
+			and Store.Codec.same(Store.Adapter.Ordinary.capture(ordinary),original.ordinary),"cold real linked draft and exact predecessor: "+app.notice):return
+		print("STICKY_COMMON_NATIVE_COLD_PASS scores=33 old_cash=142 new_cash=0 credits=1677 prior_title=true old_pages=9 source_page=1 exact_pair=true elapsed_ms=",elapsed)
+		get_tree().quit();return
+	var owner:Variant=app.career_owner
+	if not need(app._owned() and owner!=null and owner.lifecycle_status()=="closed" and app.season.results.size()==33 and app.season.cash()==142 and app.season.champion!=0 \
+		and owner.common.aggregate.currency==1677 and Store.Codec.same(owner.common,original.common) and Store.Codec.same(Store.Adapter.Ordinary.capture(app.season),original.ordinary),"real restored ordinary close, all scores and titles: "+app.notice):return
+	if not need(Store.installed_common_dynasty_available(owner),"real historic entitlement"):return
+	var start:=button(app,"START DYNASTY DRAFT…")
+	if not need(start!=null,"normal Dynasty entry shown"):return
+	start.pressed.emit();await get_tree().process_frame
+	if not need(app._lifecycle_dialog.visible and app._lifecycle_action=="installed_common_dynasty_birth" and pair()==before and pages()==prior_pages,"confirmation initial bytes unchanged"):return
+	app._lifecycle_dialog.canceled.emit()
+	if not need(not app._lifecycle_dialog.visible and pair()==before and pages()==prior_pages,"real cancel inert"):return
+	start.pressed.emit();await get_tree().process_frame
+	if not need(app._lifecycle_dialog.visible,"normal confirmation reopens"):return
+	var birth_started:=Time.get_ticks_msec()
+	app._lifecycle_dialog.confirmed.emit();await get_tree().process_frame
+	var birth_ms:=Time.get_ticks_msec()-birth_started
+	var after:=pair();var durable:=pages()
+	var view:Dictionary=app.installed_dugout_d1_draft
+	var linked:=Store._installed_dugout_d1_source()
+	if not need(after[0]!=before[0] and after[1]==before[0] and durable.size()==10 and durable.get(pin+".json")==pin and source_matches(linked,original,pin) \
+		and view.get("state")=="dynasty_draft" and view.get("credits")==1677 and view.get("cash")==0 and view.get("picks")==[] and not view.get("offers",[]).is_empty(),"one exact normal birth: "+app.notice):return
+	for name:String in prior_pages:
+		if not need(durable.get(name)==prior_pages[name],"preserve prior page"):return
+	app._lifecycle_dialog.confirmed.emit();await get_tree().process_frame
+	if not need(pair()==after and pages()==durable,"duplicate confirm inert"):return
+	var witness:=FileAccess.open("user://qa-sticky-born.json",FileAccess.WRITE)
+	if not need(witness!=null,"proof write"):return
+	witness.store_string(JSON.stringify({"mode":"cold","pair":after,"pages":durable}));witness.close()
+	print("STICKY_COMMON_NATIVE_BIRTH_PASS scores=33 old_cash=142 new_cash=0 credits=1677 prior_title=true cancel_inert=true duplicate_inert=true old_pages=9 source_page=1 elapsed_ms=",birth_ms)
+	get_tree().quit()

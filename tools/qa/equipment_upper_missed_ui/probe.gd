@@ -92,6 +92,22 @@ func exercise()->void:
 				need(not app._equipment_dynasty_start_ready(PackedByteArray([9])),"stale bytes refused")
 				need(find_button(menu,"DRAFT NEXT EQUIPMENT D%d SEASON"%tier)!=null,"retry preserved")
 				need(Store.write_installed_equipment_dynasty_birth(app,app.saved_bytes).is_empty(),"detached view cannot birth")
+	for lane:String in ["dugout_d4_closed","dugout_d4_retry_closed"]:
+		for has_title:bool in [false,true]:
+			app.installed_dugout_d1_draft={"state":lane,"tier":4,"bytes":app.saved_bytes.duplicate(),"credits":1400,"cash":142,
+				"d4_dynasty_available":has_title,"d4_cpu_final_score":[2,5],"d4_close_credits":88,"retry_final_score":[2,5],"retry_close_credits":88}
+			menu.render();await get_tree().process_frame
+			need((find_button(menu,"START DYNASTY DRAFT…")!=null)==has_title,"Dugout D4 closed menu historic title route")
+			need(app._dugout_d4_dynasty_start_ready(app.saved_bytes)==has_title,"Dugout D4 exact App guard")
+			need(not app._dugout_d4_dynasty_start_ready(PackedByteArray([0])),"Dugout D4 stale request refuses")
+			need(find_button(menu,"PREVIEW NEXT DUGOUT D4 SEASON")!=null,"Dugout D4 retry still offered")
+			need(Store.write_installed_dugout_d4_dynasty_birth(app,app.saved_bytes).is_empty(),"detached Dugout D4 cannot write")
+			app._dugout_d4_retry_preview={"test":true}
+			need(not app._dugout_d4_dynasty_start_ready(app.saved_bytes),"separate next-season preview guards Dynasty")
+			app._dugout_d4_retry_preview={}
+			app._busy=true
+			need(not app._dugout_d4_dynasty_start_ready(app.saved_bytes),"busy D4 refuses")
+			app._busy=false
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")
