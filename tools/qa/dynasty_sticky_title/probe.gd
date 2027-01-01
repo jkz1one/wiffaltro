@@ -97,7 +97,7 @@ func standard_title_checks()->void:
 					var current:Dictionary={"kind":"dynasty-standard-origin-projection-v1","ordinary":parked,"source_sha256":pin,
 						"ordinary_state":{"ordinal":ordinal,"last_close":{"id":"test-close"}},
 						"common":{"aggregate":{"titles":titles},"last_fold":{"id":"test-close","side":"ordinary","ordinal":ordinal,"sequence":ordinal,"receipt":{"finish":finish}},"cursors":{"ordinary":ordinal,"dynasty":0},"sequence":ordinal}}
-					var supported:bool=title and (finish=="champion" or (tier==4 and finish=="runner_up"))
+					var supported:bool=title and (finish=="champion" or tier==4)
 					need(Store._dynasty_standard_origin_head(head),"exact Standard title origin carrier")
 					need((not Store._installed_dugout_d1_parts(carrier(head,current)).is_empty())==supported,"Standard supported finish with D3 title")
 					if supported:
@@ -331,6 +331,15 @@ func exercise()->void:
 		terminal.results[-1].away=0
 		need(api._d4_cpu_postseason_witnesses(terminal,prefix,qualified)==null,"player final cannot masquerade as CPU")
 	need(common.fold_installed_standard_d4_cpu_loss({},SeasonState.new(),"test",6).is_empty(),"unverified D4 CPU Common fold refused")
+	need(Store.standard_d4_parked_witness_count(12,true,0)==21 and Store.standard_d4_parked_witness_count(12,true,1)==21,"original managed parked witness count")
+	need(Store.standard_d4_parked_witness_count(11,true,1)==22 and Store.standard_d4_parked_witness_count(10,false,1)==23,"CPU loss exact parked witness counts")
+	need(Store.standard_d4_parked_witness_count(11,true,0)<0 and Store.standard_d4_parked_witness_count(10,false,0)<0,"CPU-only cannot claim player title")
+	need(Store.standard_d4_parked_witness_count(10,true,1)<0 and Store.standard_d4_parked_witness_count(11,false,1)<0,"wrong qualifying group refused")
+	need(Store._standard_d4_cpu_terminal_from_verified(cpu_head,{},{}).is_empty(),"unverified CPU terminal cannot fold or start Dynasty")
+	var cpu_view:Dictionary={"state":"standard_d4_cpu_postseason_closed","d4_cpu_final_close":cpu_close,"credits":1001,"cash":142}
+	need(Store.standard_d4_dynasty_view_ready(cpu_view),"valid CPU close exposes retained title route")
+	cpu_view.credits=1002
+	need(not Store.standard_d4_dynasty_view_ready(cpu_view),"different carried credits refused")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
 	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)

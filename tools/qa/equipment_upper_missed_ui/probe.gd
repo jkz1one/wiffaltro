@@ -239,6 +239,32 @@ func exercise()->void:
 			menu.render();await get_tree().process_frame
 			need(has_note(menu,"Eliminated in the semifinal." if qualified else "Missed the playoffs."),"D4 correct final finish label")
 			need(find_button(menu,"CLOSE SEASON")==null and find_button(menu,"SIMULATE FINAL")==null,"D4 CPU close cannot repeat")
+			need(find_button(menu,"START DYNASTY DRAFT…")==null,"incomplete CPU receipt not eligible")
+			var hash:String="a".repeat(64)
+			var contract:Script=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+			var payouts:Dictionary={}
+			for club:int in [1,2]:
+				payouts[str(club)]={"opening_cash":142,"cash":154 if club==2 else 160,
+					"reward_event":{"op":"reward","rev":11,"game":32,"win":club==1},
+					"sponsor_close":{"id":"sponsor-game-end:32","rev":12,"op":"sponsor_game_end","game":32}}
+			var receipt:Dictionary={"version":1,"kind":"common-standard-d4-cpu-final-close-v1","tier":4,"ordinal":6,"qualified":qualified,
+				"final_fixture":{"id":32,"round":11,"home":1,"away":2,"neutral":true},"semifinal_scores":[[30,2,5],[31,2,5]],
+				"final_sha256":hash,"semifinals_sha256":hash,"season_sha256":hash,"run_sha256":hash,"awards_sha256":contract._slot_text(payouts).sha256_text(),
+				"champion":1,"final_score":[32,3,5],"cash":142,"opening_credits":950,"closing_credits":1037 if qualified else 1001,
+				"award":{"version":5,"finish":"semifinal" if qualified else "missed","wins":6,"finish_award":78 if qualified else 42,"record_bonus":9,"first_bonus":0,"total":87 if qualified else 51},"payouts":payouts}
+			app.installed_dugout_d1_draft.d4_cpu_final_close=receipt
+			app.installed_dugout_d1_draft.credits=receipt.closing_credits
+			menu.render();await get_tree().process_frame
+			need(find_button(menu,"START DYNASTY DRAFT…")!=null and find_button(menu,"START SCRAMBLE DRAFT")==null,"retained D3 title Dynasty route without D4 title")
+			need(app._standard_d4_dynasty_start_ready(app.saved_bytes) and not app._standard_d4_dynasty_start_ready(PackedByteArray([0])),"exact view and stale bytes guard")
+			need(Store.write_installed_standard_d4_dynasty_birth(app,app.saved_bytes).is_empty(),"detached CPU Dynasty cannot write")
+			app._busy=true
+			menu.render();await get_tree().process_frame
+			need(find_button(menu,"START DYNASTY DRAFT…")==null,"busy Dynasty hidden")
+			app._busy=false
+			app.installed_dugout_d1_draft.cash=143
+			menu.render();await get_tree().process_frame
+			need(find_button(menu,"START DYNASTY DRAFT…")==null,"changed terminal Cash refused")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")

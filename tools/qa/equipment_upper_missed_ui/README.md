@@ -49,3 +49,6 @@ and both window sizes with no duplicate or false managed action.
 
 D4 CPU close: 355 checks total. Actual detached view Close Season
 after either final, busy/duplicate/unbound refusal and correct finish.
+
+D4 retained title Dynasty: 379 actual detached menu checks total,
+both CPU losses, no false Scramble, stale/busy/altered Cash refusal.

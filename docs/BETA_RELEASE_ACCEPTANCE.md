@@ -1604,3 +1604,23 @@ and same-tier retry; no new UI continuation is claimed yet.
 header/player-final refusal and unbound fold refusal. Reviewed
 compact-night enrollment (1,251 pins) passed. No installed native
 D4 CPU final, paid fold or cold reopen was demonstrated.
+
+### Standard D4: retained D3 entitlement after CPU-only finish
+
+Both D4 non-finalist finishes now offer Start Dynasty Draft after
+the exact paid terminal. The typed Standard origin accepts the missed
+or semifinal finish only with the retained D3 title and no false D4
+title. Its strict replay validates the original D3 admission, exact
+D4 chronological pages, final report, close and Common fold. Parked
+proof retains 23 or 22 exact physical witness headers (managed final
+still 21). The zero-season-cash Dynasty birth uses the same existing
+transactional writer and original scores/credits; no generic ordinary
+codec or shape-only granting was added. Champion Scramble and managed
+runner-up/Champion Dynasty options stay.
+
+897 controlled typed/refusal and 379 detached actual menu checks
+passed, including both loss paths, original champ/runner-up,
+busy/stale/changed Cash and false title refusal. Reviewed isolated
+compact-night enrollment passed 1,251 pins. No genuinely installed
+Standard D4 missed/semifinal loss Dynasty birth or reopen proven.
+Same-tier D4 retry is the remaining distinct player continuation.

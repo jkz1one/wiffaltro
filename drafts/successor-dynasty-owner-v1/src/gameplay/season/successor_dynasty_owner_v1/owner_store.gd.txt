@@ -6560,20 +6560,33 @@ static func _dynasty_standard_origin_parts(head: Variant,current: Variant) -> Di
 	var finish: String=row.receipt.get("finish","")
 	if head.source_tier==3:
 		if finish!="champion": return {}
-	elif finish not in ["champion","runner_up"] or (aggregate.titles.get("4")==true)!=(finish=="champion"): return {}
+	elif finish not in ["champion","runner_up","semifinal","missed"] or (aggregate.titles.get("4")==true)!=(finish=="champion"): return {}
 	return {"head":head,"current":current,"closed":true,"tier":3,"pin":head.pages[0]}
 
 # Standard's installed paid dialect must never pass the ordinary live
 # codec's distinct pricing scope. A parked proof is read-only; the original
 # Standard journal is independently rederived by its strict reader.
+static func standard_d4_parked_witness_count(player_count: int,qualified: bool,champion: int) -> int:
+	if not Codec.whole(champion,0,5): return -1
+	if player_count==12 and qualified: return 21
+	if champion==0: return -1
+	if player_count==11 and qualified: return 22
+	if player_count==10 and not qualified: return 23
+	return -1
+
 static func _dynasty_standard_parked_image(ordinary: SeasonState,tier: int) -> Dictionary:
 	if ordinary==null or ordinary.career==null or ordinary.career.active_tier()!=tier or tier not in [3,4] \
 			or not ordinary.league_rules.is_empty() or ordinary.phase!=SeasonState.Phase.COMPLETE \
 			or not Codec.whole(ordinary.champion,0,5) or (tier==3 and ordinary.champion!=0) \
 			or ordinary.results.size()!=33 or ordinary.picks.size()!=4 \
 			or ordinary.physical==null or not ordinary.physical.pending.is_empty() or not ordinary.physical.needed.is_empty() or ordinary.physical.projecting \
-			or ordinary.physical.cursor!=21 or ordinary.physical.reports.size()!=21 \
 			or ordinary.build==null or not ordinary.build.d1_pricing_valid() or ordinary.opponents==null: return {}
+	var count: int=standard_d4_parked_witness_count(ordinary.player_results.size(),ordinary.playoff_seeds.has(0),ordinary.champion) if tier==4 else 21
+	if count<0 or ordinary.physical.cursor!=count or ordinary.physical.reports.size()!=count: return {}
+	if tier==4 and count>21:
+		if not ordinary.build.d4_sponsors_valid() or not ordinary.build._bank.completion_closed() \
+				or not standard_d3_qualified_cpu_final_fixture(ordinary.final_fixture) or ordinary.physical.reports[-1].get("fixture")!=32 \
+				or ordinary.build._bank.view().rewards.has("32"): return {}
 	var proof:=ClubSeasonRecord.capture(ordinary)
 	var progress: Dictionary=preload("res://src/gameplay/season/successor_live_play_v1/progress.gd").capture(ordinary)
 	if proof.is_empty() or progress.is_empty(): return {}
@@ -20967,20 +20980,53 @@ static func _standard_d4_terminal_from_verified(head: Dictionary,admission: Dict
 	if not Codec.same(aggregate.titles,titles) or aggregate.closed!=sequence or aggregate.currency!=head.final_close.closing_credits: return {}
 	return {"season":closed.season,"receipt":head.final_close,"start":start,"sequence":sequence,"close_id":close_id,"aggregate":aggregate}
 
+# A CPU-only terminal has its own immutable receipt, including actual
+# opponent sponsor payment. It cannot be confused with a managed final.
+static func _standard_d4_cpu_terminal_from_verified(head: Dictionary,admission: Dictionary,closed: Dictionary) -> Dictionary:
+	if not _d4_cpu_final_close_bound(head) or admission.is_empty() or closed.is_empty() \
+			or not Codec.same(closed.get("receipt"),head.cpu_final_close): return {}
+	var receipt: Dictionary=head.cpu_final_close
+	var start: Dictionary=head.offer.basis
+	var ordinal: int=int(start.ordinal)
+	if ordinal>ClubCareer.MAX_RUNS: return {}
+	var sequence: int=int(start.common_sequence)+1
+	var close_id: String="%s:%d:close"%[start.lineage,ordinal]
+	var progress:=preload("common_progress.gd")
+	var folded:=progress.fold_installed_standard_d4_cpu_loss(admission.aggregate,closed.season,close_id,sequence)
+	var contract=preload("standard_d1_transition.gd")
+	if folded.is_empty() or not Codec.same(folded.receipt,receipt.award) \
+			or contract._slot_text(folded.proof).sha256_text()!=receipt.season_sha256 \
+			or contract._slot_text(closed.run).sha256_text()!=receipt.run_sha256: return {}
+	var aggregate: Dictionary=folded.aggregate
+	if not Codec.same(aggregate.titles,admission.aggregate.titles) or aggregate.titles.get("3")!=true \
+			or aggregate.titles.get("4",false) or aggregate.closed!=sequence or aggregate.currency!=receipt.closing_credits: return {}
+	return {"season":closed.season,"receipt":receipt,"start":start,"sequence":sequence,"close_id":close_id,"aggregate":aggregate}
+
 static func _standard_d4_dynasty_receipt_eligible(receipt: Variant) -> bool:
 	if not receipt is Dictionary or not receipt.get("title") is bool or not receipt.get("award") is Dictionary: return false
 	var finish: String=receipt.award.get("finish","")
 	return finish in ["champion","runner_up"] and receipt.title==(finish=="champion")
 
+static func standard_d4_dynasty_view_ready(view: Dictionary) -> bool:
+	if view.get("state")=="standard_d4_postseason_closed":
+		return _standard_d4_dynasty_receipt_eligible(view.get("d4_final_close"))
+	if view.get("state")!="standard_d4_cpu_postseason_closed": return false
+	var receipt: Variant=view.get("d4_cpu_final_close")
+	return standard_d4_cpu_final_close_valid(receipt) and receipt.closing_credits==view.get("credits") and receipt.cash==view.get("cash")
+
 static func _verified_standard_d4_terminal(head: Dictionary) -> Dictionary:
-	if not Codec.whole(head.get("version"),38,38) or not _d4_final_close_bound(head): return {}
+	if not Codec.whole(head.get("version"),38,38): return {}
+	var cpu: bool=head.has("cpu_final_close")
+	if not (_d4_cpu_final_close_bound(head) if cpu else _d4_final_close_bound(head)): return {}
 	var predecessor:=_standard_d4_archive(head)
 	if predecessor.is_empty(): return {}
 	var admission:=_verified_standard_d4_admission(predecessor)
 	if admission.is_empty() or not Codec.same(admission.offer,head.offer): return {}
 	var final_out: Dictionary={}
-	if _standard_d4_draft_view(head,final_out).is_empty() or not final_out.has("closed"): return {}
-	return _standard_d4_terminal_from_verified(head,admission,final_out.closed)
+	if _standard_d4_draft_view(head,final_out).is_empty(): return {}
+	if cpu:
+		return _standard_d4_cpu_terminal_from_verified(head,admission,final_out.get("cpu_closed",{}))
+	return _standard_d4_terminal_from_verified(head,admission,final_out.closed) if final_out.has("closed") else {}
 
 # Scramble retains its original first-D4-championship rule and offer bytes.
 static func _standard_d4_scramble_from_verified(head: Dictionary,admission: Dictionary,closed: Dictionary,origin_out: Dictionary) -> Dictionary:
@@ -26150,7 +26196,7 @@ static func _write_installed_standard_dynasty_birth(app: Variant,expected: Packe
 			or not app.menu.visible or app.menu.page!="home": return {}
 	var view: Dictionary=app.installed_dugout_d1_draft
 	if tier==4:
-		if view.get("state")!="standard_d4_postseason_closed" or not _standard_d4_dynasty_receipt_eligible(view.get("d4_final_close")): return {}
+		if not standard_d4_dynasty_view_ready(view): return {}
 	elif view.get("state")!="standard_d3_postseason_closed" or not view.get("d3_final_close",{}).get("title",false): return {}
 	var source:=_installed_standard_d4_source() if tier==4 else _installed_standard_d3_source()
 	if source.is_empty() or source.bytes!=expected: return {}
