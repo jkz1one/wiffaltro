@@ -77,3 +77,7 @@ Standard D3 qualified semifinal loss: 788 checks total after adding the
 distinct CPU-only final close shape, exact paid-prefix/winner binding,
 wrong Cash/award/refusal and unbound native/fold checks. No real season
 was created or advanced by this controlled probe.
+
+D3 managed-final runner-up adds exact receipt and final pairing checks,
+champion exclusion from retry and refusal of fabricated folds. 803
+controlled checks total passed; no installed Career created or advanced.

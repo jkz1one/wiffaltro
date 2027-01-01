@@ -36,3 +36,7 @@ Standard D3 qualified semifinal loss: 277 checks total after adding
 its CPU-only Grand II final, close, same-tier retry and managed-final
 alternative at both window sizes. Detached menu and unbound writers
 cannot create or advance an installed save.
+
+D3 managed-final runner-up adds the detached next-season action at both
+menu sizes, no false promotion, busy/ordinal/changed Credits refusal.
+291 checks total passed; unbound writes remain refused.

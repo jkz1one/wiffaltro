@@ -193,6 +193,28 @@ func exercise()->void:
 	var common:Script=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_progress.gd")
 	need(common.fold_installed_standard_d3_qualified_loss({},SeasonState.new(),"test",5).is_empty(),"no fabricated career fold")
 
+	# A managed final can lose without a D3 title. Its receipt is distinct
+	# from the CPU-only close and must bind the real paid semifinal and final.
+	var managed_paid:=paid.duplicate(true)
+	managed_paid.final_fixture.home=0
+	var managed_close:Dictionary={"version":1,"kind":"common-standard-d3-managed-final-close-v1","tier":3,"ordinal":5,
+		"final_sha256":hash,"semifinals_sha256":contract._slot_text(managed_paid).sha256_text(),"season_sha256":hash,"run_sha256":hash,
+		"awards_sha256":hash,"champion":1,"title":false,"final_score":[32,5,3],"opening_cash":142,"cash":150,"opening_credits":950,
+		"closing_credits":1068,"award":{"version":4,"finish":"runner_up","wins":6,"finish_award":109,"record_bonus":9,"first_bonus":0,"total":118},"unlocked_tier":3}
+	var managed_row:Dictionary={"qualified_semifinal_settlement":managed_paid,"qualified_managed_final_page":{"source_sha256":hash},"qualified_managed_final_close":managed_close}
+	need(Store.standard_d3_final_close_valid(managed_close) and Store._standard_d3_final_close_bound(managed_row),"managed runner-up receipt")
+	need(Store._standard_d3_retry_close(managed_row)==managed_close,"managed runner-up feeds same tier")
+	for invalid:Dictionary in [{"champion":2},{"cash":100},{"opening_cash":143},{"opening_credits":951},{"semifinals_sha256":hash},{"final_sha256":"b".repeat(64)},{"unlocked_tier":4},{"title":true},{"closing_credits":1069}]:
+		var bad:=managed_row.duplicate(true);bad.qualified_managed_final_close.merge(invalid,true)
+		need(Store._standard_d3_retry_close(bad).is_empty(),"changed managed receipt refused")
+	var champ:=managed_row.duplicate(true)
+	champ.qualified_managed_final_close.merge({"champion":0,"title":true,"unlocked_tier":4,"final_score":[32,3,5],"closing_credits":1191,"award":{"version":4,"finish":"champion","wins":6,"finish_award":207,"record_bonus":9,"first_bonus":25,"total":241}},true)
+	need(Store._standard_d3_final_close_bound(champ) and Store._standard_d3_retry_close(champ).is_empty(),"champion promotion not replaced")
+	var cpu:=managed_row.duplicate(true);cpu.qualified_semifinal_settlement.final_fixture.home=2
+	cpu.qualified_managed_final_close.semifinals_sha256=contract._slot_text(cpu.qualified_semifinal_settlement).sha256_text()
+	need(Store._standard_d3_retry_close(cpu).is_empty(),"CPU pair cannot masquerade as managed runner-up")
+	need(common.fold_installed_standard_d3_final({},SeasonState.new(),"test",5).is_empty(),"unverified managed fold refused")
+	need(common.fold_installed_standard_d3_champion({},SeasonState.new(),"test",5).is_empty(),"champion wrapper still strict")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
 	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)

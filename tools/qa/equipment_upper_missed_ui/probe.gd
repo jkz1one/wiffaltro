@@ -161,6 +161,32 @@ func exercise()->void:
 		need(find_button(menu,"START NEXT STANDARD D3 SEASON")!=null and has_note(menu,"Eliminated in the semifinal."),"qualified loss next season")
 		need(not has_note(menu,"Missed the playoffs."),"qualified loss not misrepresented")
 		need(Store.write_installed_standard_d3_retry(app.saved_bytes,app.installed_dugout_d1_draft,null).is_empty(),"unbound retry refused")
+	# Actual detached menu: valid paid runner-up gets a new season;
+	# no promotion, title or Dynasty grant is inferred from the result.
+	for size:Vector2 in [Vector2(1000,650),Vector2(700,400)]:
+		root.size=size
+		var hash:String="a".repeat(64)
+		var close:Dictionary={"version":1,"kind":"common-standard-d3-managed-final-close-v1","tier":3,"ordinal":5,
+			"final_sha256":hash,"semifinals_sha256":hash,"season_sha256":hash,"run_sha256":hash,"awards_sha256":hash,
+			"champion":1,"title":false,"final_score":[32,5,3],"opening_cash":142,"cash":150,"opening_credits":950,"closing_credits":1068,
+			"award":{"version":4,"finish":"runner_up","wins":6,"finish_award":109,"record_bonus":9,"first_bonus":0,"total":118},"unlocked_tier":3}
+		app.installed_dugout_d1_draft={"state":"standard_d3_postseason_closed","tier":3,"bytes":app.saved_bytes.duplicate(),"credits":1068,"cash":150,"d3_final_close":close}
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,"START NEXT STANDARD D3 SEASON")!=null and has_note(menu,"RUNNER-UP"),"managed runner-up next season")
+		need(find_button(menu,"START STANDARD D4 DRAFT")==null and find_button(menu,"START DYNASTY DRAFT…")==null,"no earned advancement forged")
+		need(Store.standard_d3_retry_view_ready(app.installed_dugout_d1_draft),"exact close shape admits retry UI")
+		need(Store.write_installed_standard_d3_retry(app.saved_bytes,app.installed_dugout_d1_draft,null).is_empty(),"detached runner-up retry refused")
+		app._busy=true
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,"START NEXT STANDARD D3 SEASON")==null,"busy retry hidden")
+		app._busy=false
+		close.ordinal=ClubCareer.MAX_RUNS
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,"START NEXT STANDARD D3 SEASON")==null,"max ordinal retry hidden")
+		close.ordinal=5
+		app.installed_dugout_d1_draft.credits=1069
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,"START NEXT STANDARD D3 SEASON")==null,"changed credits rejected")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")

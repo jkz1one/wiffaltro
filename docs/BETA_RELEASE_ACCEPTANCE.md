@@ -1488,3 +1488,24 @@ controlled-tested, not an installed current-rules qualified-loss season
 or native final, cold reopen or paid retry proof. Remaining distinct
 Standard progression blockers: D4 missed playoffs, D4 qualified loss,
 and same-tier D4 rollover. Preserve the archived old-rules seasons.
+
+### Standard D3: managed-final runner-up
+
+A club that wins its managed semifinal but loses Grand II now has a
+same-tier next-season action. The existing exact managed final close is
+admitted to D3 retry only when title is false and the player participated.
+The strict archived replay must reproduce the final receipt, season and
+run digests and actual false final-reward entry before the Common fold
+can bank the authored 109 + record award. Prior D2 title and all prior
+credits/access remain; no new title, second award, or alternate score is
+created. Fresh draft uses the established same-tier archive and zero
+Season Cash; the champion's D4/Dynasty options remain unchanged.
+
+803 controlled title/receipt/refusal and 291 detached menu checks passed
+on the unchanged Forward catalog, including runner-up, champion,
+contradictory/altered receipt, busy/max ordinal and changed credit
+refusals. Reviewed opt-in night isolated assembly/enrollment passed
+1,251 pins. These are controlled checks; a genuine installed current-rules
+runner-up, paid retry and cold reopen remain unverified. Next distinct
+Standard progression blockers are D4 missed playoff brackets, qualified
+semifinal losses and the same-tier D4 next-season route.
