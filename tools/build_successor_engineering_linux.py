@@ -26,7 +26,7 @@ PROFILE_SHA = 'c519442994b2ec1f2defc18dac5534b5c74b1823493efc104fb6eda39e3199fe'
 # Also includes the explicitly reviewed two presentation-only changes documented
 # in docs/WIFFALTRO_UI_SOURCE_PIN_REVIEW.md, and the four reviewed stadium editor UI files.
 # All other exact pins remain unchanged.
-FORWARD_PROFILE_SHA = 'b90c426e3c658459dedc642198aacadb61fd3614c666a6af50893ca806775291'
+FORWARD_PROFILE_SHA = 'e448db55355c84c6f227bf562a42124647f4081a12db63aa2c3cef22ad3437eb'
 PINNED_CONFIG_SHA = '9650ccc2ce6957eda9f088663597bd754098dc05d42d0a00c9fa25c7085e35fd'
 TEMPLATE = 'templates/linux_release.x86_64'
 LINUX_RELEASE_SHA = '2c78919325d7f29fa7607287c7c1eeac367ea4c94e7b8b6f5f4c6b20492f73d0'

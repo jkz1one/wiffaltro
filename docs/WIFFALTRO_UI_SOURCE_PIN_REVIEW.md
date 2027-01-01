@@ -73,3 +73,46 @@ new sorted digest independently recomputed. The baseline profile,
 broad Pool Party pin, gameplay rules and source gate are unchanged.
 This is an exact pin review, not a general refresh or a Mac package
 pass; fresh native package and visual checks are required.
+
+## January 1: direct movement of an already-owned obstacle
+
+The actual shared Workshop picker offered an owned cone or lawn chair at a
+new location, but kept the original placement and generated a duplicate.
+The full layout validator correctly refused it without moving the item.
+The fix is limited to the existing preview transformation: remove any old
+spot for the selected copy, preserve its existing quarter-turn rotation,
+store a displaced destination copy, then call the unchanged guarded full
+validator. Same copy ownership, no debit, no save or physical rule change.
+The before/after isolated real callback regression is 12 failures of 41
+versus 41/41 passing, including starter/v3 fields, storage, stale callback
+refusal and exact original paid ledger.
+
+| Exact reviewed resource | Previous SHA-256 | Corrected SHA-256 |
+| --- | --- | --- |
+| shared_stadium_workshop_ui.gd | 23bdf08d7fda56263d3cba4de45643ee8073a7100e2364f3cf82441a5526c64a | 0e00569edbae846bf4b23ee631237a093a727b3e7897fbc4c283acba54827987 |
+
+An independent inventory reconstruction proved that reverting this one
+hash restores the prior exact 1,246-source Forward map. Corrected map:
+b90c426e3c658459dedc642198aacadb61fd3614c666a6af50893ca806775291 ->
+e448db55355c84c6f227bf562a42124647f4081a12db63aa2c3cef22ad3437eb.
+The stock package raw-source audit passed all 1,246 pins; no base profile
+or verifier rule was relaxed.
+
+The isolated opt-in night candidate's previous exact review and rendered
+profile were independently reconstructed. Only this same UI dependency
+changed; all other 1,250 pins and the existing fixture/renderer identity
+remain unchanged. New opt-in map
+7bb871235f69cf041794b28d3911022e72c8afcf216189c7b96b56c9206a20a1,
+candidate dc20ee36a7e81c56e3f86178c28b21bbf9eb1b4a89dd3e26966cf9e3ef044fca,
+review 01ae812b7eeeb91e2525d44f00c0bb37570902a6dcd0808cee3249191ed79e93,
+rendered profile 5cef5238777e58957d667b1096a33f8949e6d1a7cb75e0f48bb77ed9837cd8f0.
+The separately pinned opt-in overlay had two stale stock source hashes from
+the later Equipment/wording work. The exact prior three added/removed night
+call lines were re-reviewed and rebased onto the current audited App/Store;
+the remaining six overlay patches are unchanged. The new eight-file overlay
+and exact 1,251-source enrollment passed locally; no default game behavior,
+prior package or existing save is changed. Native package checks are separate.
+The Godot raw-source package audit also passed the fresh opt-in assembly
+with the exact resulting 1,251-source map, including the rebased App/Store.
+The stock raw-source audit passed with 1,246. Neither source proof is the
+actual native rendered or owner-installed field acceptance.

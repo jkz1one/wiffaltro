@@ -1281,3 +1281,28 @@ copies, with no installed write or authorization. Pinned Forward Godot
 controlled transition and field-mount evidence, not genuine earned
 Season 3+ purchase, Apply, Continue or next-season player acceptance.
 No runtime code or earlier coverage was removed.
+
+## January 1 Workshop movement and Studio follow-up
+
+The full stadium editor's existing copy picker now moves an already placed
+cone or lawn chair directly to a new position; it retains chair orientation
+and returns the displaced copy to storage. The actual synthetic control
+regression failed 12/41 before and passed 41/41 after, including exact
+original paid ledger and stale callback refusal. The underlying layout
+validation, purchase ledger, save and gameplay rules are unchanged.
+The stock 1,246-source and separately opt-in 1,251-source package source
+gates both pass with only the exact reviewed UI dependency changed. The
+night variant's two stale App/Store overlay hashes were updated by
+reapplying the identical three prior night-call edits onto current source
+and checking all eight overlay files. It remains a separate candidate;
+no owner entitlement, stock night eligibility, new game transfer or
+actual earned-season proof was granted.
+
+The Studio follow-up source `fd1c4cb` passed native Apple Silicon stock
+run 53203730014 / job 164756531981, 3,145 exact packed sources, real
+LaunchServices and seven-file extracted launch. QA archive 65,176,390
+bytes SHA-256
+`be1211c2b057b5ab3f5ac4cf210887ce40d95fce625939868ca58f4a06bbb60a`,
+pack `5a298bca982074e1de51ae6b76d67dec494417cdfd6d4e513d6f8893e5d6f7e1`.
+The scope is the reviewed Studio foundation and descriptive revision
+captions, not an installed production publishing workflow.

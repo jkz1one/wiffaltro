@@ -277,11 +277,21 @@ static func _choose(index: int, app: Node, draft: Dictionary, revision: int, sit
 			if next.has("net"):
 				next.net = ""
 	else:
-		if not choices[index].is_empty() and next.has("yard_scenery"):
-			next = StadiumSmallYardSceneryItems.store_copy(next, choices[index])
-		next.obstacles = next.obstacles.filter(func(row: Dictionary) -> bool: return row.site != site)
-		if not choices[index].is_empty():
-			next.obstacles.append({"copy": choices[index], "site": site, "yaw": 0})
+		var chosen: String = choices[index]
+		var yaw: int = 0
+		# A placed copy moves rather than duplicates. Preserve its orientation
+		# and let the existing full layout validator enforce all capacities.
+		if not chosen.is_empty():
+			for row: Dictionary in next.obstacles:
+				if row.copy == chosen:
+					yaw = int(row.yaw)
+					break
+			if next.has("yard_scenery"):
+				next = StadiumSmallYardSceneryItems.store_copy(next, chosen)
+		next.obstacles = next.obstacles.filter(func(row: Dictionary) -> bool:
+			return row.site != site and (chosen.is_empty() or row.copy != chosen))
+		if not chosen.is_empty():
+			next.obstacles.append({"copy": chosen, "site": site, "yaw": yaw})
 		next.obstacles.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.site < b.site)
 	_preview(next, revision, app, app.menu._body)
 
