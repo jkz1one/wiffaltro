@@ -197,11 +197,34 @@ func exercise()->void:
 			menu.render();await get_tree().process_frame
 			need((find_button(menu,"SIMULATE SEMIFINAL %d"%(count+1))!=null)==(count<2),"D4 missed semifinal next action")
 			need(find_button(menu,"PLAY STANDARD D4 SEMIFINAL")==null,"no managed game for nonqualifier")
-			need(app._installed_standard_cpu_lane()=="standard_d4_semifinal_held","D4 existing CPU semifinal runner lane")
+			need(app._installed_standard_cpu_lane()==("standard_d4_cpu_final" if count==2 else "standard_d4_semifinal_held"),"D4 ordered native runner lane")
 			need(Store.write_installed_standard_d4_semifinal_cpu(app.saved_bytes,null,app.installed_dugout_d1_draft).is_empty(),"unbound missed writer refused")
 		app.installed_dugout_d1_draft={"state":"standard_d4_final_held","bytes":app.saved_bytes.duplicate(),"cash":150,"credits":1068,"d4_final_score":[32,2,5]}
 		menu.render();await get_tree().process_frame
 		need(find_button(menu,"CLOSE SEASON")!=null and find_button(menu,"SETTLE STANDARD D4 TITLE")==null,"plain final close for win or loss")
+	for size:Vector2 in [Vector2(1000,650),Vector2(700,400)]:
+		root.size=size
+		var seed:Dictionary={"scores":[[27,2,5],[28,2,5],[29,2,5]],"playoff_seeds":[1,2,3,4],"semifinals":[{"id":30,"round":10,"home":1,"away":4},{"id":31,"round":10,"home":2,"away":3}]}
+		for qualified:bool in [false,true]:
+			var fixture:Dictionary={"id":32,"round":11,"home":2,"away":3,"neutral":true}
+			var view:Dictionary={"state":"standard_d4_semifinal_paid" if qualified else "standard_d4_round_ten_paid","bytes":app.saved_bytes.duplicate(),"cash":150,"credits":1068,"d4_round_ten_settlement":seed}
+			if qualified:
+				view.d4_semifinal_settlement={"scores":[[30,2,5],[31,2,5]],"final_fixture":fixture}
+				view.postseason_final_fixture=fixture
+			else:
+				view.d4_missed_semifinal_scores=[[30,2,5],[31,2,5]]
+			app.installed_dugout_d1_draft=view
+			menu.render();await get_tree().process_frame
+			need(find_button(menu,"SIMULATE FINAL")!=null and find_button(menu,"PLAY STANDARD D4 FINAL")==null,"D4 CPU Grand III final available")
+			need(app._installed_standard_cpu_lane()=="standard_d4_cpu_final","dedicated CPU final runner lane")
+			need(Store.write_installed_standard_d4_cpu_final(app.saved_bytes,null,view).is_empty(),"unbound final writer refused")
+			view.d4_cpu_final_score=[32,2,5]
+			menu.render();await get_tree().process_frame
+			need(find_button(menu,"SIMULATE FINAL")==null and has_note(menu,"Grand III final: Away 2"),"saved final cannot replay")
+			if qualified:
+				view.erase("d4_cpu_final_score");fixture.home=0
+				menu.render();await get_tree().process_frame
+				need(find_button(menu,"PLAY STANDARD D4 FINAL")!=null and find_button(menu,"SIMULATE FINAL")==null,"managed Grand III remains available")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")

@@ -15071,11 +15071,16 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 	if final_closed: keys.append("final_close")
 	var missed: bool=value is Dictionary and value.has("missed_semifinal_pages")
 	if missed: keys.append("missed_semifinal_pages")
+	var cpu_final: bool=value is Dictionary and value.has("cpu_final_page")
+	if cpu_final: keys.append("cpu_final_page")
 	var version: int=38 if final_closed else 37 if final_held else 36 if semifinal_paid else 35 if sibling else (34 if semifinal else (33 if tenth_paid else (32 if tenth_cpu else (31 if tenth else (30 if ninth_paid else (29 if ninth_cpu else (28 if ninth else (27 if eighth_paid else (26 if eighth_cpu else (25 if eighth else (24 if seventh_paid else (23 if seventh_cpu else (22 if seventh else (21 if sixth_paid else (20 if sixth_cpu else (19 if sixth else (18 if fifth_paid else (17 if fifth_cpu else (16 if fifth else (15 if fourth_paid else (14 if fourth_cpu else (13 if fourth else (12 if rerolled else (11 if third_paid else (10 if third_cpu else (9 if round_three else (8 if round_two_paid else (7 if round_two_cpu else (6 if round_two else (5 if bought else (4 if paid else (3 if cpu else (2 if held else 1)))))))))))))))))))))))))))))))))
 	if missed:
 		if not tenth_paid or semifinal or sibling or semifinal_paid or final_held or final_closed \
 				or not value.missed_semifinal_pages is Array or value.missed_semifinal_pages.size() not in [1,2]: return {}
 		version=33+value.missed_semifinal_pages.size()
+	if cpu_final:
+		if final_held or final_closed or (not missed and not semifinal_paid): return {}
+		version=37
 	if not Codec.keys(value,keys) or not Codec.whole(value.version,version,version) \
 			or not standard_d4_offer_valid(value.offer) or not contract.valid_retry_page(value.archive) \
 			or not value.picks is Array or value.picks.size()>4 or not BaseArchive._digest(value.stamp) \
@@ -15270,6 +15275,17 @@ static func _standard_d4_head(bytes: PackedByteArray) -> Dictionary:
 		for key: String in D4_CPU_REFS:
 			for ref: Dictionary in value[key]: pins.append(ref.source_sha256)
 		if not standard_d4_missed_semifinal_refs_valid(value.round_ten_settlement,value.missed_semifinal_pages,pins): return {}
+	if cpu_final:
+		var pins: Array=[value.archive.source_sha256]
+		for key: String in D4_CPU_HUMAN: pins.append(value[key].source_sha256)
+		for key: String in D4_CPU_REFS:
+			for ref: Dictionary in value[key]: pins.append(ref.source_sha256)
+		if missed:
+			for ref: Dictionary in value.missed_semifinal_pages: pins.append(ref.source_sha256)
+		else:
+			pins.append(value.semifinal_page.source_sha256)
+			pins.append(value.semifinal_cpu_page.source_sha256)
+		if not standard_d4_cpu_final_ref_valid(value,pins): return {}
 	var seen: Dictionary={}
 	for id: Variant in value.picks:
 		if not id is String or id.is_empty() or seen.has(id): return {}
@@ -15289,6 +15305,20 @@ static func standard_d4_missed_semifinal_refs_valid(seed: Dictionary,refs: Varia
 		if not contract.valid_retry_page(ref) or ref.source_sha256 in pins: return false
 		pins.append(ref.source_sha256)
 	return true
+
+# A CPU-only neutral final is one of two distinct proven bracket shapes.
+# The actual page is separately rederived through its physical job.
+static func standard_d4_cpu_final_ref_valid(head: Dictionary,used: Array=[]) -> bool:
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Variant=head.get("cpu_final_page")
+	if not contract.valid_retry_page(ref) or ref.source_sha256 in used or head.has("final_page") or head.has("final_close"): return false
+	if head.has("missed_semifinal_pages"):
+		var seed: Variant=head.get("round_ten_settlement")
+		return seed is Dictionary and not head.has("semifinal_page") and not head.has("semifinal_cpu_page") \
+			and not head.has("semifinal_settlement") and standard_d4_missed_semifinal_refs_valid(seed,head.missed_semifinal_pages) \
+			and head.missed_semifinal_pages.size()==2
+	var paid: Variant=head.get("semifinal_settlement")
+	return standard_d4_semifinal_settlement_valid(paid) and standard_d3_qualified_cpu_final_fixture(paid.final_fixture)
 
 static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: Array,human_page: Dictionary={},cpu_pages: Array=[],settlement: Dictionary={},shop: Dictionary={},round_two_page: Dictionary={},round_two_cpu_pages: Array=[],round_two_settlement: Dictionary={},round_three_page: Dictionary={},round_three_cpu_pages: Array=[],round_three_settlement: Dictionary={},visit_three_reroll: Dictionary={},round_four_page: Dictionary={},round_four_cpu_pages: Array=[],round_four_settlement: Dictionary={},round_five_page: Dictionary={},round_five_cpu_pages: Array=[],round_five_settlement: Dictionary={},round_six_page: Dictionary={},round_six_cpu_pages: Array=[],round_six_settlement: Dictionary={},round_seven_page: Dictionary={},round_seven_cpu_pages: Array=[],round_seven_settlement: Dictionary={},round_eight_page: Dictionary={},round_eight_cpu_pages: Array=[],round_eight_settlement: Dictionary={},round_nine_page: Dictionary={},round_nine_cpu_pages: Array=[],round_nine_settlement: Dictionary={},round_ten_page: Dictionary={},round_ten_cpu_pages: Array=[],round_ten_settlement: Dictionary={},semifinal_page: Dictionary={},semifinal_cpu_page: Dictionary={}) -> PackedByteArray:
 	var contract=preload("standard_d1_transition.gd")
@@ -15502,6 +15532,8 @@ static func _finish_d4_regular_view(head: Dictionary,view: Dictionary,opening: D
 		final_out.missed_seeded=earned.season
 		final_out.missed_semifinals=missed.reports
 		final_out.regular=regular
+		if missed.reports.size()==2 and (head.has("cpu_final_page") or final_out.get("cpu_requested",false)):
+			if not _finish_d4_cpu_final_view(head,view,earned.season,missed.reports,{},regular,final_out): return false
 	if head.has("semifinal_page"):
 		var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
 		var semifinal: Dictionary=api.prepare_d4_seeded_semifinal(earned.season)
@@ -15520,6 +15552,11 @@ static func _finish_d4_semifinal_view(head: Dictionary,view: Dictionary,seeded: 
 	var receipt:=_project_d4_semifinal_settlement(head,seeded,report,sibling,landed)
 	if receipt.is_empty() or not Codec.same(head.semifinal_settlement,receipt): return false
 	_d4_semifinal_paid_view(view,receipt)
+	if standard_d3_qualified_cpu_final_fixture(receipt.final_fixture):
+		if head.has("final_page"): return false
+		if head.has("cpu_final_page") or final_out.get("cpu_requested",false):
+			return _finish_d4_cpu_final_view(head,view,landed.season,[],{"paid":landed,"sibling":sibling},regular,final_out)
+		return true
 	if not head.has("final_page") and not final_out.get("requested",false): return true
 	var reports: Array=[]
 	for day: Array in regular:
@@ -15546,6 +15583,98 @@ static func _finish_d4_semifinal_view(head: Dictionary,view: Dictionary,seeded: 
 			_d4_final_closed_view(view,closed.receipt)
 	final_out.opening=opening
 	return true
+
+const D4_MISSED_CPU_FINAL_PREFIX: String="WIFFALTRO-STANDARD-D4-MISSED-GRAND-III-CPU/1\n"
+const D4_QUALIFIED_CPU_FINAL_PREFIX: String="WIFFALTRO-STANDARD-D4-QUALIFIED-GRAND-III-CPU/1\n"
+
+static func _finish_d4_cpu_final_view(head: Dictionary,view: Dictionary,seeded: SeasonState,semis: Array,qualified: Dictionary,regular: Array,final_out: Dictionary) -> bool:
+	var reports: Array=[]
+	if regular.size()!=10: return false
+	for day: Array in regular:
+		if day.size()!=2: return false
+		reports.append_array(day)
+	var authored: Dictionary=view.get("final_venue",{})
+	if authored.is_empty(): return false
+	var api: Script=load(STANDARD_D1_SETTLEMENT_PATH)
+	var terminal: Dictionary={}
+	var is_qualified: bool=not qualified.is_empty()
+	if is_qualified:
+		terminal=api.prepare_d4_qualified_grand_iii(qualified.paid,reports,qualified.sibling,authored)
+	else:
+		terminal=api.prepare_d4_missed_grand_iii(seeded,head.round_ten_settlement,semis,reports,authored)
+	if terminal.is_empty() or terminal.get("qualified",false)!=is_qualified: return false
+	var job: Dictionary=terminal.job
+	if not standard_d3_qualified_cpu_final_fixture(job.fixture): return false
+	final_out.cpu_terminal=terminal
+	final_out.cpu_qualified=is_qualified
+	if head.has("cpu_final_page"):
+		var page_kind: String=D4_QUALIFIED_CPU_FINAL_PREFIX if is_qualified else D4_MISSED_CPU_FINAL_PREFIX
+		var report:=_read_standard_paged_cpu(page_kind,head.cpu_final_page,job.binding.draft_sha256,job)
+		if report.is_empty(): return false
+		final_out.cpu_report=report
+		view.d4_cpu_final_score=[32,int(report.physical.away_runs),int(report.physical.home_runs)]
+	return true
+
+static func installed_standard_d4_cpu_final_plan(expected: PackedByteArray,worker: bool=false) -> Dictionary:
+	if expected.is_empty() or (not worker and (expected!=_installed_standard_d4_bound or not _matches(expected))): return {}
+	var source:=_installed_standard_d4_source(worker)
+	if source.is_empty() or source.bytes!=expected or _standard_d4_archive(source.value).is_empty(): return {}
+	var head: Dictionary=source.value
+	if int(head.version) not in [35,36] or head.has("cpu_final_page") or head.has("final_page"): return {}
+	var retained: Dictionary={"cpu_requested":true}
+	var view:=_standard_d4_draft_view(head,retained)
+	if view.is_empty() or not retained.has("cpu_terminal"): return {}
+	var next: Dictionary=retained.cpu_terminal.job
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	return {"source":source,"next":next,"request":npc.canonical(next.binding).sha256_text(),"qualified":retained.cpu_qualified}
+
+static func write_installed_standard_d4_cpu_final(expected: PackedByteArray,runner: Node,view: Dictionary) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound or not _matches(expected) \
+			or not is_instance_valid(runner) or runner.get_script()!=load(INSTALLED_PHYSICAL_CHILD) or view.get("bytes")!=expected or view.has("d4_cpu_final_score"): return {}
+	var qualified: bool=view.get("state")=="standard_d4_semifinal_paid"
+	if qualified:
+		if not standard_d3_qualified_cpu_final_fixture(view.get("postseason_final_fixture")): return {}
+	elif view.get("state")!="standard_d4_round_ten_paid" or view.get("d4_missed_semifinal_scores",[]).size()!=2: return {}
+	var certified: Dictionary=runner.consume_standard_opening(expected)
+	if certified.is_empty() or certified.get("lane")!=runner.get_script().STANDARD_D4_CPU_FINAL: return {}
+	var plan: Dictionary=certified.get("prepared",{})
+	var source:=_installed_standard_d4_source()
+	var npc: Script=load(STANDARD_D1_NPC_PATH)
+	if source.is_empty() or source.bytes!=expected or int(source.value.version)!=(36 if qualified else 35) \
+			or _standard_d4_archive(source.value).is_empty() or plan.is_empty() or plan.source.bytes!=expected \
+			or plan.get("qualified")!=qualified or plan.request!=certified.get("request") or not standard_d3_qualified_cpu_final_fixture(plan.next.fixture) \
+			or not npc.valid(certified.get("report"),plan.next): return {}
+	var head: Dictionary=source.value
+	if qualified:
+		if not head.has("semifinal_settlement") or not Codec.same(head.semifinal_settlement.final_fixture,plan.next.fixture): return {}
+	elif head.get("missed_semifinal_pages",[]).size()!=2: return {}
+	var kind: String=D4_QUALIFIED_CPU_FINAL_PREFIX if qualified else D4_MISSED_CPU_FINAL_PREFIX
+	var pin: String=plan.next.binding.draft_sha256
+	var page:=_standard_paged_cpu_page(kind,pin,certified.report)
+	var contract=preload("standard_d1_transition.gd")
+	var ref: Dictionary=contract.retry_page(page)
+	if ref.is_empty(): return {}
+	var stage:=head.duplicate(true)
+	stage.cpu_final_page=ref
+	stage.version=37
+	stage.erase("stamp")
+	stage.stamp=contract._slot_text(stage).sha256_text()
+	var bytes: PackedByteArray=(INSTALLED_STANDARD_D4_DRAFT+contract._slot_text(stage)).to_utf8_buffer()
+	if not Codec.same(_standard_d4_head(bytes),stage) or not _matches(expected): return {}
+	saving=true
+	var report: Dictionary={}
+	if _keep_installed_dugout_d1_page(page):
+		report=_read_standard_paged_cpu(kind,ref,pin,plan.next)
+	var outcome: String="not_renamed"
+	if not report.is_empty() and contract._slot_text(report)==contract._slot_text(certified.report) and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome=="saved":
+		var saved:=view.duplicate(true)
+		saved.d4_cpu_final_score=[32,int(report.physical.away_runs),int(report.physical.home_runs)]
+		return {"outcome":outcome,"view":_bind_standard_d4_draft(bytes,saved)}
+	if outcome=="renamed_unverified": _invalidate()
+	return {"outcome":outcome}
 
 static func _bind_standard_d4_draft(bytes: PackedByteArray,view: Dictionary) -> Dictionary:
 	_installed_standard_d4_bound=bytes.duplicate()

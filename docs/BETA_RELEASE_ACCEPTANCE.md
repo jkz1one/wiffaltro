@@ -1548,3 +1548,21 @@ now says Close Season rather than Settle Title on both outcomes.
 reviewed isolated compact-night enrollment passed 1,251 files. No
 actual installed Standard D4 missed playoff semifinal was played by
 these probes. No new distributable has been delivered.
+
+### Standard D4: native CPU-only Grand III final connection
+
+Both the missed playoff bracket (two exact CPU semifinals) and a
+qualified club eliminated in the managed semifinal now route to the
+actual neutral Grand III CPU final. A distinct fixture-32 native runner
+lane verifies the exact current source and prepared job; qualified and
+missed report pages have separate immutable tags. Paid regular and
+semifinal results persist; the final page is accepted only once, after
+both semifinal paths are complete. The cold view rederives the actual
+job, venue assignment, report and score; final buttons cannot replay
+after the final score. Managed Grand III stays separate.
+
+831 controlled receipt/refusal and 335 detached actual menu checks
+passed; reviewed compact-night source enrollment passed 1,251 pins.
+These checks are not actual installed CPU final gameplay, season
+settlement or cold reopen. CPU-only season close and D4 same-tier
+rollover remain the next separate work. No new distribution.

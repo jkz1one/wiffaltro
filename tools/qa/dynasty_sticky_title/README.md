@@ -88,3 +88,7 @@ No installed D4 postseason execution or paid rollover is claimed.
 
 D4 missed-semifinal journal reference checks: 822 controlled checks
 passed, including wrong lane, duplicate and prior-page reuse refusals.
+
+D4 CPU-only final: 831 checks total; distinct qualified/missed page
+reference shape, rejected partial/mixed/duplicate bracket and actual
+runner fixture-32 admission. No installed physical replay was run.

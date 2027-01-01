@@ -43,3 +43,6 @@ menu sizes, no false promotion, busy/ordinal/changed Credits refusal.
 
 D4 missed-semifinal actual detached menu: 317 checks passed, both
 sizes and both ordered actions; no native installed game was played.
+
+D4 CPU-only Grand III final controls: 335 checks total, both paths
+and both window sizes with no duplicate or false managed action.

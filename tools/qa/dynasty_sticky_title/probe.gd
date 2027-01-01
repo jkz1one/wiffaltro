@@ -247,6 +247,28 @@ func exercise()->void:
 	var qualified_seed:=seed.duplicate(true);qualified_seed.playoff_seeds[0]=0;qualified_seed.semifinals[0].home=0
 	need(not Store.standard_d4_missed_semifinal_refs_valid(qualified_seed,[r1]),"qualified club cannot enter missed lane")
 	need(Store.installed_standard_d4_semifinal_cpu_plan(PackedByteArray()).is_empty(),"unbound D4 worker refused")
+	var r3:Dictionary=contract.retry_page("detached structural probe final".to_utf8_buffer())
+	var missed_final:Dictionary={"round_ten_settlement":seed,"missed_semifinal_pages":[r1,r2],"cpu_final_page":r3}
+	need(Store.standard_d4_cpu_final_ref_valid(missed_final,[r1.source_sha256,r2.source_sha256]),"both missed CPU semifinals precede final reference")
+	var half:=missed_final.duplicate(true);half.missed_semifinal_pages=[r1]
+	need(not Store.standard_d4_cpu_final_ref_valid(half),"incomplete missed bracket refused")
+	var dupe:=missed_final.duplicate(true);dupe.cpu_final_page=r1
+	need(not Store.standard_d4_cpu_final_ref_valid(dupe,[r1.source_sha256,r2.source_sha256]),"duplicate final page refused")
+	var mixed:=missed_final.duplicate(true);mixed.final_page=r3
+	need(not Store.standard_d4_cpu_final_ref_valid(mixed),"managed and CPU finals cannot coexist")
+	var d4_paid:=paid.duplicate(true);d4_paid.kind="standard-d4-qualified-semifinals-paid-v1"
+	for reward_row:Dictionary in d4_paid.rewards.values():
+		reward_row.reward_event.rev=1
+		reward_row.sponsor_close={"id":"sponsor-game-end:%d"%int(reward_row.fixture),"rev":2,"op":"sponsor_game_end","game":reward_row.fixture}
+	var qfinal:Dictionary={"semifinal_settlement":d4_paid,"cpu_final_page":r3}
+	need(Store.standard_d4_cpu_final_ref_valid(qfinal),"qualified loss allows CPU final shape")
+	qfinal.semifinal_settlement.final_fixture.home=0
+	need(not Store.standard_d4_cpu_final_ref_valid(qfinal),"qualified managed final rejected from CPU lane")
+	var runner:Script=load(Store.INSTALLED_PHYSICAL_CHILD)
+	var job:Dictionary={"lane":runner.STANDARD_D4_CPU_FINAL,"fixture":"32","nonce":"a".repeat(64),"revision":"b".repeat(64),"request":"c".repeat(64)}
+	need(runner._valid(job),"actual runner admits D4 Grand III final 32 only")
+	job.fixture="31";need(not runner._valid(job),"wrong fixture refused")
+	need(Store.installed_standard_d4_cpu_final_plan(PackedByteArray()).is_empty(),"unbound CPU final plan refused")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
 	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)
