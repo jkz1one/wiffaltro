@@ -521,6 +521,16 @@ static func prepare_d3_missed_grand_ii(source: SeasonState, receipt: Dictionary,
 		resolver.reports.append({"fixture":id,"report":{"away_runs":int(score.away_runs),"home_runs":int(score.home_runs)}})
 	resolver.cursor=used.size()
 	if resolver.cursor!=22: return {}
+	var pin: String=Contract._slot_text({"lane":"standard-d3-missed-grand-ii-v1","offer":source.career.start_basis,
+		"regular":receipt,"semis":semis,"rewards":projected.rewards,"fixture":season.final_fixture})
+	if pin.is_empty(): return {}
+	var job:=_d3_grand_ii_cpu_job(season,resolver,pin.sha256_text())
+	return {"job":job,"season":season,"semifinal_rewards":projected.rewards} if not job.is_empty() else {}
+
+# Exact same authored neutral venue for the two legal CPU-only outcomes.
+# The caller has already rebuilt its appropriate full physical prefix.
+static func _d3_grand_ii_cpu_job(season: SeasonState,resolver: SeasonPhysicalFixtures,pin: String) -> Dictionary:
+	if season==null or resolver==null or season.career==null or season.career.active_tier()!=3 or pin.is_empty(): return {}
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
 	var context: SeasonState=api._opening_venues(season,3)
 	if context==null: return {}
@@ -543,14 +553,11 @@ static func prepare_d3_missed_grand_ii(source: SeasonState, receipt: Dictionary,
 	context.physical=resolver
 	var fixture:=context.final_fixture
 	if not SeasonFinalVenue.standard_base_final_ready(context,fixture): return {}
-	var pin: String=Contract._slot_text({"lane":"standard-d3-missed-grand-ii-v1","offer":source.career.start_basis,
-		"regular":receipt,"semis":semis,"rewards":projected.rewards,"fixture":fixture})
-	if pin.is_empty(): return {}
-	var job:=Npc._prepare_match(season,context,fixture,pin.sha256_text())
+	var job:=Npc._prepare_match(season,context,fixture,pin)
 	if job.is_empty() or job.state.stadium.get("version")!=StadiumNpcSnapshot.GRAND_II_FINAL_FIXTURE_VERSION \
 			or job.state.stadium.binding.selection!=SeasonFinalVenue.STANDARD_D3_SELECTION \
-			or job.state.stadium.binding.career_run!=int(source.career.start_basis.basis.ordinal): return {}
-	return {"job":job,"season":season,"semifinal_rewards":projected.rewards}
+			or job.state.stadium.binding.career_run!=int(season.career.start_basis.basis.ordinal): return {}
+	return job
 
 # Already-verified reports retain physical identity; the ordinary native venue
 # check consumes only their score headers and still demands the whole prefix.
@@ -629,6 +636,24 @@ static func _project_qualified_cpu_final(paid: Dictionary,regular: Array,sibling
 	var season: SeasonState=paid.season
 	var job:=_prepare_grand_i_job(season,resolver,pin,true)
 	return {"job":job,"season":season,"qualified":true} if not job.is_empty() else {}
+
+# The installed D3 paid semifinal certificate is already rederived.
+# A losing player stays out of the actual neutral Grand II pairing; the
+# original one managed semifinal and 21 CPU witnesses are retained.
+static func prepare_d3_qualified_grand_ii(paid: Dictionary,regular: Array,sibling: Dictionary) -> Dictionary:
+	var resolver:=_qualified_grand_resolver(paid,regular,sibling,false)
+	if resolver==null: return {}
+	var season: SeasonState=paid.season
+	if season.career==null or season.career.active_tier()!=3 or not season.build.d3_sponsors_valid(): return {}
+	var pin: String=Contract._slot_text({"lane":"standard-d3-qualified-grand-ii-v1","offer":season.career.start_basis,
+		"receipt":paid.receipt,"fixture":season.final_fixture})
+	if pin.is_empty(): return {}
+	var job:=_d3_grand_ii_cpu_job(season,resolver,pin.sha256_text())
+	return {"job":job,"season":season,"qualified":true} if not job.is_empty() else {}
+
+static func project_d3_qualified_cpu_close(paid: Dictionary,regular: Array,sibling: Dictionary,report: Dictionary) -> Dictionary:
+	var terminal:=prepare_d3_qualified_grand_ii(paid,regular,sibling)
+	return {} if terminal.is_empty() else _close_cpu_final(terminal,report,3)
 
 # The exact bracket has already been rederived by the installed reader.
 # This is a detached view, grants no write permission, and never reruns a game.
@@ -765,7 +790,7 @@ static func project_d3_missed_career_close(source: SeasonState, regular_receipt:
 static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1) -> Dictionary:
 	var source: SeasonState=terminal.get("season")
 	var qualified: bool=terminal.get("qualified")==true
-	if tier not in [1,3] or (tier==3 and qualified): return {}
+	if tier not in [1,3]: return {}
 	if source==null or source.phase!=SeasonState.Phase.FINAL or source.round_index!=10 or source.results.size()!=32 \
 			or source.career==null or source.career.active_tier()!=tier or source.career.runs.size()!=1 \
 			or source.champion!=-1 or not source.league_rules.is_empty() \
@@ -781,7 +806,7 @@ static func _close_cpu_final(terminal: Dictionary,report: Dictionary,tier: int=1
 	if tier==3:
 		var stadium: Dictionary=job.state.stadium
 		if not source.build.d3_sponsors_valid() or stadium.get("version")!=StadiumNpcSnapshot.GRAND_II_FINAL_FIXTURE_VERSION \
-				or stadium.binding.selection!=SeasonFinalVenue.STANDARD_D3_SELECTION or job.context.physical.cursor!=22: return {}
+				or stadium.binding.selection!=SeasonFinalVenue.STANDARD_D3_SELECTION or job.context.physical.cursor!=(21 if qualified else 22): return {}
 	var result:=_npc_result(report,job)
 	if result.is_empty() or result.get("id")!=32 or result.get("round")!=11 or result.get("neutral")!=true \
 			or result.away_runs==result.home_runs or 0 in [result.away,result.home] \

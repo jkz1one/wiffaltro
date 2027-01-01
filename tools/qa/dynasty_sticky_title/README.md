@@ -72,3 +72,8 @@ champion-only rule. Controlled tests cover exact source tier, prior D3
 title, no D4 title for runner-up, false title or missing reward refusal,
 fabricated origin rejection, and unbound writer refusal. No actual
 Standard D4 game or installed earned Dynasty draft was created by them.
+
+Standard D3 qualified semifinal loss: 788 checks total after adding the
+distinct CPU-only final close shape, exact paid-prefix/winner binding,
+wrong Cash/award/refusal and unbound native/fold checks. No real season
+was created or advanced by this controlled probe.

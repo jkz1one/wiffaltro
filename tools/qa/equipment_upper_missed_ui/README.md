@@ -31,3 +31,8 @@ after both champion and runner-up finishes. The existing champion
 Scramble choice remains; inconsistent title/finish, nonfinal state,
 busy/stale requests and unbound Store writes refuse. These are detached
 presentation tests, not actual installed finals.
+
+Standard D3 qualified semifinal loss: 277 checks total after adding
+its CPU-only Grand II final, close, same-tier retry and managed-final
+alternative at both window sizes. Detached menu and unbound writers
+cannot create or advance an installed save.

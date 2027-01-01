@@ -1465,3 +1465,26 @@ semifinal loss lacks a CPU final action/close, and D4 missed playoffs and
 qualified semifinal loss lack their CPU-only completion actions. Audit
 the same-tier D4 next-season flow separately. Do not infer any of these
 from the final-close work.
+
+### Standard D3: qualified semifinal loss
+
+A Standard D3 club that qualifies but loses the managed semifinal now has
+a CPU-only Grand II final, paid season close and same-tier next-season
+draft. The existing neutral physical runner is reused, not a score
+generator. The close rederives the 32 paid scores, 21 previous CPU
+witnesses, exact player loss and distinct final report; it does not pay a
+player for a final they did not play or award a title. The existing
+missed-playoff lane and managed final remain separate. The version 20/21
+head carries a distinct immutable qualified final reference and close
+certificate; the same-tier archive fold checks the exact prior D2 title,
+credits, ordinal and receipt before creating the zero-Cash draft.
+
+788 controlled title/receipt/refusal and 277 detached menu checks passed
+on the unchanged Forward gameplay catalog. The latter includes the
+CPU-only final, close and retry at both menu sizes, and the managed final
+for a winning semifinal. Isolated source assembly and reviewed opt-in
+night enrollment also passed (1,251 files). This is code-connected and
+controlled-tested, not an installed current-rules qualified-loss season
+or native final, cold reopen or paid retry proof. Remaining distinct
+Standard progression blockers: D4 missed playoffs, D4 qualified loss,
+and same-tier D4 rollover. Preserve the archived old-rules seasons.

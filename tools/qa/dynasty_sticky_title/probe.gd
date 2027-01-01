@@ -162,6 +162,37 @@ func exercise()->void:
 	equipment_checks()
 	dugout_d4_checks()
 	standard_title_checks()
+	var hash:String="a".repeat(64)
+	var close:Dictionary={"version":1,"kind":"standard-d3-qualified-loss-career-close-v1","ordinal":5,"champion":2,
+		"final_score":[32,3,5],"final_sha256":hash,"semifinals_sha256":hash,"run_sha256":hash,"cash":142,
+		"opening_credits":950,"closing_credits":1033,"award":{"version":4,"finish":"semifinal","wins":6,"finish_award":74,"record_bonus":9,"first_bonus":0,"total":83}}
+	need(Store.standard_d3_cpu_close_valid(close) and not Store.standard_d3_missed_close_valid(close),"distinct qualified CPU close certificate")
+	for invalid:Dictionary in [{"champion":0},{"closing_credits":1034},{"final_score":[32,3,3]},{"final_sha256":"invalid"},{"kind":"forged"}]:
+		var edited:=close.duplicate(true);edited.merge(invalid,true)
+		need(not Store.standard_d3_cpu_close_valid(edited),"invalid qualified close refused")
+	for invalid:Dictionary in [{"finish":"champion"},{"finish_award":40},{"record_bonus":10},{"first_bonus":1},{"total":84}]:
+		var edited:=close.duplicate(true);edited.award.merge(invalid,true)
+		need(not Store.standard_d3_cpu_close_valid(edited),"invalid qualified award refused")
+	var reward:Dictionary={}
+	for club:int in [0,1,2,3]:
+		reward[str(club)]={"fixture":30 if club<2 else 31,"win":club in [1,2],"opening_cash":130,"closing_cash":142,"reward_event":{"op":"reward","game":30 if club<2 else 31,"win":club in [1,2]}}
+	var paid:Dictionary={"version":1,"kind":"standard-d3-qualified-semifinals-paid-v1","evidence_sha256":hash,"projection_sha256":hash,"cash":142,"credits":950,
+		"scores":[[30,3,5],[31,3,5]],"rewards":reward,"final_fixture":{"id":32,"round":11,"home":2,"away":1,"neutral":true}}
+	var contract:Script=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+	close.semifinals_sha256=contract._slot_text(paid).sha256_text()
+	var row:Dictionary={"qualified_semifinal_settlement":paid,"qualified_cpu_final_page":{"source_sha256":hash},"qualified_cpu_final_close":close}
+	need(Store._standard_d3_qualified_loss_close_bound(row),"exact close shape linked to paid semifinal and final report")
+	need(Store._standard_d3_retry_close(row)==close,"qualified close feeds retry")
+	for invalid:Dictionary in [{"champion":1},{"cash":143},{"semifinals_sha256":hash},{"final_sha256":"b".repeat(64)}]:
+		var edited:=row.duplicate(true);edited.qualified_cpu_final_close.merge(invalid,true)
+		need(not Store._standard_d3_qualified_loss_close_bound(edited),"changed paid prefix or final refused")
+	var edited:=row.duplicate(true);edited.qualified_semifinal_settlement.final_fixture.home=0
+	need(not Store._standard_d3_qualified_loss_close_bound(edited),"managed final refused")
+	var api:Script=load(Store.STANDARD_D1_SETTLEMENT_PATH)
+	need(api.prepare_d3_qualified_grand_ii({},[],{}).is_empty() and api.project_d3_qualified_cpu_close({},[],{},{}).is_empty(),"no fabricated native final")
+	var common:Script=preload("res://src/gameplay/season/successor_dynasty_owner_v1/common_progress.gd")
+	need(common.fold_installed_standard_d3_qualified_loss({},SeasonState.new(),"test",5).is_empty(),"no fabricated career fold")
+
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
 	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)

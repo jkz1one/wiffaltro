@@ -137,6 +137,30 @@ func exercise()->void:
 		app._busy=true
 		need(not app._standard_d4_dynasty_start_ready(app.saved_bytes),"busy Standard D4 refused")
 		app._busy=false
+	# Standard D3 qualified loss must encounter the CPU-only neutral final,
+	# then the paid season close rather than a managed final or replay.
+	for size:Vector2 in [Vector2(1000,650),Vector2(700,400)]:
+		root.size=size
+		var final:Dictionary={"id":32,"round":11,"home":2,"away":3,"neutral":true}
+		app.installed_dugout_d1_draft={"state":"standard_d3_qualified_semifinals_paid","tier":3,"bytes":app.saved_bytes.duplicate(),"credits":950,"cash":142,"postseason_final_fixture":final}
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,"SIMULATE FINAL")!=null and find_button(menu,"PLAY STANDARD D3 FINAL")==null,"D3 qualified loss CPU-only final")
+		need(app._installed_standard_cpu_lane()=="standard_d3_missed_final","existing native Grand II runner lane")
+		app.installed_dugout_d1_draft.d3_qualified_cpu_final_score=[32,3,5]
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,"CLOSE SEASON")!=null and find_button(menu,"SIMULATE FINAL")==null,"paid semifinal CPU final cannot replay")
+		need(Store.write_installed_standard_d3_missed_final(app.saved_bytes,null,app.installed_dugout_d1_draft).is_empty(),"unbound report refused")
+		need(Store.close_installed_standard_d3_missed(app.saved_bytes,app.installed_dugout_d1_draft,null).is_empty(),"unbound close refused")
+		app.installed_dugout_d1_draft.erase("d3_qualified_cpu_final_score")
+		final.home=0
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,"PLAY STANDARD D3 FINAL")!=null and find_button(menu,"SIMULATE FINAL")==null,"qualified managed Grand II preserved")
+		app.installed_dugout_d1_draft={"state":"standard_d3_qualified_loss_closed","bytes":app.saved_bytes.duplicate(),"credits":1033,"cash":142,
+			"d3_qualified_loss_close":{"ordinal":5,"award":{"total":83},"final_score":[32,3,5]}}
+		menu.render();await get_tree().process_frame
+		need(find_button(menu,"START NEXT STANDARD D3 SEASON")!=null and has_note(menu,"Eliminated in the semifinal."),"qualified loss next season")
+		need(not has_note(menu,"Missed the playoffs."),"qualified loss not misrepresented")
+		need(Store.write_installed_standard_d3_retry(app.saved_bytes,app.installed_dugout_d1_draft,null).is_empty(),"unbound retry refused")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")
