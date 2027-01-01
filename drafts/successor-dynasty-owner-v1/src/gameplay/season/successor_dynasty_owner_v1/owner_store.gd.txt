@@ -6369,13 +6369,24 @@ static func _dugout_d4_retry_next_shape(next: Variant) -> bool:
 const DYNASTY_COMMON_ORIGIN_KIND: String="dynasty-common-origin-v1"
 
 static func _dynasty_common_origin_head(head: Variant) -> bool:
-	if not Codec.keys(head,["kind","version","league","ordinal","pages","bytes"]) \
-			or head.kind!=DYNASTY_COMMON_ORIGIN_KIND or not Codec.whole(head.version,1,1) \
+	if not head is Dictionary or not Codec.whole(head.get("version"),1,2): return false
+	var keys: Array=["kind","version","league","ordinal","pages","bytes"]
+	if head.version==2: keys.append("source_tier")
+	if not Codec.keys(head,keys) or head.kind!=DYNASTY_COMMON_ORIGIN_KIND \
+			or (head.version==2 and not Codec.whole(head.source_tier,0,4)) \
 			or not head.league is String or head.league=="dynasty" \
 			or head.league not in preload("res://src/gameplay/season/league_unlocks.gd").IDS \
 			or not Codec.whole(head.ordinal,4,ClubCareer.MAX_RUNS) \
 			or not Codec.whole(head.bytes,1,MAX_BYTES) or not head.pages is Array or head.pages.size()!=1: return false
 	return BaseArchive._digest(head.pages[0])
+
+
+# An earned entry remains earned. Only the exact history replay or bound
+# native owner can authorize the actual birth; this is a title predicate.
+static func _dynasty_history_title(common: Variant) -> bool:
+	if not common is Dictionary or not common.get("aggregate") is Dictionary \
+			or not common.aggregate.get("titles") is Dictionary: return false
+	return preload("res://src/gameplay/season/league_unlocks.gd").from_titles(common.aggregate.titles).has("dynasty")
 
 static func _dynasty_common_origin_parts(head: Variant,current: Variant) -> Dictionary:
 	if not _dynasty_common_origin_head(head) or not current is Dictionary \
@@ -6385,11 +6396,17 @@ static func _dynasty_common_origin_parts(head: Variant,current: Variant) -> Dict
 			or not current.get("common") is Dictionary: return {}
 	var state: Dictionary=current.ordinary_state
 	var close: Variant=state.get("last_close")
+	var actual_tier: int=3 if head.version==1 else int(head.source_tier)
 	if state.get("status")!="closed" or state.get("proposal")!={} or state.get("ordinal")!=head.ordinal \
-			or not close is Dictionary or close.get("league")!=head.league or close.get("tier")!=3 \
+			or not close is Dictionary or close.get("league")!=head.league or not Codec.whole(close.get("tier"),actual_tier,actual_tier) \
 			or close.get("ordinal")!=head.ordinal or close.get("reason")!="complete" \
-			or not close.get("receipt") is Dictionary or close.receipt.get("finish")!="champion" \
+			or not close.get("receipt") is Dictionary \
 			or not _earned_dynasty_common_cursor(current.common,head.ordinal,0): return {}
+	if head.version==1:
+		if close.receipt.get("finish")!="champion": return {}
+	elif close.receipt.get("finish") not in ["missed","semifinal","runner_up","champion"] or not _dynasty_history_title(current.common): return {}
+	# The linked route uses tier=3 as the required Dynasty entitlement, not
+	# the last ordinary rule set; version 2 binds that actual tier separately.
 	return {"head":head,"current":current,"closed":true,"tier":3,"pin":head.pages[0]}
 
 static func _dynasty_common_origin_replay(source: Dictionary,picks: Array) -> Dictionary:
@@ -22966,7 +22983,11 @@ static func _common_dynasty_checkpoint_pins(source: Dictionary) -> PackedStringA
 	return pins if pins.has(source.head.pages[0]+".json") else PackedStringArray()
 
 static func _common_dynasty_ordinary_checkpoint_shape(ordinary: SeasonState,source: Dictionary) -> bool:
-	return ordinary!=null and ordinary.phase==SeasonState.Phase.COMPLETE and ordinary.champion==0 		and ordinary.results.size()==33 and not _dynasty_common_origin_parts(source.head,source.current).is_empty() 		and Codec.same(Adapter.Ordinary.capture(ordinary),source.current.ordinary)
+	if ordinary==null or ordinary.phase!=SeasonState.Phase.COMPLETE or _dynasty_common_origin_parts(source.head,source.current).is_empty(): return false
+	if source.head.version==1 and (ordinary.champion!=0 or ordinary.results.size()!=33): return false
+	# The v2 image may have another league/finish/game count. Exact native
+	# capture of the authenticated completed origin still has to match.
+	return Codec.same(Adapter.Ordinary.capture(ordinary),source.current.ordinary)
 
 static func _common_dynasty_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
 	if saving or _ticket!=null or not _installed_dugout_d1_lane(): return false
@@ -25224,11 +25245,11 @@ static func installed_common_dynasty_available(owner: RefCounted) -> bool:
 	if not _installed_dugout_d1_lane() or owner==null or owner.active!="ordinary" \
 			or owner.session==null or not installed_owner_shape(owner) or not Owner._missing_dynasty(owner) \
 			or owner.lifecycle_status()!="closed" or owner.lifecycle_reason()!="complete" \
-			or owner.session.phase!=SeasonState.Phase.COMPLETE or owner.session.champion!=0 \
+			or owner.session.phase!=SeasonState.Phase.COMPLETE \
 			or not owner.ordinary_state.get("proposal",{}).is_empty(): return false
 	var close: Dictionary=owner.ordinary_state.last_close
-	return close.get("tier")==3 and close.get("receipt",{}).get("finish")=="champion" \
-		and preload("res://src/gameplay/season/league_unlocks.gd").from_titles(owner.common.aggregate.titles).has("dynasty")
+	return Codec.whole(close.get("tier"),0,4) and close.get("receipt",{}).get("finish") in ["missed","semifinal","runner_up","champion"] \
+		and _dynasty_history_title(owner.common)
 
 static func write_installed_common_dynasty_birth(app: Variant,expected: PackedByteArray) -> Dictionary:
 	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
@@ -25242,8 +25263,14 @@ static func write_installed_common_dynasty_birth(app: Variant,expected: PackedBy
 	var current: Variant=Owner._bytes_value(expected)
 	if not current is Dictionary: return {}
 	var pin: String=BaseArchive._hash(expected)
-	var head: Dictionary={"kind":DYNASTY_COMMON_ORIGIN_KIND,"version":1,"league":owner.ordinary_state.last_close.league,\
+	var close: Dictionary=owner.ordinary_state.last_close
+	var head: Dictionary={"kind":DYNASTY_COMMON_ORIGIN_KIND,"version":1,"league":close.league,\
 		"ordinal":owner.current_ordinal(),"pages":[pin],"bytes":expected.size()}
+	# Preserve the original v1 bytes for a current D3 championship.
+	# A later complete season uses explicit v2 current source-tier identity.
+	if int(close.tier)!=3 or close.receipt.finish!="champion":
+		head.version=2
+		head.source_tier=int(close.tier)
 	var origin:=_dynasty_common_origin_parts(head,current)
 	if origin.is_empty() or not Codec.same(Adapter.Ordinary.capture(owner.session),current.ordinary): return {}
 	origin.pages=[expected]

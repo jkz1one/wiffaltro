@@ -1331,3 +1331,27 @@ reject wrong digest/flag/count (and same-pack identity for compatibility);
 YAML and shell syntax pass. The count, correct distinct pack, native
 signature/launch and readback gates are not relaxed. Both workflows
 must rerun; this correction alone does not qualify reopen or launch.
+
+### Sticky Dynasty eligibility from Common Career
+
+The public league policy already grants Dynasty for an earned D3 title in
+any league. The Common linked-owner route incorrectly also demanded that
+the *last* completed season be a D3 championship. That hid an already
+earned option after a subsequent loss or another difficulty. Entry now
+checks the same verified banked-title policy and the actual completed
+ordinary boundary. The new typed Common origin version 2 binds the exact
+current league/tier and immutable source page, while retaining the D3
+entitlement marker. Original version-1 D3 championship bytes and strict
+reader remain valid. The same full owner restoration, exact archive
+digest, birth derivation, atomic writer and checkpoint binding continue
+to authorize entry; no synthetic title, reward, save or new Dynasty slot
+is granted by the shape predicate.
+
+Pinned isolated Forward probe passed 365 checks across ordinary leagues,
+Base/D3/D4 finish types, prior-title retention, v1 behavior, malformed
+source tier/pin, no-title refusal and rejection of exact fabricated
+source bytes by native replay and installed writer. No actual earned
+v2 birth/reopen has been verified. Equipment-specific compact D3/D4
+entry remains a separate open connection. The opt-in night Store patch
+was rebased with its identical original two line edits and exact
+eight-file overlay/1,251-pin enrollment passed, no default lighting change.
