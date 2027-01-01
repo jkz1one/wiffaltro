@@ -46,3 +46,6 @@ sizes and both ordered actions; no native installed game was played.
 
 D4 CPU-only Grand III final controls: 335 checks total, both paths
 and both window sizes with no duplicate or false managed action.
+
+D4 CPU close: 355 checks total. Actual detached view Close Season
+after either final, busy/duplicate/unbound refusal and correct finish.

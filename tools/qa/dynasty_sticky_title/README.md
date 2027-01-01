@@ -92,3 +92,7 @@ passed, including wrong lane, duplicate and prior-page reuse refusals.
 D4 CPU-only final: 831 checks total; distinct qualified/missed page
 reference shape, rejected partial/mixed/duplicate bracket and actual
 runner fixture-32 admission. No installed physical replay was run.
+
+D4 CPU close: 845 controlled checks total, exact missed/qualified
+receipt, awards, sponsor close, winner, credit/cash and prefix refusal.
+No installed save or physical final was created.

@@ -269,6 +269,44 @@ func exercise()->void:
 	need(runner._valid(job),"actual runner admits D4 Grand III final 32 only")
 	job.fixture="31";need(not runner._valid(job),"wrong fixture refused")
 	need(Store.installed_standard_d4_cpu_final_plan(PackedByteArray()).is_empty(),"unbound CPU final plan refused")
+	# Detached D4 CPU final receipt binds actual final pair, closed sponsor
+	# events, exact semifinal refs and record. This is not a saved season.
+	var payouts:Dictionary={}
+	for club:int in [1,2]:
+		payouts[str(club)]={"opening_cash":142,"cash":154 if club==2 else 160,
+			"reward_event":{"op":"reward","rev":11,"game":32,"win":club==1},
+			"sponsor_close":{"id":"sponsor-game-end:32","rev":12,"op":"sponsor_game_end","game":32}}
+	seed.regular_results=[]
+	for i:int in range(30):
+		seed.regular_results.append([i,0 if i%3==0 else 1,2,5 if i<18 else 2,2 if i<18 else 5])
+	seed.cash=142
+	var cpu_head:Dictionary={"round_ten_settlement":seed,"offer":{"credits":950,"basis":{"ordinal":6}},"missed_semifinal_pages":[r1,r2],"cpu_final_page":r3}
+	var cpu_close:Dictionary={"version":1,"kind":"common-standard-d4-cpu-final-close-v1","tier":4,"ordinal":6,"qualified":false,
+		"final_fixture":{"id":32,"round":11,"home":1,"away":2,"neutral":true},"semifinal_scores":[[30,2,5],[31,2,5]],
+		"final_sha256":r3.source_sha256,"semifinals_sha256":Store._d4_cpu_semifinals_pin(cpu_head,false),"season_sha256":hash,"run_sha256":hash,
+		"awards_sha256":contract._slot_text(payouts).sha256_text(),"champion":1,"final_score":[32,3,5],"cash":142,"opening_credits":950,
+		"closing_credits":1001,"award":{"version":5,"finish":"missed","wins":6,"finish_award":42,"record_bonus":9,"first_bonus":0,"total":51},"payouts":payouts}
+	cpu_head.cpu_final_close=cpu_close
+	need(Store.standard_d4_cpu_final_close_valid(cpu_close) and Store.standard_d4_any_final_close_valid(cpu_close) and Store._d4_cpu_final_close_bound(cpu_head),"exact missed D4 CPU close shape")
+	for bad_fields:Dictionary in [{"cash":143},{"opening_credits":951},{"ordinal":7},{"final_sha256":hash},{"semifinals_sha256":hash},{"champion":0},{"closing_credits":1002},{"qualified":true}]:
+		var changed:=cpu_head.duplicate(true);changed.cpu_final_close.merge(bad_fields,true)
+		need(not Store._d4_cpu_final_close_bound(changed),"changed D4 CPU close refused")
+	var wrong_pair:=cpu_head.duplicate(true);wrong_pair.cpu_final_close.semifinal_scores[0]=[30,5,2]
+	need(not Store._d4_cpu_final_close_bound(wrong_pair),"fake missed semifinal winner refused")
+	var wrong_reward:=cpu_head.duplicate(true);wrong_reward.cpu_final_close.payouts["1"].reward_event.win=false
+	wrong_reward.cpu_final_close.awards_sha256=contract._slot_text(wrong_reward.cpu_final_close.payouts).sha256_text()
+	need(not Store._d4_cpu_final_close_bound(wrong_reward),"false final reward refused")
+	var wrong_sponsor:=cpu_head.duplicate(true);wrong_sponsor.cpu_final_close.payouts["1"].sponsor_close.rev=11
+	wrong_sponsor.cpu_final_close.awards_sha256=contract._slot_text(wrong_sponsor.cpu_final_close.payouts).sha256_text()
+	need(not Store._d4_cpu_final_close_bound(wrong_sponsor),"unclosed final sponsor reward refused")
+	var qpaid:=d4_paid.duplicate(true);qpaid.final_fixture=cpu_close.final_fixture.duplicate(true);qpaid.scores=cpu_close.semifinal_scores
+	var qhead:Dictionary={"round_ten_settlement":seed,"offer":cpu_head.offer,"semifinal_settlement":qpaid,"cpu_final_page":r3}
+	var qclose:=cpu_close.duplicate(true);qclose.qualified=true;qclose.semifinals_sha256=Store._d4_cpu_semifinals_pin(qhead,true)
+	qclose.award.merge({"finish":"semifinal","finish_award":78,"total":87},true);qclose.closing_credits=1037
+	qhead.cpu_final_close=qclose
+	need(Store._d4_cpu_final_close_bound(qhead),"qualified D4 loss close receipt and sponsor cash prefix")
+	qhead.cpu_final_close.cash=143
+	need(not Store._d4_cpu_final_close_bound(qhead),"qualified cash cannot be paid again")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
 	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)

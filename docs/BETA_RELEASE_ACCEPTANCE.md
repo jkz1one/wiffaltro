@@ -1566,3 +1566,24 @@ passed; reviewed compact-night source enrollment passed 1,251 pins.
 These checks are not actual installed CPU final gameplay, season
 settlement or cold reopen. CPU-only season close and D4 same-tier
 rollover remain the next separate work. No new distribution.
+
+### Standard D4: CPU-only season closure
+
+Both missed-playoff and qualified semifinal-loss Grand III results now
+offer Close Season. The existing one-shot native reader independently
+replays the exact saved CPU final, validates its actual final pair,
+previous semifinals, sponsor completion for each opponent finalist,
+and the native season/run/award digests. The player is not awarded
+final-game cash or a championship. The close gates the exact authored
+42 missed / 78 semifinal award plus record bonus, with zero first-title
+bonus, preserving earned Club Credits and Season Cash. A distinct
+version-38 CPU close receipt and cold reconstruction prevent repeated
+settlement; managed final receipt and champion options remain separate.
+
+845 controlled receipt/refusal checks and 355 detached menu checks
+passed; reviewed compact-night assembly/enrollment passed 1,251 pins.
+No actual installed current-rules CPU final, paid close or reopen
+was performed by these probes. Remaining D4 work: fold the exact
+CPU/managed runner-up terminal into the career ledger, offer same-tier
+next season and retain earned Dynasty from D3; then actual native
+qualification. No new distribution.

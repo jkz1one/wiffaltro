@@ -221,10 +221,24 @@ func exercise()->void:
 			view.d4_cpu_final_score=[32,2,5]
 			menu.render();await get_tree().process_frame
 			need(find_button(menu,"SIMULATE FINAL")==null and has_note(menu,"Grand III final: Away 2"),"saved final cannot replay")
+			need(find_button(menu,"CLOSE SEASON")!=null and Store.standard_d4_final_close_ready(view),"D4 CPU season close available after final")
+			need(Store.close_installed_standard_d4_final(app.saved_bytes,view,null).is_empty(),"unbound D4 close refused")
+			app._busy=true
+			menu.render();await get_tree().process_frame
+			need(find_button(menu,"CLOSE SEASON")==null,"busy D4 season close hidden")
+			app._busy=false
 			if qualified:
 				view.erase("d4_cpu_final_score");fixture.home=0
 				menu.render();await get_tree().process_frame
 				need(find_button(menu,"PLAY STANDARD D4 FINAL")!=null and find_button(menu,"SIMULATE FINAL")==null,"managed Grand III remains available")
+	for size:Vector2 in [Vector2(1000,650),Vector2(700,400)]:
+		root.size=size
+		for qualified:bool in [false,true]:
+			app.installed_dugout_d1_draft={"state":"standard_d4_cpu_postseason_closed","bytes":app.saved_bytes.duplicate(),"cash":142,"credits":1037,
+				"d4_cpu_final_close":{"qualified":qualified,"award":{"total":87 if qualified else 51},"final_score":[32,3,5]}}
+			menu.render();await get_tree().process_frame
+			need(has_note(menu,"Eliminated in the semifinal." if qualified else "Missed the playoffs."),"D4 correct final finish label")
+			need(find_button(menu,"CLOSE SEASON")==null and find_button(menu,"SIMULATE FINAL")==null,"D4 CPU close cannot repeat")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")
