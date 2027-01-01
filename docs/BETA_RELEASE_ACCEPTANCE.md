@@ -1215,3 +1215,29 @@ The stock native package workflow is now triggered for this distinct
 integrated change. Actual earned D3/D4 missed-bracket replay, close/reopen,
 and retry are still unverified; historical qualified semifinal losses are
 not substitutes.
+
+## January 1 private playtest handoff
+
+The owner explicitly approved the previously offered stock UI candidate.
+The native one-time transfer run 53197891129 / job 164738036799 built exact
+recovery source `d27cbb0f49b147d43edfd86ad2d2597f5b03c08a`, not the later
+Equipment D3/D4 candidate. Full pack, native bridge, extracted app signature
+and actual LaunchServices boot passed, including higher Doubleheader feature.
+The exact 65,451,631-byte private QA ZIP (eight allowlisted application files,
+no saves or cache) has SHA-256
+`ce74959e7a4894ab0ec7a41de9f8fe90af636a72aa85d33486edaae5488d609d`.
+Only encrypted ciphertext was temporarily retained on GitHub. Independent
+wrapper and ZIP hashes, file inventory, CRC, modes and exact executable,
+pack and bridge bytes passed; the private owner-only Drive copy matched.
+The transfer was delivered and the one-time workflow retired. No prior
+download or original player save was changed.
+
+Separately the later integrated Equipment D3/D4 source `0fd75df` passed
+native Intel Mac full-pack and extracted LaunchServices verification in run
+52973263099 / job 164014199141, including higher Doubleheader feature.
+The QA ZIP was 65,454,051 bytes, SHA-256
+`16301aa536e36c781386cbd56cf10b3f8fe523d3b2280f08ed64f6e391e67628`,
+PCK `82c711e2c30694f1ca9cd2d4e634a365b062a928fe86ace54dba2ab574a84b01`.
+No app artifact was retained or transferred for that run. The earlier
+81 controlled D3/D4 menu checks are not actual earned missed-bracket play,
+close, cold reopen or retry; those gates remain explicit.
