@@ -6531,8 +6531,9 @@ const DYNASTY_STANDARD_ORIGIN_KIND: String="dynasty-standard-origin-v1"
 static func _dynasty_standard_origin_head(head: Variant) -> bool:
 	return Codec.keys(head,["kind","version","league","source_tier","ordinal","pages","bytes"]) \
 		and head.kind==DYNASTY_STANDARD_ORIGIN_KIND and Codec.whole(head.version,1,1) \
-		and head.league=="standard" and Codec.whole(head.source_tier,3,3) \
-		and Codec.whole(head.ordinal,4,ClubCareer.MAX_RUNS) and Codec.whole(head.bytes,1,INSTALLED_STANDARD_D3_REGULAR_LIMIT) \
+		and head.league=="standard" and Codec.whole(head.source_tier,3,4) \
+		and Codec.whole(head.ordinal,5 if head.source_tier==4 else 4,ClubCareer.MAX_RUNS) \
+		and Codec.whole(head.bytes,1,65536 if head.source_tier==4 else INSTALLED_STANDARD_D3_REGULAR_LIMIT) \
 		and head.pages is Array and head.pages.size()==1 and BaseArchive._digest(head.pages[0])
 
 static func _dynasty_standard_origin_parts(head: Variant,current: Variant) -> Dictionary:
@@ -6555,16 +6556,21 @@ static func _dynasty_standard_origin_parts(head: Variant,current: Variant) -> Di
 	if not aggregate is Dictionary or not aggregate.get("titles") is Dictionary or aggregate.titles.get("3")!=true \
 			or not row is Dictionary or row.get("id")!=current.ordinary_state.last_close.id or row.get("side")!="ordinary" \
 			or row.get("ordinal")!=head.ordinal or row.get("sequence")!=head.ordinal \
-			or not row.get("receipt") is Dictionary or row.receipt.get("finish")!="champion": return {}
+			or not row.get("receipt") is Dictionary: return {}
+	var finish: String=row.receipt.get("finish","")
+	if head.source_tier==3:
+		if finish!="champion": return {}
+	elif finish not in ["champion","runner_up"] or (aggregate.titles.get("4")==true)!=(finish=="champion"): return {}
 	return {"head":head,"current":current,"closed":true,"tier":3,"pin":head.pages[0]}
 
 # Standard's installed paid dialect must never pass the ordinary live
 # codec's distinct pricing scope. A parked proof is read-only; the original
 # Standard journal is independently rederived by its strict reader.
 static func _dynasty_standard_parked_image(ordinary: SeasonState,tier: int) -> Dictionary:
-	if ordinary==null or ordinary.career==null or ordinary.career.active_tier()!=tier or tier!=3 \
+	if ordinary==null or ordinary.career==null or ordinary.career.active_tier()!=tier or tier not in [3,4] \
 			or not ordinary.league_rules.is_empty() or ordinary.phase!=SeasonState.Phase.COMPLETE \
-			or ordinary.champion!=0 or ordinary.results.size()!=33 or ordinary.picks.size()!=4 \
+			or not Codec.whole(ordinary.champion,0,5) or (tier==3 and ordinary.champion!=0) \
+			or ordinary.results.size()!=33 or ordinary.picks.size()!=4 \
 			or ordinary.physical==null or not ordinary.physical.pending.is_empty() or not ordinary.physical.needed.is_empty() or ordinary.physical.projecting \
 			or ordinary.physical.cursor!=21 or ordinary.physical.reports.size()!=21 \
 			or ordinary.build==null or not ordinary.build.d1_pricing_valid() or ordinary.opponents==null: return {}
@@ -6589,15 +6595,15 @@ static func _dynasty_origin_ordinary_matches(ordinary: SeasonState,source: Dicti
 
 # Only called with the exact terminal proof returned by Standard's
 # existing chronological archive/paid-postseason verifier.
-static func _dynasty_standard_d3_birth_from_proof(raw: PackedByteArray,proof: Dictionary,picks: Array) -> Dictionary:
+static func _dynasty_standard_birth_from_proof(raw: PackedByteArray,proof: Dictionary,picks: Array,tier: int) -> Dictionary:
 	if proof.is_empty() or picks.size()>4: return {}
 	var ordinary: SeasonState=proof.season
 	var start: Dictionary=proof.start
 	var count: int=int(start.ordinal)
 	var aggregate: Dictionary=proof.aggregate
-	if count<4 or count>ClubCareer.MAX_RUNS or proof.sequence!=count or aggregate.closed!=count \
+	if tier not in [3,4] or count<(5 if tier==4 else 4) or count>ClubCareer.MAX_RUNS or proof.sequence!=count or aggregate.closed!=count \
 			or aggregate.titles.get("3")!=true: return {}
-	var image:=_dynasty_standard_parked_image(ordinary,3)
+	var image:=_dynasty_standard_parked_image(ordinary,tier)
 	if image.is_empty(): return {}
 	var id: String=proof.close_id
 	var seed_value: int=("dynasty:first:"+id).hash() & 0x7fffffff
@@ -6621,11 +6627,12 @@ static func _dynasty_standard_origin_replay(source: Dictionary,picks: Array) -> 
 			or not source.get("pages") is Array or source.pages.size()!=1 or not source.pages[0] is PackedByteArray: return {}
 	var raw: PackedByteArray=source.pages[0]
 	if raw.size()!=int(source.head.bytes) or BaseArchive._hash(raw)!=source.head.pages[0]: return {}
-	var head:=_standard_d3_head(raw)
+	var tier: int=int(source.head.source_tier)
+	var head:=_standard_d4_head(raw) if tier==4 else _standard_d3_head(raw)
 	if head.is_empty(): return {}
-	var proof:=_verified_standard_d3_terminal(head)
+	var proof:=_verified_standard_d4_terminal(head) if tier==4 else _verified_standard_d3_terminal(head)
 	if proof.is_empty(): return {}
-	var birth:=_dynasty_standard_d3_birth_from_proof(raw,proof,picks)
+	var birth:=_dynasty_standard_birth_from_proof(raw,proof,picks,tier)
 	return birth if not birth.is_empty() and Codec.same(birth.origin,source.current) else {}
 
 static func _dynasty_typed_origin_head(head: Variant) -> bool:
@@ -20456,22 +20463,54 @@ static func _project_standard_d4_scramble_followon(head: Dictionary, origin_out:
 	if _standard_d4_draft_view(head,final_out).is_empty() or not final_out.has("closed"): return {}
 	return _standard_d4_scramble_from_verified(head,admission,final_out.closed,origin_out)
 
-# Both callers verified the full prior admission and the exact D4 close.
-static func _standard_d4_scramble_from_verified(head: Dictionary,admission: Dictionary,closed: Dictionary,origin_out: Dictionary) -> Dictionary:
+# Both the Standard D4 Scramble and Dynasty handoffs use the original
+# exact paid final and strict D3 admission. Only a D4 win earns title 4.
+static func _standard_d4_terminal_from_verified(head: Dictionary,admission: Dictionary,closed: Dictionary) -> Dictionary:
+	if not _d4_final_close_bound(head): return {}
 	var start: Dictionary=head.offer.basis
 	var ordinal: int=int(start.ordinal)
-	if ordinal>=ClubCareer.MAX_RUNS: return {}
+	if ordinal>ClubCareer.MAX_RUNS: return {}
 	var sequence: int=int(start.common_sequence)+1
 	var close_id: String="%s:%d:close"%[start.lineage,ordinal]
 	var progress:=preload("common_progress.gd")
-	var folded:=progress.fold_installed_standard_d4_champion(admission.aggregate,closed.season,close_id,sequence)
+	var folded:=progress.fold_installed_standard_d4_final(admission.aggregate,closed.season,close_id,sequence)
 	var contract=preload("standard_d1_transition.gd")
 	if folded.is_empty() or not Codec.same(folded.receipt,head.final_close.award) \
 			or contract._slot_text(folded.proof).sha256_text()!=head.final_close.season_sha256: return {}
 	var aggregate: Dictionary=folded.aggregate
 	var titles: Dictionary=admission.aggregate.titles.duplicate()
-	titles["4"]=true
+	if head.final_close.title: titles["4"]=true
 	if not Codec.same(aggregate.titles,titles) or aggregate.closed!=sequence or aggregate.currency!=head.final_close.closing_credits: return {}
+	return {"season":closed.season,"receipt":head.final_close,"start":start,"sequence":sequence,"close_id":close_id,"aggregate":aggregate}
+
+static func _standard_d4_dynasty_receipt_eligible(receipt: Variant) -> bool:
+	if not receipt is Dictionary or not receipt.get("title") is bool or not receipt.get("award") is Dictionary: return false
+	var finish: String=receipt.award.get("finish","")
+	return finish in ["champion","runner_up"] and receipt.title==(finish=="champion")
+
+static func _verified_standard_d4_terminal(head: Dictionary) -> Dictionary:
+	if not Codec.whole(head.get("version"),38,38) or not _d4_final_close_bound(head): return {}
+	var predecessor:=_standard_d4_archive(head)
+	if predecessor.is_empty(): return {}
+	var admission:=_verified_standard_d4_admission(predecessor)
+	if admission.is_empty() or not Codec.same(admission.offer,head.offer): return {}
+	var final_out: Dictionary={}
+	if _standard_d4_draft_view(head,final_out).is_empty() or not final_out.has("closed"): return {}
+	return _standard_d4_terminal_from_verified(head,admission,final_out.closed)
+
+# Scramble retains its original first-D4-championship rule and offer bytes.
+static func _standard_d4_scramble_from_verified(head: Dictionary,admission: Dictionary,closed: Dictionary,origin_out: Dictionary) -> Dictionary:
+	if not head.get("final_close",{}).get("title",false): return {}
+	var terminal:=_standard_d4_terminal_from_verified(head,admission,closed)
+	if terminal.is_empty(): return {}
+	var start: Dictionary=terminal.start
+	var ordinal: int=int(start.ordinal)
+	if ordinal>=ClubCareer.MAX_RUNS: return {}
+	var sequence: int=int(terminal.sequence)
+	var close_id: String=terminal.close_id
+	var aggregate: Dictionary=terminal.aggregate
+	var titles: Dictionary=aggregate.titles.duplicate()
+	var contract=preload("standard_d1_transition.gd")
 	var policy:=preload("res://src/gameplay/season/league_unlocks.gd")
 	if "scramble" not in policy.from_titles(aggregate.titles): return {}
 	var life:=preload("lifecycle.gd")
@@ -25587,22 +25626,30 @@ static func write_installed_dugout_d4_dynasty_birth(app: Variant,expected: Packe
 # Standard uses its own already-admitted exact terminal head. No ordinary
 # live codec exception or caller-supplied score/award grants entry.
 static func write_installed_standard_d3_dynasty_birth(app: Variant,expected: PackedByteArray) -> Dictionary:
-	if not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or not app._busy \
-			or app.saved_bytes!=expected or expected!=_installed_standard_d3_bound or not _matches(expected) \
+	return _write_installed_standard_dynasty_birth(app,expected,3)
+
+static func write_installed_standard_d4_dynasty_birth(app: Variant,expected: PackedByteArray) -> Dictionary:
+	return _write_installed_standard_dynasty_birth(app,expected,4)
+
+static func _write_installed_standard_dynasty_birth(app: Variant,expected: PackedByteArray,tier: int) -> Dictionary:
+	if tier not in [3,4] or not _installed_dugout_d1_entry_app(app) or app.season!=null or _ticket!=null or not app._busy \
+			or app.saved_bytes!=expected or expected!=(_installed_standard_d4_bound if tier==4 else _installed_standard_d3_bound) or not _matches(expected) \
 			or not app._lifecycle_action.is_empty() or not app._exit_mode.is_empty() or app.menu==null \
 			or not app.menu.visible or app.menu.page!="home": return {}
 	var view: Dictionary=app.installed_dugout_d1_draft
-	if view.get("state")!="standard_d3_postseason_closed" or not view.get("d3_final_close",{}).get("title",false): return {}
-	var source:=_installed_standard_d3_source()
+	if tier==4:
+		if view.get("state")!="standard_d4_postseason_closed" or not _standard_d4_dynasty_receipt_eligible(view.get("d4_final_close")): return {}
+	elif view.get("state")!="standard_d3_postseason_closed" or not view.get("d3_final_close",{}).get("title",false): return {}
+	var source:=_installed_standard_d4_source() if tier==4 else _installed_standard_d3_source()
 	if source.is_empty() or source.bytes!=expected: return {}
-	var terminal:=_verified_standard_d3_terminal(source.value)
+	var terminal:=_verified_standard_d4_terminal(source.value) if tier==4 else _verified_standard_d3_terminal(source.value)
 	if terminal.is_empty(): return {}
-	var birth:=_dynasty_standard_d3_birth_from_proof(expected,terminal,[])
+	var birth:=_dynasty_standard_birth_from_proof(expected,terminal,[],tier)
 	if birth.is_empty(): return {}
 	var pin:=BaseArchive._hash(expected)
-	var head: Dictionary={"kind":DYNASTY_STANDARD_ORIGIN_KIND,"version":1,"league":"standard","source_tier":3,
+	var head: Dictionary={"kind":DYNASTY_STANDARD_ORIGIN_KIND,"version":1,"league":"standard","source_tier":tier,
 		"ordinal":terminal.start.ordinal,"pages":[pin],"bytes":expected.size()}
-	var again:=_installed_standard_d3_source()
+	var again:=_installed_standard_d4_source() if tier==4 else _installed_standard_d3_source()
 	if again.is_empty() or again.bytes!=expected or not Codec.same(again.value,source.value) or not _matches(expected): return {}
 	return _write_typed_dynasty_birth(head,birth.origin,birth,expected)
 

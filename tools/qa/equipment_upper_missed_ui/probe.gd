@@ -120,6 +120,23 @@ func exercise()->void:
 		app._busy=true
 		need(not app._standard_d3_dynasty_start_ready(app.saved_bytes),"busy Standard refuses")
 		app._busy=false
+	for finish:String in ["champion","runner_up","semifinal","missed"]:
+		var title:bool=finish=="champion"
+		var supported:bool=finish in ["champion","runner_up"]
+		app.installed_dugout_d1_draft={"state":"standard_d4_postseason_closed","tier":4,"bytes":app.saved_bytes.duplicate(),"credits":1400,"cash":142,
+			"d4_final_close":{"title":title,"final_score":[32,2,5],"award":{"total":88,"finish":finish}},"d4_scramble_ready":title}
+		menu.render();await get_tree().process_frame
+		need((find_button(menu,"START DYNASTY DRAFT…")!=null)==supported,"Standard D4 final close Dynasty action")
+		need(app._standard_d4_dynasty_start_ready(app.saved_bytes)==supported,"exact Standard D4 App guard")
+		need(not app._standard_d4_dynasty_start_ready(PackedByteArray([0])),"Standard D4 stale request refused")
+		need((find_button(menu,"START SCRAMBLE DRAFT")!=null)==title,"existing Standard D4 Scramble option preserved")
+		need(Store.write_installed_standard_d4_dynasty_birth(app,app.saved_bytes).is_empty(),"unbound Standard D4 cannot write")
+		app.installed_dugout_d1_draft.d4_final_close.title=not title
+		need(not app._standard_d4_dynasty_start_ready(app.saved_bytes),"contradictory D4 award refused")
+		app.installed_dugout_d1_draft.d4_final_close.title=title
+		app._busy=true
+		need(not app._standard_d4_dynasty_start_ready(app.saved_bytes),"busy Standard D4 refused")
+		app._busy=false
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")

@@ -12,7 +12,7 @@ save. This is a presentation test, not earned playoff or physical mouse proof.
 
 The same detached actual menu also checks both D3/D4 Equipment closed views across
 all four finishes, with and without an earned D3 title, the exact-byte
-request guard, retry availability and unbound writer refusal. All 231
+request guard, retry availability and unbound writer refusal. All 259
 controlled checks passed; no earned title or installed birth was created.
 
 The two supported compact Dugout D4 closed menus (first qualified loss
@@ -25,3 +25,9 @@ The actual Standard D3 closed title menu now exposes the guarded Dynasty
 entry alongside its original D4 preview/start choices. Runner-up view,
 stale or busy requests, and unbound Store writes are refused. This is a
 detached control test, not installed earned progression.
+
+The Standard D4 final-close menu has the normal guarded Dynasty option
+after both champion and runner-up finishes. The existing champion
+Scramble choice remains; inconsistent title/finish, nonfinal state,
+busy/stale requests and unbound Store writes refuse. These are detached
+presentation tests, not actual installed finals.

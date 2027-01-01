@@ -4,9 +4,9 @@ Copy probe.gd and probe.tscn into res://dynasty_sticky_title/ in an isolated
 Forward assembly. Use pinned Godot 4.6.3, fresh HOME/XDG, and both
 WIFFALTRO_ISOLATED_TEST=1 and WIFFALTRO_DYNASTY_ENGINEERING=1.
 
-677 controlled checks cover the historical D3 title in ordinary leagues,
+768 controlled checks cover the historical D3 title in ordinary leagues,
 current Base/D3/D4 and completed finish types, Common and Equipment
-typed v2 origins, the distinct completed Dugout D4/retry and Standard D3 title origins and the full installed linked v7 carrier, exact tier and
+typed v2 origins, the distinct completed Dugout D4/retry and Standard D3 title/D4 final-close origins and the full installed linked v7 carrier, exact tier and
 page shape, prior-title retention, invalid/missing title and pin refusal,
 and the original v1 current-D3-champion shape. Structurally plausible
 fabricated metadata is rejected by full native replay or the unbound
@@ -62,3 +62,13 @@ Standard head, missing historical title, wrong source tier, and unbound
 writer. The D4 admission reuses the same verified D3 terminal proof with
 its unchanged offer fields. No actual current-rules Standard D3 birth was
 created by the probe.
+
+The compact Standard D4 final-close origin now admits a verified champion
+or runner-up, only after the existing strict D3 admission and actual D4
+paid final have rederived the exact banked close. The paid losing final
+wallet marker must be present and false (a missing reward is not a
+loss). The Standard D4 championship/Scramble wrapper preserves its old
+champion-only rule. Controlled tests cover exact source tier, prior D3
+title, no D4 title for runner-up, false title or missing reward refusal,
+fabricated origin rejection, and unbound writer refusal. No actual
+Standard D4 game or installed earned Dynasty draft was created by them.

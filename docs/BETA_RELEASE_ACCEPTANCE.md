@@ -1439,3 +1439,29 @@ verification as current-rules proof. The separate old CP759 Standard D4
 championship archive also exists but compatibility and current entry are
 not qualified. The Standard D4 final-close entry is the next separate
 candidate; do not repeat full seasons just to generate titles.
+
+### Standard D4 final close: retain the earlier D3 title
+
+The compact Standard D4 final-close menu now offers Dynasty after its
+actual champion or runner-up finish, with the existing champion Scramble
+choice intact. The new D4 typed source uses the same narrow parked
+Standard representation as D3; strict original D3 admission, D4 ordered
+witnesses, both paid semifinals, actual final and exact banked close are
+rederived from the original immutable source. The shared final fold
+retains the D4 championship wrapper and exact award/score receipt
+comparison; a paid runner-up must have the actual false final-reward
+entry, cannot receive a D4 title, and retains the banked D3 championship.
+No live ordinary codec scope was broadened.
+
+768 controlled title/format/refusal checks and 259 detached actual menu
+checks passed on the pinned Forward catalog. No installed current-rules
+Standard D4 title or earned birth was created by these probes. Historical
+generated CP759 Standard D4 Grand III champion, ordinal 6, 201 old Cash,
+1,206 Credits, two slots and 87 archive pages, has the same recorded old
+b8586bb7 catalog as CP720; preserve this history, do not relabel it as a
+current-rules fixture. The runner-up path is code-connected, not natively
+qualified. Distinct remaining Standard progression gaps: D3 qualified
+semifinal loss lacks a CPU final action/close, and D4 missed playoffs and
+qualified semifinal loss lack their CPU-only completion actions. Audit
+the same-tier D4 next-season flow separately. Do not infer any of these
+from the final-close work.
