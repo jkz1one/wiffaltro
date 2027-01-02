@@ -1300,6 +1300,36 @@ func _academy_d1_home(draft: Dictionary) -> void:
 	elif draft.get("playoffs",{}).get("qualified",true)==false:
 		_note("Club did not qualify for the playoffs.")
 
+# Read-only league desk; saved-but-unpaid scores are explicitly separate
+# from the last paid standings and never imply new currency or unlocks.
+func _regular_league_board(board:Dictionary) -> void:
+	if board.is_empty(): return
+	var card:=SeasonPlayerCard.panel(_body,false)
+	card.get_parent().name="LeagueScoreboard"
+	_league_card_label(card,"AROUND THE LEAGUE",20,ClubhouseTheme.GOLD)
+	var games:Array=board.round_scores if not board.round_scores.is_empty() else board.paid_scores
+	_league_card_label(card,"SAVED RESULTS · AWAITING ROUND PAYMENT" if not board.round_scores.is_empty() else "LAST ROUND RESULTS",14,ClubhouseTheme.MUTED)
+	for game:Dictionary in games:
+		_league_card_label(card,"%s  %d–%d  %s"%[SeasonState.TEAM_NAMES[game.away],game.away_runs,game.home_runs,SeasonState.TEAM_NAMES[game.home]],18,ClubhouseTheme.PAPER)
+	_league_card_label(card,"STANDINGS · 1 ROUND COMPLETE" if int(board.settled)==1 else "STANDINGS · %d ROUNDS COMPLETE"%int(board.settled),14,ClubhouseTheme.MUTED)
+	var grid:=GridContainer.new()
+	grid.columns=5
+	grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
+	card.add_child(grid)
+	for heading:String in ["#","CLUB","W","L","RUNS"]: _label(grid,heading,14)
+	var rank:int=1
+	for row:Dictionary in board.standing_rows:
+		for label:String in [str(rank),SeasonState.TEAM_NAMES[row.team],str(row.wins),str(row.losses),"%d:%d"%[row.rf,row.ra]]:
+			var text:=_label(grid,label,16)
+			if row.team==0: text.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
+		rank+=1
+	var earlier:Array=board.season_scores if not board.round_scores.is_empty() else board.season_scores.slice(0,maxi(0,board.season_scores.size()-3))
+	if not earlier.is_empty():
+		_league_card_label(card,"EARLIER PAID RESULTS",14,ClubhouseTheme.MUTED)
+		for game:Dictionary in earlier:
+			_league_card_label(card,"%s  %d–%d  %s"%[SeasonState.TEAM_NAMES[game.away],game.away_runs,game.home_runs,SeasonState.TEAM_NAMES[game.home]],16,ClubhouseTheme.PAPER)
+
+
 func _installed_dugout_d1() -> void:
 	var draft: Dictionary=app.installed_dugout_d1_draft
 	var lane: String=draft.get("state","")
@@ -2459,6 +2489,7 @@ func _installed_dugout_d1() -> void:
 			_bound_button(_body,"PLAY NEXT CPU GAME",Callable(app,"play_installed_dugout_d1_cpu").bind(draft.bytes.duplicate()))
 		elif not app._busy:
 			_bound_button(_body,"SETTLE ROUND",Callable(app,"settle_installed_dugout_d1").bind(draft.bytes.duplicate()))
+		_regular_league_board(draft.get("league_board",{}))
 		return
 	if lane=="doubleheader_d2_semifinal_held":
 		_label(_body,("DOUBLEHEADER D%d"%int(draft.get("tier",2)))+" · SEMIFINAL SAVED",24)
@@ -2542,7 +2573,8 @@ func _installed_dugout_d1() -> void:
 	if lane=="doubleheader_d2_paid":
 		_label(_body,("DOUBLEHEADER D%d"%int(draft.get("tier",2)))+" · ROUND %d PAID"%int(draft.settled_rounds),24)
 		_note("%d Season Cash · %d Club Credits"%[draft.cash,draft.credits])
-		for row: Array in draft.scores: _note("Game %d · Away %d · Home %d"%[int(row[0])+1,int(row[1]),int(row[2])])
+		if draft.get("league_board",{}).is_empty():
+			for row: Array in draft.scores: _note("Game %d · Away %d · Home %d"%[int(row[0])+1,int(row[1]),int(row[2])])
 		if draft.get("can_play",false) and not app._busy:
 			_bound_button(_body,"PLAY NEXT ROUND",Callable(app,"play_installed_dugout_d1").bind(draft.bytes.duplicate()))
 		elif draft.get("managed_semifinal_ready",false) and not app._busy:
@@ -2553,6 +2585,7 @@ func _installed_dugout_d1() -> void:
 				_bound_button(_body,"CANCEL CPU GAME",Callable(app,"cancel_installed_dugout_d1_cpu"))
 			elif not app._busy:
 				_bound_button(_body,"PLAY FIRST CPU SEMIFINAL",Callable(app,"play_installed_dugout_d1_cpu").bind(draft.bytes.duplicate()))
+		_regular_league_board(draft.get("league_board",{}))
 		return
 	if draft.get("doubleheader_d1_retry_available",false) and not app._busy and not app.installed_dugout_d1_reading():
 		_bound_button(_body,"PLAY ANOTHER DOUBLEHEADER D1 SEASON",Callable(app,"start_installed_doubleheader_forward").bind(draft.bytes.duplicate(),1))

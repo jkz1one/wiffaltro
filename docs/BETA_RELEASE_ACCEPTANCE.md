@@ -1886,3 +1886,16 @@ process or mismatch still goes through original strict replay. No new
 managed game, installed title, save write or actual player-facing D2–D4
 click time was claimed. Current-source 3135 native mount, assembly 6274 and
 compact-night 1251 profile checks passed. Existing playoff routes unchanged.
+
+### Compact Doubleheader live league desk
+The D2–D4 regular screen shows a League Scoreboard with the named current
+saved managed and computer scores, last completed round, and standings
+from paid games only. All earlier paid scores remain visible and the
+next-game/Finish Round action precedes the board. Native detached exact
+D2 evidence verified named scores 3–4, 3–7, 2–3 (all six clubs), zero
+standings change before payment, both verified paid transport shapes,
+original native standings order/runs and wrong fixture/incomplete-prefix
+refusal; no title, save, wallet or actual match replay. Menu source
+presentation separately checked saved-but-unpaid and paid states.
+No gameplay or save-format changes. Genuine installed and Mac visual
+qualification remain distinct.

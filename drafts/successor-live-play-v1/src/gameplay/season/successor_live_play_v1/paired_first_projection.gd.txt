@@ -204,6 +204,71 @@ static func project_retained_d2_regular(pristine: SeasonState,prior: Dictionary,
 	return {} if opening.is_empty() else _project_earned_d2_regular(opening.session,opening,held)
 
 
+# Read-only score presentation from the already admitted regular journal.
+# No live SeasonState or its reward ledger is modified. Unpaid results
+# stay in a separate list and never enter the paid standings.
+static func regular_league_board(draft: SeasonState,paid: Array,held: Dictionary,settled: int,receipt: Dictionary={}) -> Dictionary:
+	if draft==null or draft.teams.size()!=6 or settled<0 or settled>10: return {}
+	var scores: Array=[]
+	if not receipt.is_empty():
+		scores=receipt.get("scores",[])
+	elif paid.size()==settled:
+		for date:int in range(settled):
+			var block:=_regular_board_round(paid[date],date)
+			if block.size()!=3: return {}
+			scores.append_array(block)
+	else: return {}
+	if scores.size()!=3*settled: return {}
+	var results:Array[Dictionary]=[]
+	for i:int in range(scores.size()):
+		var game:=_regular_board_row(scores[i],i)
+		if game.is_empty(): return {}
+		results.append(game)
+	var standings:Array[Dictionary]=[]
+	for club:int in range(6): standings.append({"team":club,"wins":0,"losses":0,"rf":0,"ra":0})
+	for game:Dictionary in results:
+		var away:Dictionary=standings[game.away]
+		var home:Dictionary=standings[game.home]
+		away.rf+=game.away_runs
+		away.ra+=game.home_runs
+		home.rf+=game.home_runs
+		home.ra+=game.away_runs
+		var winner:int=SeasonState._winner(game)
+		standings[winner].wins+=1
+		standings[game.home if winner==game.away else game.away].losses+=1
+	standings.sort_custom(draft._rank_before)
+	var pending:Array[Dictionary]=[]
+	if not held.is_empty():
+		var block:=_regular_board_round(held,settled)
+		if block.is_empty(): return {}
+		for i:int in range(block.size()):
+			var game:=_regular_board_row(block[i],settled*3+i)
+			if game.is_empty(): return {}
+			pending.append(game)
+	return {"standing_rows":standings,"round_scores":pending,"paid_scores":results.slice(maxi(0,results.size()-3)),"season_scores":results,"settled":settled}
+
+
+static func _regular_board_round(held: Variant,date:int) -> Array:
+	if date<0 or date>=10 or not bound_shape(held) or int(held.human[0])!=date*3: return []
+	var scores:Array=[held.human.slice(0,3)]
+	for row:Dictionary in held.reports:
+		var body:Dictionary=load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd").body(row.report)
+		if body.is_empty(): return []
+		scores.append([row.fixture,body.get("away_runs"),body.get("home_runs")])
+	return scores
+
+
+static func _regular_board_row(score:Variant,id:int) -> Dictionary:
+	if not score is Array or score.size()!=3 or not Live.whole(score[0],id,id) \
+			or not Live.whole(score[1],0,100000) or not Live.whole(score[2],0,100000) or int(score[1])==int(score[2]): return {}
+	var phase:=_round_fixtures(id/3)
+	if phase.is_empty(): return {}
+	for fixture:Dictionary in [phase.human]+phase.npc:
+		if fixture.id==id:
+			return {"id":id,"away":int(fixture.away),"home":int(fixture.home),"away_runs":int(score[1]),"home_runs":int(score[2])}
+	return {}
+
+
 # Entry for the exact regular replay, with no save or result authority.
 static func earned_d2_postseason_opening(source: SeasonState,paid: Array) -> Dictionary:
 	if paid.size()!=10: return {}

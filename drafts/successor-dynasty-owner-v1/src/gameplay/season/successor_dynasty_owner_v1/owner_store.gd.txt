@@ -22560,7 +22560,7 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 			receipt=EarnedNamedBase._verify_doubleheader_d2_held(saved,d2).get("settlement",{})
 			if receipt.is_empty(): return {}
 		if not _matches(expected): return {}
-		return _bind_installed_doubleheader_d2(expected,saved.head_bytes,d2,int(verified.aggregate.currency),active,receipt,paid.size(),terminal_session)
+		return _bind_installed_doubleheader_d2(expected,saved.head_bytes,d2,int(verified.aggregate.currency),active,receipt,paid.size(),terminal_session,paid)
 	if source.has("equipment_d4"):
 		if not reader.equipment_d4_cold_verified(expected): return {}
 		var d4:=EarnedNamedBase.local_equipment_d4(source.equipment_d4)
@@ -26444,7 +26444,7 @@ static func _doubleheader_d2_active(read: Dictionary) -> Dictionary:
 	return {} if paid is bool and paid else read.get("held",{})
 
 
-static func _bind_installed_doubleheader_d2(body: PackedByteArray,head: PackedByteArray,draft: SeasonState,credits: int,held: Dictionary={},receipt: Dictionary={},settled: int=0,terminal: SeasonState=null) -> Dictionary:
+static func _bind_installed_doubleheader_d2(body: PackedByteArray,head: PackedByteArray,draft: SeasonState,credits: int,held: Dictionary={},receipt: Dictionary={},settled: int=0,terminal: SeasonState=null,paid_rows: Array=[]) -> Dictionary:
 	var view: Dictionary={"state":"doubleheader_d2_draft" if held.is_empty() else "doubleheader_d2_held",
 		"bytes":body.duplicate(),"picks":draft.picks.duplicate(),"offers":draft.offers(),
 		"credits":credits,"cash":draft.cash(),"tier":int(draft.league_rules.tier),"settled_rounds":settled,
@@ -26456,6 +26456,9 @@ static func _bind_installed_doubleheader_d2(body: PackedByteArray,head: PackedBy
 		view.state="doubleheader_d2_paid"
 		view.cash=receipt.cash
 		view.scores=receipt.scores.duplicate(true)
+	if not held.is_empty() or not receipt.is_empty():
+		var board:=EarnedNamedBase.Paired.regular_league_board(draft,paid_rows,held,settled,receipt)
+		if not board.is_empty(): view.league_board=board
 	var terminal_ready: bool=settled==10 and EarnedNamedBase.Paired._earned_d2_postseason_context(terminal)
 	if terminal_ready:
 		if terminal.playoff_seeds.has(0): view.managed_semifinal_ready=true
@@ -26635,7 +26638,7 @@ static func _open_doubleheader_d2_managed_checkpoint(expected: PackedByteArray,s
 	var checked:=_installed_dugout_d1_source()
 	if checked.get("bytes")!=expected or checked.get("pages")!=source.pages: return {}
 	_invalidate()
-	var view:=_bind_installed_doubleheader_d2(expected,read.head_bytes,draft,proof.credits,read.held,{},read.paid.size())
+	var view:=_bind_installed_doubleheader_d2(expected,read.head_bytes,draft,proof.credits,read.held,{},read.paid.size(),null,read.paid)
 	_installed_doubleheader_d2_bound.d2_warm={"session":prefix,"bytes":expected.duplicate(),"head":read.head_bytes,"pin":source.pin}
 	return view
 
@@ -26771,7 +26774,7 @@ static func _save_installed_doubleheader_d2_game(app: Variant,expected: PackedBy
 		_invalidate()
 		return {"state":"doubleheader_d2_recheck","bytes":stage.bytes}
 	if outcome!="saved": return {}
-	var view:=_bind_installed_doubleheader_d2(stage.bytes,bound.head,bound.draft,bound.credits,stage.held,{},paid.size())
+	var view:=_bind_installed_doubleheader_d2(stage.bytes,bound.head,bound.draft,bound.credits,stage.held,{},paid.size(),null,paid)
 	if pristine!=null:
 		_installed_doubleheader_d2_bound.d2_warm={"session":pristine,"bytes":stage.bytes.duplicate(),
 			"head":read.head_bytes,"pin":source.pin}
@@ -29668,7 +29671,7 @@ static func _write_installed_doubleheader_d2_advance(expected: PackedByteArray,s
 		_invalidate()
 		return {"state":"doubleheader_d2_recheck","bytes":stage.bytes}
 	if outcome!="saved": return {}
-	return _bind_installed_doubleheader_d2(stage.bytes,bound.head,bound.draft,bound.credits,{} if paid else stage.held,stage.settlement if paid else {},int(stage.get("settled_rounds",int(paid))),stage.get("terminal"))
+	return _bind_installed_doubleheader_d2(stage.bytes,bound.head,bound.draft,bound.credits,{} if paid else stage.held,stage.settlement if paid else {},int(stage.get("settled_rounds",int(paid))),stage.get("terminal"),stage.get("paid_rows",[]))
 
 
 static func _stage_installed_doubleheader_d2_round(bound: Dictionary,prior: Array,held: Dictionary,pay: bool=false,retained: SeasonState=null) -> Dictionary:
@@ -29682,7 +29685,7 @@ static func _stage_installed_doubleheader_d2_round(bound: Dictionary,prior: Arra
 	var prefix: Array=prior+[held] if pay else prior
 	var active: Dictionary={} if pay else held
 	var wire:=EarnedNamedBase._encode_doubleheader_d2_continuation(bound.head,bound.draft.picks,prefix,active)
-	return {} if wire.is_empty() else {"bytes":wire,"held":active,"settlement":receipt,"settled_rounds":prefix.size(),"terminal":proof.get("terminal"),"paid_session":proof.get("paid_session")}
+	return {} if wire.is_empty() else {"bytes":wire,"held":active,"settlement":receipt,"settled_rounds":prefix.size(),"terminal":proof.get("terminal"),"paid_session":proof.get("paid_session"),"paid_rows":prefix}
 
 
 static func _stage_installed_doubleheader_d2_cpu(lease: Dictionary,report: Dictionary) -> Dictionary:
