@@ -94,11 +94,12 @@ func _qa_score_rows(s: SeasonState) -> Array:
 const QAAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
 const DynastyRunner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_event_runner.gd")
 const DynastyEvents=preload("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_events.gd")
-func checkpoint(app:Variant,label:String,managed:Array=[]) -> bool:
+func checkpoint(app:Variant,label:String,managed:Array=[],extra:Dictionary={}) -> bool:
 	var v:Dictionary=app.installed_dugout_d1_draft
 	var live:SeasonState=_qa_live()
 	if not _qa_check(live!=null and v.credits==1677 and _qa_pages().size()==10,"genuine bound Dynasty checkpoint"):return false
 	var witness:Dictionary={"mode":label,"credits":1677,"pair":_qa_pair(),"pages":_qa_pages(),"picks":v.picks,"cash":v.cash,"state":v.state,"reports":int(v.get("reports",0)),"managed":managed,"scores":_qa_score_rows(live),"standings":live.standings()}
+	witness.merge(extra,false)
 	var path:String="user://qa-dynasty-new-opening-"+label+".json"
 	if not _qa_check(not FileAccess.file_exists(path),"new exact witness only"):return false
 	var f:=FileAccess.open(path,FileAccess.WRITE)
@@ -115,7 +116,7 @@ func checkpoint(app:Variant,label:String,managed:Array=[]) -> bool:
 func _qa_launch()->void:
 	if not _qa_check(OS.get_name()=="Linux" and Admission.installed_career_owned() and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string("user://qa-common-dynasty-synthetic-only")=="generated disposable sponsorship title QA\n", "distinct NEW synthetic title draft, not a player slot"):return
 	var resume: String=OS.get_environment("WIFFALTRO_NEW_DYNASTY_STAGE")
-	if resume in ["held","paid","controls","negative","later","regular-paid","later-third","third-paid","regular3-regression","later-fourth","fourth-paid"]:
+	if resume in ["held","paid","controls","negative","later","regular-paid","later-third","third-paid","regular3-regression","later-fourth","fourth-paid","fourth-shop","fourth-shop-cold"]:
 		await _qa_resume(resume)
 		return
 	if not _qa_check(resume.is_empty(),"known QA stage only"):return
@@ -195,6 +196,8 @@ func _qa_launch()->void:
 # the real installed save through the normal owner.
 func _qa_resume(mode: String) -> void:
 	var stage: String="held" if mode=="controls" else ("paid" if mode in ["negative","later"] else ("regular_paid" if mode in ["regular-paid","later-third"] else ("regular3_paid" if mode in ["third-paid","later-fourth"] else ("regular3_held" if mode=="regular3-regression" else ("regular4_paid" if mode=="fourth-paid" else mode)))))
+	if mode=="fourth-shop":stage="regular4_paid"
+	if mode=="fourth-shop-cold":stage="regular4_shop"
 	var path: String="user://qa-dynasty-new-opening-"+stage+".json"
 	var pin:=FileAccess.get_sha256(path)
 	var w: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -246,6 +249,14 @@ func _qa_resume(mode: String) -> void:
 		if not _qa_check(v.state=="dynasty_paid" and v.cash==48 and ClubCareer.same(w.scores,[[0,6,7],[1,2,3],[2,1,3],[3,11,12],[4,0,1],[5,5,2],[6,6,5],[7,1,3],[8,8,4]]) and live.round_index==3,"exact paid Round 3 before Round 4"):return
 		await _qa_later_managed(app,pages,w.picks,w.scores,int(w.cash))
 		return
+	if mode=="fourth-shop":
+		await _qa_fourth_shop(app,w,before,pages)
+		return
+	if mode=="fourth-shop-cold":
+		if not _qa_check(v.state=="dynasty_paid" and live.round_index==4 and live.cash()==int(w.cash) and w.get("gear") is Dictionary and live.build.view().wallet.gear.values().any(func(row:Dictionary)->bool:return ClubCareer.same(row,w.gear)) and _qa_pair()==before and _qa_pages()==pages,"actual purchased gear and unchanged history after cold Continue"):return
+		print("NEW_DYNASTY_FOURTH_SHOP_COLD_PASS ",JSON.stringify({"cash":w.cash,"item":w.gear.item,"scores":w.scores}))
+		get_tree().quit()
+		return
 	if mode in ["regular-paid","third-paid","fourth-paid"]:
 		if not _qa_check(v.state=="dynasty_paid" and live.round_index==(4 if mode=="fourth-paid" else (3 if mode=="third-paid" else 2)) and live.physical.pending.is_empty() and ClubCareer.same(w.scores.slice(0,3),[[0,6,7],[1,2,3],[2,1,3]]) and is_instance_valid(app.menu.find_child("LeagueScoreboard",true,false)) and _qa_button(app,"FINISH ROUND")==null,"actual regular paid board and exact prefix"):return
 		app.settle_installed_dugout_d1(app.saved_bytes.duplicate());await get_tree().process_frame
@@ -256,6 +267,62 @@ func _qa_resume(mode: String) -> void:
 	app.settle_installed_dugout_d1(app.saved_bytes.duplicate());await get_tree().process_frame
 	if not _qa_check(before==_qa_pair() and pages==_qa_pages() and ClubCareer.same(_qa_score_rows(_qa_live()),w.scores),"paid cold duplicate inert"):return
 	print("NEW_DYNASTY_PAID_COLD_PASS ",JSON.stringify({"credits":1677,"cash":12,"scores":w.scores}))
+	get_tree().quit()
+
+# Actual UI purchase on the previously paid, current-rules four-round
+# Dynasty profile. No managed replay, grant, simulated purchase or altered
+# ledger: the actual Shop selects a legal affordable offered gear item.
+func _qa_fourth_shop(app:Variant,w:Dictionary,before:Array[String],pages:Dictionary)->void:
+	var live:SeasonState=_qa_live()
+	if not _qa_check(live!=null and live.round_index==4 and w.cash==60 and w.scores.size()==12 and live.physical.pending.is_empty(),"exact paid four-round Shop origin"):return
+	var open:=_qa_button(app,"OPEN DYNASTY SHOP")
+	if not _qa_check(open!=null,"native Shop action available"):return
+	var start:=Time.get_ticks_msec()
+	open.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"native Shop open complete"):return
+	var shop:SeasonShopWindow=app._installed_dugout_d1_shop
+	var opened:=_qa_pair()
+	if not _qa_check(is_instance_valid(shop) and shop.visible and app.season!=null and app.season.cash()==60 and ClubCareer.same(_qa_score_rows(app.season),w.scores) and _qa_pages()==pages and (opened==before or (opened[1]==before[0] and opened[0]!=before[0])),"real opened Shop no Cash debit"):return
+	print("NEW_DYNASTY_FOURTH_SHOP_OPEN_MS ",Time.get_ticks_msec()-start)
+	var view:Dictionary=app.season.build.view()
+	var button:Button=null
+	var offer:String=""
+	var item:Dictionary={}
+	for node:Node in shop.find_children("*","Button",true,false):
+		if node is Button and node.has_meta("gear_offer") and node.text=="BUY AND EQUIP" and not node.disabled and node.is_visible_in_tree():
+			var oid:String=str(node.get_meta("gear_offer"))
+			var candidate:Dictionary=SeasonGearCatalog.item(str(view.shop.offers.get(oid,"")))
+			if not candidate.is_empty() and int(candidate.price)<=60:
+				button=node;offer=oid;item=candidate;break
+	if not _qa_check(button!=null,"actual affordable new gear available"):return
+	var item_id:String=str(view.shop.offers[offer])
+	var price:int=int(item.price)
+	button.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(shop._confirm.visible and _qa_pair()==opened and app.season.cash()==60,"real review does not spend Cash"):return
+	shop._confirm.canceled.emit();shop._confirm.hide()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==opened and app.season.cash()==60,"cancel review unchanged"):return
+	button.pressed.emit()
+	await get_tree().process_frame
+	if not _qa_check(shop._confirm.visible,"reopen exact quote"):return
+	start=Time.get_ticks_msec()
+	shop._confirm.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"native purchase complete"):return
+	var bought:=_qa_pair()
+	var receipt:Dictionary=app.season.build.view().wallet.gear.get(item.slot,{})
+	if not _qa_check(bought[0]!=opened[0] and bought[1]==opened[0] and receipt.get("item")==item_id and int(receipt.get("paid",-1))==price and app.season.cash()==60-price and ClubCareer.same(_qa_score_rows(app.season),w.scores) and _qa_pages()==pages,"one real gear purchase, exact prior history"):return
+	shop._confirm.confirmed.emit()
+	await get_tree().process_frame
+	if not _qa_check(_qa_pair()==bought and app.season.cash()==60-price,"duplicate confirmation inert"):return
+	print("NEW_DYNASTY_FOURTH_SHOP_PURCHASE_MS ",Time.get_ticks_msec()-start," item=",item_id," cash=",60-price)
+	shop.close_requested.emit()
+	await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app) and _qa_pair()==bought and _qa_live()!=null and app.installed_dugout_d1_draft.get("state")=="dynasty_paid","ordinary return to paid league hub"):return
+	if not await checkpoint(app,"regular4_shop",w.managed,{"gear":receipt.duplicate(true),"price":price}):return
+	print("NEW_DYNASTY_FOURTH_SHOP_PASS")
 	get_tree().quit()
 
 # Two distinct controls from the same already-backed managed game. Cancel
