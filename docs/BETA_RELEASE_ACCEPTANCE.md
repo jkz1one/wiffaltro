@@ -1776,3 +1776,15 @@ kind, tampered score refused, opponent payouts once, five carried
 profiles and managed club unchanged. Real installed earned Dynasty
 settlement/cold reopen, late-tier special routes and Doubleheader
 workload carry remain open. No title or Career history was fabricated.
+
+### Academy dedicated CPU routes
+The separate installed Academy D1 and forward D2–D4 CPU runners now
+select the shared event runner when the exact native fixture qualifies.
+The same saved revision and fixture/request checks remain authoritative.
+The dedicated CPU-only postseason journal accepts only an exact typed
+Academy receipt or the original historical physical format. Godot
+4.6.3 Linux detached boundary check passed: actual Academy fixture
+accepted, actual Dugout fixture, incorrect catalog and tied score
+refused. Assembly and original compact-night overlay enrollment passed
+(6271 source files, 1251 pins). No actual upper-tier installed payment,
+cold reopen or postseason result asserted.

@@ -2587,13 +2587,12 @@ static func _academy_d1_cpu_frame(prefix: Dictionary,reports: Array) -> Dictiona
 		if prefix.post.paid.size()!=1 or not prefix.post.held.is_empty(): return {}
 		start=32
 	if reports.is_empty() or reports.size()>33-start: return {}
-	var api:=preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd")
 	var catalog:=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
 	for i: int in reports.size():
 		var row: Variant=reports[i]
 		if not Codec.keys(row,["fixture","request","report"]) or not Codec.primitive(row) \
 			or not Codec.whole(row.fixture,start+i,start+i) or not BaseArchive._digest(row.request) \
-			or not api.valid(row.report,catalog.game_signature()): return {}
+			or not _academy_cpu_evidence(row,catalog.game_signature()): return {}
 	var frame:=prefix.duplicate(true)
 	frame.version=8
 	frame.cpu_post=reports.duplicate(true)
@@ -3209,7 +3208,9 @@ static func start_installed_academy_d1_cpu(app: Variant,expected: PackedByteArra
 	var state: MatchState=api.match_for(candidate,fixture)
 	var field: FieldDefinition=Adapter.OrdinaryRuntime.field_for_fixture(fixture,candidate)
 	if key.is_empty() or state==null or field==null or not _matches(expected): return false
-	var runner: Node=Adapter.runner("ordinary").new()
+	var events: Script=load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd")
+	var statistical: bool=events.supported(state,fixture,field)
+	var runner: Node=load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_event_runner.gd").new() if statistical else Adapter.runner("ordinary").new()
 	var lease: RefCounted=RefCounted.new()
 	_academy_d1_cpu={"lease":lease,"app":weakref(app),"runner":weakref(runner),"expected":expected.duplicate(), \
 		"row":{"fixture":int(fixture.id),"request":key},"done":done,"cpu_bracket":cpu_bracket}
@@ -3218,7 +3219,9 @@ static func start_installed_academy_d1_cpu(app: Variant,expected: PackedByteArra
 	runner.finished.connect(func(report: Dictionary): _finish_academy_d1_cpu(lease,report),CONNECT_ONE_SHOT)
 	runner.failed.connect(func(_problem: String): _finish_academy_d1_cpu(lease,{}),CONNECT_ONE_SHOT)
 	runner.tree_exiting.connect(func(): _finish_academy_d1_cpu(lease,{}),CONNECT_ONE_SHOT)
-	if runner.start(state,api.seed_for(candidate,fixture),field.id): return true
+	var seed: int=api.seed_for(candidate,fixture)
+	var started: bool=runner.start(state,fixture,seed,field,key) if statistical else runner.start(state,seed,field.id)
+	if started: return true
 	_finish_academy_d1_cpu(lease,{})
 	return false
 
@@ -3775,11 +3778,18 @@ static func _academy_d2_post_decode(wire: String) -> Dictionary:
 	var value: Variant=bytes_to_var(bytes)
 	return value if value is Dictionary and Codec.primitive(value) and var_to_bytes(value)==bytes else {}
 
+# A distinct typed event result is admitted only at this explicit CPU
+# boundary; historical physical reports still use their exact validator.
+static func _academy_cpu_evidence(row: Dictionary,catalog: String) -> bool:
+	if row.get("report") is Dictionary and row.report.get("kind")=="common-ordinary-npc-statistical-v2":
+		return Adapter.OrdinaryFixtures.envelope(row,catalog) and row.report.binding.league_rules.get("league")=="academy"
+	return preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd").valid(row.get("report"),catalog)
+
 static func _academy_d2_post_cpu_row(row: Dictionary,id: int) -> bool:
 	if not Codec.keys(row,["fixture","request","report"]) or not Codec.whole(row.fixture,id,id) \
 			or not BaseArchive._digest(row.request) or not row.report is Dictionary or not Codec.primitive(row): return false
 	var catalog:=preload("res://src/gameplay/season/successor_live_play_v1/catalog.gd")
-	return preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd").valid(row.report,catalog.game_signature())
+	return _academy_cpu_evidence(row,catalog.game_signature())
 
 static func _academy_d2_post_shape(frame: Variant) -> bool:
 	if not frame is Dictionary or not Codec.whole(frame.get("version"),5,5) \
@@ -4303,7 +4313,7 @@ static func _academy_d2_opening_cpu_job(frame: Dictionary,progress: Dictionary) 
 	var field: FieldDefinition=Adapter.OrdinaryRuntime.field_for_fixture(fixture,candidate)
 	if key.is_empty() or state==null or field==null: return {}
 	return {"row":{"fixture":int(fixture.id),"request":key},"pending":pending,"cpu_post":cpu_post,
-		"seed":api.seed_for(candidate,fixture),"state":state,"field":field}
+		"seed":api.seed_for(candidate,fixture),"state":state,"field":field,"fixture":fixture.duplicate(true)}
 
 # The real CPU runner owns its finished signal. No public method accepts
 # scores or reports. A stale slot, replaced App, or canceled runner cannot pay.
@@ -4316,7 +4326,9 @@ static func start_installed_academy_d2_cpu(app: Variant,expected: PackedByteArra
 	if progress.is_empty() or not frame is Dictionary: return false
 	var cpu:=_academy_d2_opening_cpu_job(frame,progress)
 	if cpu.is_empty() or not _matches(expected): return false
-	var runner: Node=Adapter.runner("ordinary").new()
+	var events: Script=load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd")
+	var statistical: bool=events.supported(cpu.state,cpu.fixture,cpu.field)
+	var runner: Node=load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_event_runner.gd").new() if statistical else Adapter.runner("ordinary").new()
 	var lease: RefCounted=RefCounted.new()
 	_academy_d2_cpu={"lease":lease,"app":weakref(app),"runner":weakref(runner),"expected":expected.duplicate(),
 		"row":cpu.row,"pending":cpu.pending,"cpu_post":cpu.cpu_post,"done":done}
@@ -4325,7 +4337,8 @@ static func start_installed_academy_d2_cpu(app: Variant,expected: PackedByteArra
 	runner.finished.connect(func(report: Dictionary): _finish_academy_d2_cpu(lease,report),CONNECT_ONE_SHOT)
 	runner.failed.connect(func(_problem: String): _finish_academy_d2_cpu(lease,{}),CONNECT_ONE_SHOT)
 	runner.tree_exiting.connect(func(): _finish_academy_d2_cpu(lease,{}),CONNECT_ONE_SHOT)
-	if runner.start(cpu.state,cpu.seed,cpu.field.id): return true
+	var started: bool=runner.start(cpu.state,cpu.fixture,cpu.seed,cpu.field,cpu.row.request) if statistical else runner.start(cpu.state,cpu.seed,cpu.field.id)
+	if started: return true
 	_finish_academy_d2_cpu(lease,{})
 	return false
 
