@@ -1837,3 +1837,24 @@ reader also passed the native detached return 6–4, 179 pitches, 1.600s
 generation, 8.360s exact replay and 13.588s historical verification.
 Both native paid workload legs preserved the exact first debt and
 once-only opponent rewards. This is not an earned installed pair.
+
+### Native one-click paid round and paired bottleneck (2027-01-02 UTC)
+On c33bcb7 a separately mounted QA-only native Forward Linux bootstrap
+ran the actual managed second game from the exact backed synthetic
+Dugout Base Round 1. Save 2.788s; FINISH ROUND once produced two actual
+statistical CPU reports and paid in 22.495s (reported at 2.223s and
+9.535s). Six scores and actual standings preserved the previous three;
+Season Cash 24, duplicate settlement inert. Cold normal Continue
+4.101s, both slots byte-identical, all standings unchanged. The source
+probe is in `tools/qa/fast_round_batch/native_entry.gd.txt`. Native stock
+and exact single-bootstrap QA mount audit passed (3135 sources).
+No Mac latency, earned title or other league is implied.
+
+Separate native detached Doubleheader D2 diagnostic at b91c47c reused
+the real physical opening. Actual CPU events 0.198s and 0.138s; job
+preparation 18.271s and 20.736s. Both results and Cash 12 verified,
+no installed title or slot. Full detached settlement 65.481s, of
+which native projection was 57.956s, and opening reconstruction 7.338s.
+The deterministic CPU simulator is not the main delay. Exact isolated
+synthetic evidence was retained privately for repeatable comparison;
+no additional managed game is needed to profile that same case.
