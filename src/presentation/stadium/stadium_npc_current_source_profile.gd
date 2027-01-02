@@ -115,7 +115,9 @@ const REPLACEMENTS: Dictionary = {_DD+"tch_state.gd":"1648043d8343db8523d2cc2f0b
 "b75bbfd429aa905f9a186b0d45d2356583a2287fedeba283f3da7",_U+"_preview.gd":"5cae999b6aa062dfb0577b04"+
 "27c033bdadd524f6377f5f2d5ebfd992437fcc6b",_U+"_runtime.gd":"139cf5f5c2f55db4cb9a8ba704450d7d08c19"+
 "47d50508afb5345fbdceb87beec",_EW+"face_terrain_runtime.gd":"ef068f56408458ffeea43f0e736facff57cbd"+
-"1fe19f91faa59fca0cf860eeb07"}
+"1fe19f91faa59fca0cf860eeb07",
+_AK+"iii_public_construction.gd":"4050377a8267c8e72822bd6661b5177327482869"+
+"0794c02d4aa4920a7aea4543"}
 const DEPENDENCIES: Dictionary = {"res://project.godot":"9650ccc2ce6957eda9f088663597bd754098dc05d"+
 "42d0a00c9fa25c7085e35fd",_Y+"balls/fresh_ball.tres":"c2cddf1f8f79db2c04e9be0b69831db8e7236415179a"+
 "fb0d6ad0a6449406bb32",_DI+"rd_perforated_ball.tres":"90cc87b65f2c248320d094f09960b8c0ae993868bcdb"+

@@ -12,10 +12,10 @@ import tempfile
 import npc_current_source_profile_v13 as policy
 from apply_compact_night_candidate import ROOT, OVERLAY, PATHS, require, sha
 
-OLD_DIGEST = "e448db55355c84c6f227bf562a42124647f4081a12db63aa2c3cef22ad3437eb"
-NEW_DIGEST = "7bb871235f69cf041794b28d3911022e72c8afcf216189c7b96b56c9206a20a1"
-PROFILE_SHA = "5cef5238777e58957d667b1096a33f8949e6d1a7cb75e0f48bb77ed9837cd8f0"
-REVIEW_SHA = "01ae812b7eeeb91e2525d44f00c0bb37570902a6dcd0808cee3249191ed79e93"
+OLD_DIGEST = "62db321f7552849379441997695258014c7bddaff8d36340e13d1896a7a1c99f"
+NEW_DIGEST = "40da9cc5a15dbf387f70f1d3d8d5d281eda1bc3fde9563c1775bfeb67c6ae561"
+PROFILE_SHA = "76ab3ad2701a09c235d24648cce8dca7f2ac48d087750bbf02401fdb1c048b5b"
+REVIEW_SHA = "2942fe64a462af4563c6e19b9aa375e4fa68f8dc1d15caac683e6228882dddbb"
 PROFILE_ID = "compact-night-candidate-v1"
 CHANGED = {
     "res://src/gameplay/stadium/stadium_layout_snapshot.gd",

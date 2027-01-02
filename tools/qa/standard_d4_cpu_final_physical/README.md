@@ -40,3 +40,39 @@ isolated packaging-source attempt failed the startup source check because
 its configuration had been modified by export; restoring the unchanged
 authored configuration passed all 1,246 exact source pins. This was a
 test-harness correction, not a change to runtime acceptance.
+
+## Bounded startup and physics attribution
+
+The timing probe is an observation-only variant of the controlled final. Copy
+timing_probe.gd.txt and timing_probe.tscn.txt as probe.gd and probe.tscn into
+d4_grandiii_timing/ in the isolated source project. Use the same fresh profile,
+add a private existing output directory under that profile and set
+WIFFALTRO_GRAND_III_PROFILE to its absolute path. It uses the original
+passive attribution collector, no altered gameplay or acceptance.
+It reports progress every 30 physics frames, terminates after 240, and
+writes local stage summaries; it does not complete or settle a match.
+
+On the January 1 baseline, mounting (after job preparation) took 130.64 s,
+with 106.25 s attributed to nine geometry comparisons. The first 240
+headless fixed-fps frames completed in 21.46 s with four releases,
+two plate appearances and no interruption. The 1,467 repeated lighting/
+environment checks took 10.67 s; the separate public context checks took
+4.61 s. This is a bounded instrumented diagnostic, not a complete game or
+player-machine framerate measurement.
+
+For the cold geometry equivalence test, copy geometry_compare.gd.txt and
+geometry_compare.tscn.txt into grandiii_geometry_compare/ as probe.gd and
+probe.tscn. Use a disposable profile with the prefix
+/tmp/wiffaltro-grandiii-geometry. and the same exact stock source configuration.
+It compares the full native geometry bytes on two fresh authored constructions
+using reflection and the existing per-comparison property-name scratch;
+changing the geometry transform must be visible to both versions.
+Baseline Godot 4.6.3 produced 52,996,204 identical bytes, 17,699 ms reflection,
+4,057 ms with scratch, and passed the mutation test. The scratch stores only
+property names; every property value, object guard and byte comparison stays fresh.
+
+The matched new-source controlled sample passed: mount 68.433 s versus
+130.639 s following job preparation, nine comparisons 42.623 s versus
+106.245 s. Post-mount 240 frames were 22.349 s versus 21.464 s, both
+with four releases and second plate appearance, no interruption.
+The reduced startup cost is verified; the full match remains unqualified.

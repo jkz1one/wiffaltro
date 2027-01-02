@@ -116,3 +116,44 @@ The Godot raw-source package audit also passed the fresh opt-in assembly
 with the exact resulting 1,251-source map, including the rebased App/Store.
 The stock raw-source audit passed with 1,246. Neither source proof is the
 actual native rendered or owner-installed field acceptance.
+
+## January 1: Grand III cold geometry comparison
+
+The controlled Standard D4 final mounted, then the whole-game test timed out.
+A separate native bounded profile showed 106.245 s in nine construction
+comparisons of a 130.639 s mount, and 19.377 s in issued callback checks over
+240 fixed-fps frames (lighting and context dominate the callback cost).
+The cold Grand III lighting-root comparison was using the older reflection
+path, unlike the existing retained geometry comparator. It now passes a
+fresh local property-name scratch to both geometry traversals. The already
+reviewed native engine, material selectors and ordered name schema still
+required for reuse; unsupported objects fall back to reflection. Actual
+property values, full byte equality, membership count, exact lighting-root
+lease, receiver policies, snapshot and all authority checks stay unchanged.
+
+| Exact resource | Previous SHA-256 | Corrected SHA-256 |
+| --- | --- | --- |
+| stadium_grand_iii_public_construction.gd | 42194e237db6c501acb8305e84ff7a0aa57050971fbb99024e3e7ae380c95b5e | 4050377a8267c8e72822bd6661b51773274828690794c02d4aa4920a7aea4543 |
+
+Independent native geometry probe: two freshly authored constructions each
+produced 52,996,204 identical bytes under reflection and scratch.
+Two-tree comparison fell from 17,699 ms to 4,057 ms; altered transform was
+detected identically. No change to physical model or source-admission rule.
+The previous exact 1,246-pin map was independently reconstructed by reverting
+only the single changed pin. New map:
+62db321f7552849379441997695258014c7bddaff8d36340e13d1896a7a1c99f.
+The separately reviewed 1,251-pin compact opt-in map likewise recovered the
+exact old candidate, read the same fixture and dependency inventories, and
+passes enrollment with only this one new replacement:
+40da9cc5a15dbf387f70f1d3d8d5d281eda1bc3fde9563c1775bfeb67c6ae561.
+This is a deliberate single-file source review, not a blanket refresh.
+The full native mounted comparison and hot callback costs are distinct.
+
+The matched controlled physical timing probe then passed with the new source
+in the exact authored Forward Linux project, all 1,246 pins rechecked.
+After job preparation, mount was 68.433 s versus 130.639 s (47.6% less).
+The same nine construction comparisons took 42.623 s versus 106.245 s.
+Both 240-frame probes produced four pitch releases and reached the second
+plate appearance with no interruption; after-mount timing was 22.349 s
+versus 21.464 s, so this change does not establish a hot-path improvement.
+No full match, payout, installed Career or platform timing is claimed.

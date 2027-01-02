@@ -380,8 +380,11 @@ static func _same_geometry(actual: StadiumNpcPublicProperty, expected: StadiumNp
 		or not StadiumNpcRetainedGeometry._receiver_policies(expected):
 		return false
 	var index: int = actual.get_children().find(lighting_root)
-	var observed: Dictionary = StadiumNpcRetainedGeometry._geometry(actual)
-	var reference: Dictionary = StadiumNpcRetainedGeometry._geometry(expected)
+	# Reuse the existing per-comparison native material property-name scratch.
+	# All geometry, property values and the final byte comparison remain fresh.
+	var schemas: Dictionary = {}
+	var observed: Dictionary = StadiumNpcRetainedGeometry._geometry(actual, schemas)
+	var reference: Dictionary = StadiumNpcRetainedGeometry._geometry(expected, schemas)
 	if index < 0 or observed.children.size() != reference.children.size() + 1:
 		return false
 	observed.children.remove_at(index)
