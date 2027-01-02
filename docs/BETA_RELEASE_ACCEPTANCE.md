@@ -37,9 +37,10 @@ Recovery `5406e661` adds the checked intermediate CPU projection to
 `fd5df341`, which reuses the admitted regular-round revision for match
 opening, held save and CPU settlement. Earlier `4269324e` moved independent
 CPU games into live managed play. Actual Common-origin Dynasty Season 2 now
-has a full second season, 66 career scores, and a privately verified
-written Season 3 opening. Native strict and authenticated repeat Season 3
-Continue now pass on Linux; Mac and higher-tier qualification remain open.
+has two complete seasons and one paid actual Season 3 round (69
+career scores). Native strict and authenticated repeat Season 3 Continue
+pass on Linux, including the paid opener; native Mac Dynasty and unequal
+higher-tier progression qualification remain open.
 Main and the last delivered app are unchanged. This is not a claim that
 every tier has been played or that the full public beta is release-qualified.
 
@@ -106,6 +107,33 @@ five assembler tests and exact 1,251-pin optional compact-night
 enrollment also passed; the original reviewed overlay patches remain
 unchanged (only exact stock/output hashes reconciled).
 
+One distinct actual Season 3 away Opening Day was then played, not
+another prior-season game. The strict admission on changed QA source
+took 590.230s; field opened in 20.630s. Both other regular fixtures
+finished during play and the exact prefetched reports were consumed.
+Managed win 14–12, computer scores 0–2 and 0–1; held save 77.162s,
+one-click paid round 112.595s. +18 Cash once, 1,719 Credits, all 66
+older scores, six rosters and park intact, 69 total scores. Both actual
+generated checkpoints independently backed up; duplicate settlement
+inert. Fresh native Continue of the actual paid opening explicitly
+adopted the authenticated typed checkpoint in 34.827s, with actual
+Round 2 control ready, both slots and all eleven archive pages
+byte-identical, both native exits zero.
+
+The updated stock Mac production checkpoint `5828b4df` passed exact
+native package audit and extracted actual owner boot (53327932138),
+plus a distinct real Dugout round (53327932084): 1.247s save, 16.801s
+click-to-paid, 3.313s cold Continue; three exact scores, 12 Cash,
+standings and two native rendered focus checks. Optional compact-night
+package (53327932144) passed exact profile/pack and actual extracted
+owner boot. Two separate optional Mac prior-save and optical runs
+stopped twice at import/runtime diagnostics, not a demonstrated
+save failure or completed optical proof. QA-only workflow checkpoint
+`a9ff5154` retains every original gate and changes the auxiliary
+driver's import timing/diagnostic reporting; its new native runs
+remain pending. Linux Studio/opt-in source import passed separately.
+No newer app transferred; no Mac Dynasty speed claim.
+
 The payout, hold, close and cold-first-load delays remain open;
 simultaneous CPU readiness must not be confused with a nonblocking
 end-of-round save.
@@ -137,7 +165,7 @@ establish native Mac Dynasty timing.
 | Earnings | Historical actual earned Base handoff, Shop Hot Ball, second round and cold Continue (CP1222–1227); isolated D1–D4 paid openings and controlled D2 semifinal. | Current later-origin earned handoff, representative higher-tier playoff/close/promotion and reopen; isolated or score-only evidence is not an earned title. |
 | Doubleheader | Actual current earned entry, both managed games and four CPU games settled, fatigue carried within pair, new pair workload reset, next pair first game and 5.3s cold Continue. Isolated D4 full pair and current D1 actual managed 12–8 plus both CPU games, 18 Cash in detached settlement, paid capture and next leg on Linux and Apple Silicon Mac (run 52827781771); no title or installed D1 save. Native stock Standard lineup reopened with flag enabled in 1.104 seconds, both slots byte-identical, gameplay/player signatures unchanged (run 52830169825). Earlier historical Base completed close. | An earlier delivered Mac package omitted the higher-tier feature required by D1 capture and D1–D4 CPU rules. The latest privately delivered 98d2e4e package includes it (native run 52915516849); subsequent stock QA 61fe94f also verifies it. Native run 52840209191 previously passed full pack audit and the actual extracted owner boot with the flag enabled. The separate compact-night opt-in package also passed its exact profile audit and extracted owner boot (run 52840209139). Both archives were discarded without transfer; the previously delivered app is unchanged. An isolated Apple Silicon candidate passed five exact tiers, ten leg shapes and negative inputs (run 52818309749, attempt 2); no Career writes or match played. Actual earned higher-tier close/title/retry and D2–D4 native play remain open; no replay of already paid pair or wrong-rules historical archive. |
 | Scramble | Actual current earned entry, paid opener, pack purchase/recipient training, upgraded stat on live next-game roster, 1.5s repeat Continue; isolated D2–D4 openings and historical actual Base title. | Current genuine later-tier championship promotion and close/retry; exact historical title is older gameplay rules, not a current save. |
-| Dynasty | Genuine current Sponsorship D3 title→Dynasty, two seasons including first actual closed 33-result season, 6-roster carry and zero new Cash, funded chair/cone in real home field; ten second-season paid rounds and computer bracket, gear buy/sale/restart, 66 total scores and 126 second-season Cash. Close +36 Credits once (1,719), actual Season 3 write and exact archive independently audited; native strict and repeat Continue passed, zero new Cash, all six rosters and park retained. | Equipment-title origin candidate; genuine later compact-season Workshop/yard and actual Season 3 Opening Day play; first-load speed, actual home field/night leg and Mac. Persistent-roster rules remain in scope. |
+| Dynasty | Genuine current Sponsorship D3 title→Dynasty, two seasons including first actual closed 33-result season, 6-roster carry and zero new Cash, funded chair/cone in real home field; ten second-season paid rounds and computer bracket, gear buy/sale/restart, 66 total scores and 126 second-season Cash. Close +36 Credits once (1,719), actual Season 3 write and exact archive independently audited; native strict and repeat Continue passed, zero new Cash, all six rosters and park retained. | Equipment-title origin candidate; genuine later compact-season Workshop/yard and first-load/settlement speed; actual later home/night leg and native Mac Dynasty. Persistent-roster rules remain in scope. |
 
 All nine leagues are implemented to varying levels. The direct terminal
 matrix (`d5c3ef5`) passed **160 controlled ordinary league/tier/finish cases,
