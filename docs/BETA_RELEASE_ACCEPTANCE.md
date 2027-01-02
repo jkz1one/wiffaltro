@@ -1746,3 +1746,33 @@ reward checks: 9–3 (1.464s generation / 2.283s verification), 4–2
 roots are in progress. This is a WIP source checkpoint, not a shipping
 build or proof of an installed round, managed payout, standings or cold
 reopen. Those remain release gates.
+
+### January 1 ordinary runner qualification and Dynasty CPU bridge
+All 14 detached ordinary opening fixtures passed (Dugout, Standard,
+Sponsorship, Academy, Equipment, Earnings, Scramble). Native generation
+1.189–3.449s, independent exact replay 2.283–4.300s; tampered scores
+refused, all NPC rewards once and managed build unchanged.
+
+Separate actual installed Linux Career Forward package at 287da8c
+passed exact stock source/pack and separate one-bootstrap QA pack
+audits. A newly generated Dugout Base Career played Opening Day via
+the real managed field (6–7), then actual installed fast CPU runner
+saved 9–3 and 4–2. Click-to-report 2.231s and 2.462s, click-to-held
+5.919s and 9.007s. Settlement 2.476s; first CPU click through paid
+round 17.616s. One normal payment of 12 Cash, six true standings rows,
+duplicate payment inert. Cold process Continue 3.304s restored
+identical scores, standings, Cash and both slot hashes. This proves
+one actual normal installed round on Linux, not a Mac or all-tier
+benchmark. The managed-game fixed-frame clock was a QA-only launcher.
+
+The separate current Dynasty statistical receipt now uses the native
+fresh carried-profile copier (including exact club identity/lineage
+and player builds), existing per-round pending reducer and exact
+request replay. CPU-only fixtures cannot have the managed Workshop
+property. Two native detached development Dynasty opening jobs passed:
+9–3 (2.467s generation / 6.437s replay) and 4–2 (2.324s / 7.347s).
+Original physical/ordinary validators rejected the distinct receipt
+kind, tampered score refused, opponent payouts once, five carried
+profiles and managed club unchanged. Real installed earned Dynasty
+settlement/cold reopen, late-tier special routes and Doubleheader
+workload carry remain open. No title or Career history was fabricated.
