@@ -28309,6 +28309,7 @@ static func open_installed_dugout_d1_match(app: Variant) -> bool:
 	if not is_instance_valid(app) or app.get_script()!=load("res://src/presentation/season/successor_dynasty_owner_v1/app.gd") \
 			or app.career_owner!=null or app.season!=null or is_instance_valid(app.lab): return false
 	var expected: PackedByteArray=app.saved_bytes
+	_clear_dynasty_round_prefetch(app)
 	if app.installed_dugout_d1_draft.get("state")=="doubleheader_d2_semifinals_paid":
 		return _open_installed_d2_managed_final(app,expected)
 	if app.installed_dugout_d1_draft.get("state") in ["doubleheader_d2_draft","doubleheader_d2_paid"]:
@@ -28572,7 +28573,45 @@ static func _open_installed_earned_dynasty(app: Variant,source: Dictionary,expec
 	if yard!=null and (app.lab._stadium_ledger!=yard or not Codec.same(app.lab.get_meta("stadium_snapshot",{}),state.stadium)): return false
 	_installed_dugout_d1_play={"app":weakref(app),"bytes":expected.duplicate(),"season":live,"state":state,"lab":weakref(app.lab),
 		"field":field,"fixture":int(fixture.id),"dynasty":true}
-	return installed_earned_dynasty_match_bound(app)
+	var bound_ok:bool=installed_earned_dynasty_match_bound(app)
+	if bound_ok and not postseason and _dynasty_common_origin_head(source.head):
+		_start_dynasty_round_prefetch(app,live,fixture)
+	return bound_ok
+
+# Only the two other games of this exact regular date, independently
+# authored from the paid state. No speculative bracket, reward or journal.
+static func _start_dynasty_round_prefetch(app:Variant,live:SeasonState,managed:Dictionary)->void:
+	if live==null or live.round_index<0 or live.round_index>9 or managed.get("id")!=live.round_index*3 or not live.physical.pending.is_empty():return
+	var jobs:Array[Dictionary]=[]
+	var events:Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_events.gd")
+	for id:int in [live.round_index*3+1,live.round_index*3+2]:
+		var fixture:Dictionary={}
+		for row:Dictionary in live.schedule:
+			if row.get("id")==id and row.get("round")==live.round_index:fixture=row;break
+		if fixture.is_empty() or fixture.get("away")==0 or fixture.get("home")==0:return
+		var state:MatchState=Adapter.DynastyFixtures.match_for(live,fixture)
+		var field:FieldDefinition=SeasonState.field_for_fixture(fixture,live)
+		var request:String=Adapter.DynastyFixtures.request_key(live,fixture)
+		if not events.supported(state,fixture,field) or not BaseArchive._digest(request):return
+		jobs.append({"state":state,"fixture":fixture.duplicate(true),"seed":Adapter.DynastyFixtures.seed_for(live,fixture),"field":field,"request":request})
+	var desk:Node=load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_event_runner.gd").new()
+	desk.name="DynastyRoundPrefetch"
+	app.add_child(desk)
+	if not desk.start_prefetch(jobs):desk.queue_free()
+
+static func _clear_dynasty_round_prefetch(app:Variant)->void:
+	if not is_instance_valid(app):return
+	var desk:Node=app.get_node_or_null("DynastyRoundPrefetch")
+	if is_instance_valid(desk) and not desk.is_queued_for_deletion():
+		desk.cancel_prefetch()
+		app.remove_child(desk)
+		desk.queue_free()
+
+static func _arm_dynasty_round_prefetch(app:Variant,runner:Node,state:MatchState,fixture:Dictionary,seed:int,field:FieldDefinition,request:String)->void:
+	var desk:Node=app.get_node_or_null("DynastyRoundPrefetch")
+	if is_instance_valid(desk) and not desk.is_queued_for_deletion() and runner.has_method("arm_prefetched"):
+		var report:Dictionary=desk.take_prefetched(state,fixture,seed,field,request)
+		if not report.is_empty():runner.arm_prefetched(report)
 
 static func installed_earned_dynasty_match_bound(app: Variant) -> bool:
 	return _installed_dugout_d1_play.get("dynasty",false) and installed_dugout_d1_match_bound(app)
@@ -29416,6 +29455,8 @@ static func start_installed_dugout_d1_cpu(app: Variant) -> bool:
 	runner.finished.connect(_finish_installed_dugout_d1_cpu.bind(app,runner),CONNECT_ONE_SHOT)
 	runner.failed.connect(_fail_installed_dugout_d1_cpu.bind(app,runner),CONNECT_ONE_SHOT)
 	var seed: int=int(pair_job.seed) if bound_paired else (0 if accelerated and not statistical else fixtures.seed_for(plan,fixture))
+	if statistical and dynasty and round_plan.round>=0 and round_plan.round<=9:
+		_arm_dynasty_round_prefetch(app,runner,state,fixture,seed,field,stat_request)
 	var started: bool=runner.start(state,fixture,seed,field,stat_request,_installed_dugout_d1_cpu.has("common_opening_batch")) if statistical else (
 		runner.start(expected,round_plan) if accelerated else runner.start(state,seed,field.id))
 	if started: return true
@@ -29458,6 +29499,7 @@ static func cancel_installed_dugout_d1_cpu(app: Variant) -> bool:
 	var runner: Node=app.ai_runner if is_instance_valid(app) else null
 	if not _installed_dugout_d1_cpu_matches(app,runner): return false
 	Adapter.DynastyFixtures.discard_live_round_receipts(_installed_dugout_d1_cpu.get("common_opening_batch",{}).get("receipt_cookie"))
+	_clear_dynasty_round_prefetch(app)
 	_installed_dugout_d1_cpu={}
 	runner.cancel()
 	app._installed_dugout_d1_cpu_done(runner,{},"CPU game canceled. Your saved round is unchanged.")
@@ -29466,6 +29508,7 @@ static func cancel_installed_dugout_d1_cpu(app: Variant) -> bool:
 static func _fail_installed_dugout_d1_cpu(reason: String,app: Variant,runner: Node) -> void:
 	if not _installed_dugout_d1_cpu_matches(app,runner): return
 	Adapter.DynastyFixtures.discard_live_round_receipts(_installed_dugout_d1_cpu.get("common_opening_batch",{}).get("receipt_cookie"))
+	_clear_dynasty_round_prefetch(app)
 	_installed_dugout_d1_cpu={}
 	app._installed_dugout_d1_cpu_done(runner,{},reason)
 
@@ -29540,7 +29583,9 @@ static func _finish_common_dynasty_opening_batch(lease: Dictionary,report: Dicti
 			app.add_child(next_runner)
 			next_runner.finished.connect(_finish_installed_dugout_d1_cpu.bind(app,next_runner),CONNECT_ONE_SHOT)
 			next_runner.failed.connect(_fail_installed_dugout_d1_cpu.bind(app,next_runner),CONNECT_ONE_SHOT)
-			if next_runner.start(state,fixture,Adapter.DynastyFixtures.seed_for(projected,fixture),field,request,true):
+			var next_seed:int=Adapter.DynastyFixtures.seed_for(projected,fixture)
+			_arm_dynasty_round_prefetch(app,next_runner,state,fixture,next_seed,field,request)
+			if next_runner.start(state,fixture,next_seed,field,request,true):
 				if is_instance_valid(app.menu):app.menu.call("refresh_native_dynasty_batch_preview")
 				runner.queue_free();return
 			_installed_dugout_d1_cpu={}
@@ -29577,6 +29622,7 @@ static func _finish_common_dynasty_opening_batch(lease: Dictionary,report: Dicti
 		journal.append({"human":witness.human.duplicate(true),"cpu":witness.reports.size(),"shop":[]})
 		view=_write_installed_earned_dynasty_progress(source,lease.bytes,paid,settled_image,12,source.dynasty_shop,journal,[],paid,witness)
 		if not view.is_empty(): first_common_regular_batch_hits+=1
+	_clear_dynasty_round_prefetch(app)
 	app._installed_dugout_d1_cpu_done(runner,view,problem if view.is_empty() else "")
 
 static func _bound_installed_doubleheader_d2_held(expected: PackedByteArray) -> Dictionary:

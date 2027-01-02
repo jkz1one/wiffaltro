@@ -210,7 +210,10 @@ static func _in_play(state: MatchState,pitch: PitchDefinition,park: Dictionary,s
 	state.record_hit(BallPlayOutcome.Result.SINGLE)
 	return "single"
 
-static func simulate(source: MatchState,fixture: Dictionary,seed_value: int,field: FieldDefinition) -> Dictionary:
+# One deterministic simulation implementation serves both the existing
+# synchronous verifier and upcoming managed-game background work. Each
+# step is one pitch on a detached match, never a scene or save operation.
+static func begin_simulation(source: MatchState,fixture: Dictionary,seed_value: int,field: FieldDefinition) -> Dictionary:
 	if field==null or seed_value<0 or seed_value>2147483647 or not SeasonOwnership._whole(fixture.get("away"),1,5) or not SeasonOwnership._whole(fixture.get("home"),1,5) \
 			or not SeasonOwnership._whole(fixture.get("id"),0,32) or fixture.away==fixture.home:
 		return {}
@@ -232,13 +235,10 @@ static func simulate(source: MatchState,fixture: Dictionary,seed_value: int,fiel
 	var policy: PitchBatLab=PitchBatLab.new()
 	policy._match_state=state
 	policy._automation=MatchAutomation.new()
-	var report: Dictionary=_run(state,fixture,seed_value,field,policy)
-	policy.free()
-	return report
-
-static func _run(state: MatchState,fixture: Dictionary,seed_value: int,field: FieldDefinition,policy: PitchBatLab) -> Dictionary:
 	var park: Dictionary=_park(state,field)
-	if park.is_empty(): return {}
+	if park.is_empty():
+		policy.free()
+		return {}
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=seed_value
 	var previous: Dictionary={}
@@ -248,59 +248,108 @@ static func _run(state: MatchState,fixture: Dictionary,seed_value: int,field: Fi
 			initial[String(player.definition.id)]=player.stamina_remaining
 	var released: Array[Dictionary]=[]
 	var events: Array[Dictionary]=[]
-	for tick: int in range(MAX_PITCHES):
-		if state.phase==MatchState.Phase.GAME_END: break
-		state.continue_after_dead_ball()
-		if state.phase==MatchState.Phase.GAME_END: break
-		if state.phase!=MatchState.Phase.PRE_PITCH: return {}
-		_relief(state)
-		var pitcher: PlayerMatchState=state.pitcher()
-		if state.batter().definition.switch_hitter and state.between_batters:
-			state.batter().batting_hand_override=PlayerDefinition.Handedness.RIGHT if pitcher.definition.throws==PlayerDefinition.Handedness.LEFT else PlayerDefinition.Handedness.LEFT
-		if state.between_batters:
-			policy._fielder_anchor_index=PitchBatLab.DEFAULT_FIELDER_ANCHOR_INDEX
-			SeasonOpponentChoices.prepare(policy)
-			if state.phase==MatchState.Phase.GAME_END: break
-		var options: Array[PitchDefinition]=pitcher.definition.starting_pitches
-		if options.is_empty() or not state.begin_pitch(): return {}
-		var choice: Dictionary=PitchingStrategy.choose(options,pitcher.definition,state.balls,state.strikes,int(previous.get(pitcher.definition.id,-1)),rng.randi(),state.ai_tactical_quality,state.batter().bats_left())
-		var pitch: PitchDefinition=options[int(choice.pitch_index)]
-		if pitch==null: return {}
-		previous[pitcher.definition.id]=int(choice.pitch_index)
-		var pre: Dictionary={"inning":state.inning,"top":state.top_half,"pa":state.plate_appearance_number,"balls":state.balls,"strikes":state.strikes,"outs":state.outs,"batter":String(state.batter().definition.id),"pitcher":String(pitcher.definition.id)}
-		var old_stamina: float=pitcher.stamina_remaining
-		var cost: float=MatchLabSupport.stamina_cost(pitch,float(choice.effort))*SeasonGearCatalog.workload(pitcher,float(choice.effort))*SeasonSponsorEffects.workload(pitcher.definition,pitch)
-		pitcher.spend_stamina(cost)
-		# Statistical pitches spend the same actual stamina as native pitches.
-		# Pair debt consumes the existing release/recovery/refund ledger, not
-		# simulated flight or a score-only estimate. No overdrive is requested.
-		if LeagueRules.doubleheader(state.league_rules):
-			state.defensive_team().recovery.workload_input={
-				"effort":float(choice.effort),"overdrive":0.0,"base_cost":pitch.stamina_cost,
-				"gear_scale":SeasonGearCatalog.workload(pitcher,float(choice.effort)),
-				"sponsor_scale":SeasonSponsorEffects.workload(pitcher.definition,pitch)}
-		state.note_pitch_released(pitch.id,old_stamina-pitcher.stamina_remaining)
-		released.append({"pa":pre.pa,"inning":pre.inning,"top":pre.top,"player":pre.pitcher,"recipe":String(pitch.id),"paid":old_stamina-pitcher.stamina_remaining})
-		var control: float=clampf(0.76+0.026*(pitcher.definition.control-5)-0.105*(pitch.control_difficulty-1.0)-0.15*pitcher.fatigue_ratio()+0.016*(pitch.mastery_level-1),0.30,0.95)
-		var in_zone: bool=rng.randf()< (control if choice.intent=="ATTACK" else 0.30*(1.0-control))
-		var swing_rate: float=0.70 if in_zone else clampf(0.23+0.045*state.strikes+0.04*(pitch.recognition_difficulty-1.0)-0.014*(state.batter().definition.contact-5),0.08,0.52)
-		var swing_id: StringName=state.batting_team().tactics.locked_swing(state)
-		if swing_id==&"": swing_id=StringName(SeasonOpponentTactics.plan(state.batter().definition))
-		var profile: SwingProfileDefinition=SeasonSponsorEffects.swing(ContentDB.get_swing(swing_id),state)
-		var outcome: String
-		if rng.randf()>=swing_rate:
-			outcome=String(state.record_called_pitch(in_zone))
-		elif rng.randf()>=_contact_chance(state,pitch,profile):
-			outcome=String(state.record_strike())
-		elif rng.randf()<0.22:
-			outcome=String(state.record_foul())
-		else:
-			state.begin_ball_in_play()
-			outcome=_in_play(state,pitch,park,profile,rng)
-		pre.outcome=outcome
-		pre.away_runs=state.away_team.runs
-		pre.home_runs=state.home_team.runs
-		events.append(pre)
+	return {"state":state,"policy":policy,"fixture":fixture.duplicate(true),"seed":seed_value,"field":field,"park":park,"rng":rng,"previous":previous,"initial":initial,"released":released,"events":events,"tick":0,"terminal":false,"failed":false}
+
+static func cancel_simulation(job:Dictionary)->void:
+	var policy:Variant=job.get("policy")
+	if is_instance_valid(policy):policy.free()
+	job.clear()
+
+# Return true only once completed or refused. Do not call the result
+# collector until terminal. A bounded pitch count protects all callers.
+static func advance_simulation(job:Dictionary,budget_usec:int=0,max_pitches:int=MAX_PITCHES)->bool:
+	if job.is_empty() or job.get("terminal",false):return true
+	var start:int=Time.get_ticks_usec()
+	for i:int in range(clampi(max_pitches,1,MAX_PITCHES)):
+		var state:MatchState=job.state
+		if state.phase==MatchState.Phase.GAME_END:
+			job.terminal=true;return true
+		if int(job.tick)>=MAX_PITCHES:
+			job.failed=true;job.terminal=true;return true
+		job.tick=int(job.tick)+1
+		var status:int=_step_simulation(job)
+		if status!=0:
+			job.failed=status<0;job.terminal=true;return true
+		if budget_usec>0 and Time.get_ticks_usec()-start>=budget_usec:break
+	return false
+
+static func _step_simulation(job:Dictionary)->int:
+	var state:MatchState=job.state
+	var policy:PitchBatLab=job.policy
+	var park:Dictionary=job.park
+	var rng:RandomNumberGenerator=job.rng
+	var previous:Dictionary=job.previous
+	var released:Array[Dictionary]=job.released
+	var events:Array[Dictionary]=job.events
+	if state.phase==MatchState.Phase.GAME_END: return 1
+	state.continue_after_dead_ball()
+	if state.phase==MatchState.Phase.GAME_END: return 1
+	if state.phase!=MatchState.Phase.PRE_PITCH: return -1
+	_relief(state)
+	var pitcher: PlayerMatchState=state.pitcher()
+	if state.batter().definition.switch_hitter and state.between_batters:
+		state.batter().batting_hand_override=PlayerDefinition.Handedness.RIGHT if pitcher.definition.throws==PlayerDefinition.Handedness.LEFT else PlayerDefinition.Handedness.LEFT
+	if state.between_batters:
+		policy._fielder_anchor_index=PitchBatLab.DEFAULT_FIELDER_ANCHOR_INDEX
+		SeasonOpponentChoices.prepare(policy)
+		if state.phase==MatchState.Phase.GAME_END: return 1
+	var options: Array[PitchDefinition]=pitcher.definition.starting_pitches
+	if options.is_empty() or not state.begin_pitch(): return -1
+	var choice: Dictionary=PitchingStrategy.choose(options,pitcher.definition,state.balls,state.strikes,int(previous.get(pitcher.definition.id,-1)),rng.randi(),state.ai_tactical_quality,state.batter().bats_left())
+	var pitch: PitchDefinition=options[int(choice.pitch_index)]
+	if pitch==null: return -1
+	previous[pitcher.definition.id]=int(choice.pitch_index)
+	var pre: Dictionary={"inning":state.inning,"top":state.top_half,"pa":state.plate_appearance_number,"balls":state.balls,"strikes":state.strikes,"outs":state.outs,"batter":String(state.batter().definition.id),"pitcher":String(pitcher.definition.id)}
+	var old_stamina: float=pitcher.stamina_remaining
+	var cost: float=MatchLabSupport.stamina_cost(pitch,float(choice.effort))*SeasonGearCatalog.workload(pitcher,float(choice.effort))*SeasonSponsorEffects.workload(pitcher.definition,pitch)
+	pitcher.spend_stamina(cost)
+	# Statistical pitches spend the same actual stamina as native pitches.
+	# Pair debt consumes the existing release/recovery/refund ledger, not
+	# simulated flight or a score-only estimate. No overdrive is requested.
+	if LeagueRules.doubleheader(state.league_rules):
+		state.defensive_team().recovery.workload_input={
+			"effort":float(choice.effort),"overdrive":0.0,"base_cost":pitch.stamina_cost,
+			"gear_scale":SeasonGearCatalog.workload(pitcher,float(choice.effort)),
+			"sponsor_scale":SeasonSponsorEffects.workload(pitcher.definition,pitch)}
+	state.note_pitch_released(pitch.id,old_stamina-pitcher.stamina_remaining)
+	released.append({"pa":pre.pa,"inning":pre.inning,"top":pre.top,"player":pre.pitcher,"recipe":String(pitch.id),"paid":old_stamina-pitcher.stamina_remaining})
+	var control: float=clampf(0.76+0.026*(pitcher.definition.control-5)-0.105*(pitch.control_difficulty-1.0)-0.15*pitcher.fatigue_ratio()+0.016*(pitch.mastery_level-1),0.30,0.95)
+	var in_zone: bool=rng.randf()< (control if choice.intent=="ATTACK" else 0.30*(1.0-control))
+	var swing_rate: float=0.70 if in_zone else clampf(0.23+0.045*state.strikes+0.04*(pitch.recognition_difficulty-1.0)-0.014*(state.batter().definition.contact-5),0.08,0.52)
+	var swing_id: StringName=state.batting_team().tactics.locked_swing(state)
+	if swing_id==&"": swing_id=StringName(SeasonOpponentTactics.plan(state.batter().definition))
+	var profile: SwingProfileDefinition=SeasonSponsorEffects.swing(ContentDB.get_swing(swing_id),state)
+	var outcome: String
+	if rng.randf()>=swing_rate:
+		outcome=String(state.record_called_pitch(in_zone))
+	elif rng.randf()>=_contact_chance(state,pitch,profile):
+		outcome=String(state.record_strike())
+	elif rng.randf()<0.22:
+		outcome=String(state.record_foul())
+	else:
+		state.begin_ball_in_play()
+		outcome=_in_play(state,pitch,park,profile,rng)
+	pre.outcome=outcome
+	pre.away_runs=state.away_team.runs
+	pre.home_runs=state.home_team.runs
+	events.append(pre)
+	return 0
+
+static func finish_simulation(job:Dictionary)->Dictionary:
+	if job.is_empty() or not job.get("terminal",false):return {}
+	var result:Dictionary={} if job.get("failed",false) else _finalize_simulation(job)
+	cancel_simulation(job)
+	return result
+
+static func _finalize_simulation(job:Dictionary)->Dictionary:
+	var state:MatchState=job.state
+	var fixture:Dictionary=job.fixture
+	var seed_value:int=job.seed
+	var field:FieldDefinition=job.field
+	var park:Dictionary=job.park
+	var initial:Dictionary=job.initial
+	var released:Array[Dictionary]=job.released
+	var events:Array[Dictionary]=job.events
 	if state.phase!=MatchState.Phase.GAME_END or state.away_team.runs==state.home_team.runs: return {}
 	var workload: Dictionary={}
 	for team: TeamMatchState in [state.away_team,state.home_team]:
@@ -325,6 +374,12 @@ static func _run(state: MatchState,fixture: Dictionary,seed_value: int,field: Fi
 			pair.append(evidence)
 		result.doubleheader_evidence=pair
 	return result
+
+static func simulate(source: MatchState,fixture: Dictionary,seed_value: int,field: FieldDefinition) -> Dictionary:
+	var job:=begin_simulation(source,fixture,seed_value,field)
+	if job.is_empty():return {}
+	while not advance_simulation(job):pass
+	return finish_simulation(job)
 
 # A native Standard job binds the exact draft/round/bracket and authored park.
 # This receipt has its own kind and carries no physical/surface/yard record.

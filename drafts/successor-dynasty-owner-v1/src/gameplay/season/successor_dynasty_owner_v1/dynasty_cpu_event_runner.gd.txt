@@ -2,3 +2,92 @@ extends "res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_event_run
 ## Same receipt lifecycle, separate typed carried-club simulation authority.
 const DynastyEvents=preload("dynasty_cpu_events.gd")
 func _event_api() -> Script: return DynastyEvents
+
+
+# One app-owned, speculative desk processes the two independent scheduled
+# CPU games during managed play. No scene simulation, save, or payout.
+# Ordinary runners stay synchronous; only an exact ready receipt can be
+# passed to the existing Dynasty runner and its independent native check.
+const PrefetchModel=preload("res://src/gameplay/season/successor_live_play_v1/fast_npc_events.gd")
+const PrefetchCodec=preload("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+const PREFETCH_BUDGET_USEC:int=2000
+static var prefetch_completed:int=0
+static var prefetch_consumed:int=0
+static var prefetch_slice_max_usec:int=0
+var _prefetch_queue:Array[Dictionary]=[]
+var _prefetch_job:Dictionary={}
+var _prefetch_spec:Dictionary={}
+var _prefetch_ready:Dictionary={}
+var _prefetch_armed:Dictionary={}
+
+func start_prefetch(jobs:Array[Dictionary])->bool:
+	if not is_inside_tree() or jobs.size()!=2 or not _prefetch_queue.is_empty() or not _prefetch_job.is_empty():return false
+	var seen:Array[int]=[]
+	for spec:Dictionary in jobs:
+		if not spec.get("fixture") is Dictionary or not spec.get("state") is MatchState or not spec.get("field") is FieldDefinition \
+				or not DynastyEvents.supported(spec.state,spec.fixture,spec.field) or not Events._digest(spec.get("request","")):return false
+		for team:int in [int(spec.fixture.away),int(spec.fixture.home)]:
+			if team==0 or seen.has(team):return false
+			seen.append(team)
+	_prefetch_queue=jobs.duplicate()
+	set_process(true)
+	return true
+
+func _process(_delta:float)->void:
+	if _prefetch_job.is_empty() and _prefetch_queue.is_empty():
+		set_process(false);return
+	var started:int=Time.get_ticks_usec()
+	if _prefetch_job.is_empty():
+		_prefetch_spec=_prefetch_queue.pop_front()
+		_prefetch_job=PrefetchModel.begin_simulation(_prefetch_spec.state,_prefetch_spec.fixture,int(_prefetch_spec.seed),_prefetch_spec.field)
+		if _prefetch_job.is_empty():_prefetch_spec={}
+	elif PrefetchModel.advance_simulation(_prefetch_job,PREFETCH_BUDGET_USEC,8):
+		var spec:=_prefetch_spec
+		var body:=PrefetchModel.finish_simulation(_prefetch_job)
+		var report:=DynastyEvents._receipt_from_model(spec.state,spec.fixture,int(spec.seed),spec.field,spec.request,body)
+		if not report.is_empty():
+			_prefetch_ready[int(spec.fixture.id)]=report
+			prefetch_completed+=1
+		_prefetch_spec={}
+	prefetch_slice_max_usec=maxi(prefetch_slice_max_usec,Time.get_ticks_usec()-started)
+
+func take_prefetched(state:MatchState,fixture:Dictionary,seed:int,field:FieldDefinition,request:String)->Dictionary:
+	var id:int=int(fixture.get("id",-1))
+	# A not-ready or changed request falls back to normal native work;
+	# discard only the matching speculative fixture, not the other game.
+	var report:Dictionary=_prefetch_ready.get(id,{})
+	_prefetch_ready.erase(id)
+	if not _prefetch_spec.is_empty() and int(_prefetch_spec.fixture.id)==id:
+		PrefetchModel.cancel_simulation(_prefetch_job);_prefetch_spec={}
+	for i:int in range(_prefetch_queue.size()-1,-1,-1):
+		if int(_prefetch_queue[i].fixture.id)==id:_prefetch_queue.remove_at(i)
+	if _matching_prefetch(report,state,fixture,seed,field,request):return report
+	return {}
+
+func _matching_prefetch(report:Dictionary,state:MatchState,fixture:Dictionary,seed:int,field:FieldDefinition,request:String)->bool:
+	return not report.is_empty() and DynastyEvents.supported(state,fixture,field) \
+		and PrefetchCodec.same(report.get("binding"),DynastyEvents._binding(state,fixture,seed,field,request)) \
+		and DynastyEvents.envelope({"fixture":int(fixture.id),"request":request,"report":report},state.pitch_catalog,state.league_rules)
+
+func arm_prefetched(report:Dictionary)->void:
+	_prefetch_armed=report.duplicate(true)
+
+func _produce_report(source:MatchState,fixture:Dictionary,seed:int,field:FieldDefinition,request:String)->Dictionary:
+	var report:=_prefetch_armed
+	_prefetch_armed={}
+	if _matching_prefetch(report,source,fixture,seed,field,request):
+		prefetch_consumed+=1
+		return report
+	return super._produce_report(source,fixture,seed,field,request)
+
+func cancel_prefetch()->void:
+	PrefetchModel.cancel_simulation(_prefetch_job)
+	_prefetch_spec={}
+	_prefetch_queue.clear()
+	_prefetch_ready.clear()
+	_prefetch_armed={}
+	set_process(false)
+
+func _exit_tree()->void:
+	cancel_prefetch()
+	super._exit_tree()
