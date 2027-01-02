@@ -1730,3 +1730,19 @@ replay) with tampered score and empty lease refused. Club zero unchanged,
 duplicate paid row inert, no saves. Positive installed runner, actual
 managed game with fast CPU companions, paid round cold reopen and native
 Mac qualification are still required. Other leagues not switched yet.
+
+### Shared ordinary CPU runner WIP (January 1)
+The same fast event engine is now wired to eligible CPU-only, single-game
+ordinary fixtures, including the shared Base archive and earned ordinary
+runner. Managed matches, paired and Dynasty jobs still use their prior
+paths. Reconstructed typed receipts must match the scheduled fixture,
+native roster and catalog before settlement. Legacy physical receipts
+retain their original validators.
+Fresh source assembly (6269 files; no saves) and compact-night overlay
+enrollment passed. Detached Dugout opening fixtures 1 and 2 passed the
+native runner, JSON re-projection, tamper refusal and once-only opponent
+reward checks: 9–3 (1.464s generation / 2.283s verification), 4–2
+(1.637s / 3.499s). Club zero unchanged. Native checks for other ordinary
+roots are in progress. This is a WIP source checkpoint, not a shipping
+build or proof of an installed round, managed payout, standings or cold
+reopen. Those remain release gates.

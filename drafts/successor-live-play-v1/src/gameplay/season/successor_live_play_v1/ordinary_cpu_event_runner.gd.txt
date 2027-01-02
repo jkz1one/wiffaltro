@@ -1,0 +1,64 @@
+extends Node
+## Detached event runner. The native owner's exact source/lease and writer
+## remain authoritative. No save or payout can originate in this node.
+signal finished(report: Dictionary)
+signal failed(reason: String)
+const Events=preload("ordinary_cpu_events.gd")
+var _active: bool=false
+var _epoch: int=0
+var _cookie: RefCounted
+var _issued: RefCounted
+var _failed_cookie: RefCounted
+var _receipt: Dictionary={}
+var _emitting: bool=false
+
+func arm_base_archive_receipt(cookie: RefCounted) -> bool:
+	if cookie==null or _active or _cookie!=null: return false
+	_cookie=cookie
+	return true
+
+func take_base_archive_receipt(cookie: RefCounted) -> Dictionary:
+	if cookie==null or cookie!=_issued or _active or not _emitting: return {}
+	_issued=null
+	var receipt:=_receipt
+	_receipt={}
+	return receipt
+
+func base_archive_failure_ready(cookie: RefCounted) -> bool:
+	return cookie!=null and cookie==_failed_cookie and _emitting and not _active
+
+func start(source: MatchState,fixture: Dictionary,seed: int,field: FieldDefinition,request: String) -> bool:
+	if not is_inside_tree() or _active or not Events.supported(source,fixture,field) or not Events._digest(request): return false
+	_active=true
+	_epoch+=1
+	call_deferred("_simulate",_epoch,source,fixture.duplicate(true),seed,field,request)
+	return true
+
+func _simulate(epoch: int,source: MatchState,fixture: Dictionary,seed: int,field: FieldDefinition,request: String) -> void:
+	if not _active or epoch!=_epoch or not is_inside_tree(): return
+	var report: Dictionary=Events.create(source,fixture,seed,field,request)
+	if not _active or epoch!=_epoch: return
+	var cookie:=_cookie
+	_active=false
+	_cookie=null
+	_emitting=true
+	if report.is_empty():
+		_failed_cookie=cookie
+		failed.emit("The CPU result could not be verified. Your saved round is unchanged.")
+	else:
+		_issued=cookie
+		_receipt=report
+		finished.emit(report)
+	_emitting=false
+
+func cancel() -> void:
+	_epoch+=1
+	_active=false
+	_cookie=null
+	_issued=null
+	_failed_cookie=null
+	_receipt={}
+	_emitting=false
+
+func _exit_tree() -> void:
+	cancel()

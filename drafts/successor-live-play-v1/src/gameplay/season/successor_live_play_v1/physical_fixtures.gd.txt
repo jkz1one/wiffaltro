@@ -39,6 +39,8 @@ static func from_data(value: Variant, pitch_catalog: String = "") -> SeasonPhysi
 
 
 static func envelope(value: Variant, pitch_catalog: String = "") -> bool:
+	if value is Dictionary and value.get("report") is Dictionary and value.report.get("kind")=="common-ordinary-npc-statistical-v2":
+		return load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd").envelope(value,pitch_catalog)
 	return (
 		value is Dictionary
 		and SeasonOwnership._keys(value, ["fixture", "request", "report"])
@@ -1055,6 +1057,23 @@ func _resolve(season: SeasonState, fixture: Dictionary, allow_reuse: bool = true
 		error = "The saved away venue assignment is invalid."
 		return {}
 	var row: Dictionary = reports[cursor]
+	if row.get("report") is Dictionary and row.report.get("kind")=="common-ordinary-npc-statistical-v2":
+		# Independent typed result replay. This never calls the physical report
+		# validators or treats event receipts as native contact evidence.
+		var state: MatchState=match_for(season,fixture)
+		var request: String=_request_key_from_match(season,fixture,field,state)
+		var checked: Dictionary=load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd").checked(
+			row,state,fixture,seed_for(season,fixture),field,request)
+		if checked.is_empty():
+			error="Saved CPU simulation does not match the scheduled fixture and roster."
+			return {}
+		cursor+=1
+		var result: Dictionary=fixture.duplicate(true)
+		result.away_runs=int(checked.away_runs)
+		result.home_runs=int(checked.home_runs)
+		if season.opponents!=null and season.opponents._format>=7: result.performance=checked.performance.duplicate(true)
+		if season.opponents!=null and season.opponents._format>=9: result.ai_tactics=checked.ai_tactics.duplicate(true)
+		return result
 	var paired: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
 	var report_api: Script=preload("d2_cpu/physical_report.gd") if season!=null and (paired._earned_d2_projection_rules(season) \
 		or (paired._earned_d2_cpu_postseason_scope(season) and not paired._projected_earned_cpu_postseason(season,fixture).is_empty()) \

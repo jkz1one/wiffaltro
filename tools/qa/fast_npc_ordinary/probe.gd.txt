@@ -1,0 +1,86 @@
+extends Node
+## Isolated exact live ordinary source and result resolver. No managed score or save.
+const Owner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const Codec=preload("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+const Fixtures=preload("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd")
+const Events=preload("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd")
+const Runner=preload("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_event_runner.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+func _ready()->void: call_deferred("run")
+func refuse(label:String)->void:
+	printerr("ORDINARY_STATISTICAL_FAIL ",label)
+	get_tree().quit(1)
+func run()->void:
+	if OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" or not OS.get_user_data_dir().contains("wiffaltro-fast-npc-ordinary.") or FileAccess.file_exists(Store.INSTALLED_PATH):
+		refuse("isolated generated data only");return
+	var sample:Array=[]
+	for league:String in ["dugout","standard","sponsorship","academy","equipment","earnings","scramble"]:
+		var owner:RefCounted=Owner.create_ordinary(841736,league)
+		if owner==null:
+			print("ORDINARY_DETACHED_UNAVAILABLE ",league)
+			continue
+		var s:SeasonState=owner.session
+		for i:int in range(4):
+			var offers=s.offers()
+			if offers.is_empty() or not s.choose_player(offers[0]):refuse("draft "+league);return
+		var player_before:Dictionary=s.build.to_data()
+		var rows:Array[Dictionary]=[]
+		for id:int in [1,2]:
+			var f:Dictionary=SeasonVenues.fixture_for_id(s,id)
+			if f.is_empty() or 0 in [f.away,f.home]:refuse("authored CPU fixture");return
+			var state:MatchState=Fixtures.match_for(s,f)
+			var field:FieldDefinition=SeasonState.field_for_fixture(f,s)
+			var request:String=Fixtures.request_key(s,f)
+			var seed:int=Fixtures.seed_for(s,f)
+			if not Events.supported(state,f,field) or request.is_empty():
+				refuse("supported "+league+" "+str(id));return
+			var runner:Node=Runner.new()
+			add_child(runner)
+			var cookie:=RefCounted.new()
+			if not runner.arm_base_archive_receipt(cookie):refuse("cookie");return
+			var issued:Array=[]
+			runner.finished.connect(func(report:Dictionary)->void:issued.append(runner.take_base_archive_receipt(cookie)))
+			runner.failed.connect(func(reason:String)->void:refuse(reason))
+			var start:int=Time.get_ticks_usec()
+			if not runner.start(state,f,seed,field,request):refuse("runner start");return
+			if not runner.take_base_archive_receipt(cookie).is_empty():refuse("early receipt");return
+			await runner.finished
+			var elapsed:float=(Time.get_ticks_usec()-start)/1000.0
+			if issued.size()!=1 or issued[0].is_empty() or not runner.take_base_archive_receipt(cookie).is_empty():refuse("one-use receipt");return
+			var report:Dictionary=issued[0]
+			runner.queue_free()
+			var envelope:Dictionary={"fixture":id,"request":request,"report":report}
+			if not Fixtures.envelope(envelope,state.pitch_catalog) or not Codec._report_shape(envelope,s.league_rules):refuse("typed shape");return
+			var bad:Dictionary=envelope.duplicate(true)
+			bad.report.statistical.home_runs+=1
+			var wrong:Dictionary=Fixtures.new().to_data()
+			s.physical.reports.append(bad)
+			var refused:Dictionary=s.physical.resolve(s,f)
+			if not refused.is_empty() or s.physical.cursor!=id-1:refuse("tamper accepted");return
+			s.physical.reports.pop_back()
+			s.physical.error=""
+			var stored:Dictionary=JSON.parse_string(JSON.stringify(envelope,"",true,true))
+			s.physical.reports.append(stored)
+			start=Time.get_ticks_usec()
+			var resolved:Dictionary=s.physical.resolve(s,f)
+			var verification:float=(Time.get_ticks_usec()-start)/1000.0
+			if resolved.is_empty() or s.physical.cursor!=id or resolved.away_runs!=report.statistical.away_runs or resolved.home_runs!=report.statistical.home_runs:
+				refuse("native result resolver "+s.physical.error);return
+			sample.append({"league":league,"fixture":id,"score":[resolved.away_runs,resolved.home_runs],"ms":elapsed,"verify_ms":verification,"pitches":report.statistical.releases.size()})
+			rows.append(resolved)
+		s.opponents.settle(rows,[])
+		var paid:Dictionary={}
+		for row:Dictionary in rows:
+			for club:int in [int(row.away),int(row.home)]:
+				var build:SeasonBuild=s.opponents.clubs[str(club)].build
+				if not build._bank.view().rewards.has(str(int(row.id))):refuse("real opponent reward");return
+				paid[str(club)]=build.to_data()
+		s.opponents.settle(rows,[])
+		for club:String in paid:
+			if not ClubCareer.same(paid[club],s.opponents.clubs[club].build.to_data()):refuse("duplicate reward");return
+		if not ClubCareer.same(player_before,s.build.to_data()):refuse("managed source changed");return
+		print("ORDINARY_LEAGUE_PASS ",league," ",JSON.stringify(sample.slice(sample.size()-2)))
+	if sample.size()<4:refuse("minimum current league coverage");return
+	print("ORDINARY_EVENT_RESOLVER_PASS ",JSON.stringify({"actual_projected_cpu_games":sample,"no_managed_result":true,"no_save_writes":true}))
+	get_tree().quit()

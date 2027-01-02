@@ -58,6 +58,8 @@ var retained_lab: PitchBatLab
 var retained_state: MatchState
 var ai_runner: Node
 const StarterNpc = preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const OrdinaryEvents = preload("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd")
+const OrdinaryEventRunner = preload("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_event_runner.gd")
 var _starter_slow: PackedByteArray
 
 func starter_npc_running() -> bool:
@@ -73,7 +75,7 @@ func starter_npc_cancel() -> void:
 # The shared ordinary path uses an in-process runner, not the
 # accelerated worker or the separate installed title/paired routes.
 func ordinary_cpu_cancel_available() -> bool:
-	return _busy and is_instance_valid(ai_runner) and ai_runner.get_script()==Adapter.runner("ordinary") \
+	return _busy and is_instance_valid(ai_runner) and ai_runner.get_script() in [Adapter.runner("ordinary"),OrdinaryEventRunner] \
 		and career_owner!=null and career_owner.active=="ordinary" and career_owner==_npc_envelope \
 		and season==_npc_owner and season==career_owner.session and not _npc_expected.is_empty() \
 		and not is_instance_valid(lab) and _paired_npc_binding.is_empty() \
@@ -6202,6 +6204,20 @@ func _resume_round_native(slow: bool) -> void:
 	_npc_state = lab._match_state if is_instance_valid(lab) else null
 	if _npc_before.is_empty():
 		_clear_npc_pins()
+		return
+	# The exact prepared ordinary CPU fixture uses the event model, not a
+	# stadium scene. Only its existing checked writer may accept the report.
+	if _active_side()=="ordinary" and OrdinaryEvents.supported(state,fixture,field):
+		var request: String=Adapter.OrdinaryFixtures.request_key(candidate,fixture)
+		_starter_slow.clear()
+		ai_runner=OrdinaryEventRunner.new()
+		add_child(ai_runner)
+		ai_runner.finished.connect(_ai_finished.bind(ai_runner))
+		ai_runner.failed.connect(_ai_failed.bind(ai_runner))
+		_busy=true
+		if ai_runner.start(state,fixture,Adapter.OrdinaryFixtures.seed_for(candidate,fixture),field,request):
+			show_season()
+		else: _ai_failed("The CPU game could not start. Your saved round is unchanged.",ai_runner)
 		return
 	if not slow and starter_player() and StarterNpc.scoped(career_owner):
 		var job: Dictionary=StarterNpc.request(career_owner,saved_bytes,projection)
