@@ -1,0 +1,99 @@
+extends Node
+
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const EarnedD1=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const DYNASTY_NPC: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
+const INTEGRATED: String="res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn"
+
+func _ready() -> void:
+	if scene_file_path==Admission.CAREER_MAIN:
+		if Admission.installed_career_owned():
+			call_deferred("_launch")
+			return
+		if Admission.installed_career_worker():
+			if OS.has_feature(Admission.CAREER_FORWARD_FEATURE):
+				var args: PackedStringArray=OS.get_cmdline_user_args()
+				# Legacy and ordinary career workers do not load the pilot script.
+				if args.size()==1 and args[0].begins_with("--earned-dynasty-npc-v1="):
+					var api: Script=load(DYNASTY_NPC)
+					var dynasty_job: Dictionary=api.parse(args) if api!=null else {}
+					if dynasty_job.is_empty():
+						_refuse()
+						return
+					var fast: Node=api.new()
+					add_child(fast)
+					fast.call_deferred("worker",dynasty_job)
+					return
+				var read_job:=EarnedD1.parse(OS.get_cmdline_user_args())
+				if not read_job.is_empty():
+					var reader: Node=EarnedD1.new()
+					add_child(reader)
+					reader.call_deferred("worker",read_job)
+					return
+			var job:=Npc.parse(OS.get_cmdline_user_args())
+			if not job.is_empty():
+				var worker: Node=Npc.new()
+				add_child(worker)
+				worker.call_deferred("worker",job)
+				return
+	_refuse()
+
+func _refuse() -> void:
+	push_error("Wiffaltro Career Qualification launch refused. Start the Wiffaltro launcher.")
+	get_tree().quit(3)
+
+const QAOwner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner.gd")
+const QAStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const QAAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const QARuntime=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const QAStart=preload("res://src/gameplay/season/successor_live_play_v1/common_start.gd")
+const QAApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const Paired=preload("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
+const Runner=preload("res://src/gameplay/season/successor_live_play_v1/paired_cpu_event_runner.gd")
+const Events=preload("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd")
+const Workload=preload("res://src/gameplay/season/successor_league_general_v2/physical_workload.gd")
+
+func _ok(ok: bool,label: String)->bool:
+	if not ok:
+		printerr("DH_D1_PHYSICAL_FAIL ",label)
+		get_tree().quit(5)
+	return ok
+
+func _launch()->void:
+	if not _ok(OS.get_name()=="Linux" and Admission.installed_career_owned() and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and OS.get_environment("WIFFALTRO_CURRENT_EARNED_QA")=="1" and FileAccess.get_file_as_string("user://qa-current-earned-synthetic-only")=="generated disposable current earned QA\n" and OS.has_feature("wiffaltro_doubleheader_d1_compat_v1") and not QAStore.occupied(),"isolated candidate only"):return
+	var path:String="user://qa-d2-fast-profile-held-2.variant"
+	var bytes:PackedByteArray=FileAccess.get_file_as_bytes(path)
+	if not _ok(bytes.size()==686184 and FileAccess.get_sha256(path)=="95a5e4bbea148cc8f6f758b9e02bb4f7745baa3d5a4481efe9cfbe0ba0ec2178","exact prior generated witness"): return
+	var w:Variant=bytes_to_var(bytes)
+	if not _ok(w is Dictionary and w.has_all(["basis","picks","held"]) and var_to_bytes(w)==bytes and w.held.reports.size()==2,"exact previously generated witness shape"):return
+	var draft:SeasonState=QARuntime.create_earned_doubleheader_d2_draft(w.basis)
+	if not _ok(draft!=null and draft.cash()==0 and draft.league_rules.get("tier")==2,"D2 structural draft"):return
+	for pick:String in w.picks:
+		if not _ok(draft.replay_doubleheader_d2_draft_pick(pick),"exact previous legal pick"): return
+	var since:int=Time.get_ticks_msec()
+	var checked:Dictionary=Paired.earned_doubleheader_d2_regular(draft,[],w.held)
+	if not _ok(checked.has("settlement") and ClubCareer.same(checked.settlement.scores,[[0,3,4],[1,3,7],[2,2,3]]) and checked.settlement.cash==12 and draft.cash()==0 and draft.results.is_empty() and not QAStore.occupied() and FileAccess.get_sha256(path)=="95a5e4bbea148cc8f6f758b9e02bb4f7745baa3d5a4481efe9cfbe0ba0ec2178","identical exact detached receipt, no write"):return
+	var paid:SeasonState=checked.get("paid_session")
+	if not _ok(paid!=null and paid.round_index==1 and paid.cash()==12,"detached paid session"):return
+	var before:Dictionary=paid.opponents.to_data()
+	var ready_at:int=Time.get_ticks_msec()
+	var fast:Dictionary=Paired.project_retained_d2_opening(paid,w.held)
+	if not _ok(not fast.is_empty() and fast.fixture.id==3 and fast.session!=paid and ClubCareer.same(paid.opponents.to_data(),before),"actual production retained opening"):return
+	var warm_ms:int=Time.get_ticks_msec()-ready_at
+	var broken:Dictionary=w.held.duplicate(true)
+	broken.human[0]=3
+	if not _ok(Paired.project_retained_d2_opening(paid,broken).is_empty(),"wrong prior round refused"):return
+	broken=w.held.duplicate(true)
+	broken.reports[1].request="different request".sha256_text()
+	if not _ok(Paired.project_retained_d2_opening(paid,broken).is_empty(),"altered prior report refused"):return
+	var independent:SeasonState=paid._fork_materialized_live(Paired.Live)
+	var expected:Dictionary=Paired._earned_d2_next_field(independent,w.held)
+	if not _ok(not expected.is_empty() and ClubCareer.same(expected.fixture,fast.fixture) and ClubCareer.same(expected.binding,fast.binding) and ClubCareer.same(independent.results,fast.session.results) and ClubCareer.same(independent.opponents.to_data(),fast.session.opponents.to_data()) and ClubCareer.same(independent.build.to_data(),fast.session.build.to_data()) and ClubCareer.same(paid.opponents.to_data(),before),"independent native next-field agrees and retained state unchanged"):return
+	var a:TeamMatchState=fast.state.home_team if fast.fixture.home==0 else fast.state.away_team
+	var b:TeamMatchState=expected.state.home_team if expected.fixture.home==0 else expected.state.away_team
+	if not _ok(ClubCareer.same(a.league_pair.debt,b.league_pair.debt) and not a.league_pair.debt.is_empty(),"same exact paid individual debt"):return
+	for i:int in range(a.roster.size()):
+		if not _ok(PhysicalRecoveryFlow.near(a.roster[i].stamina_remaining,b.roster[i].stamina_remaining),"same next-game stamina"):return
+	print("D2_PREFIX_PRODUCTION_COMPARE_PASS ",JSON.stringify({"warm_next_ms":warm_ms,"cash":paid.cash(),"fixture":fast.fixture.id,"paid_scores":checked.settlement.scores}))
+	get_tree().quit()

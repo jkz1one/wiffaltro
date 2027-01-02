@@ -26531,9 +26531,25 @@ static func _doubleheader_d2_warm_prefix(warm: Dictionary,source: Dictionary,pai
 	if paid_count<1 or paid_count>=10 or warm.is_empty() or source.is_empty() \
 			or warm.get("bytes")!=source.get("bytes") or warm.get("pin")!=source.get("pin") \
 			or warm.get("head")!=source.get("doubleheader_d2",{}).get("head_bytes"): return null
+	if warm.has("previous"):
+		var previous:=_base_archive_member(INSTALLED_PATH+".bak")
+		if not previous.get("present",false) or Owner._hash(previous.bytes)!=warm.previous: return null
 	var prefix: SeasonState=warm.get("session")
 	return prefix if prefix!=null and prefix.round_index==paid_count \
 		and EarnedNamedBase.Paired._earned_d2_rematch_context(prefix) else null
+
+
+# Carry only a private materialized prefix across a verified native write.
+# New process, replaced binding, changed previous slot or archive is a miss.
+static func _carry_doubleheader_d2_paid_prefix(view: Dictionary,source: Dictionary,prefix: SeasonState,previous_body: PackedByteArray) -> void:
+	var bound:=_installed_doubleheader_d2_bound
+	if view.get("state") not in ["doubleheader_d2_paid","doubleheader_d2_held"] \
+			or view.get("bytes")!=bound.get("bytes") or source.get("bytes")!=previous_body \
+			or source.get("doubleheader_d2",{}).get("head_bytes")!=bound.get("head") \
+			or prefix==null or not EarnedNamedBase.Paired._earned_d2_rematch_context(prefix) \
+			or prefix.round_index!=int(view.get("settled_rounds",-1)): return
+	bound.d2_warm={"session":prefix,"bytes":bound.bytes.duplicate(),"head":bound.head.duplicate(),"pin":source.pin, \
+		"previous":Owner._hash(_installed_wire(previous_body))}
 
 
 # First managed hold of a later regular round only. Imported, paid, CPU
@@ -26635,8 +26651,13 @@ static func _open_installed_doubleheader_d2_game(app: Variant,expected: PackedBy
 	var paid:=_doubleheader_d2_paid_prefix(read)
 	if paid.size()==10:
 		return _open_installed_d2_managed_semifinal(app,expected)
-	var opening:=EarnedNamedBase.Paired.earned_doubleheader_d2_opening(bound.draft) if paid.is_empty() \
-		else EarnedNamedBase.Paired.earned_doubleheader_d2_regular(bound.draft,paid)
+	var opening: Dictionary={}
+	if not paid.is_empty():
+		var pristine_paid:=_doubleheader_d2_warm_prefix(bound.get("d2_warm",{}),source,paid.size())
+		if pristine_paid!=null: opening=EarnedNamedBase.Paired.project_retained_d2_opening(pristine_paid,paid.back())
+	if opening.is_empty():
+		opening=EarnedNamedBase.Paired.earned_doubleheader_d2_opening(bound.draft) if paid.is_empty() \
+			else EarnedNamedBase.Paired.earned_doubleheader_d2_regular(bound.draft,paid)
 	if opening.is_empty() or not Codec.same(opening.session.picks,read.picks): return false
 	var live: SeasonState=opening.session
 	# Never retain the same object the match can mutate.
@@ -29661,7 +29682,7 @@ static func _stage_installed_doubleheader_d2_round(bound: Dictionary,prior: Arra
 	var prefix: Array=prior+[held] if pay else prior
 	var active: Dictionary={} if pay else held
 	var wire:=EarnedNamedBase._encode_doubleheader_d2_continuation(bound.head,bound.draft.picks,prefix,active)
-	return {} if wire.is_empty() else {"bytes":wire,"held":active,"settlement":receipt,"settled_rounds":prefix.size(),"terminal":proof.get("terminal")}
+	return {} if wire.is_empty() else {"bytes":wire,"held":active,"settlement":receipt,"settled_rounds":prefix.size(),"terminal":proof.get("terminal"),"paid_session":proof.get("paid_session")}
 
 
 static func _stage_installed_doubleheader_d2_cpu(lease: Dictionary,report: Dictionary) -> Dictionary:
@@ -29683,6 +29704,7 @@ static func _stage_installed_doubleheader_d2_cpu(lease: Dictionary,report: Dicti
 	previous=_base_archive_member(INSTALLED_PATH+".bak")
 	if current.is_empty() or not previous.get("present",false) or Owner._hash(previous.bytes)!=lease.previous: return {}
 	var view:=_write_installed_doubleheader_d2_advance(lease.bytes,stage)
+	_carry_doubleheader_d2_paid_prefix(view,source,retained,lease.bytes)
 	# The second report has already run the full native settlement on a
 	# detached candidate. Retain that exact proof only after the unpaid
 	# revision was durably written; never replay it merely to flip paid.
@@ -29690,7 +29712,7 @@ static func _stage_installed_doubleheader_d2_cpu(lease: Dictionary,report: Dicti
 			and stage.bytes==_installed_doubleheader_d2_bound.get("bytes"):
 		_installed_doubleheader_d2_bound.d2_settlement={"bytes":stage.bytes.duplicate(),"head":source.doubleheader_d2.head_bytes.duplicate(), \
 			"pin":source.pin,"previous":Owner._hash(_installed_wire(lease.bytes)), \
-			"settlement":stage.settlement.duplicate(true),"terminal":stage.get("terminal")}
+			"settlement":stage.settlement.duplicate(true),"terminal":stage.get("terminal"),"paid_session":stage.get("paid_session")}
 	return view
 
 
@@ -29719,7 +29741,7 @@ static func _retained_doubleheader_d2_paid_stage(bound: Dictionary,source: Dicti
 	var paid: PackedByteArray=EarnedNamedBase._encode_doubleheader_d2_held(BaseArchive._head(read.head_bytes),read.picks,held,true) if prior.is_empty() \
 		else EarnedNamedBase._encode_doubleheader_d2_continuation(read.head_bytes,read.picks,prior+[held],{})
 	if paid.is_empty(): return {}
-	return {"bytes":paid,"settlement":retained.settlement.duplicate(true),"settled_rounds":prior.size()+1,"terminal":retained.get("terminal")}
+	return {"bytes":paid,"settlement":retained.settlement.duplicate(true),"settled_rounds":prior.size()+1,"terminal":retained.get("terminal"),"paid_session":retained.get("paid_session")}
 
 
 static func _settle_installed_doubleheader_d2(expected: PackedByteArray) -> Dictionary:
@@ -29737,7 +29759,9 @@ static func _settle_installed_doubleheader_d2(expected: PackedByteArray) -> Dict
 	var current:=_bound_installed_doubleheader_d2_held(expected)
 	if not stage.has("settlement") or current.is_empty(): return {}
 	if not retained.is_empty() and not _retained_doubleheader_d2_settlement_matches(retained,current,_base_archive_member(INSTALLED_PATH+".bak")): return {}
-	return _write_installed_doubleheader_d2_advance(expected,stage,true)
+	var view:=_write_installed_doubleheader_d2_advance(expected,stage,true)
+	_carry_doubleheader_d2_paid_prefix(view,source,stage.get("paid_session"),expected)
+	return view
 
 
 static func _stage_installed_dugout_d1_cpu(lease: Dictionary,report: Dictionary) -> Dictionary:

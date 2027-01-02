@@ -1871,3 +1871,18 @@ archive pin and previous on-disk slot must remain unchanged. Cold or
 interrupted routes retain strict replay. The original paid wire and all
 opponent progression rules are unchanged. Controlled proof is not a
 claim of installed D2–D4 gameplay or a measured production improvement.
+
+### Doubleheader verified paid-prefix continuation
+The exact previously backed D2 held round was used for a native detached
+comparison: full strict opening of fixture 3 took 65.244s; a fork of its
+already validated paid prefix took 3.219s. Both retained all three scores,
+12 Cash, actual opponent/shop and player ledgers, next fixture/request and
+individual first-game workload/stamina. The production helper now passed
+independent native next-field comparison at 5.511s, wrong prior round and
+altered report refused, exact original paid state unchanged. The Store
+carries its private verified prefix after successful CPU and paid writes,
+pinning the exact current body, head, archive and preceding slot; fresh
+process or mismatch still goes through original strict replay. No new
+managed game, installed title, save write or actual player-facing D2–D4
+click time was claimed. Current-source 3135 native mount, assembly 6274 and
+compact-night 1251 profile checks passed. Existing playoff routes unchanged.
