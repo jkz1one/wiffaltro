@@ -1929,3 +1929,14 @@ exact generated Sponsorship D4 historic-title Dynasty draft, with each
 meaningful synthetic checkpoint gated on a verified private backup.
 Actual installed Dynasty round/menu and Mac visual qualification remain
 open; no paid result claimed here.
+
+### Native Mac league desk visual qualification candidate
+The existing native Career UI qualification now renders the shared league
+board using detached paid and unpaid presentation fixtures at 1280×720
+and 700×400. It checks named scores, all six standings rows, horizontal
+fit, scroll access and the expandable earlier-score control without
+mutating the real disposable Career slot. Linux source-only compile
+passed; native graphical result remains pending. This test does not
+install a title, grant Cash, simulate a game or change the authored
+scorecard. The same UI-driver change triggers the existing stock Mac
+package preflight, avoiding a separate manual build request.
