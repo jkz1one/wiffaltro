@@ -120,6 +120,9 @@ static var second_common_opening_batch_hits: int=0
 static var carried_common_regular_batch_hits: int=0
 static var carried_common_regular_paid_reuse_hits: int=0
 static var carried_common_regular_hold_reuse_hits: int=0
+static var carried_common_exact_recheck_hits: int=0
+static var carried_common_exact_view_hits: int=0
+static var carried_common_parked_checkpoint_hits: int=0
 static var carried_common_compact_batch_hits: int=0
 static var first_common_regular_hold_hits: int=0
 static var first_common_regular_view_hits: int=0
@@ -9983,6 +9986,39 @@ static func _verify_carried_shop_append(before: Dictionary,after: Dictionary,
 	return replay
 
 
+# The exact held/paid proof already reconstituted the only changed
+# season from the admitted bound source. Its immutable predecessor
+# states need not be recaptured just to recheck a file revision. Compare
+# the actual current payload and EVERY referenced page byte/digest again.
+static func _exact_carried_page_recheck(source:Dictionary,expected:PackedByteArray)->bool:
+	if not _installed_dugout_d1_lane() or expected.is_empty() or source.get("bytes")!=expected \
+			or _installed_dugout_d1_bound.get("bytes")!=expected or _installed_dugout_d1_bound.get("page")!=source.get("pin") \
+			or not _dynasty_common_origin_head(source.get("head")) or not source.get("dynasty_third",{}).is_empty() \
+			or source.get("dynasty_next",{}).is_empty() or not source.get("pages") is Array:return false
+	var ids:Variant=source.head.get("pages")
+	if not ids is Array or ids.size()!=source.pages.size() or ids.is_empty():return false
+	for i:int in range(ids.size()):
+		var id:String=ids[i];var path:=_installed_dugout_d1_page_path(id)
+		if path.is_empty() or not _base_archive_absent(path+".tmp"):return false
+		var member:=_base_archive_member(path)
+		if member.is_empty() or not member.present or BaseArchive._hash(member.bytes)!=id or member.bytes!=source.pages[i]:return false
+	return _matches(expected)
+
+# The native writer materialized and decoded the entire new canonical
+# image. The active carried wire is its only changed piece. Retain the
+# exact checked prior source fields, then render the proven native state;
+# do not call a second complete admission solely to build the menu.
+static func _carried_exact_source_after(source:Dictionary,checked:Dictionary,body:PackedByteArray)->Dictionary:
+	if body.is_empty() or not Codec.same(checked.head,source.head) or not Codec.same(checked.current,source.current) \
+			or not Codec.same(checked.dynasty,source.dynasty) or not Codec.same(checked.dynasty_close,source.dynasty_close):return {}
+	var defaults:Dictionary={"closed":false,"tier":0,"pin":"","dynasty_pending":false,"dynasty_round_one":{},"dynasty_shop":[],"dynasty_home_pending":false,"dynasty_regular":[],"dynasty_repeatable":false,"dynasty_postseason":false,"dynasty_playoffs":[],"dynasty_first_workshop":{}}
+	for key:String in defaults:
+		if not Codec.same(checked.get(key,defaults[key]),source.get(key,defaults[key])):return {}
+	var result:=source.duplicate()
+	result.bytes=body
+	result.dynasty_next=checked.dynasty_next
+	return result
+
 static func _commit_installed_earned_dynasty_second(source: Dictionary,expected: PackedByteArray,
 		value: Dictionary,shop_op: Dictionary={},verified_paid: SeasonState=null,batch_witness: Dictionary={},held_candidate: SeasonState=null) -> Dictionary:
 	var perf_start:int=Time.get_ticks_msec()
@@ -10016,10 +10052,14 @@ static func _commit_installed_earned_dynasty_second(source: Dictionary,expected:
 		_installed_dugout_d1_bound.dynasty_next,shop_op)
 	if second==null: return {}
 	var phase_proof:int=Time.get_ticks_msec()-perf_start-phase_material
-	var again:=_bound_installed_dugout_d1(expected)
-	if again.is_empty() or again.pages!=source.pages: return {}
+	var proven:Dictionary=_carried_exact_source_after(source,checked,body) if exact_hold or exact_batch else {}
+	var fast_recheck:bool=not proven.is_empty() and _exact_carried_page_recheck(source,expected)
+	if not fast_recheck:
+		var again:=_bound_installed_dugout_d1(expected)
+		if again.is_empty() or again.pages!=source.pages: return {}
 	var phase_source:int=Time.get_ticks_msec()-perf_start-phase_material-phase_proof
 	var ordinary: SeasonState=_installed_dugout_d1_bound.draft
+	var parked:Dictionary=_installed_dugout_d1_bound.get("common_carried_parked",{})
 	saving=true
 	var saved: bool=_write_exact_bytes(body,expected)
 	saving=false
@@ -10027,14 +10067,24 @@ static func _commit_installed_earned_dynasty_second(source: Dictionary,expected:
 	var phase_write:int=Time.get_ticks_msec()-perf_start-phase_material-phase_proof-phase_source
 	if exact_batch: carried_common_regular_paid_reuse_hits+=1
 	if exact_hold: carried_common_regular_hold_reuse_hits+=1
+	if fast_recheck:carried_common_exact_recheck_hits+=1
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":first,"dynasty_next":second}
-	var view:=installed_dugout_d1_view(body)
+	if (exact_hold or exact_batch) and not parked.is_empty():_installed_dugout_d1_bound.common_carried_parked=parked
+	var view:Dictionary={}
+	var fast_view:bool=false
+	if fast_recheck and _exact_carried_page_recheck(proven,body):
+		view=_installed_dugout_proven_view(body,proven)
+		if not view.is_empty():
+			fast_view=true
+			carried_common_exact_view_hits+=1
+			_installed_dugout_d1_bound.common_checkpoint_source=proven
+	if view.is_empty():view=installed_dugout_d1_view(body)
 	if not view.is_empty() and _dynasty_common_origin_head(source.head):
 		if shop_op.is_empty(): view["common_dynasty_refresh_after_menu"]=true
 		else: _refresh_common_dynasty_checkpoint_after_commit(body)
 	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_QA")=="1" and (exact_hold or exact_batch):
-		print("CARRIED_NATIVE_WRITE_TIMING ",JSON.stringify({"held":exact_hold,"paid":exact_batch,"materialize_ms":phase_material,"proof_ms":phase_proof,"recheck_ms":phase_source,"write_ms":phase_write,"view_ms":Time.get_ticks_msec()-perf_start-phase_material-phase_proof-phase_source-phase_write}))
+		print("CARRIED_NATIVE_WRITE_TIMING ",JSON.stringify({"held":exact_hold,"paid":exact_batch,"materialize_ms":phase_material,"proof_ms":phase_proof,"recheck_ms":phase_source,"write_ms":phase_write,"view_ms":Time.get_ticks_msec()-perf_start-phase_material-phase_proof-phase_source-phase_write,"fast_recheck":fast_recheck,"fast_view":fast_view}))
 	return view
 
 
@@ -24037,14 +24087,30 @@ static func _remember_common_dynasty_checkpoint(source: Dictionary) -> void:
 	var ordinary: SeasonState=_installed_dugout_d1_bound.get("draft")
 	var active: SeasonState=_installed_dugout_d1_bound.get("dynasty")
 	if ordinary==null or active==null: return
-	var ordinary_image:=_common_dynasty_parked_wire(source,ordinary)
-	if ordinary_image.is_empty():
-		ordinary_image=CareerCheckpointCodec.capture_checkpoint_image(ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
-		var parked:=_common_dynasty_parked_transport(source,ordinary,ordinary_image)
-		if not parked.is_empty(): _installed_dugout_d1_bound.common_parked=parked
-	else: first_common_parked_checkpoint_hits+=1
-	var dynasty_image:=Adapter.Dynasty.capture_checkpoint_state(active)
-	if ordinary_image.is_empty() or dynasty_image.is_empty() 			or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(dynasty_image),source.dynasty): return
+	var timing_started:int=Time.get_ticks_msec()
+	var carried_scope:bool=not source.get("dynasty_next",{}).is_empty() and not source.get("dynasty_close",{}).is_empty()
+	var ordinary_image:PackedByteArray
+	var dynasty_image:Dictionary={}
+	var retained:Dictionary=_installed_dugout_d1_bound.get("common_carried_parked",{})
+	var parked_hit:bool=false
+	if carried_scope and not retained.is_empty() and retained.get("ordinary")==ordinary and retained.get("first")==active \
+			and retained.get("pin")==source.pin and Codec.same(retained.get("ordinary_canonical"),source.current.ordinary) \
+			and Codec.same(retained.get("first_canonical"),source.dynasty) and Codec.same(retained.get("close"),source.dynasty_close):
+		ordinary_image=retained.ordinary_image
+		dynasty_image=retained.dynasty_image
+		parked_hit=not ordinary_image.is_empty() and not dynasty_image.is_empty()
+		if parked_hit:carried_common_parked_checkpoint_hits+=1
+	if not parked_hit:
+		ordinary_image=_common_dynasty_parked_wire(source,ordinary)
+		if ordinary_image.is_empty():
+			ordinary_image=CareerCheckpointCodec.capture_checkpoint_image(ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
+			var parked:=_common_dynasty_parked_transport(source,ordinary,ordinary_image)
+			if not parked.is_empty(): _installed_dugout_d1_bound.common_parked=parked
+		else: first_common_parked_checkpoint_hits+=1
+		dynasty_image=Adapter.Dynasty.capture_checkpoint_state(active)
+		if ordinary_image.is_empty() or dynasty_image.is_empty() or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(dynasty_image),source.dynasty):return
+		if carried_scope:
+			_installed_dugout_d1_bound.common_carried_parked={"ordinary":ordinary,"first":active,"pin":source.pin,"ordinary_canonical":source.current.ordinary.duplicate(true),"first_canonical":source.dynasty.duplicate(true),"close":source.dynasty_close.duplicate(true),"ordinary_image":ordinary_image,"dynasty_image":dynasty_image}
 	var images: Dictionary={"ordinary":ordinary_image,"dynasty":dynasty_image}
 	if not source.get("dynasty_next",{}).is_empty():
 		var carried: SeasonState=_installed_dugout_d1_bound.get("dynasty_next")
@@ -24062,6 +24128,8 @@ static func _remember_common_dynasty_checkpoint(source: Dictionary) -> void:
 	frame.append_array(compressed)
 	_publish_local_checkpoint(CAREER_CHECKPOINT_IMAGE,CAREER_CHECKPOINT_KEY,COMMON_DYNASTY_CHECKPOINT_DOMAIN,
 		CAREER_CHECKPOINT_LIMIT,source.bytes,pins,frame,_common_dynasty_checkpoint_current.bind(source.bytes,pins))
+	if carried_scope and OS.get_environment("WIFFALTRO_CURRENT_EARNED_QA")=="1":
+		print("CARRIED_CHECKPOINT_TIMING ",JSON.stringify({"ms":Time.get_ticks_msec()-timing_started,"parked_hit":parked_hit}))
 
 static func _refresh_common_dynasty_checkpoint_after_commit(expected: PackedByteArray) -> void:
 	var durable:=_installed_dugout_d1_source()
@@ -24281,7 +24349,10 @@ static func _remember_dynasty_checkpoint(source: Dictionary) -> void:
 # Called only after a successful durable write and bound native view.
 # Optional checkpoint failure never rolls back a successful save.
 static func _refresh_dynasty_checkpoint_after_commit(expected: PackedByteArray) -> void:
-	var durable:=_installed_dugout_d1_source()
+	var durable:Dictionary=_installed_dugout_d1_bound.get("common_checkpoint_source",{})
+	_installed_dugout_d1_bound.erase("common_checkpoint_source")
+	if durable.get("bytes")!=expected or not _exact_carried_page_recheck(durable,expected):
+		durable=_installed_dugout_d1_source()
 	if durable.get("bytes")!=expected: return
 	if _dynasty_common_origin_head(durable.get("head")) and durable.get("dynasty_third",{}).is_empty():
 		_remember_common_dynasty_checkpoint(durable)
