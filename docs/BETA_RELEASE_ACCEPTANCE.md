@@ -1915,3 +1915,17 @@ managed game, title or save write. Current 3135-source QA mount,
 6274-source assembly and 1251-pin opt-in enrollment passed. This is
 actual ordinary menu proof; actual installed Dynasty/other compact lane
 and Mac visual qualification remain separate.
+
+### Compact earned Dynasty league desk candidate
+The same league board is wired into the parked native Dynasty regular and
+postseason menu using its existing exact bound session, only when the
+current displayed revision matches. Prior fallback score list remains
+available if the board cannot be projected. No new admission, writer,
+wallet, title or save format changes. Current-source native Linux pack
+mount (3135), fresh full assembly (6274) and compact-night enrollment
+(1251) passed. Separate actual newly earned Dynasty Opening Day and
+one-click typed CPU round are running from the independently backed
+exact generated Sponsorship D4 historic-title Dynasty draft, with each
+meaningful synthetic checkpoint gated on a verified private backup.
+Actual installed Dynasty round/menu and Mac visual qualification remain
+open; no paid result claimed here.
