@@ -32930,7 +32930,7 @@ static func _write_installed_earned_dynasty_shop(shop_source: Dictionary,expecte
 		var rounds: Array=source.dynasty_regular.duplicate(true)
 		if rounds.size()!=candidate.round_index-1 or rounds.back().shop.size()>=128: return {}
 		rounds.back().shop.append(command.duplicate(true))
-		return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,12,source.dynasty_shop,rounds),hub)
+		return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,12,source.dynasty_shop,rounds,[],null,{},command),hub)
 	var history: Array=source.dynasty_shop.duplicate(true)
 	history.append(command.duplicate(true))
 	return _installed_earned_dynasty_transaction_view(_write_installed_earned_dynasty_progress(source,expected,candidate,image,10,history),hub)
@@ -32992,8 +32992,37 @@ static func _verified_first_common_regular_hold(source: Dictionary,after: Dictio
 	var plan:=_earned_dynasty_regular_plan(canonical)
 	return canonical if not plan.is_empty() and plan.get("fixture",{}).get("id")==round*3+1 else null
 
+# A paid Common regular date may add exactly one legal Shop command.
+# The already-bound live state has passed the existing exact native read.
+# Reconstruct the one command independently and compare its complete
+# portable image. Cold Continue and all other shapes keep the full replay.
+static var first_common_regular_shop_hits: int=0
+static func _verified_first_common_regular_shop_append(source: Dictionary,after: Dictionary,command: Dictionary) -> SeasonState:
+	if command.is_empty() or not common_dynasty_worker_image_scope(source) or not source.dynasty_close.is_empty() \
+			or source.dynasty_pending or source.dynasty_postseason or not source.dynasty_repeatable: return null
+	var prior: SeasonState=_installed_dugout_d1_bound.get("dynasty")
+	if prior==null or _installed_dugout_d1_bound.get("bytes")!=source.get("bytes") or not _earned_dynasty_regular_ready(prior) \
+			or not prior.physical.pending.is_empty() or not _installed_earned_dynasty_shop_window(prior): return null
+	var index: int=prior.round_index-1
+	if index<1 or index>8 or source.dynasty_regular.size()!=index or after.dynasty_regular.size()!=index \
+			or not Codec.same(after.dynasty_regular.slice(0,-1),source.dynasty_regular.slice(0,-1)): return null
+	for field: String in ["head","current","pin","pages","dynasty_round_one","dynasty_shop","dynasty_playoffs","dynasty_next","dynasty_close","dynasty_first_workshop"]:
+		if not Codec.same(after.get(field),source.get(field)): return null
+	var old: Dictionary=source.dynasty_regular.back()
+	var next: Dictionary=after.dynasty_regular.back()
+	if not Codec.keys(old,["human","cpu","shop"]) or not Codec.keys(next,["human","cpu","shop"]) \
+			or not Codec.same(old.human,next.human) or not Codec.same(old.cpu,next.cpu) \
+			or not old.shop is Array or not next.shop is Array or old.shop.size()>=128 \
+			or next.shop.size()!=old.shop.size()+1 or not Codec.same(next.shop.slice(0,-1),old.shop) \
+			or not Codec.same(next.shop.back(),command): return null
+	for field: String in ["state","opponents","physical","ownership"]:
+		if not Codec.same(source.dynasty.get(field),after.dynasty.get(field)): return null
+	var reconstructed:=_installed_earned_dynasty_shop_step(prior,command)
+	if reconstructed==null or reconstructed.round_index!=prior.round_index or not reconstructed.physical.pending.is_empty(): return null
+	return reconstructed if Codec.same(Adapter.capture("dynasty",reconstructed),after.dynasty) else null
+
 static func _write_installed_earned_dynasty_progress(source: Dictionary,expected: PackedByteArray,
-		candidate: SeasonState,image: Dictionary,version: int,history: Array,regular: Array=[],playoffs: Array=[],verified_paid: SeasonState=null,batch_witness: Dictionary={}) -> Dictionary:
+		candidate: SeasonState,image: Dictionary,version: int,history: Array,regular: Array=[],playoffs: Array=[],verified_paid: SeasonState=null,batch_witness: Dictionary={},verified_shop_command: Dictionary={}) -> Dictionary:
 	var value: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":version,"head":source.head,
 		"current":{"ordinary_origin":source.current,"dynasty":image,"active":"dynasty","round_one":source.dynasty_round_one,"shop":history}}
 	if version>=12: value.current.regular=regular
@@ -33013,11 +33042,15 @@ static func _write_installed_earned_dynasty_progress(source: Dictionary,expected
 	var ordinary: SeasonState=_installed_dugout_d1_bound.draft
 	var reconstructed:=_verified_first_common_regular_append(source,proposed,verified_paid,batch_witness) if version==12 else null
 	var local_paid: bool=reconstructed!=null and verified_paid!=null
+	var local_shop: bool=false
+	if reconstructed==null and version==12 and verified_paid==null and not verified_shop_command.is_empty():
+		reconstructed=_verified_first_common_regular_shop_append(source,proposed,verified_shop_command)
+		local_shop=reconstructed!=null
 	# The exact regular append verifier just independently captured
 	# verified_paid against the decoded portable image. Reuse that result
 	# only when it is the very same candidate; other paths keep their full
 	# original candidate capture, including the independent held writer.
-	if not (local_paid and candidate==verified_paid) and not Codec.same(Adapter.capture("dynasty",candidate),proposed.dynasty): return {}
+	if not (local_paid and candidate==verified_paid) and not (local_shop and Codec.same(image,proposed.dynasty)) and not Codec.same(Adapter.capture("dynasty",candidate),proposed.dynasty): return {}
 	var local_hold: bool=false
 	if reconstructed==null and verified_paid==null and version in [11,12]:
 		reconstructed=_verified_first_common_regular_hold(source,proposed,candidate)
@@ -33025,6 +33058,7 @@ static func _write_installed_earned_dynasty_progress(source: Dictionary,expected
 	if reconstructed==null: reconstructed=_installed_earned_dynasty_draft(proposed,ordinary)
 	elif local_paid: first_common_regular_append_hits+=1
 	elif local_hold: first_common_regular_hold_hits+=1
+	elif local_shop: first_common_regular_shop_hits+=1
 	if reconstructed==null: return {}
 	var again:=_bound_installed_dugout_d1(expected)
 	if again.is_empty() or again.pages!=source.pages or not Codec.same(again.dynasty,source.dynasty): return {}
@@ -33040,7 +33074,7 @@ static func _write_installed_earned_dynasty_progress(source: Dictionary,expected
 	# and the exact native writer checked the prior source and new slot.
 	# Read back the durable source once for menu and checkpoint instead of
 	# recapturing the same live object and archived predecessor again.
-	if local_hold or local_paid:
+	if local_hold or local_paid or local_shop:
 		var durable:=_installed_dugout_d1_source()
 		if durable.get("bytes")==body and durable.get("pages")==source.pages and Codec.same(durable.get("dynasty"),proposed.dynasty) and _matches(body):
 			var preserved:=_installed_dugout_proven_view(body,durable)
