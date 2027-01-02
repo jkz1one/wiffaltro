@@ -29661,7 +29661,7 @@ static func _stage_installed_doubleheader_d2_round(bound: Dictionary,prior: Arra
 	var prefix: Array=prior+[held] if pay else prior
 	var active: Dictionary={} if pay else held
 	var wire:=EarnedNamedBase._encode_doubleheader_d2_continuation(bound.head,bound.draft.picks,prefix,active)
-	return {} if wire.is_empty() else {"bytes":wire,"held":active,"settlement":receipt,"settled_rounds":prefix.size(),"terminal":proof.get("terminal") if pay else null}
+	return {} if wire.is_empty() else {"bytes":wire,"held":active,"settlement":receipt,"settled_rounds":prefix.size(),"terminal":proof.get("terminal")}
 
 
 static func _stage_installed_doubleheader_d2_cpu(lease: Dictionary,report: Dictionary) -> Dictionary:
@@ -29682,15 +29682,61 @@ static func _stage_installed_doubleheader_d2_cpu(lease: Dictionary,report: Dicti
 	var current:=_bound_installed_doubleheader_d2_held(lease.bytes)
 	previous=_base_archive_member(INSTALLED_PATH+".bak")
 	if current.is_empty() or not previous.get("present",false) or Owner._hash(previous.bytes)!=lease.previous: return {}
-	return _write_installed_doubleheader_d2_advance(lease.bytes,stage)
+	var view:=_write_installed_doubleheader_d2_advance(lease.bytes,stage)
+	# The second report has already run the full native settlement on a
+	# detached candidate. Retain that exact proof only after the unpaid
+	# revision was durably written; never replay it merely to flip paid.
+	if view.get("state")=="doubleheader_d2_held" and held.reports.size()==2 and stage.has("settlement") \
+			and stage.bytes==_installed_doubleheader_d2_bound.get("bytes"):
+		_installed_doubleheader_d2_bound.d2_settlement={"bytes":stage.bytes.duplicate(),"head":source.doubleheader_d2.head_bytes.duplicate(), \
+			"pin":source.pin,"previous":Owner._hash(_installed_wire(lease.bytes)), \
+			"settlement":stage.settlement.duplicate(true),"terminal":stage.get("terminal")}
+	return view
+
+
+# Pure same-process proof matching, no write or save admission authority.
+# The caller obtains source through the existing strict archive reader.
+static func _retained_doubleheader_d2_settlement_matches(retained: Dictionary,source: Dictionary,previous: Dictionary) -> bool:
+	var read: Variant=source.get("doubleheader_d2")
+	if not read is Dictionary or not previous.get("present",false) or not previous.get("bytes") is PackedByteArray \
+			or not retained.get("bytes") is PackedByteArray or not source.get("bytes") is PackedByteArray \
+			or not retained.get("head") is PackedByteArray or not read.get("head_bytes") is PackedByteArray \
+			or not BaseArchive._digest(retained.get("pin")) or not BaseArchive._digest(source.get("pin")) \
+			or not BaseArchive._digest(retained.get("previous")): return false
+	return not retained.bytes.is_empty() and retained.bytes==source.bytes and not retained.head.is_empty() and retained.head==read.head_bytes \
+		and retained.pin==source.pin and retained.previous==Owner._hash(previous.bytes) \
+		and retained.get("settlement") is Dictionary and not retained.settlement.is_empty()
+
+
+static func _retained_doubleheader_d2_paid_stage(bound: Dictionary,source: Dictionary,previous: Dictionary) -> Dictionary:
+	var retained: Dictionary=bound.get("d2_settlement",{})
+	if not _retained_doubleheader_d2_settlement_matches(retained,source,previous): return {}
+	var read: Dictionary=source.doubleheader_d2
+	var held: Dictionary=read.get("held",{})
+	var prior:=_doubleheader_d2_paid_prefix(read)
+	if not EarnedNamedBase.Paired.bound_shape(held) or held.reports.size()!=2 or prior.size()>=10 \
+			or not Codec.same(read.picks,bound.draft.picks): return {}
+	var paid: PackedByteArray=EarnedNamedBase._encode_doubleheader_d2_held(BaseArchive._head(read.head_bytes),read.picks,held,true) if prior.is_empty() \
+		else EarnedNamedBase._encode_doubleheader_d2_continuation(read.head_bytes,read.picks,prior+[held],{})
+	if paid.is_empty(): return {}
+	return {"bytes":paid,"settlement":retained.settlement.duplicate(true),"settled_rounds":prior.size()+1,"terminal":retained.get("terminal")}
 
 
 static func _settle_installed_doubleheader_d2(expected: PackedByteArray) -> Dictionary:
 	var source:=_bound_installed_doubleheader_d2_held(expected)
 	if source.is_empty() or source.doubleheader_d2.held.reports.size()!=2: return {}
 	var bound:=_installed_doubleheader_d2_bound
-	var stage:=_stage_installed_doubleheader_d2_round(bound,_doubleheader_d2_paid_prefix(source.doubleheader_d2),source.doubleheader_d2.held,true)
-	if not stage.has("settlement") or _bound_installed_doubleheader_d2_held(expected).is_empty(): return {}
+	var stage: Dictionary={}
+	var retained: Dictionary=bound.get("d2_settlement",{})
+	if not retained.is_empty():
+		stage=_retained_doubleheader_d2_paid_stage(bound,source,_base_archive_member(INSTALLED_PATH+".bak"))
+		if stage.is_empty(): return {} # An exact live proof changed; refuse rather than overwrite its previous revision.
+	else:
+		# Cold, old, and interrupted sessions still use strict native replay.
+		stage=_stage_installed_doubleheader_d2_round(bound,_doubleheader_d2_paid_prefix(source.doubleheader_d2),source.doubleheader_d2.held,true)
+	var current:=_bound_installed_doubleheader_d2_held(expected)
+	if not stage.has("settlement") or current.is_empty(): return {}
+	if not retained.is_empty() and not _retained_doubleheader_d2_settlement_matches(retained,current,_base_archive_member(INSTALLED_PATH+".bak")): return {}
 	return _write_installed_doubleheader_d2_advance(expected,stage,true)
 
 

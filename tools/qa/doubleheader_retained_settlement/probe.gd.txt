@@ -1,0 +1,49 @@
+extends Node
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Named=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_named_base.gd")
+const Archive=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_base_archive.gd")
+var checks:int=0
+func check(ok:bool,note:String)->bool:
+	checks+=1
+	if not ok:
+		printerr("D2_RETAINED_REFUSED ",note)
+		get_tree().quit(3)
+	return ok
+func _ready()->void: call_deferred("run")
+func run()->void:
+	if not check(OS.get_environment("WIFFALTRO_ISOLATED_TEST")=="1" and OS.get_user_data_dir().contains("wiffaltro-d2-retained-test.") and not FileAccess.file_exists(Store.INSTALLED_PATH),"read-only synthetic scope"):return
+	var path:String=OS.get_environment("WIFFALTRO_D2_RETAINED_WITNESS")
+	if not check(path.begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_sha256(path)=="95a5e4bbea148cc8f6f758b9e02bb4f7745baa3d5a4481efe9cfbe0ba0ec2178","exact generated detached witness"):return
+	var bits:PackedByteArray=FileAccess.get_file_as_bytes(path)
+	var w:Variant=bytes_to_var(bits)
+	if not check(w is Dictionary and var_to_bytes(w)==bits and Named.Paired.bound_shape(w.held),"shape"):return
+	# Explicitly structural test head; no pages, title, slot, or admission.
+	var pins:Array=[]
+	for i:int in range(4):pins.append(("synthetic no-admission proof %d"%i).sha256_text())
+	var head:Dictionary=Archive.common_paired_head(63502,pins)
+	var head_bytes:PackedByteArray=Archive._wire(head)
+	var unpaid:PackedByteArray=Named._encode_doubleheader_d2_held(head,w.picks,w.held,false)
+	var read:Dictionary=Named._decode_doubleheader_d2_held(unpaid)
+	if not check(not read.is_empty() and not read.paid,"exact structural wire"):return
+	var draft:SeasonState=SeasonState.new()
+	draft.picks.assign(w.picks)
+	var previous:Dictionary={"present":true,"bytes":"synthetic previous revision only".to_utf8_buffer()}
+	var source:Dictionary={"bytes":unpaid,"pin":pins.back(),"doubleheader_d2":read}
+	var proof:Dictionary={"bytes":unpaid,"head":head_bytes,"pin":pins.back(),"previous":Store.Owner._hash(previous.bytes),"settlement":{"cash":12,"scores":[[0,3,4],[1,3,7],[2,2,3]]}}
+	var bound:Dictionary={"d2_settlement":proof,"draft":draft}
+	var stage:Dictionary=Store._retained_doubleheader_d2_paid_stage(bound,source,previous)
+	var expected:PackedByteArray=Named._encode_doubleheader_d2_held(head,w.picks,w.held,true)
+	if not check(not stage.is_empty() and stage.bytes==expected and stage.settled_rounds==1 and ClubCareer.same(stage.settlement,proof.settlement),"exact retained proof yields original paid wire"):return
+	var paid:Dictionary=Named._decode_doubleheader_d2_held(stage.bytes)
+	if not check(paid.paid and ClubCareer.same(paid.held,w.held),"paid decoder retains native report precision"):return
+	for key:String in ["bytes","pin"]:
+		var changed:Dictionary=source.duplicate(true)
+		changed[key]="changed"
+		if not check(Store._retained_doubleheader_d2_paid_stage(bound,changed,previous).is_empty(),"changed "+key):return
+	var modified:Dictionary=source.duplicate(true)
+	modified.doubleheader_d2.head_bytes=PackedByteArray([1])
+	if not check(Store._retained_doubleheader_d2_paid_stage(bound,modified,previous).is_empty(),"changed head"):return
+	if not check(Store._retained_doubleheader_d2_paid_stage(bound,source,{"present":false}).is_empty(),"missing previous") or not check(Store._retained_doubleheader_d2_paid_stage(bound,source,{"present":true,"bytes":PackedByteArray([2])}).is_empty(),"changed previous"):return
+	if not check(Store._retained_doubleheader_d2_paid_stage({"draft":draft},source,previous).is_empty(),"no retained proof") or not check(not FileAccess.file_exists(Store.INSTALLED_PATH) and not FileAccess.file_exists(Store.INSTALLED_PATH+".bak"),"no writes"):return
+	print("D2_RETAINED_SETTLEMENT_PASS ",checks," exact paid wire, changed revision/head/previous refusal, no writes")
+	get_tree().quit()

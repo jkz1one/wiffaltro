@@ -1858,3 +1858,16 @@ which native projection was 57.956s, and opening reconstruction 7.338s.
 The deterministic CPU simulator is not the main delay. Exact isolated
 synthetic evidence was retained privately for repeatable comparison;
 no additional managed game is needed to profile that same case.
+
+### Doubleheader native settlement diagnosis and retained proof
+Replaying the exact previously backed detached D2 witness, with no new
+managed game, measured 68.473s total. Native round finish 52.119s,
+including CPU receipt replays 0.836s and 0.929s; the remainder includes
+actual independent opponent reward and purchase progression. The prior
+full round payment was being repeated after the second report had already
+validated it. Same-process exact paid proof reuse removes that redundant
+projection from the payout click; the current body, native head, exact
+archive pin and previous on-disk slot must remain unchanged. Cold or
+interrupted routes retain strict replay. The original paid wire and all
+opponent progression rules are unchanged. Controlled proof is not a
+claim of installed D2–D4 gameplay or a measured production improvement.
