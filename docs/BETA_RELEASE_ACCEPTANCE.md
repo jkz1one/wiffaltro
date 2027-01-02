@@ -1818,3 +1818,22 @@ exact historical reader both passed first fixture 9–3, 186 pitches,
 Return bridge check running; actual installed managed pair and
 cold reopen remain open. Source assembly 6273 files and compact-night
 enrollment 1251 pins verified.
+
+### One-click round continuation (controlled UI)
+The normal Career menu now offers FINISH ROUND to run the visible CPU
+and payout actions in order, using their existing native writer/lease
+and never inventing a result, spending Cash, closing a season or
+starting the next managed game. A stop leaves any in-flight action to
+finish, then schedules nothing further. Existing individual actions
+remain available. The controlled source UI test passed three synthetic
+verified revisions from one click, no next managed match, unchanged
+revision refusal, stop after current action, stale/ambiguous action
+refusal and progress text for fast runners without a physical lab.
+No real Career data was written by that test. Actual installed
+one-click settlement and Mac UI are still separate release checks.
+
+At b91c47c the deferred paired CPU runner and exact historical receipt
+reader also passed the native detached return 6–4, 179 pitches, 1.600s
+generation, 8.360s exact replay and 13.588s historical verification.
+Both native paid workload legs preserved the exact first debt and
+once-only opponent rewards. This is not an earned installed pair.

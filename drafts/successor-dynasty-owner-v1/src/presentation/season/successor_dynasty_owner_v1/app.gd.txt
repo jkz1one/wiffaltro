@@ -6170,6 +6170,43 @@ func _private_flat_native_npc_finished(runner: Node, ticket: RefCounted) -> void
 	runner.queue_free()
 	_retain_prepared(ticket,Store.prepared_candidate(ticket),saved_bytes)
 
+# User-selected automatic continuation only. Each step still uses the
+# existing native action, its exact lease and the independently checked
+# save, with no new authority to score, reward, bank or start a match.
+var _round_batch_active: bool=false
+var _round_batch_epoch: int=0
+func round_batch_active() -> bool: return _round_batch_active
+func cancel_round_batch(refresh: bool=true) -> void:
+	_round_batch_epoch+=1
+	_round_batch_active=false
+	if refresh and not _busy and not is_instance_valid(ai_runner):show_season()
+
+func begin_round_batch() -> void:
+	if _round_batch_active or _busy or Store.saving or retained!=null or is_instance_valid(lab) or not is_instance_valid(menu) or not menu.call("round_batch_action").is_valid():return
+	_round_batch_active=true
+	_round_batch_epoch+=1
+	var epoch:int=_round_batch_epoch
+	show_season()
+	# At most five CPU fixtures in a last-date/bracket settlement plus
+	# existing explicit payout stages. No next managed game or season bank.
+	for step:int in range(8):
+		if epoch!=_round_batch_epoch or not _round_batch_active or not is_instance_valid(menu) or is_instance_valid(lab) or retained!=null:break
+		var action:Callable=menu.call("round_batch_action")
+		if not action.is_valid():break
+		var before:PackedByteArray=saved_bytes.duplicate()
+		action.call()
+		var deadline:int=Time.get_ticks_msec()+180000
+		while epoch==_round_batch_epoch and (_busy or Store.saving or is_instance_valid(ai_runner) or d1_check_running() or installed_dugout_d1_reading()) and Time.get_ticks_msec()<deadline:
+			await get_tree().process_frame
+		if epoch!=_round_batch_epoch:return
+		# Refusal, canceled result, retained save or no verified new revision:
+		# stop without guessing or retrying. Leave the normal UI available.
+		if _busy or Store.saving or is_instance_valid(ai_runner) or d1_check_running() or installed_dugout_d1_reading() or retained!=null or saved_bytes==before:break
+		await get_tree().process_frame
+	if epoch!=_round_batch_epoch:return
+	_round_batch_active=false
+	show_season()
+
 func resume_round() -> void:
 	if base_archive_qualification_view():
 		_resume_base_archive_round()

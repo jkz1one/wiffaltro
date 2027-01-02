@@ -12,6 +12,21 @@ var _league_directory_open: bool = false
 var _workshop_category: String="overview"
 var _action_icons: Dictionary = {}
 var _masthead_font: FontVariation
+# UI plans a single already-authorized next CPU or payout action per render.
+# The controller may sequence these exact existing actions; it has no writer.
+var _round_batch_token: RefCounted
+var _round_batch_slots: Array[Dictionary]=[]
+var _round_batch_button: Button
+const ROUND_CPU_METHODS: Array[StringName]=[
+	&"resume_round",&"play_installed_dugout_d1_cpu",&"play_installed_standard_d1_cpu",
+	&"_play_academy_d1_cpu",&"_play_academy_d2_cpu"]
+const ROUND_SETTLEMENT_METHODS: Array[StringName]=[
+	&"settle_installed_dugout_d1",&"settle_installed_standard_d1",&"settle_installed_standard_d1_qualified_semifinals",
+	&"settle_installed_standard_d2",&"settle_installed_standard_d2_regular",&"settle_installed_standard_d2_semifinals",
+	&"settle_installed_standard_d3",&"settle_installed_standard_d3_qualified_semifinals",&"settle_installed_standard_d3_regular",
+	&"settle_installed_standard_d3_round_two",&"settle_installed_standard_d4",&"settle_installed_standard_d4_regular",
+	&"settle_installed_standard_d4_semifinals",&"_settle_academy_d1",&"_settle_academy_d2"]
+
 
 # The shipping project uses canvas_items stretch. Logical Control width
 # can remain 1280 while the Mac window is only 700 pixels wide. Observe
@@ -175,12 +190,18 @@ func _refresh_round_progress() -> void:
 	var runner: Node=app.ai_runner
 	var running: bool=is_instance_valid(runner)
 	_round_resume.disabled=app._busy or running
+	if is_instance_valid(_round_batch_button):_round_batch_button.disabled=_round_resume.disabled
 	var message: String
 	if running:
 		var fixture: Dictionary=app.projection.get("fixture",{})
 		var match_label: String=_matchup(fixture) if fixture.has("away") and fixture.has("home") else "NPC fixture"
 		if app.starter_npc_running():
 			_round_progress.text=player_career_copy("Checking %s in the background. %d NPC results saved." % [match_label,saved])
+			return
+		if runner.get_script() in [load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_event_runner.gd"),
+			load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_event_runner.gd"),
+			load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_event_runner.gd")]:
+			_round_progress.text="Simulating %s. %d computer results saved."%[match_label,saved]
 			return
 		var live: PitchBatLab=runner._lab
 		var state: MatchState=live._match_state if is_instance_valid(live) else null
@@ -207,6 +228,9 @@ static func _round_two_pitch_label(id: String) -> String:
 func render() -> void:
 	var drafting: bool=app.starter_player() and app.season!=null and app.season.phase==SeasonState.Phase.DRAFT
 	_screen("home","DRAFT ROOM" if drafting else "WIFFALTRO","Choose your four-player roster." if drafting else "YOUR CLUB. YOUR SEASON.")
+	if app.round_batch_active():
+		_label(_footer,"Finishing the remaining games and rewards.",16)
+		_bound_button(_footer,"STOP AFTER CURRENT GAME",Callable(app,"cancel_round_batch"))
 	if app.retained == null:
 		_bound_button(_footer,"QUIT GAME",Callable(app,"_request_quit"))
 	# The base header already carries the current notice; do not repeat it.
@@ -4549,7 +4573,7 @@ func _arrange_starter_hub(token: RefCounted) -> void:
 	if app.season==null and app.installed_dugout_d1_draft.is_empty(): return
 	if app.season!=null and app.season.phase==SeasonState.Phase.DRAFT: return
 	var primary: Array[String]=["PLAY NEXT GAME","PLAY OPENING DAY","PLAY SEMIFINAL","PLAY FINAL",
-		"RESUME SAVED ROUND","SETTLE SAVED ROUND","CONTINUE SAVED ROUND","PLAY CPU GAME","SETTLE ROUND"]
+		"FINISH ROUND","RESUME SAVED ROUND","SETTLE SAVED ROUND","CONTINUE SAVED ROUND","PLAY CPU GAME","SETTLE ROUND"]
 	var secondary: Array[String]=["LINEUP & DEFENSE","SHOP","OPEN SEASON SHOP","CANCEL NPC CHECK","CANCEL CPU GAME","SIMULATE AT NORMAL SPEED"]
 	var actions: Array[Button]=[]
 	var preferred: Button=null
@@ -4674,15 +4698,46 @@ func _decorate_action(button: Button,caption: String) -> void:
 	button.add_theme_constant_override("icon_max_width",24)
 	button.set_meta("clubhouse_glyph",kind)
 
+# This is just the menu's existing approved native action. Ambiguous
+# choices, changed renders, hidden or disabled controls stop the batch.
+func round_batch_action() -> Callable:
+	if is_queued_for_deletion() or page!="home" or not is_visible_in_tree() or _round_batch_token!=_render_token: return Callable()
+	var choices:Array[Callable]=[]
+	for slot:Dictionary in _round_batch_slots:
+		var button:Button=slot.button.get_ref()
+		if is_instance_valid(button) and not button.is_queued_for_deletion() and button.is_visible_in_tree() and not button.disabled and slot.action.is_valid():
+			choices.append(slot.action)
+	return choices[0] if choices.size()==1 else Callable()
+
 func _bound_button(parent: Node,text: String,action: Callable) -> Button:
 	var token: RefCounted=_render_token
 	var envelope: RefCounted=app.get("career_owner")
 	var state: SeasonState=app.season
 	var bytes: PackedByteArray=app.get("saved_bytes").duplicate()
-	var button:=SeasonMenu._button(parent,text,func() -> void:
+	var guarded:=func() -> void:
 		if is_queued_for_deletion() or not visible or token!=_render_token: return
 		if app.get("career_owner")!=envelope or app.season!=state or app.get("saved_bytes")!=bytes: return
-		action.call())
+		action.call()
+	var method:StringName=action.get_method()
+	var is_round:bool=page=="home" and app.starter_player() and action.get_object()==app and (method in ROUND_CPU_METHODS or method in ROUND_SETTLEMENT_METHODS)
+	if _round_batch_token!=token:
+		_round_batch_token=token
+		_round_batch_slots.clear()
+		_round_batch_button=null
+	# A single normal player action finishes the round. The existing manual
+	# controls remain available for an interrupted round and individual play.
+	if is_round and method in ROUND_CPU_METHODS and not text.begins_with("SETTLE") and not app.round_batch_active() and not is_instance_valid(_round_batch_button):
+		_round_batch_button=SeasonMenu._button(parent,"FINISH ROUND",func()->void:
+			if token==_render_token and round_batch_action().is_valid():app.begin_round_batch())
+		ClubhouseTheme.primary(_round_batch_button)
+		_decorate_action(_round_batch_button,"RESUME SAVED ROUND")
+	var button:=SeasonMenu._button(parent,text,func() -> void:
+		if app.round_batch_active():
+			if not (String(method).begins_with("cancel_") or String(method).begins_with("_cancel_") or method in [&"starter_npc_cancel",&"_request_quit"]):return
+			if method!=&"cancel_round_batch":app.cancel_round_batch(false)
+		guarded.call())
+	if is_round:
+		_round_batch_slots.append({"button":weakref(button),"action":guarded})
 	if app.starter_player():_decorate_action(button,text)
 	return button
 const EarnedUnlocks = preload("res://src/gameplay/season/league_unlocks.gd")
