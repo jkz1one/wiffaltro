@@ -115,6 +115,7 @@ static var first_common_typed_proof_hits: int=0
 static var first_common_opening_report_hits: int=0
 static var first_common_opening_payment_hits: int=0
 static var first_common_opening_batch_hits: int=0
+static var first_common_parked_checkpoint_hits: int=0
 # Process-private admission. Never serialized; no caller validation flag/payload.
 static var _owner_session: SeasonState
 static var _candidate_session: SeasonState
@@ -23987,13 +23988,33 @@ static func _common_dynasty_checkpoint_current(expected: PackedByteArray,pins: P
 # Mint only after the native strict reader or a successful exact writer
 # established this bound revision. The typed transport itself grants no
 # authority, and its portable image must equal the canonical save.
+# A Dynasty payment cannot change its completed ordinary predecessor. Keep
+# its already admitted typed transport in the process-private bound state;
+# carry it only through an exact writer of the same canonical predecessor.
+# No new saved authority, no skipped current-slot/page verification.
+static func _common_dynasty_parked_transport(source: Dictionary,ordinary: SeasonState,wire: PackedByteArray) -> Dictionary:
+	if not common_dynasty_worker_image_scope(source) or ordinary==null or wire.is_empty(): return {}
+	return {"pin":source.pin,"ordinary":ordinary,"canonical":source.current.ordinary.duplicate(true),"wire":wire.duplicate()}
+
+static func _common_dynasty_parked_wire(source: Dictionary,ordinary: SeasonState) -> PackedByteArray:
+	var parked: Dictionary=_installed_dugout_d1_bound.get("common_parked",{})
+	if not common_dynasty_worker_image_scope(source) or parked.is_empty() \
+			or parked.get("pin")!=source.pin or parked.get("ordinary")!=ordinary \
+			or not Codec.same(parked.get("canonical"),source.current.ordinary): return PackedByteArray()
+	return parked.get("wire",PackedByteArray())
+
 static func _remember_common_dynasty_checkpoint(source: Dictionary) -> void:
 	var pins:=_common_dynasty_checkpoint_pins(source)
 	if pins.is_empty() or _installed_dugout_d1_bound.get("bytes")!=source.bytes 			or not _common_dynasty_checkpoint_current(source.bytes,pins): return
 	var ordinary: SeasonState=_installed_dugout_d1_bound.get("draft")
 	var active: SeasonState=_installed_dugout_d1_bound.get("dynasty")
 	if ordinary==null or active==null: return
-	var ordinary_image:=CareerCheckpointCodec.capture_checkpoint_image(ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
+	var ordinary_image:=_common_dynasty_parked_wire(source,ordinary)
+	if ordinary_image.is_empty():
+		ordinary_image=CareerCheckpointCodec.capture_checkpoint_image(ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
+		var parked:=_common_dynasty_parked_transport(source,ordinary,ordinary_image)
+		if not parked.is_empty(): _installed_dugout_d1_bound.common_parked=parked
+	else: first_common_parked_checkpoint_hits+=1
 	var dynasty_image:=Adapter.Dynasty.capture_checkpoint_state(active)
 	if ordinary_image.is_empty() or dynasty_image.is_empty() 			or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(dynasty_image),source.dynasty): return
 	var images: Dictionary={"ordinary":ordinary_image,"dynasty":dynasty_image}
@@ -24075,6 +24096,8 @@ static func _adopt_common_dynasty_worker_image(reader: Node,expected: PackedByte
 	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _common_dynasty_checkpoint_pins(current)!=pins: return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":expected.duplicate(),"page":source.pin,"draft":ordinary,"dynasty":active}
+	var parked:=_common_dynasty_parked_transport(source,ordinary,image.ordinary)
+	if not parked.is_empty(): _installed_dugout_d1_bound.common_parked=parked
 	var view:=_installed_dugout_proven_view(expected,current)
 	if view.is_empty(): _invalidate();return {}
 	_remember_common_dynasty_checkpoint(current)
@@ -24108,6 +24131,8 @@ static func _open_common_dynasty_checkpoint(expected: PackedByteArray,source: Di
 	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _common_dynasty_checkpoint_pins(current)!=pins: return {}
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":expected.duplicate(),"page":source.pin,"draft":ordinary,"dynasty":active}
+	var parked:=_common_dynasty_parked_transport(source,ordinary,image.ordinary)
+	if not parked.is_empty(): _installed_dugout_d1_bound.common_parked=parked
 	if has_carried: _installed_dugout_d1_bound.dynasty_next=carried
 	var view:=_installed_dugout_proven_view(expected,current)
 	if view.is_empty(): _invalidate()
@@ -26454,8 +26479,10 @@ static func _write_installed_earned_dynasty_draft(source: Dictionary,expected: P
 	var saved: bool=_write_exact_bytes(body,expected)
 	saving=false
 	if not saved: return {}
+	var parked: Dictionary=_installed_dugout_d1_bound.get("common_parked",{})
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":season}
+	if not parked.is_empty() and common_dynasty_worker_image_scope(source): _installed_dugout_d1_bound.common_parked=parked
 	var view:=installed_dugout_d1_view(body)
 	if not view.is_empty() and _dynasty_common_origin_head(source.head): _refresh_common_dynasty_checkpoint_after_commit(body)
 	return view
@@ -32935,8 +32962,10 @@ static func _write_installed_earned_dynasty_progress(source: Dictionary,expected
 	var saved: bool=_write_exact_bytes(body,expected)
 	saving=false
 	if not saved: return {}
+	var parked: Dictionary=_installed_dugout_d1_bound.get("common_parked",{})
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":reconstructed if version>=12 or _dynasty_typed_origin_head(source.head) else candidate}
+	if not parked.is_empty() and common_dynasty_worker_image_scope(source): _installed_dugout_d1_bound.common_parked=parked
 	var view:=installed_dugout_d1_view(body)
 	if not view.is_empty() and _dynasty_common_origin_head(source.head): _refresh_common_dynasty_checkpoint_after_commit(body)
 	return view
