@@ -17,3 +17,9 @@ opponent reward reducer, exact first paid per-pitcher debt, the paired
 return's starting player stamina, duplicate rewards, and unchanged
 managed build. This is detached proof, not a production runner or save
 integration claim.
+
+Godot 4.6.3 Linux native detached first and return passed: first
+9–3, 186 pitches, 1.012s generation / 6.191s independent replay;
+return 6–4, 179 pitches, 0.936s / 8.903s. Both clubs' actual paid
+individual debt was present in the return's initial stamina. Cash
+18/12 then 30/30; duplicate reward inert, managed build unchanged.

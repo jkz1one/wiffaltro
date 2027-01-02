@@ -3,6 +3,7 @@ extends RefCounted
 const Live = preload("codec.gd")
 const D2Report = preload("d2_cpu/physical_report.gd")
 const GeneralPending = preload("res://src/gameplay/season/successor_league_general_v2/pending.gd")
+const Evidence = preload("evidence_boundary.gd")
 const GeneralOps = preload("res://src/gameplay/season/successor_league_general_v2/runtime_operations.gd")
 const Physical = preload("physical_fixtures.gd")
 const Request = preload("res://src/gameplay/season/successor_request_composition_v1/request_key.gd")
@@ -51,6 +52,11 @@ static func bound_shape(value: Variant) -> bool:
 		var id: int=fixtures.npc[index].id
 		if not _bound_report(row,id): return false
 	return _binding_shape(value.binding)
+
+static func _d2_report(row: Dictionary,catalog: String) -> bool:
+	if row.get("report") is Dictionary and row.report.get("kind")=="common-paired-npc-statistical-v2":
+		return load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd").envelope(row,catalog) and int(row.report.binding.league_rules.get("tier",0))>=1
+	return D2Report.valid(row.get("report"),catalog)
 
 static func _bound_report(row: Variant, id: int) -> bool:
 	return Live.keys(row,["fixture","request","report"]) and Live.whole(row.fixture,id,id) and row.request is String and row.request.length()==64 and row.request.is_valid_hex_number(false) and row.report is Dictionary
@@ -207,7 +213,7 @@ static func earned_d2_semifinal_hold(source: SeasonState,paid: Array,held: Dicti
 static func _earned_d2_semifinal_hold_bound(terminal: SeasonState,held: Dictionary,other: Dictionary) -> Dictionary:
 	if not _earned_d2_postseason_context(terminal) or not terminal.playoff_seeds.has(0) or not earned_club_semifinal_held_shape(held): return {}
 	if other.is_empty(): return _earned_club_other_semifinal_job_bound(terminal,held)
-	if not _bound_report(other,61-int(held.human[0])) or not D2Report.valid(other.report,Live.Catalog.game_signature()) \
+	if not _bound_report(other,61-int(held.human[0])) or not _d2_report(other,Live.Catalog.game_signature()) \
 			or not _earned_club_other_semifinal_held_bound(terminal,held,other): return {}
 	return {"accepted":true,"cpu_saved":true}
 
@@ -261,7 +267,7 @@ static func _project_d2_cpu_postseason(candidate: SeasonState,reports: Array) ->
 			or candidate.physical.projecting or reports.size()>3: return {}
 	var catalog: String=Live.Catalog.game_signature()
 	for index: int in reports.size():
-		if not _bound_report(reports[index],30+index) or not D2Report.valid(reports[index].report,catalog): return {}
+		if not _bound_report(reports[index],30+index) or not _d2_report(reports[index],catalog): return {}
 	var scores: Array=candidate.results.duplicate(true)
 	var receipts: Dictionary=candidate.build._bank.view()
 	var seeds: Array=candidate.playoff_seeds.duplicate()
@@ -319,9 +325,9 @@ static func _project_earned_d2_regular(candidate: SeasonState,opening: Dictionar
 	var reports: Array=held.reports
 	var shape: Dictionary={"human":held.human.duplicate(true),"reports":reports.duplicate(true)}
 	var catalog: String=Live.Catalog.game_signature()
-	if not GeneralPending._doubleheader_shape({"human":shape.human,"reports":[]},catalog): return {}
+	if not Evidence.paired_pending_shape({"human":shape.human,"reports":[]},catalog): return {}
 	for row: Dictionary in reports:
-		if not D2Report.valid(row.report,catalog): return {}
+		if not _d2_report(row,catalog): return {}
 	var scores_before: Array=candidate.results.duplicate(true)
 	var human_before: Array=candidate.player_results.duplicate(true)
 	var reports_before: Array=candidate.physical.reports.duplicate(true)
@@ -799,7 +805,7 @@ static func _earned_club_semifinal_fork_bound(source: SeasonState,value: Variant
 	if candidate==null or candidate==source or Live.scope(candidate): return {}
 	if d2: candidate.set_meta("doubleheader_d2_semifinal_hold",true)
 	var shape: Dictionary={"human":value.human,"reports":[]}
-	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
+	if not Evidence.paired_pending_shape(shape,Live.Catalog.game_signature()): return {}
 	var projected:=GeneralPending._project_candidate(candidate,shape)
 	if projected.has("error") or projected.get("candidate")!=candidate or not Live.same(projected.get("fixture"),game.other) \
 			or not Live.same(candidate.physical.needed,game.other) or not Live.same(candidate.semifinals,source.semifinals) \
@@ -834,7 +840,7 @@ static func _earned_club_semifinals_paid_bound(source: SeasonState,held: Variant
 	var candidate: SeasonState=source._fork_materialized_live(Live) if d2 else _detached(source,PrivateEarnedClubSemifinal)
 	if candidate==null or candidate==source or Live.scope(candidate): return {}
 	if d2:
-		if not D2Report.valid(other.report,Live.Catalog.game_signature()): return {}
+		if not _d2_report(other,Live.Catalog.game_signature()): return {}
 		candidate.set_meta("doubleheader_d2_semifinal_hold",true)
 	# Frozen General uses typed array membership when taking its two
 	# winners. Reuse the exact authored integral rows (already compared to
@@ -843,7 +849,7 @@ static func _earned_club_semifinals_paid_bound(source: SeasonState,held: Variant
 	candidate.semifinals[int(game.other.id)-30]=game.other.duplicate()
 	var shape: Dictionary={"human":held.human,"reports":[other]}
 	var shape_check: Dictionary={"human":held.human,"reports":[]} if d2 else shape
-	if not GeneralPending._doubleheader_shape(shape_check,Live.Catalog.game_signature()): return {}
+	if not Evidence.paired_pending_shape(shape_check,Live.Catalog.game_signature()): return {}
 	var projected:=GeneralPending._project_candidate(candidate,shape)
 	if projected.has("error") or projected.get("candidate")!=candidate or Live.scope(candidate) \
 			or candidate.phase!=SeasonState.Phase.FINAL or candidate.round_index!=10 or candidate.champion!=-1 \
@@ -941,7 +947,7 @@ static func _earned_club_managed_final_result(paid: Dictionary,value: Variant) -
 	var before_wallet: Dictionary=candidate.build._bank.view()
 	var expected_reward: Dictionary=before_wallet.rewards.duplicate(true)
 	var shape: Dictionary={"human":value.human,"reports":[]}
-	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
+	if not Evidence.paired_pending_shape(shape,Live.Catalog.game_signature()): return {}
 	var projected:=GeneralPending._project_candidate(candidate,shape)
 	if projected.has("error") or projected.has("fixture") or projected.get("candidate")!=candidate or Live.scope(candidate) \
 			or candidate.phase!=SeasonState.Phase.COMPLETE or candidate.results.size()!=33 or candidate.player_results.size()!=12 \
@@ -995,7 +1001,7 @@ static func _earned_club_cpu_final_result(paid: Dictionary,row: Variant) -> Dict
 	var job:=_earned_club_cpu_final_job(paid)
 	if job.is_empty() or job.job.binding.request!=row.request: return {}
 	var candidate: SeasonState=paid.candidate
-	if _earned_d2_managed_cpu_final_scope(candidate) and not D2Report.valid(row.report,Live.Catalog.game_signature()): return {}
+	if _earned_d2_managed_cpu_final_scope(candidate) and not _d2_report(row,Live.Catalog.game_signature()): return {}
 	var fixture: Dictionary=job.fixture
 	var before_results: Array=candidate.results.duplicate(true)
 	var before_player: Array=candidate.player_results.duplicate(true)
@@ -1174,7 +1180,7 @@ static func _projected_final_npc(season: SeasonState, fixture: Dictionary) -> Di
 static func _inspect_npc_final(source: SeasonState, candidate: SeasonState, pending: Dictionary, preview_job: bool) -> Dictionary:
 	var semi: Array=[pending.reports[0]]
 	var shape: Dictionary={"human":pending.human,"reports":semi}
-	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
+	if not Evidence.paired_pending_shape(shape,Live.Catalog.game_signature()): return {}
 	var projected: Dictionary=GeneralPending._project_candidate(candidate,shape)
 	var final: Dictionary=_projected_final_npc(candidate,candidate.final_fixture)
 	if projected.has("error") or projected.get("candidate")!=candidate or final.is_empty() or not Live.same(projected.get("fixture"),final) or not Live.same(candidate.physical.needed,final): return {}
@@ -1200,7 +1206,7 @@ static func _inspect_npc_final(source: SeasonState, candidate: SeasonState, pend
 # Frozen General performs both semifinal and final effects in one fork.
 static func _inspect_postseason_settlement(source: SeasonState, candidate: SeasonState, pending: Dictionary) -> Dictionary:
 	var shape: Dictionary={"human":pending.human,"reports":pending.reports}
-	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
+	if not Evidence.paired_pending_shape(shape,Live.Catalog.game_signature()): return {}
 	var projected: Dictionary=GeneralPending._project_candidate(candidate,shape)
 	if projected.has("error") or projected.has("fixture") or projected.get("candidate")!=candidate or Live.scope(candidate): return {}
 	if candidate.phase!=SeasonState.Phase.COMPLETE or candidate.round_index!=10 or candidate.results.size()!=33 or candidate.player_results.size()!=11 or candidate.physical.projecting or not candidate.physical.needed.is_empty() or not candidate.physical.error.is_empty() or candidate.physical.cursor!=22: return {}
@@ -1245,7 +1251,7 @@ static func _inspect_semifinal(source: SeasonState, pending: Dictionary, fixture
 	if pending.reports.size()==2 or (preview_job and pending.reports.size()==1):
 		return _inspect_npc_final(source,candidate,pending,preview_job) if _unpaid_human_eliminated(pending.human,fixture) else {}
 	var shape: Dictionary={"human":pending.human,"reports":[]}
-	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
+	if not Evidence.paired_pending_shape(shape,Live.Catalog.game_signature()): return {}
 	var projected: Dictionary=GeneralPending._project_candidate(candidate,shape)
 	if projected.has("error") or projected.get("candidate")!=candidate or not Live.same(projected.get("fixture"),bracket.other) or not Live.same(candidate.physical.needed,bracket.other): return {}
 	if candidate.phase!=SeasonState.Phase.SEMIFINAL or candidate.round_index!=10 or not candidate.final_fixture.is_empty() or candidate.champion!=-1 or not candidate.physical.projecting or not candidate.physical.error.is_empty() or not candidate.physical.pending.is_empty(): return {}
@@ -1337,7 +1343,7 @@ static func _inspect_followup_physical(source: SeasonState, pending: Dictionary,
 	projection_calls+=1
 	var reports: Array=pending.reports
 	var shape: Dictionary={"human":pending.human,"reports":reports}
-	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
+	if not Evidence.paired_pending_shape(shape,Live.Catalog.game_signature()): return {}
 	var projected: Dictionary=GeneralPending._project_candidate(candidate,shape)
 	if projected.has("error") or projected.get("candidate")!=candidate or Live.scope(candidate): return {}
 	var prior: int=source.results.size()
@@ -1378,7 +1384,7 @@ static func _inspect_return(source: SeasonState, human: Array, reports: Array, p
 	if not Live.scope(source) or source.round_index!=1 or not Live.return_session_ready(source) \
 		or not source.physical.pending.is_empty() or reports.size()>2: return {}
 	var shape: Dictionary={"human":human.duplicate(true),"reports":reports.duplicate(true)}
-	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()) or human[0]!=3: return {}
+	if not Evidence.paired_pending_shape(shape,Live.Catalog.game_signature()) or human[0]!=3: return {}
 	if Live._capture_structural(source).is_empty() or not Live._first_human_score(source) or not PairedHistory.validate_settled(source): return {}
 	var candidate: SeasonState=_detached(source,PrivateReturnFork)
 	if candidate==null or Live.scope(candidate) or not Live.capture(candidate).is_empty(): return {}
@@ -1426,7 +1432,7 @@ static func _inspect(source: SeasonState, human: Array, reports: Array, produce_
 	if reports.size()>2: return {}
 	if not Live.scope(source) or not _first_game_pair_rules(source) or source.phase!=SeasonState.Phase.REGULAR or source.round_index!=0 or source.picks.size()!=4 or not source.physical.pending.is_empty(): return {}
 	var shape: Dictionary={"human":human.duplicate(true),"reports":reports.duplicate(true)}
-	if not GeneralPending._doubleheader_shape(shape,Live.Catalog.game_signature()): return {}
+	if not Evidence.paired_pending_shape(shape,Live.Catalog.game_signature()): return {}
 	var fixture: Dictionary=source.pending_fixture()
 	if fixture.is_empty() or int(fixture.round)!=0 or fixture.id!=human[0] or SeasonDoubleheaderRules.first(fixture.id)!=-1: return {}
 	var needed: Dictionary={}
@@ -1475,4 +1481,4 @@ static func _job(candidate: SeasonState, needed: Dictionary) -> Dictionary:
 	var field: FieldDefinition=SeasonState.field_for_fixture(needed,candidate)
 	var request: String=Physical.request_key(candidate,needed)
 	if state==null or field==null or request.is_empty(): return {}
-	return {"accepted":true,"job":{"state":state,"field":field,"seed":Physical.seed_for(candidate,needed),"binding":{"fixture":int(needed.id),"request":request}}}
+	return {"accepted":true,"job":{"state":state,"field":field,"seed":Physical.seed_for(candidate,needed),"fixture":needed.duplicate(true),"binding":{"fixture":int(needed.id),"request":request}}}

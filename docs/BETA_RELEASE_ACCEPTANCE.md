@@ -1800,3 +1800,21 @@ opponent reward and exact paid debt: 9–3, 186 pitches, 1.012s generation,
 build unchanged. The genuine paired return check is running; no
 installed runner, history or paid managed-round acceptance is asserted.
 Assembly verified 6272 source files, no saves.
+
+### Doubleheader paid pair and live bridge WIP
+The previous detached workload test completed: first 9–3 / 186 pitches
+and return 6–4 / 179 pitches, generation 1.012s / 0.936s, exact native
+replay 6.191s / 8.903s. Actual native reward journal's first paid
+individual debt matched both clubs' return starting stamina; Cash
+18/12 then 30/30. Duplicate reward inert; no managed result or save.
+The paired CPU runner is now connected to the separate private Base,
+installed Base/D1 and dedicated D2–D4 paths when the exact fixture
+qualifies. Live paired resolver regenerates typed events and validates
+the native workload; historical reader independently reconstructs the
+pregame pair before accepting the same typed result. Legacy physical
+human and CPU validators are unchanged. Native detached new runner and
+exact historical reader both passed first fixture 9–3, 186 pitches,
+1.569s generation, 6.374s exact replay, 9.509s historical verification.
+Return bridge check running; actual installed managed pair and
+cold reopen remain open. Source assembly 6273 files and compact-night
+enrollment 1251 pins verified.

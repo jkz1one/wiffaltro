@@ -7599,12 +7599,12 @@ static func _installed_named_base_view(body: PackedByteArray,value: Dictionary,d
 		var final_champion: int=-1
 		if not final.is_empty():
 			state="doubleheader_club_cpu_closed" if value.has("club_close") else "doubleheader_club_cpu_complete"
-			var match_report: Dictionary=final.report.get("physical",{})
+			var match_report: Dictionary=load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd").body(final.report)
 			final_score=[match_report.get("away_runs",-1),match_report.get("home_runs",-1)]
 			final_champion=int(paid.final.home if final_score[1]>final_score[0] else paid.final.away)
 		var other_score: Array=[]
 		if not other.is_empty():
-			var report: Dictionary=other.report.get("physical",{})
+			var report: Dictionary=load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd").body(other.report)
 			other_score=[report.get("away_runs",-1),report.get("home_runs",-1)]
 		var closed: bool=state in ["doubleheader_cpu_closed","doubleheader_club_cpu_closed","doubleheader_club_managed_final_closed"]
 		var close: Dictionary=value.get("club_close",value.get("cpu_close",{}))
@@ -29206,11 +29206,15 @@ static func start_installed_dugout_d1_cpu(app: Variant) -> bool:
 	var accelerated: bool=worker!=null and not carried_opener and not common_first and worker.scoped(round_plan)
 	var events: Script=load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd")
 	var dynasty_events: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_events.gd")
-	var statistical: bool=not bound_paired and (dynasty_events.supported(state,fixture,field) if dynasty else events.supported(state,fixture,field))
-	var stat_request: String=fixtures.request_key(plan,fixture) if statistical else ""
+	var paired_events: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd")
+	var stat_paired: bool=bound_paired and paired_events.supported(state,fixture,field) and pair_job.binding.get("fixture")==fixture.id
+	var statistical: bool=stat_paired or (not bound_paired and (dynasty_events.supported(state,fixture,field) if dynasty else events.supported(state,fixture,field)))
+	var stat_request: String=pair_job.binding.request if stat_paired else (fixtures.request_key(plan,fixture) if statistical else "")
 	if statistical and not BaseArchive._digest(stat_request): return false
-	var runner: Node=(load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_event_runner.gd").new() if dynasty else load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_event_runner.gd").new()) if statistical else (
-		worker.new() if accelerated else (Adapter.DynastyRunner.new() if dynasty else Adapter.OrdinaryRunner.new()))
+	var runner: Node
+	if stat_paired: runner=load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_event_runner.gd").new()
+	elif statistical: runner=load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_event_runner.gd").new() if dynasty else load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_event_runner.gd").new()
+	else: runner=worker.new() if accelerated else (Adapter.DynastyRunner.new() if dynasty else Adapter.OrdinaryRunner.new())
 	_installed_dugout_d1_cpu={"app":weakref(app),"runner":weakref(runner),"bytes":expected.duplicate(),"fixture":int(fixture.id),
 		"count":round_plan.count,"dynasty":dynasty,"named_game":round_plan.get("named_game",false),"paired_game":paired,
 		"pair_request":pair_job.get("binding",{}).get("request",""),"cpu_playoff":bracket,"club_other":club_other,"club_final":club_final}
@@ -29339,7 +29343,9 @@ static func _start_installed_doubleheader_d2_cpu(app: Variant,expected: PackedBy
 
 
 static func _launch_installed_d2_runner(app: Variant,job: Dictionary,lease: Dictionary) -> bool:
-	var script: Script=load("res://src/gameplay/season/successor_live_play_v1/d2_cpu/physical_runner.gd")
+	var events: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd")
+	var statistical: bool=job.get("fixture") is Dictionary and events.supported(job.state,job.fixture,job.field) and BaseArchive._digest(job.binding.request)
+	var script: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_event_runner.gd") if statistical else load("res://src/gameplay/season/successor_live_play_v1/d2_cpu/physical_runner.gd")
 	if script==null: return false
 	var runner: Node=script.new()
 	lease.app=weakref(app)
@@ -29349,7 +29355,8 @@ static func _launch_installed_d2_runner(app: Variant,job: Dictionary,lease: Dict
 	app.add_child(runner)
 	runner.finished.connect(_finish_installed_dugout_d1_cpu.bind(app,runner),CONNECT_ONE_SHOT)
 	runner.failed.connect(_fail_installed_dugout_d1_cpu.bind(app,runner),CONNECT_ONE_SHOT)
-	if runner.start(job.state,job.seed,job.field.id): return true
+	var started: bool=runner.start(job.state,job.fixture,job.seed,job.field,job.binding.request) if statistical else runner.start(job.state,job.seed,job.field.id)
+	if started: return true
 	_installed_dugout_d1_cpu={}
 	app.ai_runner=null
 	runner.queue_free()

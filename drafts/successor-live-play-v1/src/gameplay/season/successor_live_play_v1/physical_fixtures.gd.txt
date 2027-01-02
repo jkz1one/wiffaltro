@@ -39,6 +39,8 @@ static func from_data(value: Variant, pitch_catalog: String = "") -> SeasonPhysi
 
 
 static func envelope(value: Variant, pitch_catalog: String = "") -> bool:
+	if value is Dictionary and value.get("report") is Dictionary and value.report.get("kind")=="common-paired-npc-statistical-v2":
+		return load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd").envelope(value,pitch_catalog)
 	if value is Dictionary and value.get("report") is Dictionary and value.report.get("kind")=="common-ordinary-npc-statistical-v2":
 		return load("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd").envelope(value,pitch_catalog)
 	return (
@@ -1057,6 +1059,28 @@ func _resolve(season: SeasonState, fixture: Dictionary, allow_reuse: bool = true
 		error = "The saved away venue assignment is invalid."
 		return {}
 	var row: Dictionary = reports[cursor]
+	if row.get("report") is Dictionary and row.report.get("kind")=="common-paired-npc-statistical-v2":
+		var paired: Script=load("res://src/gameplay/season/successor_live_play_v1/paired_first_projection.gd")
+		var authored: Dictionary=paired.projected_npc_fixture(season,fixture)
+		if authored.is_empty():
+			error="Saved CPU simulation does not match the scheduled paired fixture."
+			return {}
+		var state: MatchState=match_for(season,authored)
+		var authored_field: FieldDefinition=SeasonState.field_for_fixture(authored,season)
+		var composer: Script=load("res://src/gameplay/season/successor_request_composition_v1/request_key.gd")
+		if state==null or authored_field==null: return {}
+		var request: String=composer._for_materialized_wallet(season,authored,state,authored_field) if int(authored.round) in [10,11] else composer.for_live_regular(season,authored,state,authored_field)
+		var checked: Dictionary=load("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd").checked(row,state,authored,seed_for(season,authored),authored_field,request)
+		if checked.is_empty():
+			error="Saved CPU simulation does not match the scheduled pair and paid workload."
+			return {}
+		cursor+=1
+		var result:Dictionary=fixture.duplicate(true)
+		for key:String in ["away_runs","home_runs","performance","ai_tactics","doubleheader_evidence"]:
+			result[key]=checked[key]
+		result.away_runs=int(result.away_runs)
+		result.home_runs=int(result.home_runs)
+		return result
 	if row.get("report") is Dictionary and row.report.get("kind")=="common-ordinary-npc-statistical-v2":
 		# Independent typed result replay. This never calls the physical report
 		# validators or treats event receipts as native contact evidence.
