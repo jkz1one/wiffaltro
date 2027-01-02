@@ -1940,3 +1940,12 @@ passed; native graphical result remains pending. This test does not
 install a title, grant Cash, simulate a game or change the authored
 scorecard. The same UI-driver change triggers the existing stock Mac
 package preflight, avoiding a separate manual build request.
+
+Native Intel Mac run 53243443744 rendered all four new paid/unpaid
+league-board frames at both sizes and emitted the complete named score,
+standing, scroll/history and no-save-change pass. The full UI driver also
+emitted its final pass with all 28 expected frames. The workflow failed
+only because its outer exact frame-count gate still expected the previous
+24 frames. Corrected that count to 28; the separate 12-frame Workshop
+branch and all prior marker requirements are unchanged. A fresh complete
+workflow rerun is required before declaring the job green.
