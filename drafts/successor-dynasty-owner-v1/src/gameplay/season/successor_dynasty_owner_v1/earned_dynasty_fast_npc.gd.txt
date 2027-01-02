@@ -52,6 +52,7 @@ var _poll: int=0
 var _runner: Node
 var _standard_result: Dictionary={}
 var _standard_launch_plan: Dictionary={}
+var _statistical_active: bool=false
 
 static func _parent() -> bool:
 	return OS.has_feature(Store.LeagueAdmission.CAREER_FORWARD_FEATURE) and Store.LeagueAdmission.installed_career_owned()
@@ -135,7 +136,7 @@ static func scoped(round_plan: Dictionary) -> bool:
 		or (round_number==1 and fixture_id==4+round_plan.count)
 
 func start(expected: PackedByteArray,round_plan: Dictionary) -> bool:
-	if _pid>0 or not is_inside_tree() or not scoped(round_plan) or expected.is_empty() \
+	if _pid>0 or _statistical_active or not is_inside_tree() or not scoped(round_plan) or expected.is_empty() \
 			or round_plan.source.bytes!=expected or not Store.LeagueAdmission.installed_pack_present(): return false
 	var projection: Dictionary=round_plan.projection
 	var job: Dictionary={"fixture":str(int(projection.fixture.id)),
@@ -145,7 +146,7 @@ func start(expected: PackedByteArray,round_plan: Dictionary) -> bool:
 	return _launch(job,expected)
 
 func start_standard_opening(expected: PackedByteArray,d2: bool=false,d2_round_two: bool=false,d2_regular: bool=false,d2_semifinal: bool=false,d3: bool=false,d3_round_two: bool=false,d3_regular: bool=false,d3_missed_semifinal: bool=false,d3_missed_final: bool=false,d3_qualified_semifinal: bool=false,d4: bool=false,d4_round_two: bool=false,d4_round_three: bool=false,d4_round_four: bool=false,d4_round_five: bool=false,d4_round_six: bool=false,d4_round_seven: bool=false,d4_round_eight: bool=false,d4_round_nine: bool=false,d4_round_ten: bool=false,d4_semifinal: bool=false,d4_cpu_final: bool=false) -> bool:
-	if _pid>0 or not is_inside_tree() or not _parent() or expected.is_empty() \
+	if _pid>0 or _statistical_active or not is_inside_tree() or not _parent() or expected.is_empty() \
 			or not Store.LeagueAdmission.installed_pack_present(): return false
 	var plan: Dictionary={}
 	if d4_cpu_final: plan=Store.installed_standard_d4_cpu_final_plan(expected)
@@ -173,11 +174,44 @@ func start_standard_opening(expected: PackedByteArray,d2: bool=false,d2_round_tw
 	if plan.is_empty(): return false
 	var job: Dictionary={"lane":STANDARD_D4_CPU_FINAL if d4_cpu_final else STANDARD_D4_SEMIFINAL if d4_semifinal else STANDARD_D4_ROUND_TEN if d4_round_ten else STANDARD_D4_ROUND_NINE if d4_round_nine else STANDARD_D4_ROUND_EIGHT if d4_round_eight else STANDARD_D4_ROUND_SEVEN if d4_round_seven else STANDARD_D4_ROUND_SIX if d4_round_six else STANDARD_D4_ROUND_FIVE if d4_round_five else STANDARD_D4_ROUND_FOUR if d4_round_four else STANDARD_D4_ROUND_THREE if d4_round_three else STANDARD_D4_ROUND_TWO if d4_round_two else STANDARD_D4_OPENING if d4 else STANDARD_D3_MISSED_FINAL if d3_missed_final else STANDARD_D3_QUALIFIED_SEMIFINAL if d3_qualified_semifinal else STANDARD_D3_MISSED_SEMIFINAL if d3_missed_semifinal else STANDARD_D3_REGULAR if d3_regular else STANDARD_D3_ROUND_TWO if d3_round_two else STANDARD_D3_OPENING if d3 else STANDARD_D2_SEMIFINAL if d2_semifinal else STANDARD_D2_REGULAR if d2_regular else ((STANDARD_D2_ROUND_TWO if d2_round_two else STANDARD_D2_OPENING) if d2 else _standard_lane(int(plan.get("round",-1)))),"fixture":str(int(plan.next.fixture.id)), \
 		"revision":Store.BaseArchive._hash(expected),"request":plan.request,"nonce":Crypto.new().generate_random_bytes(32).hex_encode()}
-	if not _launch(job,expected): return false
-	# Keep the detached, already qualified plan under this exact child lease.
-	# A canceled result may not return or reuse it.
-	if job.lane in [STANDARD_D4_OPENING,STANDARD_D4_ROUND_TWO,STANDARD_D4_ROUND_THREE,STANDARD_D4_ROUND_FOUR,STANDARD_D4_ROUND_FIVE,STANDARD_D4_ROUND_SIX,STANDARD_D4_ROUND_SEVEN,STANDARD_D4_ROUND_EIGHT,STANDARD_D4_ROUND_NINE,STANDARD_D4_ROUND_TEN,STANDARD_D4_SEMIFINAL,STANDARD_D4_CPU_FINAL,STANDARD_D3_OPENING,STANDARD_D3_ROUND_TWO,STANDARD_D3_REGULAR,STANDARD_D3_QUALIFIED_SEMIFINAL,STANDARD_D3_MISSED_SEMIFINAL,STANDARD_D3_MISSED_FINAL,STANDARD_REGULAR,STANDARD_SEMIFINAL,STANDARD_FINAL,STANDARD_D2_ROUND_TWO,STANDARD_D2_REGULAR,STANDARD_D2_SEMIFINAL]: _standard_launch_plan=plan
+	# Parent already prepared the exact native CPU job against the immutable
+	# saved prefix. Defer to a detached statistical model; no second process,
+	# stadium mount, or physical-report conversion. Only the same certified
+	# writer may consume the result.
+	if not _valid(job) or not _standard(job) or plan.source.bytes!=expected or Store.raw()!=expected:
+		return false
+	_expected=expected.duplicate()
+	_job=job
+	_standard_launch_plan=plan
+	_statistical_active=true
+	call_deferred("_run_statistical_standard",job.nonce)
 	return true
+
+func _run_statistical_standard(nonce: String) -> void:
+	if not _statistical_active or _job.get("nonce")!=nonce: return
+	if not is_inside_tree() or not _parent() or Store.raw()!=_expected:
+		cancel()
+		failed.emit("The CPU match is no longer available. Your saved round is unchanged.")
+		return
+	var job:=_job.duplicate(true)
+	var exact:=_expected.duplicate()
+	var plan:=_standard_launch_plan
+	var npc: Script=load(Store.STANDARD_D1_NPC_PATH)
+	if not _valid(job) or not _standard(job) or plan.is_empty() or plan.source.bytes!=exact \
+			or npc.canonical(plan.next.binding).sha256_text()!=job.request or str(int(plan.next.fixture.id))!=job.fixture:
+		cancel()
+		failed.emit("The CPU fixture could not be verified. Your saved round is unchanged.")
+		return
+	var report: Dictionary=load("res://src/gameplay/season/successor_live_play_v1/fast_npc_events.gd").receipt(plan.next)
+	var intact: bool=_statistical_active and _job.get("nonce")==nonce and Store.raw()==exact
+	cancel()
+	if not intact or report.is_empty():
+		failed.emit("The CPU result could not be verified. Your saved round is unchanged.")
+		return
+	# The writer independently recomputes the event receipt before staging it.
+	_standard_result={"bytes":exact,"request":job.request,"report":report,"lane":job.lane,"fixture":job.fixture,"prepared":plan}
+	finished.emit(report)
+
 
 func _launch(job: Dictionary,expected: PackedByteArray) -> bool:
 	if not _valid(job): return false
@@ -198,6 +232,7 @@ func _launch(job: Dictionary,expected: PackedByteArray) -> bool:
 	return true
 
 func cancel() -> void:
+	_statistical_active=false
 	if _pid>0 and OS.is_process_running(_pid): OS.kill(_pid)
 	_pid=-1
 	_out=null

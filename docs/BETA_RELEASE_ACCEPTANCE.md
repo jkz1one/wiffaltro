@@ -1718,3 +1718,15 @@ Fast receipt emission is not yet wired to the installed runner. Mixed
 historical/physical and statistical archive readback, actual managed
 round closure, all-league workload/economy coverage and Mac end-to-end
 must be qualified. Physical player gameplay remains unchanged.
+
+### Standard D1–D4 statistical runner candidate
+The parent job plan now routes CPU-only Standard lanes to the detached
+statistical model instead of spawning a stadium worker. The existing
+exact writer only accepts regenerated typed receipts; mixed legacy
+physical/modern statistical score readers distinguish evidence kinds.
+Two real detached D4 opening jobs passed native typed projection and
+opponent reward checks (0.603s and 1.304s generation, 0.863s and 1.224s
+replay) with tampered score and empty lease refused. Club zero unchanged,
+duplicate paid row inert, no saves. Positive installed runner, actual
+managed game with fast CPU companions, paid round cold reopen and native
+Mac qualification are still required. Other leagues not switched yet.

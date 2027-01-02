@@ -1,0 +1,87 @@
+extends Node
+## Detached physical Grand III qualification only. The 32 score headers are
+## controlled fixture data, never a paid Career, entitlement or save.
+const Runner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd")
+const Sim=preload("res://src/gameplay/season/successor_live_play_v1/fast_npc_events.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Draft=preload("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+const Contract=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+const Settlement=preload("res://src/gameplay/season/successor_live_play_v1/standard_d1_settlement.gd")
+const Npc=preload("res://src/gameplay/season/successor_live_play_v1/standard_d1_npc.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+
+func _ready()->void: call_deferred("run")
+func refuse(label:String)->void:
+	printerr("D4_GRAND_III_DETACHED_FAIL ",label)
+	get_tree().quit(1)
+func run()->void:
+	if OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" or not OS.get_user_data_dir().contains("wiffaltro-fast-npc-standard-bridge.") or FileAccess.file_exists(Store.INSTALLED_PATH):
+		refuse("isolated no-save profile required");return
+	if Catalog.signature()!="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc":
+		refuse("Forward signature");return
+	if not StadiumNpcPublicRuntime.source_qualified():
+		refuse("reviewed source qualification");return
+	var owner:RefCounted=Store.Owner.create_ordinary(10909,"academy")
+	if owner==null:refuse("detached authoring basis");return
+	var lineage:String=owner.ordinary_state.lineage
+	var basis:Dictionary=Contract.Start.make(Contract.retry_seed(lineage,6),lineage,6,5,"a".repeat(64),Store.Owner.Common.projection(owner))
+	var profile:Script=preload("res://src/gameplay/season/dynasty_standard_replay.gd")
+	var offer:Dictionary={"kind":"earned-standard-d4-offer-v1","version":2,"source_slot_sha256":"a".repeat(64),"source_run_sha256":"b".repeat(64),
+		"source_close":lineage+":5:close","credits":950,"title":"3","profile":profile.profile(4),"basis":basis}
+	var detached:SeasonState=Draft._restore_draft(offer,[],4)
+	if detached==null:refuse("D4 controlled draft");return
+	var authored:Dictionary=Draft.d4_draft_view(offer,[]).get("final_venue",{})
+	for i:int in range(4):
+		if detached.offers().is_empty() or not detached.choose_player(detached.offers()[0]):refuse("legal roster");return
+
+	var context: SeasonState=Draft._opening_venues(detached,4)
+	if context==null:refuse("opening native venue context");return
+	var jobs: Array[Dictionary]=[]
+	for id: int in [1,2]:
+		var job: Dictionary=Npc._prepare_owned(detached,context,id,"detached current D4 opening".sha256_text())
+		if job.is_empty():refuse("actual opening job "+str(id));return
+		jobs.append(job)
+	var runner: Node=Runner.new()
+	add_child(runner)
+	if runner.start_standard_opening(PackedByteArray()):refuse("runner accepted empty installed lease");return
+	runner.cancel()
+	runner.queue_free()
+	var player_before: Dictionary=detached.build.to_data()
+	var result_rows: Array[Dictionary]=[]
+	var timings: Array=[]
+	var prior: Dictionary={}
+	for job: Dictionary in jobs:
+		var start: int=Time.get_ticks_usec()
+		var report: Dictionary=Sim.receipt(job)
+		var ms: float=(Time.get_ticks_usec()-start)/1000.0
+		if report.is_empty() or Npc.valid(report,job):refuse("opening typed CPU result");return
+		if not Npc.result_valid(report,job) or not ClubCareer.same(Npc.result_body(report),report.statistical):refuse("typed mixed validation");return
+		var invalid: Dictionary=report.duplicate(true)
+		invalid.statistical.away_runs+=1
+		if Npc.result_valid(invalid,job):refuse("tampered mixed receipt");return
+		var wire: String=Npc.canonical(report)
+		var replay_start: int=Time.get_ticks_usec()
+		var row: Dictionary=Settlement._npc_result(JSON.parse_string(wire),job)
+		var verify_ms: float=(Time.get_ticks_usec()-replay_start)/1000.0
+		if row.is_empty() or row.away_runs==row.home_runs or 0 in [row.away,row.home]:
+			refuse("opening real result projection");return
+		for club: int in [int(row.away),int(row.home)]:
+			prior[str(club)]=detached.opponents.clubs[str(club)].build.cash()
+		result_rows.append(row)
+		timings.append({"fixture":job.fixture.id,"score":[row.away_runs,row.home_runs],"ms":ms,"verify_ms":verify_ms,"bytes":wire.to_utf8_buffer().size(),"park":report.statistical.park,"releases":report.statistical.releases.size()})
+	detached.opponents.settle(result_rows,[])
+	var paid: Dictionary={}
+	for row: Dictionary in result_rows:
+		for club: int in [int(row.away),int(row.home)]:
+			var build: SeasonBuild=detached.opponents.clubs[str(club)].build
+			if not build._bank.view().rewards.has(str(int(row.id))):refuse("opening actual NPC payout");return
+			paid[str(club)]=build.to_data()
+	detached.opponents.settle(result_rows,[])
+	var deltas: Dictionary={}
+	for club: String in paid:
+		var build: SeasonBuild=detached.opponents.clubs[club].build
+		if not ClubCareer.same(build.to_data(),paid[club]):refuse("opening duplicate not inert");return
+		deltas[club]=build.cash()-prior[club]
+	if not ClubCareer.same(player_before,detached.build.to_data()):refuse("managed build untouched");return
+	print("FAST_NPC_STANDARD_BRIDGE_PASS ",JSON.stringify({"games":timings,"cash_deltas":deltas,"duplicate_inert":true,"club_zero_unchanged":true,"detached_draft":true,"no_writes":true}))
+	get_tree().quit()
