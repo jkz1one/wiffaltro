@@ -117,6 +117,8 @@ static var first_common_opening_payment_hits: int=0
 static var first_common_opening_batch_hits: int=0
 static var first_common_regular_batch_hits: int=0
 static var second_common_opening_batch_hits: int=0
+static var carried_common_regular_batch_hits: int=0
+static var carried_common_compact_batch_hits: int=0
 static var first_common_regular_hold_hits: int=0
 static var first_common_regular_view_hits: int=0
 static var first_common_parked_checkpoint_hits: int=0
@@ -29348,12 +29350,12 @@ static func start_installed_dugout_d1_cpu(app: Variant) -> bool:
 	# private in-memory round until the final exact atomic payment. Manual
 	# single-game actions, unsupported fixtures and other save lanes retain
 	# the existing per-game writer. The managed result is already durable.
-	var common_carried_opening:bool=dynasty and round_plan.get("carried",false) and round_plan.round==0 \
-		and _common_dynasty_carried_opening_scope(round_plan.source)
+	var common_carried:bool=dynasty and round_plan.get("carried",false) \
+		and _common_dynasty_carried_round_scope(round_plan.source,round_plan.round)
 	if statistical and dynasty and round_plan.round>=0 and round_plan.round<=9 and round_plan.count==0 \
-			and app.round_batch_active() and ((common_first and _common_dynasty_batch_scope(round_plan.source,round_plan.round)) or common_carried_opening) \
+			and app.round_batch_active() and ((common_first and _common_dynasty_batch_scope(round_plan.source,round_plan.round)) or common_carried) \
 			and round_plan.projection.fixture.id==round_plan.round*3+1:
-		_installed_dugout_d1_cpu.common_opening_batch={"source":round_plan.source,"initial":round_plan.session,"held":round_plan.session,"carried_opening":common_carried_opening}
+		_installed_dugout_d1_cpu.common_opening_batch={"source":round_plan.source,"initial":round_plan.session,"held":round_plan.session,"carried_round":common_carried}
 	if paired and not accelerated:
 		var retained:=_retain_doubleheader_d1_cpu_input(round_plan,expected)
 		if not retained.is_empty(): _installed_dugout_d1_cpu.paired_input=retained
@@ -29474,10 +29476,10 @@ static func _finish_common_dynasty_opening_batch(lease: Dictionary,report: Dicti
 	var initial: SeasonState=batch.initial
 	var held: SeasonState=batch.held
 	var problem: String="The CPU round could not be saved. Your managed game is unchanged."
-	var carried_opening:bool=batch.get("carried_opening",false)
+	var carried_round:bool=batch.get("carried_round",false)
 	if held==null or initial==null or lease.bytes!=app.saved_bytes or not _matches(lease.bytes) \
 			or _installed_active_dynasty(source)!=initial or held.physical.pending.reports.size()!=lease.count \
-			or (carried_opening and not _common_dynasty_carried_opening_scope(source)):
+			or (carried_round and not _common_dynasty_carried_round_scope(source,initial.round_index)):
 		app._installed_dugout_d1_cpu_done(runner,{},problem);return
 	var admitted: Dictionary=Adapter.DynastyPending.stage_report(held,report)
 	var draft: SeasonState=admitted.get("candidate")
@@ -29487,7 +29489,7 @@ static func _finish_common_dynasty_opening_batch(lease: Dictionary,report: Dicti
 	var image:=Adapter.capture("dynasty",draft)
 	if image.is_empty():
 		app._installed_dugout_d1_cpu_done(runner,{},problem);return
-	var canonical:=_common_dynasty_carried_opening_local(source,lease.bytes,initial,image) if carried_opening else _common_dynasty_round_local(source,lease.bytes,initial,image)
+	var canonical:=_common_dynasty_carried_round_local(source,lease.bytes,initial,image) if carried_round else _common_dynasty_round_local(source,lease.bytes,initial,image)
 	if canonical==null:
 		app._installed_dugout_d1_cpu_done(runner,{},problem);return
 	var round: int=initial.round_index
@@ -29522,7 +29524,7 @@ static func _finish_common_dynasty_opening_batch(lease: Dictionary,report: Dicti
 	# Stop after current game (or unavailable next runner): keep the
 	# exact accumulated held boundary with the existing writer.
 	if plan.has("fixture") or not app.round_batch_active():
-		var staged:Dictionary=_write_installed_earned_dynasty_second_round(source,lease.bytes,image,{}) if carried_opening else (\
+		var staged:Dictionary=_write_common_dynasty_carried_batch(source,lease.bytes,image,round,{}) if carried_round else (\
 			_write_installed_earned_dynasty_draft(source,lease.bytes,canonical) if round==0 else _write_installed_earned_dynasty_progress(source,lease.bytes,canonical,image,12,source.dynasty_shop,source.dynasty_regular,source.dynasty_playoffs))
 		app._installed_dugout_d1_cpu_done(runner,staged,problem if staged.is_empty() else "");return
 	var warm: SeasonState=admitted.get("settled")
@@ -29535,11 +29537,14 @@ static func _finish_common_dynasty_opening_batch(lease: Dictionary,report: Dicti
 			or (not _earned_dynasty_opening_settled(paid,witness) if round==0 else not _verified_common_regular_paid_shape(paid,round,witness.reports.size())):
 		app._installed_dugout_d1_cpu_done(runner,{},problem);return
 	var view: Dictionary={}
-	if carried_opening:
-		# Same exact v16 writer and independent carried-season replay as
-		# individual games, called once for the entire verified round.
-		view=_write_installed_earned_dynasty_second_round(source,lease.bytes,settled_image,witness)
-		if not view.is_empty():second_common_opening_batch_hits+=1
+	if carried_round:
+		# Same exact carried native writer and independent replay as
+		# individual games, called once for the entire verified date.
+		view=_write_common_dynasty_carried_batch(source,lease.bytes,settled_image,round,witness)
+		if not view.is_empty():
+			if not source.dynasty_third.is_empty():carried_common_compact_batch_hits+=1
+			elif round==0:second_common_opening_batch_hits+=1
+			else:carried_common_regular_batch_hits+=1
 	elif round==0:
 		view=_write_installed_earned_dynasty_draft(source,lease.bytes,paid,witness)
 		if not view.is_empty(): first_common_opening_batch_hits+=1
@@ -30714,30 +30719,66 @@ static func _common_dynasty_batch_scope(source: Dictionary,round: int) -> bool:
 	return (source.get("dynasty_home_pending",false) if round==1 else source.get("dynasty_repeatable",false)) \
 		or (round==1 and source.get("dynasty_repeatable",false))
 
-# Deliberately narrow: only a Common-origin carried Season 2 opening
-# with its existing authenticated paid predecessor and v16 held opener.
-# Third/upper seasons, later dates and older formats keep their original
-# native writers until they are independently qualified.
+# The same authenticated Common-origin regular batch can settle a carried
+# season regardless of ordinal. The exact active image, paid prefix and
+# opening/regular evidence determine eligibility, never a menu assertion.
+# Managed playoff games, foreign/legacy origins and unexpected shapes
+# retain their existing per-game native routes.
+static func _common_dynasty_carried_round_scope(source:Dictionary,round:int)->bool:
+	if round<0 or round>9 or not _dynasty_common_origin_head(source.get("head")) or source.get("dynasty_close",{}).is_empty():return false
+	var compact:Dictionary=source.get("dynasty_third",{})
+	var active:Dictionary=compact if not compact.is_empty() else source.get("dynasty_next",{})
+	if active.is_empty() or active.has("close") or active.has("playoffs") or not active.get("opening") is Dictionary or not active.get("season") is Dictionary:return false
+	var ordinal:int=int(source.get("dynasty_compact_ordinal",0)) if not compact.is_empty() else 2
+	if ordinal<2 or ordinal>ClubCareer.MAX_RUNS or (not compact.is_empty() and ordinal<3):return false
+	var image:Dictionary=active.season
+	if not image.get("state") is Dictionary or not image.get("physical") is Dictionary or not Codec.whole(image.get("session",{}).get("ordinal"),ordinal,ordinal) \
+			or not Codec.whole(image.state.get("round_index"),round,round):return false
+	if round==0:
+		# Exact carried opener, including the compact wire's own validated
+		# optional fields. The second-season v16 shape is unchanged.
+		if compact.is_empty() and not Codec.keys(active,["event","season","opening"]):return false
+		return active.opening.is_empty() and active.get("regular",[]).is_empty() and active.get("shop",[]).is_empty() \
+			and _earned_dynasty_opening_pending(image.physical.get("pending",{}))
+	if not active.get("regular") is Array or active.regular.size()!=round-1 or not _earned_dynasty_opening_pending(active.opening) or active.opening.reports.size()!=2:return false
+	return _earned_dynasty_regular_pending(image.physical.get("pending",{}),round)
+
+# Preserve the exact narrower opener API for the independently qualified
+# Season 2 route and its regression probes.
 static func _common_dynasty_carried_opening_scope(source:Dictionary)->bool:
-	if not _dynasty_common_origin_head(source.get("head")) or source.get("dynasty_close",{}).is_empty() or not source.get("dynasty_third",{}).is_empty():return false
-	var next:Dictionary=source.get("dynasty_next",{})
-	if next.is_empty() or not Codec.keys(next,["event","season","opening"]) or not next.opening.is_empty():return false
-	if not next.season.get("state") is Dictionary or not next.season.get("physical") is Dictionary:return false
-	return Codec.whole(next.season.state.get("round_index"),0,0) and _earned_dynasty_opening_pending(next.season.physical.get("pending",{}))
+	return source.get("dynasty_third",{}).is_empty() and _common_dynasty_carried_round_scope(source,0)
 
 static func _common_dynasty_carried_opening_local(source:Dictionary,expected:PackedByteArray,prior:SeasonState,image:Dictionary)->SeasonState:
-	if prior==null or prior.round_index!=0 or int(prior._dynasty_start.get("season_ordinal",0))!=2 or expected.is_empty() or source.get("bytes")!=expected \
-			or _installed_dugout_d1_bound.get("bytes")!=expected or _installed_dugout_d1_bound.get("dynasty_next")!=prior \
-			or _installed_dugout_d1_bound.get("page")!=source.get("pin") or not _common_dynasty_carried_opening_scope(source) or not _matches(expected):return null
-	var original:Dictionary=source.dynasty_next.season
-	if not Codec.same(prior.physical.pending,original.physical.pending) or not image.get("physical") is Dictionary:return null
+	return _common_dynasty_carried_round_local(source,expected,prior,image) if prior!=null and prior.round_index==0 and _common_dynasty_carried_opening_scope(source) else null
+
+static func _common_dynasty_carried_round_local(source:Dictionary,expected:PackedByteArray,prior:SeasonState,image:Dictionary)->SeasonState:
+	if prior==null or expected.is_empty() or source.get("bytes")!=expected \
+			or _installed_dugout_d1_bound.get("bytes")!=expected or _installed_active_dynasty(source)!=prior \
+			or _installed_dugout_d1_bound.get("page")!=source.get("pin") or not _common_dynasty_carried_round_scope(source,prior.round_index) or not _matches(expected):return null
+	var round:int=prior.round_index
+	var original:Dictionary=_installed_active_dynasty_image(source)
+	if not Codec.whole(original.get("session",{}).get("ordinal"),int(prior._dynasty_start.get("season_ordinal",0)),int(prior._dynasty_start.get("season_ordinal",0))) \
+			or not Codec.same(prior.physical.pending,original.physical.pending) or not image.get("physical") is Dictionary:return null
 	var unchanged:=image.duplicate(true)
 	unchanged.physical.pending=original.physical.pending
-	if not Codec.same(unchanged,original) or not _earned_dynasty_opening_pending(image.physical.pending):return null
+	if not Codec.same(unchanged,original) or (not _earned_dynasty_opening_pending(image.physical.pending) if round==0 else not _earned_dynasty_regular_pending(image.physical.pending,round)):return null
 	var canonical:SeasonState=prior.fork_live()
 	if canonical==null:return null
 	canonical.physical.pending=image.physical.pending.duplicate(true)
 	return canonical if Codec.same(Adapter.capture("dynasty",canonical),image) else null
+
+# One native writer, selected strictly by the already authenticated
+# carried wire. Full independent writer replay remains authoritative.
+# Empty witness means stop after current game, not a paid append.
+static func _write_common_dynasty_carried_batch(source:Dictionary,expected:PackedByteArray,image:Dictionary,round:int,witness:Dictionary)->Dictionary:
+	if not _common_dynasty_carried_round_scope(source,round):return {}
+	var third:bool=not source.dynasty_third.is_empty()
+	if round==0:
+		return _write_installed_earned_dynasty_third_opening(source,expected,image,witness) if third else _write_installed_earned_dynasty_second_round(source,expected,image,witness)
+	var active:Dictionary=source.dynasty_third if third else source.dynasty_next
+	var journal:Array=active.regular.duplicate(true)
+	if not witness.is_empty():journal.append({"human":witness.human.duplicate(true),"cpu":witness.reports.size(),"shop":[]})
+	return _write_installed_earned_dynasty_third_regular(source,expected,image,journal,null,null,false) if third else _write_installed_earned_dynasty_second_regular(source,expected,image,journal)
 
 static func _common_dynasty_opening_local(source: Dictionary,expected: PackedByteArray,prior: SeasonState,image: Dictionary) -> SeasonState:
 	return _common_dynasty_round_local(source,expected,prior,image) if prior!=null and prior.round_index==0 else null
