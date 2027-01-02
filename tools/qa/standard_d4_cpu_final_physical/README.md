@@ -76,3 +76,32 @@ The matched new-source controlled sample passed: mount 68.433 s versus
 106.245 s. Post-mount 240 frames were 22.349 s versus 21.464 s, both
 with four releases and second plate appearance, no interruption.
 The reduced startup cost is verified; the full match remains unqualified.
+
+## Grand III headless-only presentation qualification
+
+The unchanged physical callbacks already validate the issued property each
+physics frame and at pitch, fielder and ball-contact boundaries. The existing
+headless worker restores/freezes its cutaway. The candidate skips only
+unseen receiver/actor presentation refresh for the exact issued, neutral,
+nonplayer Standard D4 Grand III final. The same bound match is rebound,
+never changed. Force-visible, presented, unfrozen, different fixture or owner
+and unissued paths keep the original code. All source, actual geometry,
+physics, collision, callback, full match and report checks remain.
+
+Native bounded sample: 240 physics frames 22.349 → 9.185 s, with the same
+four pitch releases and second plate appearance, no interruption. The 239
+actual property physics callbacks remained, as did distinct pitch, fielder
+and ball-contact checks; full callback count 1,467 → 481. The scope probe
+passed eligible headless, force-visible refusal, presented refusal, unfrozen
+refusal and actual physical callback integrity after restoring the flags.
+The previous unoptimized full probe passed 540 s after mount and was still
+in inning 3; this exceeds the production parent timeout even before startup.
+
+Copy headless_full_probe.gd.txt and headless_full_probe.tscn.txt as probe.gd
+and probe.tscn into d4_grandiii_headless_full/ in the exact source assembly.
+Use the same fresh isolated profile, no passive profiler, and the same
+headless fixed physics command as above. It executes scope controls before
+the actual full final, prints progress every 240 frames, and requires the
+unchanged actual native report plus exact final binding to pass. No installed
+Career slot or entitlement is written. Full controlled result still pending
+at this checkpoint.

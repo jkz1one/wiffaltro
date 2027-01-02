@@ -946,10 +946,35 @@ func refresh_receiver_presentation(lab: PitchBatLab, force_visible: bool = false
 
 func _ac02_passive_02_refresh_receiver_presentation(lab: PitchBatLab, force_visible: bool = \
 	false) -> void:
+	# An issued, headless neutral D4 CPU final has no camera audience. The worker
+	# has already restored and frozen the actor cutaway. Skip only visual refresh;
+	# per-physics-frame and physical contact guards, install and report checks
+	# remain unchanged. Force-visible and presented calls keep the original path.
+	if _headless_grand_iii_presentation_unused(lab, force_visible):
+		rebind(lab._match_state)
+		return
 	if lab_ref == null or lab_ref.get_ref() != lab or not callback_intact():
 		restore_presentations()
 		return
 	super.refresh_receiver_presentation(lab, force_visible)
+
+
+func _headless_grand_iii_presentation_unused(lab: PitchBatLab, force_visible: bool) -> bool:
+	return (
+		not force_visible
+		and venue_id == "GRAND-III"
+		and public_bound and issued and not suspended and not _checking and not _cleaning
+		and is_instance_valid(lab) and lab_ref != null and lab_ref.get_ref() == lab
+		and lab._match_state == bound_state
+		and not public_managed and not lab._managed_match
+		and public_automation != null and lab._automation == public_automation
+		and public_automation.get_script() == MatchAutomation
+		and not MatchAutomation.presented(lab) and DisplayServer.get_name() == "headless"
+		and actor_cutaway != null and actor_cutaway.frozen
+		and public_fixture.get("id") == 32 and public_fixture.get("neutral") == true
+		and public_fixture.get("home", 0) != 0 and public_fixture.get("away", 0) != 0
+		and public_snapshot.get("binding", {}).get("selection") == SeasonFinalVenue.STANDARD_D4_SELECTION
+	)
 
 
 func refresh_ac02_setup_receiver(lab: PitchBatLab, force_visible: bool = false) -> Dictionary:

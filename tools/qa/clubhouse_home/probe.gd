@@ -48,7 +48,7 @@ func exercise() -> void:
 	var profile=StadiumNpcSourceQualification.PROFILE
 	reviewed.merge(profile.REPLACEMENTS,true)
 	reviewed.merge(profile.DEPENDENCIES,true)
-	need(reviewed.size()==1246 and StadiumNpcSourceQualification.baseline_digest(reviewed)=="62db321f7552849379441997695258014c7bddaff8d36340e13d1896a7a1c99f","same Forward reviewed inventory and digest")
+	need(reviewed.size()==1246 and StadiumNpcSourceQualification.baseline_digest(reviewed)=="75b62f6ccd0ffda4c694560d081bf41652a5d2d8631e4cb58a774e6814a8ebd1","same Forward reviewed inventory and digest")
 	var broad_sha:String=StadiumPoolPartyAssetIntegrity.source_sha256()
 	need(broad_sha.length()==64,"recursive asset source digest available")
 	print("CLUBHOUSE_HOME_REVIEWED_GATE count=",reviewed.size()," digest=",StadiumNpcSourceQualification.baseline_digest(reviewed)," raw_project_sha=",FileAccess.get_sha256("res://project.godot"))

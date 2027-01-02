@@ -157,3 +157,38 @@ Both 240-frame probes produced four pitch releases and reached the second
 plate appearance with no interruption; after-mount timing was 22.349 s
 versus 21.464 s, so this change does not establish a hot-path improvement.
 No full match, payout, installed Career or platform timing is claimed.
+
+## January 1: unseen Grand III CPU presentation refresh
+
+Physical frame attribution showed duplicate receiver/actor presentation
+refreshes dominate the unseen CPU final. The existing worker already
+restores and freezes its cutaway. Only the exact issued, headless,
+nonpresented, neutral Standard D4 nonplayer Grand III final now avoids those
+visual refreshes, keeping the same bound display state. Presented,
+force-visible, unfrozen, nonmatching or not-yet-issued paths are unchanged.
+The physical per-frame, pitch, fielder, collision, native installation,
+source, save and report checks remain unchanged.
+
+| Exact resource | Previous SHA-256 | Corrected SHA-256 |
+| --- | --- | --- |
+| stadium_npc_public_property.gd | 1ebcb87175487184fae44d7e79cda415511f9c6176ee71e800429c112bd11cb1 | be081071afe1a036d2be0de2c5ded54c3363bbe873e1255e2b86e4896455d07f |
+
+Native controlled 240-frame comparison: 22.349 s before, 9.185 s after;
+same PA2, four releases and no interruption. Callback count 1,467 → 481;
+all 239 property physics callbacks remained, as did the pitch, fielder and
+ball-contact checks. The actual mounted full probe also passed the headless
+scope, force-visible/presented/unfrozen refusal and physical guard control,
+and progressed through the exact same early pitch/PA sequence. Full game
+report not yet obtained. Baseline full simulation took more than 540 s
+after mount while still in inning 3, exceeding the current parent deadline.
+The sample does not establish installed player or Mac performance.
+
+Reconstruction of both previous reviewed source maps by reversing only
+this exact property pin passed. Stock map 1,246:
+75b62f6ccd0ffda4c694560d081bf41652a5d2d8631e4cb58a774e6814a8ebd1.
+Opt-in map 1,251:
+a3aac8c57a301d05604d9a39e3b5d1d1aa5c40a432c3ce68bfddce4712dee57b.
+The opt-in candidate's fixture/dependency inventory and exact previous
+review were independently recovered; fresh isolated enrollment passed.
+The native package workflow literal checks are aligned to these exact maps.
+No other source pins changed.

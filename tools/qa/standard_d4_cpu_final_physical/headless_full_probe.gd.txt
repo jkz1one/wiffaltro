@@ -1,0 +1,140 @@
+extends Node
+## Detached physical Grand III qualification only. The 32 score headers are
+## controlled fixture data, never a paid Career, entitlement or save.
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Draft=preload("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+const Contract=preload("res://src/gameplay/season/successor_dynasty_owner_v1/standard_d1_transition.gd")
+const Settlement=preload("res://src/gameplay/season/successor_live_play_v1/standard_d1_settlement.gd")
+const Npc=preload("res://src/gameplay/season/successor_live_play_v1/standard_d1_npc.gd")
+const Catalog=preload("res://src/gameplay/season/successor_league_general_v2/catalog_context.gd")
+
+func _ready()->void: call_deferred("run")
+func refuse(label:String)->void:
+	printerr("D4_GRAND_III_DETACHED_FAIL ",label)
+	get_tree().quit(1)
+func run()->void:
+	if OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" or not OS.get_user_data_dir().contains("wiffaltro-d4-grandiii-controlled.") or FileAccess.file_exists(Store.INSTALLED_PATH):
+		refuse("isolated no-save profile required");return
+	if Catalog.signature()!="c419abef1ddb48e6f9333d9519ed89aa4853245ec51a6baf3413fefba039dbfc":
+		refuse("Forward signature");return
+	if not StadiumNpcPublicRuntime.source_qualified():
+		refuse("reviewed source qualification");return
+	var owner:RefCounted=Store.Owner.create_ordinary(10909,"academy")
+	if owner==null:refuse("detached authoring basis");return
+	var lineage:String=owner.ordinary_state.lineage
+	var basis:Dictionary=Contract.Start.make(Contract.retry_seed(lineage,6),lineage,6,5,"a".repeat(64),Store.Owner.Common.projection(owner))
+	var profile:Script=preload("res://src/gameplay/season/dynasty_standard_replay.gd")
+	var offer:Dictionary={"kind":"earned-standard-d4-offer-v1","version":2,"source_slot_sha256":"a".repeat(64),"source_run_sha256":"b".repeat(64),
+		"source_close":lineage+":5:close","credits":950,"title":"3","profile":profile.profile(4),"basis":basis}
+	var detached:SeasonState=Draft._restore_draft(offer,[],4)
+	if detached==null:refuse("D4 controlled draft");return
+	var authored:Dictionary=Draft.d4_draft_view(offer,[]).get("final_venue",{})
+	for i:int in range(4):
+		if detached.offers().is_empty() or not detached.choose_player(detached.offers()[0]):refuse("legal roster");return
+	var resolver:=SeasonPhysicalFixtures.new()
+	for i:int in range(30):
+		var row:Dictionary={}
+		for fixture:Dictionary in detached.schedule:
+			if fixture.id==i: row=fixture.duplicate(true);break
+		if row.is_empty():refuse("authored schedule");return
+		# Force only the disposable fixture's score headers: zero wins for
+		# managed club, home wins for neutral CPU pair. No reward or physical
+		# witness claims and no installed state.
+		var winner:int=int(row.away if row.home==0 else row.home)
+		row.away_runs=5 if row.away==winner else 2
+		row.home_runs=5 if row.home==winner else 2
+		detached.results.append(row)
+		if 0 in [row.away,row.home]: detached.player_results.append(row.duplicate(true))
+		else: resolver.reports.append({"fixture":i,"report":{"away_runs":row.away_runs,"home_runs":row.home_runs}})
+	detached.playoff_seeds.assign(detached.standings().slice(0,4).map(func(row:Dictionary)->int:return int(row.team)))
+	if detached.playoff_seeds.has(0):refuse("controlled missed bracket");return
+	for i:int in range(2):
+		var row:Dictionary={"id":30+i,"round":10,"home":detached.playoff_seeds[i],"away":detached.playoff_seeds[3-i]}
+		detached.semifinals.append(row.duplicate(true))
+		row.away_runs=2;row.home_runs=5
+		detached.results.append(row)
+		resolver.reports.append({"fixture":30+i,"report":{"away_runs":2,"home_runs":5}})
+	resolver.cursor=resolver.reports.size()
+	detached.round_index=10
+	detached.phase=SeasonState.Phase.FINAL
+	detached.final_fixture={"id":32,"round":11,"home":detached.playoff_seeds[0],"away":detached.playoff_seeds[1],"neutral":true}
+	detached.champion=-1
+	var expected:Dictionary=detached.final_fixture.duplicate(true)
+	var context:SeasonState=Draft._opening_venues(detached,4)
+	if context==null:refuse("diagnose opening venue context");return
+	var venue:=SeasonFinalVenue.capture_grand_iii(context.season_seed,context._npc_replay_run)
+	venue.selection=SeasonFinalVenue.STANDARD_D4_SELECTION
+	context.final_venue=SeasonFinalVenue.normalized(venue,context.season_seed,context._npc_replay_run)
+	context.round_index=detached.round_index
+	context.phase=detached.phase
+	context.picks.assign(detached.picks)
+	context.teams.assign(detached.teams)
+	context.results.assign(detached.results)
+	context.player_results.assign(detached.player_results)
+	context.playoff_seeds.assign(detached.playoff_seeds)
+	context.semifinals.assign(detached.semifinals)
+	context.final_fixture=detached.final_fixture.duplicate(true)
+	context.build=detached.build
+	context.opponents=detached.opponents
+	context.physical=resolver
+	var proof:Dictionary=ClubSeasonRecord.capture(context)
+	var stadium:Dictionary=SeasonVenues.for_fixture(context,context.final_fixture)
+	print("D4_DIAG ",JSON.stringify({"authored_matches":ClubCareer.same(authored,context.final_venue),"source_matches":detached.final_venue.is_empty() or ClubCareer.same(detached.final_venue,authored),
+		"ready":SeasonFinalVenue.standard_base_final_ready(context,context.final_fixture),"context":SeasonFinalVenue.standard_d4_context(context),"record":ClubSeasonRecord.analyze(proof),
+		"seed":context.season_seed,"ordinal":context._npc_replay_run,"cursor":resolver.cursor,"seeds":context.playoff_seeds,"final":context.final_fixture,
+		"stadium_empty":stadium.is_empty(),"stadium_version":stadium.get("version"),"field":str(SeasonVenues.field_for_fixture(context,context.final_fixture)),
+		"binding":stadium.get("binding",{}),"venue_family":Npc._venue_family(stadium)}))
+	var job:Dictionary=Settlement._upper_grand_cpu_job(detached,resolver,"d4 controlled physical final".sha256_text(),4,authored)
+	if job.is_empty() or not ClubCareer.same(job.fixture,expected) or job.state.stadium.binding.selection!=SeasonFinalVenue.STANDARD_D4_SELECTION:
+		refuse("actual Grand III job from controlled schedule");return
+	var lab:=PitchBatLab.new()
+	lab._configured_match=job.state
+	lab._npc_season=job.context
+	lab._field_id=StringName(job.binding.field)
+	lab._sky_backdrop_enabled=false
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=int(job.binding.seed)
+	add_child(lab)
+	if not StadiumPropertyRuntime.npc_installed_bound(lab,job.state.stadium):
+		refuse("actual authored stadium binding");return
+	if DisplayServer.get_name()=="headless" and not MatchAutomation.presented(lab):
+		var retained:=Npc._venue_property(lab,Npc._venue_family(job.state.stadium)) as StadiumNpcRetainedProperty
+		if is_instance_valid(retained) and retained.actor_cutaway!=null:
+			retained.actor_cutaway.restore_all()
+			retained.actor_cutaway.frozen=true
+	var public:StadiumNpcPublicProperty=Npc._venue_property(lab,Npc._venue_family(job.state.stadium)) as StadiumNpcPublicProperty
+	if public==null or not public._headless_grand_iii_presentation_unused(lab,false) \
+		or public._headless_grand_iii_presentation_unused(lab,true):
+		refuse("headless eligibility or force-visible boundary");return
+	lab._automation.presentation_enabled=true
+	if public._headless_grand_iii_presentation_unused(lab,false):
+		refuse("presented mode was suppressed");return
+	lab._automation.presentation_enabled=false
+	public.actor_cutaway.frozen=false
+	if public._headless_grand_iii_presentation_unused(lab,false):
+		refuse("unfrozen cutaway was suppressed");return
+	public.actor_cutaway.frozen=true
+	if not public.callback_intact():
+		refuse("physical guard after presentation controls");return
+	print("D4_HEADLESS_PRESENTATION_SCOPE_PASS eligible=true force_visible=false presented=false unfrozen=false physical_guard=true")
+	print("D4_GRAND_III_CONTROLLED_PHYSICAL_START ",expected)
+	var started:int=Time.get_ticks_msec()
+	for i:int in range(150000):
+		await get_tree().physics_frame
+		if i%240==0:
+			print("D4_GRAND_III_FULL_PROGRESS ",JSON.stringify({"frames":i,"ms":Time.get_ticks_msec()-started,"pa":job.state.plate_appearance_number,"inning":job.state.inning,"top":job.state.top_half,"releases":lab._automation.releases.size() if lab._automation!=null else -1,"interrupted":lab.get_meta("stadium_npc_runtime_interrupted",false)}))
+		if lab._automation==null or lab.get_meta("stadium_npc_runtime_interrupted",false):
+			refuse("physical runtime interrupted");return
+		if job.state.phase==MatchState.Phase.GAME_END: break
+	var report:Dictionary=Npc.capture(lab,job)
+	if report.is_empty() or not Npc.valid(report,job) or report.physical.away_runs==report.physical.home_runs:
+		refuse("actual physical Grand III report");return
+	var result:Dictionary=Settlement._npc_result(report,job)
+	if result.is_empty() or result.id!=32 or result.away!=expected.away or result.home!=expected.home:
+		refuse("native result binding");return
+	if FileAccess.file_exists(Store.INSTALLED_PATH) or detached.results.size()!=32 or resolver.cursor!=22:
+		refuse("detached source or save mutated");return
+	print("D4_GRAND_III_CONTROLLED_PHYSICAL_PASS ",JSON.stringify({"fixture":32,"away":result.away,"home":result.home,"away_runs":result.away_runs,"home_runs":result.home_runs,"elapsed_ms":Time.get_ticks_msec()-started,"native_report_valid":true,"installed":false,"prior_headers_controlled":true,"paid_close":false}))
+	lab.queue_free()
+	await get_tree().process_frame
+	get_tree().quit(0)
