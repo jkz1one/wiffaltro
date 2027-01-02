@@ -1,0 +1,55 @@
+extends Node
+const Sim=preload("res://fast_npc_event_sim/sim.gd")
+var failures: int=0
+var checks: int=0
+func check(ok: bool,label: String)->void:
+	checks+=1
+	if not ok:
+		failures+=1
+		print("FAST_NPC_FAIL ",label)
+func _ready()->void:
+	var players: Array=ContentDB.player_by_id.values()
+	var away: Array[PlayerDefinition]=[]
+	var home: Array[PlayerDefinition]=[]
+	for i: int in range(8):
+		if i<4: away.append(players[i])
+		else: home.append(players[i])
+	var state:=MatchState.create(TeamMatchState.create("Away",away),TeamMatchState.create("Home",home))
+	var field: FieldDefinition=ContentDB.get_field(PitchBatLab.FIELD_ID)
+	var fixture: Dictionary={"id":1,"away":1,"home":2}
+	var start: int=Time.get_ticks_usec()
+	var report: Dictionary=Sim.simulate(state,fixture,8841,field)
+	var ms: float=(Time.get_ticks_usec()-start)/1000.0
+	check(not report.is_empty(),"actual authored 4+4 definitions")
+	if report.is_empty(): get_tree().quit(1);return
+	check(report.kind==Sim.KIND and report.fixture==fixture and report.away_runs!=report.home_runs,"typed non-tie result")
+	check(report.events.size()==report.releases.size() and report.events.size()>0,"one release per event")
+	check(report==Sim.simulate(state,fixture,8841,field),"same seed exact repeat")
+	check(state.away_team.runs==0 and state.home_team.runs==0 and state.phase==MatchState.Phase.PRE_PITCH and state.performance.players.is_empty(),"source unchanged")
+	var work: int=0
+	for team: TeamMatchState in [state.away_team,state.home_team]:
+		for player: PlayerMatchState in team.roster:
+			check(player.pitch_count==0 and player.stamina_remaining==player.stamina_max,"original stamina intact")
+			var row: Dictionary=report.workload[String(player.definition.id)]
+			check(row.remaining>=0 and row.remaining<=row.max,"bounded workload")
+			work+=int(row.pitches)
+	check(work==report.releases.size(),"pitch-count reconciliation")
+	check(Sim.simulate(state,{"id":1,"away":0,"home":2},8841,field).is_empty(),"managed refusal")
+	check(Sim.simulate(state,fixture,-1,field).is_empty(),"invalid seed refused")
+	var away_total: int=0
+	var home_total: int=0
+	var total_pitches: int=0
+	var distinct: Dictionary={}
+	start=Time.get_ticks_usec()
+	for seed_value: int in range(1000,1032):
+		var row: Dictionary=Sim.simulate(state,fixture,seed_value,field)
+		check(not row.is_empty(),"seeded bounded game")
+		if row.is_empty(): continue
+		away_total+=int(row.away_runs)
+		home_total+=int(row.home_runs)
+		total_pitches+=row.releases.size()
+		distinct["%d-%d"%[row.away_runs,row.home_runs]]=true
+	var batch_ms: float=(Time.get_ticks_usec()-start)/1000.0
+	check(distinct.size()>10,"seeded score variety")
+	print("FAST_NPC_EVENT_SIM_RESULT ",JSON.stringify({"checks":checks,"failures":failures,"single_ms":ms,"batch_32_ms":batch_ms,"distinct_scores":distinct.size(),"runs":away_total+home_total,"pitches":total_pitches,"sample":[report.away_runs,report.home_runs],"candidate":true,"writes":0}))
+	get_tree().quit(0 if failures==0 else 1)

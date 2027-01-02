@@ -1686,3 +1686,21 @@ version reopen with four roster and zero Cash in 668ms (53226672179).
 No new game transfer. Neither native package boot nor that prior
 draft proves an installed earned Standard D4 final or player-Mac
 playtest.
+
+### CPU-only quick simulation direction (owner, January 1)
+
+The owner confirmed that forcing players to wait minutes for invisible
+physical games is unacceptable. Research using playable ZenGM Baseball,
+the OOTP simulation module, an MIT-licensed reference simulator and the
+base/out Markov model supports a separate rapid event-based CPU path.
+Preserve physical gameplay for the managed club, scorecards, league
+progression, equipment/sponsor depth and original saved histories.
+The detached QA candidate in `tools/qa/fast_npc_event_sim/` uses native
+match rules and individual pitch choices/workload, ratings, gear/sponsor
+costs, handedness, relief, field dimensions and a separate statistical
+report kind. 57 native checks passed; 2–3 sample in 18.410 ms, 32 more
+games in 977.026 ms. No save or reward writes. These are candidate model
+timings, not click-to-paid. The full actual installed settlement, all
+relevant venue/league modifiers, calibration and cold reopen remain open;
+never present these generated events as physical evidence. No longer
+timeout change was shipped.

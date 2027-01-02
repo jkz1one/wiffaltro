@@ -1,0 +1,106 @@
+extends RefCounted
+## Versioned, detached, statistical CPU-only candidate. Not a physical report,
+## never a managed match, and no save/settlement permission.
+const KIND: String="wiffaltro-npc-events-v1"
+const MAX_PITCHES: int=1500
+
+static func _relief(state: MatchState) -> void:
+	if not state.can_change_defense() or state.pitcher().stamina_percent()>0.17: return
+	var team: TeamMatchState=state.defensive_team()
+	var best: int=team.pitcher_index
+	for i: int in range(team.roster.size()):
+		if not team.roster[i].pitching_finished and team.roster[i].stamina_percent()>team.roster[best].stamina_percent():
+			best=i
+	if best!=team.pitcher_index: team.select_pitcher(best)
+
+static func _contact_chance(state: MatchState,pitch: PitchDefinition) -> float:
+	var hitter: PlayerDefinition=state.batter().definition
+	var thrower: PlayerDefinition=state.pitcher().definition
+	var contact: float=0.48+0.033*(hitter.contact-5)-0.012*(thrower.velocity+thrower.break_rating-10)
+	contact-=0.07*(pitch.timing_difficulty-1.0)+0.055*(pitch.recognition_difficulty-1.0)+0.007*(pitch.mastery_level-1)
+	contact+=0.14*state.pitcher().fatigue_ratio()
+	contact+=0.025 if state.batter().bats_left()!=(thrower.throws==PlayerDefinition.Handedness.LEFT) else -0.01
+	contact*=SeasonGearCatalog.factor(hitter,"radius")*SeasonGearCatalog.factor(hitter,"timing")
+	return clampf(contact,0.12,0.86)
+
+static func _in_play(state: MatchState,pitch: PitchDefinition,field: FieldDefinition,rng: RandomNumberGenerator) -> String:
+	var hitter: PlayerDefinition=state.batter().definition
+	var fielder: PlayerDefinition=state.fielder().definition
+	var power: float=(hitter.power-5)*0.018 + 0.20*(SeasonGearCatalog.factor(hitter,"exit")-1.0)
+	var hr: float=clampf(0.13+power+0.04*(pitch.mistake_punish-1.0),0.02,0.30)
+	# Authored park dimensions affect home-run and extra-base rates independently.
+	var park: float=clampf(24.0/maxf(1.0,field.back_wall_z_m)*3.8/maxf(0.5,field.home_run_height_m),0.45,1.60)
+	hr=clampf(hr*park,0.01,0.38)
+	var out_chance: float=clampf(0.49+0.025*(fielder.fielding-5)-0.018*(hitter.contact-5)-0.02*state.pitcher().fatigue_ratio(),0.24,0.70)
+	var roll: float=rng.randf()
+	if roll<out_chance:
+		state.performance.fielding_play(fielder.id)
+		state.record_ball_in_play_out()
+		return "out"
+	if roll<out_chance+hr:
+		state.record_hit(BallPlayOutcome.Result.HOME_RUN)
+		return "hr"
+	if roll<out_chance+hr+0.025:
+		state.record_hit(BallPlayOutcome.Result.TRIPLE)
+		return "triple"
+	if roll<out_chance+hr+0.115:
+		state.record_hit(BallPlayOutcome.Result.DOUBLE)
+		return "double"
+	state.record_hit(BallPlayOutcome.Result.SINGLE)
+	return "single"
+
+static func simulate(source: MatchState,fixture: Dictionary,seed_value: int,field: FieldDefinition) -> Dictionary:
+	if field==null or seed_value<0 or seed_value>2147483647 or not fixture.get("away") is int or not fixture.get("home") is int \
+			or not fixture.get("id") is int or fixture.id<0 or fixture.away<=0 or fixture.home<=0 or fixture.away==fixture.home:
+		return {}
+	var state: MatchState=PhysicalMatchRequest.capture(source)
+	if state==null: return {}
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=seed_value
+	var previous: Dictionary={}
+	var released: Array[Dictionary]=[]
+	var events: Array[Dictionary]=[]
+	for tick: int in range(MAX_PITCHES):
+		if state.phase==MatchState.Phase.GAME_END: break
+		state.continue_after_dead_ball()
+		if state.phase==MatchState.Phase.GAME_END: break
+		if state.phase!=MatchState.Phase.PRE_PITCH: return {}
+		_relief(state)
+		var pitcher: PlayerMatchState=state.pitcher()
+		if state.batter().definition.switch_hitter and state.between_batters:
+			state.batter().batting_hand_override=PlayerDefinition.Handedness.RIGHT if pitcher.definition.throws==PlayerDefinition.Handedness.LEFT else PlayerDefinition.Handedness.LEFT
+		var options: Array[PitchDefinition]=pitcher.definition.starting_pitches
+		if options.is_empty() or not state.begin_pitch(): return {}
+		var choice: Dictionary=PitchingStrategy.choose(options,pitcher.definition,state.balls,state.strikes,int(previous.get(pitcher.definition.id,-1)),rng.randi(),state.ai_tactical_quality,state.batter().bats_left())
+		var pitch: PitchDefinition=options[int(choice.pitch_index)]
+		if pitch==null: return {}
+		previous[pitcher.definition.id]=int(choice.pitch_index)
+		var pre: Dictionary={"inning":state.inning,"top":state.top_half,"pa":state.plate_appearance_number,"balls":state.balls,"strikes":state.strikes,"outs":state.outs,"batter":String(state.batter().definition.id),"pitcher":String(pitcher.definition.id)}
+		var old_stamina: float=pitcher.stamina_remaining
+		var cost: float=MatchLabSupport.stamina_cost(pitch,float(choice.effort))*SeasonGearCatalog.workload(pitcher,float(choice.effort))*SeasonSponsorEffects.workload(pitcher.definition,pitch)
+		pitcher.spend_stamina(cost)
+		state.note_pitch_released(pitch.id,old_stamina-pitcher.stamina_remaining)
+		released.append({"pa":pre.pa,"inning":pre.inning,"top":pre.top,"player":pre.pitcher,"recipe":String(pitch.id),"paid":old_stamina-pitcher.stamina_remaining})
+		var control: float=clampf(0.76+0.026*(pitcher.definition.control-5)-0.105*(pitch.control_difficulty-1.0)-0.15*pitcher.fatigue_ratio()+0.016*(pitch.mastery_level-1),0.30,0.95)
+		var in_zone: bool=rng.randf()< (control if choice.intent=="ATTACK" else 0.30*(1.0-control))
+		var swing: float=0.70 if in_zone else clampf(0.23+0.045*state.strikes+0.04*(pitch.recognition_difficulty-1.0)-0.014*(state.batter().definition.contact-5),0.08,0.52)
+		var outcome: String
+		if rng.randf()>=swing:
+			outcome=String(state.record_called_pitch(in_zone))
+		elif rng.randf()>=_contact_chance(state,pitch):
+			outcome=String(state.record_strike())
+		elif rng.randf()<0.22:
+			outcome=String(state.record_foul())
+		else:
+			state.begin_ball_in_play()
+			outcome=_in_play(state,pitch,field,rng)
+		pre.outcome=outcome
+		pre.away_runs=state.away_team.runs
+		pre.home_runs=state.home_team.runs
+		events.append(pre)
+	if state.phase!=MatchState.Phase.GAME_END or state.away_team.runs==state.home_team.runs: return {}
+	var workload: Dictionary={}
+	for team: TeamMatchState in [state.away_team,state.home_team]:
+		for player: PlayerMatchState in team.roster:
+			workload[String(player.definition.id)]={"pitches":player.pitch_count,"remaining":player.stamina_remaining,"max":player.stamina_max}
+	return {"kind":KIND,"fixture":fixture.duplicate(true),"seed":seed_value,"field":String(field.id),"away_runs":state.away_team.runs,"home_runs":state.home_team.runs,"inning":state.inning,"ending":state.last_event,"events":events,"releases":released,"performance":state.performance.snapshot(state),"workload":workload}
