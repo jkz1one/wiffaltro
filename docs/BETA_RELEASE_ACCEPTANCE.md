@@ -33,6 +33,35 @@ qualified for release.
 
 ## Current beta checkpoint — January 2
 
+
+The exact previously verified Season 2 final-date managed receipt was reused
+in an isolated native Linux candidate, without replaying the human game.
+The authenticated warm final-date held writer reproduced the original
+held slot pair in 16.780s (the earlier full live held-save operation took
+153.049s, including managed capture; these timings have different
+boundaries). The one-click five-CPU settlement reproduced the original
+paid slot pair in 110.441s versus 187.734s on the earlier exact paid date
+(41.2% lower). Four independently admitted intermediate projections were
+reused; the last result and final payout still went through canonical
+projection. The exact CPU fixture IDs were 28–32; all 33 active and 33
+prior scores, 126 Season Cash, 1,683 Club Credits, six rosters, park and
+ten immutable archive pages matched. Wrong fixture and foreign park
+refused before writing; duplicate payout was byte-inert. Independent
+disk and witness rehash passed; native exit zero. First changed-source
+strict Continue was 911.739s, not ordinary repeat Continue; no new managed
+match or cold-reopen latency is claimed for this candidate. Exact 3,138
+native package sources, 6,273 assembled source files, five assembler
+tests, and the unchanged 1,251-pin opt-in overlay enrollment passed.
+The earlier native stock Mac proof remains unchanged.
+
+Separately, native optional-night cross-version Mac run 53329618078 passed
+distinct stock/candidate pack identities, real draft reorder and exact
+fresh prior-save Continue in 0.853s (four players, zero Cash, both slots
+unchanged). The separate graphical Intel optical run 53329618068 passed
+overlay/import and then reported a MoltenVK validation heading and exit
+resource errors; it did not qualify the required optical proof. No
+unverified conclusion about the cause or physical Mac gameplay is made.
+
 Recovery `5406e661` adds the checked intermediate CPU projection to
 `fd5df341`, which reuses the admitted regular-round revision for match
 opening, held save and CPU settlement. Earlier `4269324e` moved independent
