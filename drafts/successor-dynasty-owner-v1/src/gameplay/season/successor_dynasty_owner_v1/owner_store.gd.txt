@@ -14925,7 +14925,7 @@ static func standard_d4_offer_valid(value: Variant) -> bool:
 	return api.d4_offer_shape(value)
 
 static func _standard_d4_offer_bound(offer: Dictionary,head: Dictionary) -> bool:
-	if not standard_d4_offer_valid(offer) or not Codec.whole(head.get("version"),21,21): return false
+	if not standard_d4_offer_valid(offer) or not Codec.whole(offer.version,1,1) or not Codec.whole(head.get("version"),21,21): return false
 	var date:=_standard_d3_paged_row(head,STANDARD_D3_PAGED_LAST_VISIT)
 	if not _standard_d3_final_close_bound(date) or not date.qualified_managed_final_close.title: return false
 	var receipt: Dictionary=date.qualified_managed_final_close
@@ -15381,9 +15381,136 @@ static func _make_standard_d4_head(offer: Dictionary,archive: Dictionary,picks: 
 	return bytes if Codec.same(_standard_d4_head(bytes),head) else PackedByteArray()
 
 static func _standard_d4_archive(head: Dictionary) -> Dictionary:
+	if not head.has("archive") or not standard_d4_offer_valid(head.get("offer")): return {}
 	var bytes:=_read_installed_standard_d1_retry_page(head.archive)
+	if head.offer.version==2:
+		var prior:=_standard_d4_head(bytes)
+		return prior if not prior.is_empty() and _standard_d4_retry_bound(head.offer,prior) else {}
 	var closed:=_standard_d3_head(bytes)
 	return closed if not closed.is_empty() and _standard_d4_offer_bound(head.offer,closed) else {}
+
+static func _standard_d4_retry_close(head: Dictionary) -> Dictionary:
+	if not Codec.whole(head.get("version"),38,38): return {}
+	if _d4_cpu_final_close_bound(head): return head.cpu_final_close
+	if _d4_final_close_bound(head) and head.final_close.title==false: return head.final_close
+	return {}
+
+static func _standard_d4_retry_bound(offer: Dictionary,closed: Dictionary) -> bool:
+	if not standard_d4_offer_valid(offer) or not Codec.whole(offer.version,2,2): return false
+	var receipt:=_standard_d4_retry_close(closed)
+	if receipt.is_empty() or not standard_d4_offer_valid(closed.get("offer")): return false
+	var old: Dictionary=closed.offer.basis
+	var basis: Dictionary=offer.basis
+	var contract=preload("standard_d1_transition.gd")
+	return receipt.ordinal==old.ordinal and offer.credits==receipt.closing_credits \
+		and offer.source_run_sha256==receipt.run_sha256 and offer.source_slot_sha256==contract._slot_text(closed).sha256_text() \
+		and basis.lineage==old.lineage and int(basis.ordinal)==int(old.ordinal)+1 \
+		and int(basis.common_sequence)==int(old.common_sequence)+1
+
+static func _standard_d4_retry_offer(proof: Dictionary) -> Dictionary:
+	if proof.is_empty(): return {}
+	var profile:=preload("res://src/gameplay/season/dynasty_standard_replay.gd")
+	var offer: Dictionary={"kind":"earned-standard-d4-offer-v1","version":2,"source_slot_sha256":proof.source_slot_sha256,
+		"source_run_sha256":proof.source_run_sha256,"source_close":proof.source_close,"credits":int(proof.aggregate.currency),
+		"title":"3","profile":profile.profile(4),"basis":proof.basis}
+	return offer if standard_d4_offer_valid(offer) else {}
+
+# Strict chronological replay. A v2 same-tier retry cannot bypass the
+# original D3 title or substitute its own credits, receipt or prior run.
+static func _standard_d4_verified_carry(head: Dictionary) -> Dictionary:
+	if not standard_d4_offer_valid(head.get("offer")): return {}
+	var cursor: Dictionary=head
+	var refs: Array[Dictionary]=[]
+	while int(cursor.offer.version)==2:
+		if refs.size()>=ClubCareer.MAX_RUNS: return {}
+		var prior:=_standard_d4_archive(cursor)
+		if prior.is_empty(): return {}
+		refs.append(cursor.archive)
+		cursor=prior
+	var anchor:=_standard_d4_archive(cursor)
+	if anchor.is_empty(): return {}
+	var carry:=_verified_standard_d4_admission(anchor)
+	if carry.is_empty() or not Codec.same(carry.offer,cursor.offer): return {}
+	for i:int in range(refs.size()-1,-1,-1):
+		var prior:=_standard_d4_head(_read_installed_standard_d1_retry_page(refs[i]))
+		if prior.is_empty() or not Codec.same(prior.offer,carry.offer): return {}
+		var proof:=_project_standard_d4_retry_from(prior,carry)
+		var offer:=_standard_d4_retry_offer(proof)
+		if offer.is_empty(): return {}
+		carry={"offer":offer,"aggregate":proof.aggregate}
+	return carry if Codec.same(carry.offer,head.offer) else {}
+
+static func _project_standard_d4_retry_from(head: Dictionary,carry: Dictionary) -> Dictionary:
+	if not Codec.whole(head.get("version"),38,38) or carry.is_empty() or not Codec.same(carry.offer,head.offer): return {}
+	var receipt:=_standard_d4_retry_close(head)
+	if receipt.is_empty(): return {}
+	var cpu: bool=head.has("cpu_final_close")
+	var retained: Dictionary={}
+	if _standard_d4_draft_view(head,retained).is_empty(): return {}
+	var closed: Dictionary=retained.get("cpu_closed" if cpu else "closed",{})
+	if closed.is_empty() or not Codec.same(closed.get("receipt"),receipt): return {}
+	var terminal:=_standard_d4_cpu_terminal_from_verified(head,carry,closed) if cpu else _standard_d4_terminal_from_verified(head,carry,closed)
+	if terminal.is_empty(): return {}
+	var contract=preload("standard_d1_transition.gd")
+	if contract._slot_text(closed.run).sha256_text()!=receipt.run_sha256: return {}
+	var start: Dictionary=terminal.start
+	var ordinal: int=int(start.ordinal)+1
+	if ordinal>ClubCareer.MAX_RUNS: return {}
+	var after: Dictionary=terminal.aggregate
+	var sequence: int=int(terminal.sequence)
+	if int(after.currency)!=int(receipt.closing_credits) or int(after.closed)!=sequence or not Codec.same(after.titles,carry.aggregate.titles): return {}
+	var life:=preload("lifecycle.gd")
+	var common:=preload("common_lifecycle.gd")
+	var basis: Dictionary=contract.Start.make(contract.retry_seed(start.lineage,ordinal),start.lineage,ordinal,
+		sequence,life.digest(after),common.projection_from(after,start))
+	if basis.is_empty(): return {}
+	return {"basis":basis,"aggregate":after,"source_close":terminal.close_id,"source_run_sha256":receipt.run_sha256,
+		"source_slot_sha256":contract._slot_text(head).sha256_text()}
+
+static func standard_d4_retry_plan_valid(value: Variant) -> bool:
+	return standard_d4_offer_valid(value) and int(value.version)==2
+
+static func worker_standard_d4_retry(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
+	var head: Dictionary=source.value
+	if _standard_d4_retry_close(head).is_empty(): return {}
+	return _standard_d4_retry_offer(_project_standard_d4_retry_from(head,_standard_d4_verified_carry(head)))
+
+static func standard_d4_retry_view_ready(view: Dictionary) -> bool:
+	var state: String=view.get("state","")
+	var receipt: Variant=view.get("d4_cpu_final_close" if state=="standard_d4_cpu_postseason_closed" else "d4_final_close")
+	if state=="standard_d4_cpu_postseason_closed":
+		if not standard_d4_cpu_final_close_valid(receipt): return false
+	elif state=="standard_d4_postseason_closed":
+		if not standard_d4_final_close_valid(receipt) or receipt.title!=false: return false
+	else: return false
+	return receipt.ordinal<ClubCareer.MAX_RUNS and receipt.closing_credits==view.get("credits") and receipt.cash==view.get("cash")
+
+static func write_installed_standard_d4_retry(expected: PackedByteArray,view: Dictionary,reader: Node) -> Dictionary:
+	if saving or _ticket!=null or expected.is_empty() or expected!=_installed_standard_d4_bound or not _matches(expected) \
+			or not is_instance_valid(reader) or reader.get_script()!=load(INSTALLED_STANDARD_D1_READER) \
+			or view.get("bytes")!=expected or not standard_d4_retry_view_ready(view): return {}
+	var source:=_installed_standard_d4_source()
+	if source.is_empty() or source.bytes!=expected: return {}
+	var offer: Dictionary=reader.take_standard_d4_retry(expected)
+	if not _standard_d4_retry_bound(offer,source.value) or offer.credits!=view.get("credits"): return {}
+	var contract=preload("standard_d1_transition.gd")
+	var archive: Dictionary=contract.retry_page(expected)
+	if archive.is_empty(): return {}
+	var bytes:=_make_standard_d4_head(offer,archive,[])
+	var head:=_standard_d4_head(bytes)
+	if head.is_empty(): return {}
+	var draft:=_standard_d4_draft_view(head)
+	if draft.is_empty() or draft.cash!=0 or not draft.picks.is_empty() or not _matches(expected): return {}
+	saving=true
+	var outcome: String="not_renamed"
+	if _keep_installed_dugout_d1_page(expected) and _read_installed_standard_d1_retry_page(archive)==expected \
+			and expected==_installed_standard_d4_bound and _matches(expected):
+		outcome=_write_exact_result(bytes,expected,false)
+	saving=false
+	if outcome in ["saved","renamed_unverified"]: _invalidate()
+	if outcome=="saved": return {"outcome":outcome,"view":_bind_standard_d4_draft(bytes,draft)}
+	return {"outcome":outcome}
 
 static func _standard_d4_draft_view(head: Dictionary,final_out: Dictionary={}) -> Dictionary:
 	var api: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
@@ -15786,8 +15913,7 @@ static func worker_standard_d4_cold(source: Dictionary) -> Dictionary:
 	if not _installed_dugout_d1_read_worker() or source.is_empty(): return {}
 	var head: Dictionary=source.value
 	var files:=_standard_scramble_snapshot_inventory() if Codec.whole(head.get("version"),38,38) else PackedStringArray()
-	var predecessor:=_standard_d4_archive(head)
-	var admission:=_verified_standard_d4_admission(predecessor) if not predecessor.is_empty() else {}
+	var admission:=_standard_d4_verified_carry(head)
 	if admission.is_empty() or not Codec.same(admission.offer,head.offer): return {}
 	var retained: Dictionary={}
 	var view:=_standard_d4_draft_view(head,retained)
@@ -20952,9 +21078,7 @@ static func project_installed_standard_d4_scramble_followon(expected: PackedByte
 
 static func _project_standard_d4_scramble_followon(head: Dictionary, origin_out: Dictionary={}) -> Dictionary:
 	if not Codec.whole(head.get("version"),38,38) or not _d4_final_close_bound(head) or not head.final_close.title: return {}
-	var predecessor:=_standard_d4_archive(head)
-	if predecessor.is_empty(): return {}
-	var admission:=_verified_standard_d4_admission(predecessor)
+	var admission:=_standard_d4_verified_carry(head)
 	if admission.is_empty() or not Codec.same(admission.offer,head.offer): return {}
 	var final_out: Dictionary={}
 	if _standard_d4_draft_view(head,final_out).is_empty() or not final_out.has("closed"): return {}
@@ -21018,9 +21142,7 @@ static func _verified_standard_d4_terminal(head: Dictionary) -> Dictionary:
 	if not Codec.whole(head.get("version"),38,38): return {}
 	var cpu: bool=head.has("cpu_final_close")
 	if not (_d4_cpu_final_close_bound(head) if cpu else _d4_final_close_bound(head)): return {}
-	var predecessor:=_standard_d4_archive(head)
-	if predecessor.is_empty(): return {}
-	var admission:=_verified_standard_d4_admission(predecessor)
+	var admission:=_standard_d4_verified_carry(head)
 	if admission.is_empty() or not Codec.same(admission.offer,head.offer): return {}
 	var final_out: Dictionary={}
 	if _standard_d4_draft_view(head,final_out).is_empty(): return {}

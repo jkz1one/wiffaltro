@@ -256,6 +256,8 @@ func exercise()->void:
 			app.installed_dugout_d1_draft.credits=receipt.closing_credits
 			menu.render();await get_tree().process_frame
 			need(find_button(menu,"START DYNASTY DRAFT…")!=null and find_button(menu,"START SCRAMBLE DRAFT")==null,"retained D3 title Dynasty route without D4 title")
+			need(find_button(menu,"START NEXT STANDARD D4 SEASON")!=null and Store.standard_d4_retry_view_ready(app.installed_dugout_d1_draft),"same-tier D4 CPU loss continuation")
+			need(Store.write_installed_standard_d4_retry(app.saved_bytes,app.installed_dugout_d1_draft,null).is_empty(),"unbound D4 retry refused")
 			need(app._standard_d4_dynasty_start_ready(app.saved_bytes) and not app._standard_d4_dynasty_start_ready(PackedByteArray([0])),"exact view and stale bytes guard")
 			need(Store.write_installed_standard_d4_dynasty_birth(app,app.saved_bytes).is_empty(),"detached CPU Dynasty cannot write")
 			app._busy=true
@@ -265,6 +267,31 @@ func exercise()->void:
 			app.installed_dugout_d1_draft.cash=143
 			menu.render();await get_tree().process_frame
 			need(find_button(menu,"START DYNASTY DRAFT…")==null,"changed terminal Cash refused")
+			need(find_button(menu,"START NEXT STANDARD D4 SEASON")==null,"changed retry Cash refused")
+	# A real-shaped managed final loss must also offer same-tier retry.
+	for size:Vector2 in [Vector2(1000,650),Vector2(700,400)]:
+		root.size=size
+		var hash:String="a".repeat(64)
+		for title:bool in [false,true]:
+			var payout:Dictionary={}
+			for club:int in [0,1]:
+				var won:bool=(club==0)==title
+				payout[str(club)]={"opening_cash":142,"cash":160 if won else 154,
+					"reward_event":{"op":"reward","rev":11,"game":32,"win":won},
+					"sponsor_close":{"id":"sponsor-game-end:32","rev":12,"op":"sponsor_game_end","game":32}}
+			var total:int=250 if title else 123
+			var receipt:Dictionary={"version":1,"kind":"common-standard-d4-managed-final-close-v1","tier":4,"ordinal":6,
+				"final_sha256":hash,"semifinals_sha256":hash,"season_sha256":hash,"run_sha256":hash,"awards_sha256":hash,
+				"champion":0 if title else 1,"title":title,"final_score":[32,5,3],"opening_cash":142,"cash":160 if title else 154,
+				"opening_credits":950,"closing_credits":950+total,"award":{"version":5,"finish":"champion" if title else "runner_up","wins":6,"finish_award":216 if title else 114,"record_bonus":9,"first_bonus":25 if title else 0,"total":total},"payouts":payout}
+			app.installed_dugout_d1_draft={"state":"standard_d4_postseason_closed","tier":4,"bytes":app.saved_bytes.duplicate(),"cash":receipt.cash,"credits":receipt.closing_credits,"d4_final_close":receipt,"d4_scramble_ready":title}
+			menu.render();await get_tree().process_frame
+			need((find_button(menu,"START NEXT STANDARD D4 SEASON")!=null)==not title,"only managed runner-up may retry")
+			need(find_button(menu,"START DYNASTY DRAFT…")!=null and (find_button(menu,"START SCRAMBLE DRAFT")!=null)==title,"managed title choices preserved")
+			need(Store.write_installed_standard_d4_retry(app.saved_bytes,app.installed_dugout_d1_draft,null).is_empty(),"detached managed retry refused")
+			receipt.ordinal=ClubCareer.MAX_RUNS
+			menu.render();await get_tree().process_frame
+			need(find_button(menu,"START NEXT STANDARD D4 SEASON")==null,"D4 max ordinal retry refused")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed save")
 	root.queue_free();await get_tree().process_frame;app.free()
 	print("EQUIPMENT_MISSED_UI_CONTROLLED checks=",checks," failures=",failures," installed=false")

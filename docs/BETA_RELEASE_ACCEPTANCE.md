@@ -1,12 +1,12 @@
 # Wiffaltro beta acceptance: current evidence and remaining gates
 
-Updated 2026-12-31. Latest privately delivered Mac playtest candidate:
-recovery `98d2e4e`; the separate Studio candidate is `d023b97`. Both were
-delivered privately after native launch and independent exact archive
-verification. Subsequent UI `53fd2bb`, stock package `61fe94f` and
-controlled live tactical copy `4a55164` are verified in their stated
-scopes, not yet delivered. Later Studio Pitching review `5492dc7` and
-Workshop span package `10bb453` also passed their distinct native QA gates. Main remains untouched. This is not the
+Updated 2027-01-01. Latest privately delivered Mac playtest candidate:
+recovery `d27cbb0` (Jan 1, UI build). The earlier separate Studio
+candidate `d023b97` was privately delivered; the later Studio source
+and package checks are listed below without equating them to a new
+delivery. Source changes after the delivered build remain separate,
+including the Standard D3/D4 completion and continuation routes below.
+Main remains untouched. This is not the
 full-scope, polished beta or retail release. No planned league, difficulty,
 sponsor, equipment, Workshop or Dynasty feature is intentionally removed;
 incomplete integration remains explicitly open.
@@ -35,7 +35,7 @@ qualified for release.
 
 | League | Evidence already obtained | Distinct remaining acceptance |
 |---|---|---|
-| Standard | Actual native Mac Base managed game, two CPU games, once-only +18 payout and cold reopen; earlier Standard native progression and five-tier model coverage. | Physical Mac Finder/visual play, and representative current higher-tier Career resume (not every date). |
+| Standard | Actual native Mac Base managed game, two CPU games, once-only +18 payout and cold reopen; earlier native progression and five-tier model coverage. Current controlled Standard D3/D4 missed/qualified and managed runner-up postseason, retry and historical D3-title Dynasty options are connected below. | Representative compatible current native higher-tier playoff close, retry, title handoff and fresh reopen; earlier archival championships are older gameplay rules. Physical Mac Finder/visual play still open. Do not replay whole seasons solely to manufacture a title. |
 | Dugout | Actual current Base championship after retry → D1 draft/paid opening; D1 regular loss and same-tier retry (all 99 earlier scores retained), ordinary Continue 0.98–2.6s on Linux. | Positive current D1 championship→D2 representative handoff and remaining relevant title gates, using an already earned compatible source. |
 | Sponsorship | Actual Base→Academy entry; D2 title→D3, D3 title→D4 and earned alternative leagues; D4 opener, purchase, postseason loss and retry. | Final UI/polish and representative Mac player flow; don't re-run the same title, paid round or loss. |
 | Academy | Actual current Base earned entry, played regular season/playoff losses, close/retry. D2–D4 isolated openings and D2 second round/lesson; direct upper title/receipt model. | Current genuine Academy title→higher-tier native handoff, upper-tier paid close and retry, and corresponding reopen. Existing current closed Base archives are losses, not titles. |
@@ -1624,3 +1624,29 @@ busy/stale/changed Cash and false title refusal. Reviewed isolated
 compact-night enrollment passed 1,251 pins. No genuinely installed
 Standard D4 missed/semifinal loss Dynasty birth or reopen proven.
 Same-tier D4 retry is the remaining distinct player continuation.
+
+
+### Standard D4: same-tier season retry after a paid loss
+
+D4 missed-playoff, qualified semifinal loss and managed runner-up now
+offer a next-season draft while retaining the earned D3 entitlement.
+The first D3-earned D4 offer remains version 1 with the original
+source/shape. Version 2 only admits the exact prior closed D4 loss,
+prior ordinal/sequence/score-run digest and banked credits. The
+strict reader walks the immutable retry pages in chronological order
+from the original D3 title, folds each actual prior D4 loss and
+recreates the precise next offer; source-only or tampered summaries
+cannot grant a playable draft. The existing one-shot writer retains
+the previous exact slot as immutable archive, rechecks the same
+expected head, and begins a four-pick draft with zero Season Cash.
+Original D4 champion Scramble and Dynasty options remain; nonchampion
+can choose the same-tier D4 retry or earned Dynasty.
+
+909 controlled checks passed (including real detached authored version-2
+D4 draft with zero Cash, retained Credits, exact shape/source and
+forged archive refusal) and 407 actual detached menu checks passed.
+Reviewed isolated compact-night source enrollment passed 1,251 pins.
+These tests are not a real installed paid D4 retry or cold reopen,
+or a current-rules full Standard season. All identified Standard
+D3/D4 continuation paths are now source-connected; actual native
+qualification and package review remain distinct release gates.

@@ -104,3 +104,8 @@ headers and fake player final. No installed season was created.
 D4 CPU loss retained D3 entitlement: 897 controlled checks total,
 typed carrier, no false title or fabricated replay, exact witness
 counts and changed-credits refusal. No installed birth or title.
+
+Standard D4 retry: 909 controlled checks total; version-1 shape,
+exact version-2 prior loss binding, real detached zero-Cash draft,
+changed credits/run/source and absent archive refusal. No installed
+title or Career advancement.

@@ -340,6 +340,44 @@ func exercise()->void:
 	need(Store.standard_d4_dynasty_view_ready(cpu_view),"valid CPU close exposes retained title route")
 	cpu_view.credits=1002
 	need(not Store.standard_d4_dynasty_view_ready(cpu_view),"different carried credits refused")
+	# Use the real detached authoring API to form a v2 empty draft and
+	# exact archive binding. This structure never authenticates prior wins.
+	var owner:RefCounted=Store.Owner.create_ordinary(10909,"academy")
+	need(owner!=null,"real detached base projection")
+	if owner!=null:
+		var lineage:String=owner.ordinary_state.lineage
+		var projection:Dictionary=Store.Owner.Common.projection(owner)
+		var core:Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d2_draft.gd")
+		var profile:Script=preload("res://src/gameplay/season/dynasty_standard_replay.gd")
+		var old_basis:Dictionary=contract.Start.make(contract.retry_seed(lineage,6),lineage,6,5,hash,projection)
+		var next_basis:Dictionary=contract.Start.make(contract.retry_seed(lineage,7),lineage,7,6,hash,projection)
+		var v1:Dictionary={"kind":"earned-standard-d4-offer-v1","version":1,"source_slot_sha256":hash,"source_run_sha256":hash,
+			"source_close":lineage+":5:close","credits":950,"title":"3","profile":profile.profile(4),"basis":old_basis}
+		need(Store.standard_d4_offer_valid(v1),"old D4 v1 shape retained")
+		var closed_cpu:=cpu_head.duplicate(true)
+		closed_cpu.version=38
+		closed_cpu.offer=v1
+		var retry_proof:Dictionary={"basis":next_basis,"aggregate":{"currency":1001},"source_close":lineage+":6:close",
+			"source_run_sha256":cpu_close.run_sha256,"source_slot_sha256":contract._slot_text(closed_cpu).sha256_text()}
+		var v2:=Store._standard_d4_retry_offer(retry_proof)
+		need(Store.standard_d4_retry_plan_valid(v2) and Store._standard_d4_retry_bound(v2,closed_cpu),"D4 v2 exact missed close binding")
+		if not v2.is_empty():
+			var draft:Dictionary=core.d4_draft_view(v2,[])
+			need(not draft.is_empty() and draft.get("cash")==0 and draft.get("credits")==1001 and draft.get("picks",[]).is_empty(),"real detached D4 v2 draft zero Cash and retained Credits")
+			for altered:Dictionary in [{"credits":1002},{"source_run_sha256":"b".repeat(64)},{"source_slot_sha256":"b".repeat(64)},{"title":"4"},{"version":1}]:
+				var bad:=v2.duplicate(true);bad.merge(altered,true)
+				need(not Store._standard_d4_retry_bound(bad,closed_cpu),"altered D4 retry binding refused")
+			var fake_head:Dictionary={"offer":v2,"archive":r3}
+			need(Store._standard_d4_verified_carry(fake_head).is_empty(),"nonexistent archive prevents earned retry")
+			var closed_qualified:=qhead.duplicate(true)
+			closed_qualified.version=38
+			closed_qualified.offer=v1
+			closed_qualified.cpu_final_close.cash=142
+			retry_proof.aggregate.currency=1037
+			retry_proof.source_slot_sha256=contract._slot_text(closed_qualified).sha256_text()
+			var qualified_offer:=Store._standard_d4_retry_offer(retry_proof)
+			need(Store._standard_d4_retry_bound(qualified_offer,closed_qualified),"qualified loss retains exact paid close")
+		need(Store._project_standard_d4_retry_from(closed_cpu,{}).is_empty(),"unverified current Career cannot retry")
 	need(not FileAccess.file_exists(Store.INSTALLED_PATH),"no installed slot")
 	print("DYNASTY_STICKY_TITLE_CONTROLLED checks=",checks," failures=",failures," installed=false earned=false")
 	get_tree().quit(0 if failures==0 else 1)

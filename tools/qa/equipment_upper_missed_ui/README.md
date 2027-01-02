@@ -52,3 +52,7 @@ after either final, busy/duplicate/unbound refusal and correct finish.
 
 D4 retained title Dynasty: 379 actual detached menu checks total,
 both CPU losses, no false Scramble, stale/busy/altered Cash refusal.
+
+Standard D4 same-tier retry: 407 actual detached menu checks total,
+both CPU losses and managed runner-up at both sizes, champion
+choices preserved, busy/max ordinal/changed Cash and unbound refusal.
