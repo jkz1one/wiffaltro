@@ -94,11 +94,11 @@ func _qa_score_rows(s: SeasonState) -> Array:
 const QAAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
 const DynastyRunner=preload("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_event_runner.gd")
 const DynastyEvents=preload("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_events.gd")
-func checkpoint(app:Variant,label:String,managed:Array=[],extra:Dictionary={}) -> bool:
+func checkpoint(app:Variant,label:String,managed:Array=[],extra:Dictionary={},expected_credits:int=1677) -> bool:
 	var v:Dictionary=app.installed_dugout_d1_draft
 	var live:SeasonState=_qa_live()
-	if not _qa_check(live!=null and v.credits==1677 and _qa_pages().size()==10,"genuine bound Dynasty checkpoint"):return false
-	var witness:Dictionary={"mode":label,"credits":1677,"pair":_qa_pair(),"pages":_qa_pages(),"picks":v.picks,"cash":v.cash,"state":v.state,"reports":int(v.get("reports",0)),"managed":managed,"scores":_qa_score_rows(live),"standings":live.standings()}
+	if not _qa_check(live!=null and v.credits==expected_credits and _qa_pages().size()==10,"genuine bound Dynasty checkpoint"):return false
+	var witness:Dictionary={"mode":label,"credits":expected_credits,"pair":_qa_pair(),"pages":_qa_pages(),"picks":v.picks,"cash":v.cash,"state":v.state,"reports":int(v.get("reports",0)),"managed":managed,"scores":_qa_score_rows(live),"standings":live.standings()}
 	witness.merge(extra,false)
 	var path:String="user://qa-dynasty-new-opening-"+label+".json"
 	if not _qa_check(not FileAccess.file_exists(path),"new exact witness only"):return false
@@ -116,7 +116,10 @@ func checkpoint(app:Variant,label:String,managed:Array=[],extra:Dictionary={}) -
 func _qa_launch()->void:
 	if not _qa_check(OS.get_name()=="Linux" and Admission.installed_career_owned() and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string("user://qa-common-dynasty-synthetic-only")=="generated disposable sponsorship title QA\n", "distinct NEW synthetic title draft, not a player slot"):return
 	var resume: String=OS.get_environment("WIFFALTRO_NEW_DYNASTY_STAGE")
-	if resume in ["held","paid","controls","negative","later","regular-paid","later-third","third-paid","regular3-regression","later-fourth","fourth-paid","fourth-shop","fourth-shop-cold","fourth-shop-regression","later-fifth","fifth-paid","campaign-sixth-to-ninth","campaign-ninth-cold"]:
+	if resume=="terminal-cold":
+		await _qa_terminal_cold()
+		return
+	if resume in ["held","paid","controls","negative","later","regular-paid","later-third","third-paid","regular3-regression","later-fourth","fourth-paid","fourth-shop","fourth-shop-cold","fourth-shop-regression","later-fifth","fifth-paid","campaign-sixth-to-ninth","campaign-ninth-cold","terminal-campaign"]:
 		await _qa_resume(resume)
 		return
 	if not _qa_check(resume.is_empty(),"known QA stage only"):return
@@ -199,7 +202,7 @@ func _qa_resume(mode: String) -> void:
 	if mode in ["fourth-shop","fourth-shop-regression"]:stage="regular4_paid"
 	if mode in ["fourth-shop-cold","later-fifth"]:stage="regular4_shop"
 	if mode in ["fifth-paid","campaign-sixth-to-ninth"]:stage="regular5_paid"
-	if mode=="campaign-ninth-cold":stage="regular9_paid"
+	if mode in ["campaign-ninth-cold","terminal-campaign"]:stage="regular9_paid"
 	var path: String="user://qa-dynasty-new-opening-"+stage+".json"
 	var pin:=FileAccess.get_sha256(path)
 	var w: Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
@@ -273,6 +276,10 @@ func _qa_resume(mode: String) -> void:
 	if mode=="campaign-sixth-to-ninth":
 		if not _qa_check(v.state=="dynasty_paid" and live.round_index==5 and w.scores.size()==15 and w.cash==62 and w.get("gear") is Dictionary and w.gear.item=="BALL-VEL-01","exact backed fifth paid before distinct remaining regular games"):return
 		await _qa_campaign_regular(app,w,pages)
+		return
+	if mode=="terminal-campaign":
+		if not _qa_check(v.state=="dynasty_paid" and live.round_index==9 and w.scores.size()==27 and w.cash==122 and w.get("gear") is Dictionary and w.gear.item=="BALL-VEL-01","exact backed ninth paid before actual terminal date"):return
+		await _qa_terminal_campaign(app,w,pages)
 		return
 	if mode=="campaign-ninth-cold":
 		if not _qa_check(v.state=="dynasty_paid" and live.round_index==9 and w.scores.size()==27 and w.get("gear") is Dictionary and live.build.view().wallet.gear.values().any(func(row:Dictionary)->bool:return ClubCareer.same(row,w.gear)) and live.physical.pending.is_empty() and is_instance_valid(app.menu.find_child("LeagueScoreboard",true,false)),"exact ninth paid before final regular date"):return
@@ -430,6 +437,181 @@ func _qa_opening_controls(app: Variant,pages: Dictionary,managed: Array) -> void
 	if not _qa_check(observed==[DynastyEvents.KIND] and not app.round_batch_active() and live!=null and v.state=="dynasty_pending" and v.cash==0 and v.reports==1 and ClubCareer.same(v.score,managed) and live.results.is_empty() and _qa_pair()[1]==exact[0] and _qa_pair()[0]!=exact[0] and _qa_pages()==pages,"stop saves one actual CPU receipt with managed score, no payout"):return
 	print("NEW_DYNASTY_BATCH_STOP_PASS")
 	if not await checkpoint(app,"stopped",managed):return
+	get_tree().quit()
+
+# Actual final date and whichever postseason the played results earn.
+# Each distinct real match, held CPU receipt, paid result, close and carry
+# is backed independently. No replayed or invented human result, and no
+# forcing a title/seed; normal installed owner controls choose the route.
+func _qa_terminal_rosters(s:SeasonState)->Array:
+	var result:Array=[]
+	for team:Dictionary in s.teams:result.append(Array(team.roster))
+	return result
+
+func _qa_terminal_campaign(app:Variant,w:Dictionary,pages:Dictionary)->void:
+	var gear:Dictionary=w.gear.duplicate(true)
+	var initial:SeasonState=_qa_live()
+	var rosters:Array=_qa_terminal_rosters(initial)
+	var expected_picks:Array=Array(initial.picks)
+	if not _qa_check(rosters.size()==6 and expected_picks.size()==4 and _qa_pages()==pages and _qa_pair()==w.pair,"real terminal origin and all six rosters"):return
+	var games:int=0
+	while app.installed_dugout_d1_draft.get("state") in ["dynasty_paid","dynasty_postseason_ready"] and games<3:
+		var live:SeasonState=_qa_live()
+		var fixture:Dictionary=live.pending_fixture()
+		var prefix:Array=_qa_score_rows(live)
+		var cash:int=live.cash()
+		var id:int=int(fixture.get("id",-1))
+		if not _qa_check(id in [27,30,31,32] and (fixture.away==0 or fixture.home==0) and ClubCareer.same(_qa_terminal_rosters(live),rosters),"distinct actual terminal fixture"):return
+		var managed:=await _qa_terminal_play(app,prefix,cash,fixture,pages,gear)
+		if managed.size()!=2:return
+		if not await _qa_terminal_settle(app,prefix,cash,managed,fixture,pages,gear):return
+		games+=1
+	var first:SeasonState=_qa_live()
+	var v:Dictionary=app.installed_dugout_d1_draft
+	if not _qa_check(first!=null and v.state=="dynasty_regular_done" and first.phase==SeasonState.Phase.COMPLETE and first.results.size()==33 and v.close_available and not v.dynasty_closed and first.physical.pending.is_empty(),"real completed terminal season, bank action visible"):return
+	var scores:Array=_qa_score_rows(first)
+	var cash:int=first.cash()
+	var final_pair:=_qa_pair()
+	var close:=_qa_button(app,"CLOSE DYNASTY SEASON")
+	if not _qa_check(close!=null,"actual Season Close control"):return
+	close.pressed.emit();await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible and _qa_pair()==final_pair,"close review read-only"):return
+	app._lifecycle_dialog.canceled.emit();await get_tree().process_frame
+	if not _qa_check(_qa_pair()==final_pair and app.installed_dugout_d1_draft.credits==1677,"close cancel inert"):return
+	close.pressed.emit();await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible,"real close confirmation"):return
+	var start:=Time.get_ticks_msec()
+	app._lifecycle_dialog.confirmed.emit();await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual Season Close completed"):return
+	v=app.installed_dugout_d1_draft
+	var receipt:Dictionary=v.get("completion",{})
+	var credits:int=int(v.credits)
+	var closed:=_qa_pair()
+	if not _qa_check(closed[0]!=final_pair[0] and closed[1]==final_pair[0] and v.dynasty_closed and not v.close_available and int(receipt.get("total",0))>0 and credits==1677+int(receipt.total) and v.cash==cash and ClubCareer.same(_qa_score_rows(_qa_live()),scores) and _qa_pages()==pages,"actual once-only banked credit award"):return
+	app._lifecycle_dialog.confirmed.emit();await get_tree().process_frame
+	if not _qa_check(_qa_pair()==closed and app.installed_dugout_d1_draft.credits==credits and _qa_button(app,"CLOSE DYNASTY SEASON")==null,"repeat close inert"):return
+	print("NEW_DYNASTY_TERMINAL_CLOSE_PASS ",JSON.stringify({"ms":Time.get_ticks_msec()-start,"cash":cash,"credits":credits,"receipt":receipt,"champion":first.champion,"workshop":not v.get("workshop",{}).is_empty()}))
+	if not await checkpoint(app,"terminal_closed",[],{"receipt":receipt,"rosters":rosters,"gear":gear,"first_cash":cash},credits):return
+	var next:=_qa_button(app,"PREVIEW SEASON 2")
+	if not _qa_check(next!=null,"actual next-season preview"):return
+	next.pressed.emit();await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible and _qa_pair()==closed,"next-season review read-only"):return
+	app._lifecycle_dialog.canceled.emit();await get_tree().process_frame
+	if not _qa_check(_qa_pair()==closed and app.installed_dugout_d1_draft.credits==credits,"carry cancellation inert"):return
+	next.pressed.emit();await get_tree().process_frame
+	if not _qa_check(app._lifecycle_dialog.visible,"actual carry confirmation"):return
+	start=Time.get_ticks_msec()
+	app._lifecycle_dialog.confirmed.emit();await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual next season saved"):return
+	v=app.installed_dugout_d1_draft
+	var born:=_qa_pair()
+	var carried:SeasonState=QAStore._installed_dugout_d1_bound.get("dynasty_next")
+	if not _qa_check(born[0]!=closed[0] and born[1]==closed[0] and v.state=="dynasty_second_ready" and v.ordinal==2 and v.cash==0 and v.credits==credits and carried!=null and carried.round_index==0 and carried.cash()==0 and carried.results.is_empty() and ClubCareer.same(carried.picks,expected_picks) and ClubCareer.same(_qa_terminal_rosters(carried),rosters) and ClubCareer.same(_qa_score_rows(_qa_live()),scores) and _qa_pages()==pages and _qa_button(app,"PLAY SEASON 2 OPENING DAY")!=null,"actual earned second season and retained six rosters/33 results"):return
+	print("NEW_DYNASTY_TERMINAL_CARRY_PASS ",JSON.stringify({"ms":Time.get_ticks_msec()-start,"credits":credits,"cash":0,"carried_rosters":rosters.size(),"old_scores":scores.size()}))
+	if not await checkpoint(app,"terminal_born",[],{"receipt":receipt,"rosters":rosters,"gear":gear,"first_cash":cash},credits):return
+	get_tree().quit()
+
+func _qa_terminal_play(app:Variant,prior:Array,cash:int,fixture:Dictionary,pages:Dictionary,gear:Dictionary)->Array:
+	var v:Dictionary=app.installed_dugout_d1_draft
+	var id:int=int(fixture.id)
+	var caption:String="PLAY DYNASTY ROUND 10" if v.state=="dynasty_paid" else "PLAY DYNASTY "+str(v.postseason).to_upper()
+	var action:=_qa_button(app,caption)
+	if not _qa_check(action!=null,"visible actual terminal play action"):return []
+	var from:=_qa_pair()
+	action.pressed.emit();await get_tree().process_frame
+	var lab:PitchBatLab=app.lab
+	var state:SeasonState=app.season
+	if not _qa_check(state!=null and is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and app._fixture_id==id and state.league_rules.get("league")=="dynasty" and _qa_pair()==from,"real managed terminal game launch"):return []
+	var team:TeamMatchState=lab._match_state.home_team if fixture.home==0 else lab._match_state.away_team
+	for player:PlayerMatchState in team.roster:
+		if not _qa_check(player.definition.season_gear.get("ball")==gear.item,"actual terminal purchased gear equipped"):return []
+	for frame:int in range(1800):
+		if not lab._match_presentation_director.blocks_gameplay():break
+		await get_tree().physics_frame
+	if not _qa_check(not lab._match_presentation_director.blocks_gameplay(),"normal intro releases controls"):return []
+	lab._automation=MatchAutomation.new()
+	lab._automation.seed=QAAdapter.fixtures("dynasty").seed_for(state,fixture)
+	lab._automation.presentation_enabled=true;lab._automation.begin(lab)
+	print("NEW_DYNASTY_TERMINAL_MANAGED_START ",id)
+	for frame:int in range(100000):
+		await get_tree().physics_frame
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+			lab._automation=null;PitchBatLabFeelSupport.begin_match_outro(lab)
+		if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:break
+	for frame:int in range(300):
+		if app._continue.visible and not app._continue.disabled:break
+		await get_tree().process_frame
+	if not _qa_check(lab._match_state.phase==MatchState.Phase.GAME_END and app._continue.visible and not app._continue.disabled and app._continue.pressed.is_connected(Callable(app,"finish_game")),"actual terminal result control"):return []
+	var managed:Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+	var start:=Time.get_ticks_msec()
+	app._continue.pressed.emit()
+	if not _qa_check(await _qa_idle(app),"actual terminal result saved"):return []
+	v=app.installed_dugout_d1_draft
+	if not _qa_check(_qa_pair()[1]==from[0] and _qa_pair()[0]!=from[0] and v.state=="dynasty_pending" and v.cash==cash and v.reports==0 and ClubCareer.same(v.score,managed) and ClubCareer.same(_qa_score_rows(_qa_live()),prior) and _qa_pages()==pages,"actual held terminal fixture no payout"):return []
+	print("NEW_DYNASTY_TERMINAL_HELD_PASS ",JSON.stringify({"id":id,"score":managed,"save_ms":Time.get_ticks_msec()-start}))
+	if not await checkpoint(app,"terminal%d_held"%id,managed,{"gear":gear,"fixture":fixture}):return []
+	return managed
+
+func _qa_terminal_settle(app:Variant,prior:Array,cash:int,managed:Array,fixture:Dictionary,pages:Dictionary,gear:Dictionary)->bool:
+	var v:Dictionary=app.installed_dugout_d1_draft
+	var id:int=int(fixture.id)
+	while not bool(v.settle_available):
+		var count:int=int(v.reports)
+		if not _qa_check(count>=0 and count<5 and int(v.cpu_total)>=count+1,"bounded native terminal CPU count"):return false
+		var cpu:=_qa_button(app,"PLAY CPU GAME %d OF %d"%[count+1,int(v.cpu_total)])
+		if not _qa_check(cpu!=null,"actual terminal CPU fixture control"):return false
+		var from:=_qa_pair()
+		var start:=Time.get_ticks_msec()
+		cpu.pressed.emit();await get_tree().process_frame
+		if not _qa_check(await _qa_idle(app),"native terminal CPU completed"):return false
+		v=app.installed_dugout_d1_draft
+		var live:SeasonState=_qa_live()
+		if not _qa_check(_qa_pair()[1]==from[0] and _qa_pair()[0]!=from[0] and v.state=="dynasty_pending" and int(v.reports)==count+1 and v.cash==cash and ClubCareer.same(v.score,managed) and ClubCareer.same(_qa_score_rows(live),prior) and _qa_pages()==pages,"actual next CPU receipt unpaid and immutable prior"):return false
+		var row:Dictionary=live.physical.pending.reports.back()
+		var body:Dictionary=DynastyEvents.body(row.report)
+		if not _qa_check(not body.is_empty() and body.get("away_runs")!=body.get("home_runs"),"actual verified CPU score body"):return false
+		print("NEW_DYNASTY_TERMINAL_CPU_PASS ",JSON.stringify({"id":id,"cpu":count+1,"fixture":row.fixture,"kind":row.report.get("kind","physical"),"ms":Time.get_ticks_msec()-start}))
+		if not await checkpoint(app,"terminal%d_cpu%d"%[id,count+1],managed,{"gear":gear,"fixture":fixture}):return false
+	var settle:=_qa_button(app,"SETTLE DYNASTY ROUND")
+	if not _qa_check(settle!=null,"real terminal settle action"):return false
+	var pending:Dictionary=_qa_live().physical.pending
+	var additions:Array=[[id,managed[0],managed[1]]]
+	for row:Dictionary in pending.reports:
+		var body:Dictionary=DynastyEvents.body(row.report)
+		if not _qa_check(not body.is_empty(),"real CPU result body available"):return false
+		additions.append([int(row.fixture),int(body.away_runs),int(body.home_runs)])
+	var amount:int=18 if ((managed[0]>managed[1])==(fixture.away==0)) else 12
+	var from:=_qa_pair();var start:=Time.get_ticks_msec()
+	settle.pressed.emit();await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app),"actual terminal payout completed"):return false
+	v=app.installed_dugout_d1_draft
+	var live:SeasonState=_qa_live()
+	var paid:=_qa_pair();var results:Array=_qa_score_rows(live)
+	if not _qa_check(paid[1]==from[0] and paid[0]!=from[0] and v.state in ["dynasty_postseason_ready","dynasty_regular_done"] and v.cash==cash+amount and v.credits==1677 and results.size()==prior.size()+additions.size() and ClubCareer.same(results.slice(0,prior.size()),prior) and live.physical.pending.is_empty() and _qa_pages()==pages,"actual once-only terminal paid results"):return false
+	for row:Array in additions:
+		if not _qa_check(results.slice(prior.size()).any(func(x:Array)->bool:return ClubCareer.same(row,x)),"every actual terminal fixture score preserved"):return false
+	app.settle_installed_dugout_d1(app.saved_bytes.duplicate());await get_tree().process_frame
+	if not _qa_check(_qa_pair()==paid and ClubCareer.same(_qa_score_rows(_qa_live()),results),"duplicate terminal payout inert"):return false
+	print("NEW_DYNASTY_TERMINAL_PAID_PASS ",JSON.stringify({"id":id,"cash":v.cash,"state":v.state,"postseason":v.postseason,"scores":results,"ms":Time.get_ticks_msec()-start}))
+	return await checkpoint(app,"terminal%d_paid"%id,managed,{"gear":gear,"fixture":fixture})
+
+func _qa_terminal_cold()->void:
+	var path:String="user://qa-dynasty-new-opening-terminal_born.json"
+	var pin:=FileAccess.get_sha256(path)
+	var w:Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	var before:=_qa_pair();var pages:=_qa_pages()
+	if not _qa_check(w is Dictionary and w.mode=="terminal_born" and pin.length()==64 and FileAccess.get_file_as_string("user://qa-dynasty-new-opening-terminal_born.backed").strip_edges()==pin and w.pair==before and w.pages==pages and w.scores.size()==33 and w.credits>1677 and w.cash==0,"exact backed earned second season"):return
+	var app:=QAApp.new();add_child(app);await get_tree().process_frame
+	var action:=_qa_button(app,"CONTINUE SAVED CAREER")
+	if not _qa_check(action!=null,"real terminal Continue"):return
+	var start:=Time.get_ticks_msec()
+	action.pressed.emit();await get_tree().process_frame
+	if not _qa_check(await _qa_idle(app,1200000),"actual fresh second season restore"):return
+	var v:Dictionary=app.installed_dugout_d1_draft
+	var first:SeasonState=_qa_live()
+	var second:SeasonState=QAStore._installed_dugout_d1_bound.get("dynasty_next")
+	if not _qa_check(v.state=="dynasty_second_ready" and v.ordinal==2 and v.credits==w.credits and v.cash==0 and first!=null and second!=null and second.round_index==0 and second.results.is_empty() and second.cash()==0 and ClubCareer.same(_qa_terminal_rosters(first),w.rosters) and ClubCareer.same(_qa_terminal_rosters(second),w.rosters) and ClubCareer.same(first.picks,second.picks) and ClubCareer.same(_qa_score_rows(first),w.scores) and _qa_pair()==before and _qa_pages()==pages and _qa_button(app,"PLAY SEASON 2 OPENING DAY")!=null,"exact native cold second season carry"):return
+	print("NEW_DYNASTY_TERMINAL_COLD_PASS ",JSON.stringify({"continue_ms":Time.get_ticks_msec()-start,"credits":w.credits,"old_scores":33,"cash":0,"rosters":6}))
 	get_tree().quit()
 
 # Finish each remaining distinct regular game through the actual native
