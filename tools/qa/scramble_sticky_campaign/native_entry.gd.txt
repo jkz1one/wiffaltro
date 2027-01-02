@@ -128,6 +128,9 @@ func _launch()->void:
 	var api:Script=load(APP_PATH)
 	if not need(Store!=null and api!=null,"native QA dependencies after owner admission"):return
 	var rq:Variant=JSON.parse_string(FileAccess.get_file_as_string("user://qa-sticky-scramble-request.json"))
+	if rq is Dictionary and rq.get("mode")=="resume-held":
+		await resume_held_campaign(api,rq)
+		return
 	if not need(rq is Dictionary and rq.get("mode")=="birth" and rq.get("pair")==pair() and pair()==[PRIMARY,BACKUP] and rq.get("pages")==pages() and pages().size()==9,"exact backed D4 closed source"):return
 	prior_pages=pages()
 	var raw:PackedByteArray=Store._installed_payload(FileAccess.get_file_as_bytes(Store.INSTALLED_PATH))
@@ -175,50 +178,92 @@ func _launch()->void:
 	print("STICKY_SCRAMBLE_BIRTH_AND_DRAFT_PASS prior_titles=true previous_scores=33 credits=1677 picks=4")
 	await campaign(app)
 
-func campaign(app:Variant)->void:
+func backed_witness(label:String)->Dictionary:
+	var path:String="user://qa-sticky-scramble-"+label+".json"
+	var record:Variant=JSON.parse_string(FileAccess.get_file_as_string(path))
+	if not record is Dictionary or record.get("label")!=label or FileAccess.get_file_as_string(path.trim_suffix(".json")+".backed").strip_edges()!=FileAccess.get_sha256(path):return {}
+	return record
+
+func resume_held_campaign(api:Script,rq:Dictionary)->void:
+	# Only the latest actually saved and independently backed managed result
+	# may be resumed; no replay of a completed managed game and no reroll.
+	var id:int=int(rq.get("fixture",-1))
+	if not need(id>=3 and id<=27 and id%3==0,"exact supported regular held resume fixture"):return
+	var held:=backed_witness("game-%02d-held"%id)
+	var paid:=backed_witness("game-%02d-paid"%(id-3))
+	if not need(not held.is_empty() and not paid.is_empty() and held.pair==pair() and held.pages==pages() and held.pair[1]==paid.pair[0] and held.cash==paid.cash and held.credits==CREDITS and paid.credits==CREDITS and rows_count(paid.scores)==id and held.picks==paid.picks,"exact backed held/paid predecessor chain"):return
+	prior_pages=held.prior_pages.duplicate(true);origin_close=held.source_close;titles=held.source_titles.duplicate(true);original_scores=held.source_scores.duplicate(true)
+	if not need(held.source_pair==[PRIMARY,BACKUP] and titles.get("sponsorship:3")==true and titles.get("sponsorship:4")!=true and original_scores.size()==33 and prior_pages.size()==9,"original verified historic source"):return
+	var original_body:PackedByteArray=Store._installed_payload(FileAccess.get_file_as_bytes(ROOT+PRIMARY+".json"))
+	var original:Variant=Store.Owner._bytes_value(original_body)
+	if not need(original is Dictionary and int(original.ordinary_state.ordinal)==12 and original.ordinary_state.last_close.id==origin_close and same(original.common.aggregate.titles,titles) and same(rows(original.ordinary.state.results),original_scores),"exact immutable original owner source and paid results"):return
+	var app:Variant=api.new();add_child(app);await get_tree().process_frame
+	var go:=button(app,"CONTINUE SAVED CAREER")
+	if not need(go!=null,"visible real held Continue"):return
+	var started:=Time.get_ticks_msec();go.pressed.emit()
+	if not need(await idle(app),"native held Continue"):return
+	print("STICKY_SCRAMBLE_RESUME_HELD_MS ",Time.get_ticks_msec()-started)
+	var v:Dictionary=app.installed_dugout_d1_draft
+	if not need(source_ok(app) and pair()==held.pair and pages()==held.pages and v.state=="scramble_held" and int(v.round)==id/3 and int(v.cpu_reports)==0 and v.cash==paid.cash and same(v.picks,held.picks) and same(v.club_score,held.managed),"real held view, exact prior results and no CPU paid early"):return
+	previous_paid=paid.scores.duplicate(true);previous_cash=int(paid.cash)
+	await campaign(app,held)
+
+func rows_count(value:Variant)->int:
+	return value.size() if value is Array else -1
+
+func campaign(app:Variant,resume_held:Dictionary={})->void:
 	var roster:Array=app.installed_dugout_d1_draft.picks.duplicate()
-	for date:int in range(12):
+	var first_date:int=0 if resume_held.is_empty() else int(app.installed_dugout_d1_draft.round)
+	for date:int in range(first_date,12):
 		var v:Dictionary=app.installed_dugout_d1_draft
 		if not need(source_ok(app) and same(v.picks,roster) and int(v.credits)==CREDITS,"current valid exact earned Scramble state"):return
 		if v.get("standard_scramble_close_available",false):break
-		var label:String="PLAY OPENING GAME" if date==0 else ("PLAY SEMIFINAL" if v.stage=="semifinal" else ("PLAY FINAL" if v.stage=="final" else "PLAY ROUND %d"%(int(v.round)+1)))
-		var play:=button(app,label)
-		if not need(play!=null and v.can_play,"visible distinct next game "+label):return
-		var started:=Time.get_ticks_msec();play.pressed.emit();await get_tree().process_frame
-		var go:=button(app,"PLAY GAME")
-		if not need(go!=null,"actual pregame confirmation "+label):return
-		go.pressed.emit()
-		if not need(await idle(app),"actual managed launch"):return
-		var lab:PitchBatLab=app.lab
-		var live:SeasonState=app.season
-		if not need(live!=null and is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and live.league_rules.get("league")=="scramble","actual active Scramble fixture"):return
-		var fixture:=live.pending_fixture()
-		var id:int=app._fixture_id
-		for frame:int in range(1800):
-			if not lab._match_presentation_director.blocks_gameplay():break
-			await get_tree().physics_frame
-		if not need(not lab._match_presentation_director.blocks_gameplay(),"normal intro released"):return
-		lab._automation=MatchAutomation.new()
-		lab._automation.seed=Store.Adapter.fixtures("ordinary").seed_for(live,fixture)
-		lab._automation.presentation_enabled=true
-		lab._automation.begin(lab)
-		for frame:int in range(100000):
-			await get_tree().physics_frame
-			if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
-				lab._automation=null
-				PitchBatLabFeelSupport.begin_match_outro(lab)
-			if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:break
-		for frame:int in range(300):
-			if app._continue.visible and not app._continue.disabled:break
-			await get_tree().process_frame
-		if not need(lab._match_state.phase==MatchState.Phase.GAME_END and app._continue.visible and not app._continue.disabled,"actual result ready"):return
-		var managed:Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
-		var before:=pair();app._continue.pressed.emit()
-		if not need(await idle(app),"actual managed result saved"):return
-		v=app.installed_dugout_d1_draft
-		if not need(pair()[1]==before[0] and v.state=="scramble_held" and v.cash==previous_cash and same(v.club_score,managed),"held managed game and unchanged bank"):return
-		var stage:String="game-%02d"%id
-		if not await checkpoint(app,stage+"-held",managed):return
+		var id:int=-1
+		var managed:Array=[]
+		var stage:String=""
+		var started:int=Time.get_ticks_msec()
+		if date==first_date and not resume_held.is_empty():
+			id=3*date;managed=resume_held.managed.duplicate(true);stage="game-%02d"%id
+			if not need(v.state=="scramble_held" and same(v.club_score,managed) and v.cash==previous_cash and pair()==resume_held.pair,"already backed held game; never replay"):return
+		else:
+			var label:String="PLAY OPENING GAME" if date==0 else ("PLAY SEMIFINAL" if v.stage=="semifinal" else ("PLAY FINAL" if v.stage=="final" else "PLAY ROUND %d"%(int(v.round)+1)))
+			var play:=button(app,label)
+			if not need(play!=null and v.can_play,"visible distinct next game "+label):return
+			started=Time.get_ticks_msec();play.pressed.emit();await get_tree().process_frame
+			var go:=button(app,"PLAY GAME")
+			if not need(go!=null,"actual pregame confirmation "+label):return
+			go.pressed.emit()
+			if not need(await idle(app),"actual managed launch"):return
+			var lab:PitchBatLab=app.lab
+			var live:SeasonState=app.season
+			if not need(live!=null and is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and live.league_rules.get("league")=="scramble","actual active Scramble fixture"):return
+			var fixture:=live.pending_fixture()
+			id=app._fixture_id
+			for frame:int in range(1800):
+				if not lab._match_presentation_director.blocks_gameplay():break
+				await get_tree().physics_frame
+			if not need(not lab._match_presentation_director.blocks_gameplay(),"normal intro released"):return
+			lab._automation=MatchAutomation.new()
+			lab._automation.seed=Store.Adapter.fixtures("ordinary").seed_for(live,fixture)
+			lab._automation.presentation_enabled=true
+			lab._automation.begin(lab)
+			for frame:int in range(100000):
+				await get_tree().physics_frame
+				if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+					lab._automation=null
+					PitchBatLabFeelSupport.begin_match_outro(lab)
+				if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:break
+			for frame:int in range(300):
+				if app._continue.visible and not app._continue.disabled:break
+				await get_tree().process_frame
+			if not need(lab._match_state.phase==MatchState.Phase.GAME_END and app._continue.visible and not app._continue.disabled,"actual result ready"):return
+			managed=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+			var before:=pair();app._continue.pressed.emit()
+			if not need(await idle(app),"actual managed result saved"):return
+			v=app.installed_dugout_d1_draft
+			if not need(pair()[1]==before[0] and v.state=="scramble_held" and v.cash==previous_cash and same(v.club_score,managed),"held managed game and unchanged bank"):return
+			stage="game-%02d"%id
+			if not await checkpoint(app,stage+"-held",managed):return
 		started=Time.get_ticks_msec()
 		var finish:=button(app,"FINISH ROUND")
 		if finish!=null:

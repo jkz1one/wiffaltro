@@ -25,3 +25,13 @@ after a verified backup may its exact witness SHA be written to the matching
 A genuine positive result may promote; a loss must remain a loss and retain
 the proper retry option. Each stage is unclaimed until tested. This driver
 does not claim fresh cold reopen or presence in the delivered owner app.
+
+If a test process is interrupted, the exact previously verified, unpaid
+regular managed slot may resume using request mode `resume-held` and its
+actual fixture ID (3–27, divisible by 3). The matching held witness and
+previous paid witness must both have their verified private-backup pins;
+the held primary and rotating backup, all immutable archive pages,
+roster, prior scores and bank are rechecked before normal Continue.
+The first action settles the already-saved managed result; never replay
+that game or manufacture an alternate title. Subsequent new dates still
+require the ordinary native controls and private stage backups.
