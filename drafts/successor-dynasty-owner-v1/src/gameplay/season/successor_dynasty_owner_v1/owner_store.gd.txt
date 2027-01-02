@@ -22520,6 +22520,9 @@ static func adopt_installed_dugout_d1_read(reader: Node, expected: PackedByteArr
 			or not reader.verified_revision(expected): return {}
 	var source:=_installed_dugout_d1_source()
 	if source.is_empty() or source.bytes!=expected: return {}
+	if common_dynasty_worker_image_scope(source):
+		var transported:=_adopt_common_dynasty_worker_image(reader,expected,source)
+		if not transported.is_empty(): return transported
 	if source.has("doubleheader_d2"):
 		if not reader.doubleheader_d2_verified(expected,false): return {}
 		var saved: Dictionary=source.doubleheader_d2
@@ -24014,6 +24017,69 @@ static func _remember_common_dynasty_checkpoint(source: Dictionary) -> void:
 static func _refresh_common_dynasty_checkpoint_after_commit(expected: PackedByteArray) -> void:
 	var durable:=_installed_dugout_d1_source()
 	if durable.get("bytes")==expected: _remember_common_dynasty_checkpoint(durable)
+
+# The fixed native child already performs the complete serial Common
+# ancestry + active season replay. Carry only its bounded typed recapture
+# back on the private nonce-bound pipe, so the owner does not replay the
+# same immutable games a second time. No cache or save write by the child.
+const COMMON_DYNASTY_WORKER_IMAGE_LIMIT: int=4*1024*1024
+static func common_dynasty_worker_image_scope(source: Dictionary) -> bool:
+	return _dynasty_common_origin_head(source.get("head")) and not source.get("dynasty",{}).is_empty() \
+		and source.get("dynasty_next",{}).is_empty() and source.get("dynasty_third",{}).is_empty()
+
+static func worker_common_dynasty_image(source: Dictionary) -> Dictionary:
+	if not _installed_dugout_d1_read_worker() or not common_dynasty_worker_image_scope(source): return {}
+	var pins:=_common_dynasty_checkpoint_pins(source)
+	if pins.is_empty(): return {}
+	var origin:=_dynasty_typed_origin_replay(source,source.dynasty.state.picks)
+	if origin.is_empty(): return {}
+	var ordinary: SeasonState=origin.ordinary
+	var active:=_installed_earned_dynasty_draft(source,ordinary,{},origin)
+	if active==null: return {}
+	# This success still means the unchanged strict replay passed. If the
+	# optional image cannot be represented, let the owner use its old replay.
+	var verified: Dictionary={"strict":true,"frame":PackedByteArray()}
+	var parked:=CareerCheckpointCodec.capture_checkpoint_image(ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
+	var current:=Adapter.Dynasty.capture_checkpoint_state(active)
+	if parked.is_empty() or current.is_empty() or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(current),source.dynasty): return verified
+	var raw:=var_to_bytes({"ordinary":parked,"dynasty":current,"pages":pins})
+	if raw.is_empty() or raw.size()>DYNASTY_CHECKPOINT_RAW_LIMIT: return verified
+	var packed:=raw.compress(FileAccess.COMPRESSION_ZSTD)
+	if packed.is_empty() or packed.size()+4>COMMON_DYNASTY_WORKER_IMAGE_LIMIT: return verified
+	var frame:=PackedByteArray();frame.resize(4);frame.encode_u32(0,raw.size());frame.append_array(packed)
+	if _common_dynasty_checkpoint_pins(source)!=pins: return {}
+	verified.frame=frame
+	return verified
+
+# The owner can adopt a worker image only through the completed exact
+# reader object (not an arbitrary bytes argument or saved file). Hydration
+# repeats every canonical typed/state check and current revision/page pin.
+static func _adopt_common_dynasty_worker_image(reader: Node,expected: PackedByteArray,source: Dictionary) -> Dictionary:
+	if not common_dynasty_worker_image_scope(source) or source.get("bytes")!=expected: return {}
+	var frame: PackedByteArray=reader.common_dynasty_worker_image(expected)
+	if frame.size()<=4 or frame.size()>COMMON_DYNASTY_WORKER_IMAGE_LIMIT: return {}
+	var length:=frame.decode_u32(0)
+	if length<=0 or length>DYNASTY_CHECKPOINT_RAW_LIMIT: return {}
+	var raw:=frame.slice(4).decompress(length,FileAccess.COMPRESSION_ZSTD)
+	if raw.size()!=length: return {}
+	var image: Variant=bytes_to_var(raw)
+	if not Codec.keys(image,["ordinary","dynasty","pages"]) or not image.ordinary is PackedByteArray \
+			or not image.dynasty is Dictionary or not image.pages is PackedStringArray: return {}
+	var pins:=_common_dynasty_checkpoint_pins(source)
+	if pins.is_empty() or image.pages!=pins: return {}
+	var ordinary:=CareerCheckpointCodec.hydrate_checkpoint_image(image.ordinary,_common_dynasty_ordinary_checkpoint_shape.bind(source))
+	var active:=Adapter.Dynasty.hydrate_checkpoint_state(image.dynasty)
+	if ordinary==null or active==null or not Codec.same(Adapter.Dynasty._checkpoint_portable_image(image.dynasty),source.dynasty) \
+			or not reader.verified_revision(expected) or not _matches(expected): return {}
+	var current:=_installed_dugout_d1_source()
+	if current.get("bytes")!=expected or current.get("pages")!=source.pages or _common_dynasty_checkpoint_pins(current)!=pins: return {}
+	_invalidate()
+	_installed_dugout_d1_bound={"bytes":expected.duplicate(),"page":source.pin,"draft":ordinary,"dynasty":active}
+	var view:=_installed_dugout_proven_view(expected,current)
+	if view.is_empty(): _invalidate();return {}
+	_remember_common_dynasty_checkpoint(current)
+	print("COMMON_DYNASTY_STRICT_IMAGE_ADOPTED")
+	return view
 
 static func _open_common_dynasty_checkpoint(expected: PackedByteArray,source: Dictionary) -> Dictionary:
 	var pins:=_common_dynasty_checkpoint_pins(source)
