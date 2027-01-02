@@ -116,6 +116,8 @@ static var first_common_opening_report_hits: int=0
 static var first_common_opening_payment_hits: int=0
 static var first_common_opening_batch_hits: int=0
 static var first_common_regular_batch_hits: int=0
+static var first_common_regular_hold_hits: int=0
+static var first_common_regular_view_hits: int=0
 static var first_common_parked_checkpoint_hits: int=0
 # Process-private admission. Never serialized; no caller validation flag/payload.
 static var _owner_session: SeasonState
@@ -23982,9 +23984,11 @@ static func _common_dynasty_ordinary_checkpoint_shape(ordinary: SeasonState,sour
 	return Codec.same(Adapter.Ordinary.capture(ordinary),source.current.ordinary)
 
 static func _common_dynasty_checkpoint_current(expected: PackedByteArray,pins: PackedStringArray) -> bool:
-	if saving or _ticket!=null or not _installed_dugout_d1_lane(): return false
-	var current:=_installed_dugout_d1_source()
-	return current.get("bytes")==expected and _common_dynasty_checkpoint_pins(current)==pins
+	if saving or _ticket!=null or not _installed_dugout_d1_lane() or expected.is_empty() or pins.is_empty(): return false
+	# Callers already checked the Common source shape for these exact bytes.
+	# Re-check the complete native payload and content-addressed inventory,
+	# not its expensive JSON decode, immediately before publishing a cache.
+	return _matches(expected) and _standard_scramble_snapshot_inventory()==pins
 
 # Mint only after the native strict reader or a successful exact writer
 # established this bound revision. The typed transport itself grants no
@@ -32956,6 +32960,31 @@ static func _verified_first_common_regular_append(source: Dictionary,after: Dict
 			or not Codec.same(image.physical.reports,before.physical.reports+witness.reports): return null
 	return paid if Codec.same(Adapter.capture("dynasty",paid),image) else null
 
+# Native managed play already captured the result against the exact bound
+# paid round. For a normal Common regular-date zero-report hold only,
+# reconstruct the serialized pending witness on the unchanged paid state
+# and independently run the current-round reducer. Never replay/alter
+# earlier paid games, use a fabricated score, or accept a terminal bracket.
+static func _verified_first_common_regular_hold(source: Dictionary,after: Dictionary,candidate: SeasonState) -> SeasonState:
+	if candidate==null or not common_dynasty_worker_image_scope(source) or not source.dynasty_close.is_empty() or source.dynasty_postseason: return null
+	var prior: SeasonState=_installed_dugout_d1_bound.get("dynasty")
+	if prior==null or _installed_dugout_d1_bound.get("bytes")!=source.get("bytes") or not _earned_dynasty_regular_ready(prior) or not prior.physical.pending.is_empty(): return null
+	var round: int=prior.round_index
+	if round<1 or round>8 or candidate.round_index!=round or source.dynasty_regular.size()!=round-1 or not Codec.same(after.dynasty_regular,source.dynasty_regular): return null
+	for field: String in ["head","current","pin","pages","dynasty_round_one","dynasty_shop","dynasty_playoffs","dynasty_next","dynasty_close","dynasty_first_workshop"]:
+		if not Codec.same(after.get(field),source.get(field)): return null
+	var image: Dictionary=after.dynasty
+	var pending: Dictionary=image.physical.pending
+	if not _earned_dynasty_regular_pending(pending,round) or not pending.reports.is_empty(): return null
+	var unchanged:=image.duplicate(true);unchanged.physical.pending={}
+	if not Codec.same(unchanged,source.dynasty) or not Codec.same(Adapter.capture("dynasty",prior),source.dynasty): return null
+	var canonical: SeasonState=prior.fork_live()
+	if canonical==null: return null
+	canonical.physical.pending=pending.duplicate(true)
+	if not Codec.same(Adapter.capture("dynasty",canonical),image): return null
+	var plan:=_earned_dynasty_regular_plan(canonical)
+	return canonical if not plan.is_empty() and plan.get("fixture",{}).get("id")==round*3+1 else null
+
 static func _write_installed_earned_dynasty_progress(source: Dictionary,expected: PackedByteArray,
 		candidate: SeasonState,image: Dictionary,version: int,history: Array,regular: Array=[],playoffs: Array=[],verified_paid: SeasonState=null,batch_witness: Dictionary={}) -> Dictionary:
 	var value: Dictionary={"kind":INSTALLED_DUGOUT_D1_KIND,"version":version,"head":source.head,
@@ -32976,8 +33005,14 @@ static func _write_installed_earned_dynasty_progress(source: Dictionary,expected
 		proposed.pages=source.pages.duplicate()
 	var ordinary: SeasonState=_installed_dugout_d1_bound.draft
 	var reconstructed:=_verified_first_common_regular_append(source,proposed,verified_paid,batch_witness) if version==12 else null
+	var local_paid: bool=reconstructed!=null and verified_paid!=null
+	var local_hold: bool=false
+	if reconstructed==null and verified_paid==null and version in [11,12]:
+		reconstructed=_verified_first_common_regular_hold(source,proposed,candidate)
+		local_hold=reconstructed!=null
 	if reconstructed==null: reconstructed=_installed_earned_dynasty_draft(proposed,ordinary)
-	elif verified_paid!=null: first_common_regular_append_hits+=1
+	elif local_paid: first_common_regular_append_hits+=1
+	elif local_hold: first_common_regular_hold_hits+=1
 	if reconstructed==null: return {}
 	var again:=_bound_installed_dugout_d1(expected)
 	if again.is_empty() or again.pages!=source.pages or not Codec.same(again.dynasty,source.dynasty): return {}
@@ -32989,6 +33024,19 @@ static func _write_installed_earned_dynasty_progress(source: Dictionary,expected
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":reconstructed if version>=12 or _dynasty_typed_origin_head(source.head) else candidate}
 	if not parked.is_empty() and common_dynasty_worker_image_scope(source): _installed_dugout_d1_bound.common_parked=parked
+	# The local reconstruction already matched the complete candidate image,
+	# and the exact native writer checked the prior source and new slot.
+	# Read back the durable source once for menu and checkpoint instead of
+	# recapturing the same live object and archived predecessor again.
+	if local_hold or local_paid:
+		var durable:=_installed_dugout_d1_source()
+		if durable.get("bytes")==body and durable.get("pages")==source.pages and Codec.same(durable.get("dynasty"),proposed.dynasty) and _matches(body):
+			var preserved:=_installed_dugout_proven_view(body,durable)
+			if not preserved.is_empty():
+				first_common_regular_view_hits+=1
+				if local_hold: preserved.common_dynasty_native_saved=true
+				_remember_common_dynasty_checkpoint(durable)
+				return preserved
 	var view:=installed_dugout_d1_view(body)
 	if not view.is_empty() and _dynasty_common_origin_head(source.head): _refresh_common_dynasty_checkpoint_after_commit(body)
 	return view
