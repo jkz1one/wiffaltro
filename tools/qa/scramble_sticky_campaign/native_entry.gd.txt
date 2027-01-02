@@ -1,0 +1,255 @@
+extends Node
+
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const EarnedD1=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const DYNASTY_NPC: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
+const INTEGRATED: String="res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn"
+
+func _ready() -> void:
+	if scene_file_path==Admission.CAREER_MAIN:
+		if Admission.installed_career_owned():
+			call_deferred("_launch")
+			return
+		if Admission.installed_career_worker():
+			if OS.has_feature(Admission.CAREER_FORWARD_FEATURE):
+				var args: PackedStringArray=OS.get_cmdline_user_args()
+				# Legacy and ordinary career workers do not load the pilot script.
+				if args.size()==1 and args[0].begins_with("--earned-dynasty-npc-v1="):
+					var api: Script=load(DYNASTY_NPC)
+					var dynasty_job: Dictionary=api.parse(args) if api!=null else {}
+					if dynasty_job.is_empty():
+						_refuse()
+						return
+					var fast: Node=api.new()
+					add_child(fast)
+					fast.call_deferred("worker",dynasty_job)
+					return
+				var read_job:=EarnedD1.parse(OS.get_cmdline_user_args())
+				if not read_job.is_empty():
+					var reader: Node=EarnedD1.new()
+					add_child(reader)
+					reader.call_deferred("worker",read_job)
+					return
+			var job:=Npc.parse(OS.get_cmdline_user_args())
+			if not job.is_empty():
+				var worker: Node=Npc.new()
+				add_child(worker)
+				worker.call_deferred("worker",job)
+				return
+	_refuse()
+
+func _refuse() -> void:
+	push_error("Wiffaltro Career Qualification launch refused. Start the Wiffaltro launcher.")
+	get_tree().quit(3)
+
+const APP_PATH="res://src/presentation/season/successor_dynasty_owner_v1/app.gd"
+var Store:Script
+const ROOT="user://wiffaltro-installed-dugout-d1-pages-v1/"
+const PRIMARY="c388216dbe44355a782af97e9d64c260b497022dedf61f76f9318cc7fac0e781"
+const BACKUP="c5aaabb8266b4e43d51a82e8ea236405309e651a1c9735d6275aeb740816c286"
+const CREDITS=1677
+var prior_pages:Dictionary={}
+var origin_close:String=""
+var titles:Dictionary={}
+var original_scores:Array=[]
+var previous_paid:Array=[]
+var previous_cash:int=0
+
+func need(ok:bool,label:String)->bool:
+	if not ok:
+		printerr("STICKY_SCRAMBLE_FAIL ",label)
+		get_tree().quit(5)
+	return ok
+
+func pair()->Array[String]:
+	return [FileAccess.get_sha256(Store.INSTALLED_PATH),FileAccess.get_sha256(Store.INSTALLED_PATH+".bak")]
+
+func pages()->Dictionary:
+	var result:Dictionary={}
+	for name:String in DirAccess.get_files_at(ROOT):
+		result[name]=FileAccess.get_sha256(ROOT+name)
+	return result
+
+func button(app:Variant,label:String)->Button:
+	for node:Node in app.menu.find_children("*","Button",true,false):
+		if node is Button and node.text==label and not node.disabled and node.is_visible_in_tree():return node
+	return null
+
+func idle(app:Variant,limit:int=1200000)->bool:
+	var now:=Time.get_ticks_msec()
+	await get_tree().process_frame
+	while app._busy or Store.saving or app.round_batch_active() or app.installed_dugout_d1_cpu_running() or app.installed_dugout_d1_reading() or app.mixed_continue_running():
+		if Time.get_ticks_msec()-now>limit:return false
+		await get_tree().process_frame
+	return true
+
+func same(a:Variant,b:Variant)->bool:
+	return Store.Codec.same(a,b)
+
+func rows(items:Array)->Array:
+	var out:Array=[]
+	for row:Dictionary in items:
+		out.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	return out
+
+func source_ok(app:Variant)->bool:
+	var src:Dictionary=Store._installed_standard_scramble_draft_source()
+	if src.is_empty():return false
+	var origin:Dictionary=src.value.origin
+	var found:=pages()
+	for name:String in prior_pages:
+		if found.get(name)!=prior_pages[name]:return false
+	return src.value.kind==Store.INSTALLED_SCRAMBLE_FORWARD_KIND and origin.kind==Store.SCRAMBLE_COMMON_ORIGIN_KIND and int(origin.tier)==0 and origin.source.source_sha256==PRIMARY and origin.source_close==origin_close and int(origin.basis.ordinal)==13 and int(origin.aggregate.currency)==CREDITS and same(origin.aggregate.titles,titles) and found.get(PRIMARY+".json")==PRIMARY and int(app.installed_dugout_d1_draft.get("scramble_tier",-1))==0
+
+func checkpoint(app:Variant,label:String,managed:Array=[])->bool:
+	if not need(source_ok(app),"original banked title and immutable pages at "+label):return false
+	var v:Dictionary=app.installed_dugout_d1_draft
+	var found:=pages()
+	for name:String in found:
+		if not need(name==found[name]+".json","content-addressed archive "+label):return false
+	var proof:Dictionary={"label":label,"pair":pair(),"pages":found,"prior_pages":prior_pages,"source_pair":[PRIMARY,BACKUP],"source_close":origin_close,"source_titles":titles,"source_scores":original_scores,"state":v.state,"round":v.round,"stage":v.stage,"finish":v.finish,"credits":v.credits,"cash":v.cash,"picks":v.picks,"scores":rows(v.get("results",[])),"managed":managed,"cpu_reports":v.get("cpu_reports",0)}
+	var name:String="user://qa-sticky-scramble-"+label+".json"
+	if not need(not FileAccess.file_exists(name),"new witness "+label):return false
+	var f:=FileAccess.open(name,FileAccess.WRITE)
+	if not need(f!=null,"witness "+label):return false
+	f.store_string(JSON.stringify(proof));f.flush();f.close()
+	var pin:=FileAccess.get_sha256(name)
+	print("STICKY_SCRAMBLE_AWAIT_BACKUP ",label," ",pin)
+	var cutoff:=Time.get_ticks_msec()+1800000
+	while Time.get_ticks_msec()<cutoff:
+		if FileAccess.get_file_as_string(name.trim_suffix(".json")+".backed").strip_edges()==pin:return true
+		await get_tree().process_frame
+	return need(false,"independently verified private synthetic checkpoint required "+label)
+
+func _launch()->void:
+	if not need(OS.get_name()=="Linux" and Admission.installed_career_owned() and OS.has_feature(Admission.CAREER_FORWARD_FEATURE) and OS.get_environment("WIFFALTRO_COMMON_DYNASTY_NATIVE_QA")=="1" and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-common-dynasty-native.") and FileAccess.get_file_as_string("user://qa-common-dynasty-synthetic-only")=="generated disposable sponsorship title QA\n","isolated exact generated source only"):return
+	Store=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+	var api:Script=load(APP_PATH)
+	if not need(Store!=null and api!=null,"native QA dependencies after owner admission"):return
+	var rq:Variant=JSON.parse_string(FileAccess.get_file_as_string("user://qa-sticky-scramble-request.json"))
+	if not need(rq is Dictionary and rq.get("mode")=="birth" and rq.get("pair")==pair() and pair()==[PRIMARY,BACKUP] and rq.get("pages")==pages() and pages().size()==9,"exact backed D4 closed source"):return
+	prior_pages=pages()
+	var raw:PackedByteArray=Store._installed_payload(FileAccess.get_file_as_bytes(Store.INSTALLED_PATH))
+	var original:Variant=Store.Owner._bytes_value(raw)
+	if not need(original is Dictionary and original.active=="ordinary" and int(original.ordinary_state.ordinal)==12 and int(original.ordinary_state.last_close.tier)==4 and original.ordinary_state.last_close.receipt.finish=="semifinal" and int(original.common.aggregate.currency)==CREDITS and original.common.aggregate.titles.get("sponsorship:3")==true and original.common.aggregate.titles.get("sponsorship:4")!=true,"actual D3 title retained through D4 elimination"):return
+	origin_close=original.ordinary_state.last_close.id
+	titles=original.common.aggregate.titles.duplicate(true)
+	original_scores=rows(original.ordinary.state.results)
+	var app:Variant=api.new();add_child(app);await get_tree().process_frame
+	var go:=button(app,"CONTINUE SAVED CAREER")
+	if not need(go!=null,"native Continue"):return
+	var started:=Time.get_ticks_msec();go.pressed.emit()
+	if not need(await idle(app),"closed source Continue"):return
+	print("STICKY_SCRAMBLE_CONTINUE_MS ",Time.get_ticks_msec()-started)
+	var owner:Variant=app.career_owner
+	if not need(app._owned() and owner!=null and owner.lifecycle_status()=="closed" and rows(app.season.results)==original_scores and app.season.cash()==142 and same(owner.common,original.common) and pair()==[PRIMARY,BACKUP] and pages()==prior_pages and app.installed_common_scramble_available(),"verified real closed title and Scramble choice"):return
+	var start:=button(app,"START SCRAMBLE BASE…")
+	if not need(start!=null,"normal Scramble button"):return
+	start.pressed.emit();await get_tree().process_frame
+	if not need(app._lifecycle_dialog.visible and app._lifecycle_action=="installed_common_scramble_birth","actual confirmation"):return
+	app._lifecycle_dialog.canceled.emit();await get_tree().process_frame
+	if not need(pair()==[PRIMARY,BACKUP] and pages()==prior_pages,"cancel inert"):return
+	start=button(app,"START SCRAMBLE BASE…")
+	if not need(start!=null,"normal Scramble button after cancel"):return
+	start.pressed.emit();await get_tree().process_frame
+	app._lifecycle_dialog.confirmed.emit()
+	if not need(await idle(app),"actual Scramble writer"):return
+	var v:Dictionary=app.installed_dugout_d1_draft
+	if not need(pair()[1]==PRIMARY and pair()[0]!=PRIMARY and source_ok(app) and pages().size()==10 and v.state=="scramble_draft" and int(v.credits)==CREDITS and int(v.cash)==0 and v.picks.is_empty(),"real alternative draft after D4 elimination: "+app.notice):return
+	var born:=pair()
+	app._lifecycle_dialog.confirmed.emit();await get_tree().process_frame
+	if not need(pair()==born,"duplicate confirmation inert"):return
+	if not await checkpoint(app,"born"):return
+	while v.picks.size()<4:
+		var id:String=v.offers[0]
+		var player:PlayerDefinition=ContentDB.get_player(StringName(id))
+		var action:=button(app,(player.display_name if player!=null else id)+" · "+str(v.offer_ratings[id]))
+		var prior:=pair()
+		if not need(action!=null,"actual seeded roster draft choice"):return
+		action.pressed.emit()
+		if not need(await idle(app),"actual persisted draft choice"):return
+		v=app.installed_dugout_d1_draft
+		if not need(v.picks.has(id) and pair()[1]==prior[0] and source_ok(app),"selected exact roster persisted"):return
+	if not await checkpoint(app,"ready"):return
+	print("STICKY_SCRAMBLE_BIRTH_AND_DRAFT_PASS prior_titles=true previous_scores=33 credits=1677 picks=4")
+	await campaign(app)
+
+func campaign(app:Variant)->void:
+	var roster:Array=app.installed_dugout_d1_draft.picks.duplicate()
+	for date:int in range(12):
+		var v:Dictionary=app.installed_dugout_d1_draft
+		if not need(source_ok(app) and same(v.picks,roster) and int(v.credits)==CREDITS,"current valid exact earned Scramble state"):return
+		if v.get("standard_scramble_close_available",false):break
+		var label:String="PLAY OPENING GAME" if date==0 else ("PLAY SEMIFINAL" if v.stage=="semifinal" else ("PLAY FINAL" if v.stage=="final" else "PLAY ROUND %d"%(int(v.round)+1)))
+		var play:=button(app,label)
+		if not need(play!=null and v.can_play,"visible distinct next game "+label):return
+		var started:=Time.get_ticks_msec();play.pressed.emit();await get_tree().process_frame
+		var go:=button(app,"PLAY GAME")
+		if not need(go!=null,"actual pregame confirmation "+label):return
+		go.pressed.emit()
+		if not need(await idle(app),"actual managed launch"):return
+		var lab:PitchBatLab=app.lab
+		var live:SeasonState=app.season
+		if not need(live!=null and is_instance_valid(lab) and lab._managed_match and lab._match_state!=null and live.league_rules.get("league")=="scramble","actual active Scramble fixture"):return
+		var fixture:=live.pending_fixture()
+		var id:int=app._fixture_id
+		for frame:int in range(1800):
+			if not lab._match_presentation_director.blocks_gameplay():break
+			await get_tree().physics_frame
+		if not need(not lab._match_presentation_director.blocks_gameplay(),"normal intro released"):return
+		lab._automation=MatchAutomation.new()
+		lab._automation.seed=Store.Adapter.fixtures("ordinary").seed_for(live,fixture)
+		lab._automation.presentation_enabled=true
+		lab._automation.begin(lab)
+		for frame:int in range(100000):
+			await get_tree().physics_frame
+			if lab._match_state.phase==MatchState.Phase.GAME_END and lab._automation!=null and not lab._home_run.presentation_pending(lab):
+				lab._automation=null
+				PitchBatLabFeelSupport.begin_match_outro(lab)
+			if lab._match_state.phase==MatchState.Phase.GAME_END and lab._match_presentation_director.mode==MatchPresentationDirector.Mode.OUTRO_HOLD:break
+		for frame:int in range(300):
+			if app._continue.visible and not app._continue.disabled:break
+			await get_tree().process_frame
+		if not need(lab._match_state.phase==MatchState.Phase.GAME_END and app._continue.visible and not app._continue.disabled,"actual result ready"):return
+		var managed:Array=[lab._match_state.away_team.runs,lab._match_state.home_team.runs]
+		var before:=pair();app._continue.pressed.emit()
+		if not need(await idle(app),"actual managed result saved"):return
+		v=app.installed_dugout_d1_draft
+		if not need(pair()[1]==before[0] and v.state=="scramble_held" and v.cash==previous_cash and same(v.club_score,managed),"held managed game and unchanged bank"):return
+		var stage:String="game-%02d"%id
+		if not await checkpoint(app,stage+"-held",managed):return
+		started=Time.get_ticks_msec()
+		var finish:=button(app,"FINISH ROUND")
+		if finish!=null:
+			finish.pressed.emit()
+			if not need(await idle(app),"one-click CPU settlement"):return
+		v=app.installed_dugout_d1_draft
+		for job:int in range(6):
+			if v.state!="scramble_held":break
+			var action:=button(app,"PLAY CPU GAME %d"%(int(v.get("cpu_reports",0))+1))
+			if action==null:
+				var settle_label:String="SETTLE SEMIFINAL" if v.stage=="semifinal" else ("SETTLE FINAL" if v.stage=="final" else "SETTLE ROUND")
+				action=button(app,settle_label)
+			if not need(action!=null,"actual visible remaining CPU/payment choice"):return
+			action.pressed.emit()
+			if not need(await idle(app),"native CPU/payment"):return
+			v=app.installed_dugout_d1_draft
+		var current:=rows(v.get("results",[]))
+		if not need(v.state=="scramble_paid" and current.size()>previous_paid.size() and same(current.slice(0,previous_paid.size()),previous_paid) and current.has([id,managed[0],managed[1]]) and int(v.cash)>previous_cash,"one actual paid distinct managed date"):return
+		previous_paid=current;previous_cash=int(v.cash)
+		var paid:=pair();app.settle_installed_dugout_d1(app.saved_bytes.duplicate());await get_tree().process_frame
+		if not need(pair()==paid,"duplicate payout inert"):return
+		print("STICKY_SCRAMBLE_DATE_PAID ",JSON.stringify({"fixture":id,"scores":current.size(),"cash":previous_cash,"elapsed_ms":Time.get_ticks_msec()-started}))
+		if not await checkpoint(app,stage+"-paid",managed):return
+	var v:Dictionary=app.installed_dugout_d1_draft
+	if not need(v.get("standard_scramble_close_available",false) and rows(v.results).size()==33 and same(rows(v.results),previous_paid),"actual completed season and all 33 results"):return
+	var close:=button(app,"CLOSE SCRAMBLE SEASON")
+	if not need(close!=null,"actual Season Close"):return
+	close.pressed.emit()
+	if not need(await idle(app),"actual Season Close saved"):return
+	v=app.installed_dugout_d1_draft
+	if not need(v.has("standard_scramble_close") and int(v.credits)>CREDITS and rows(v.results)==previous_paid and same(v.picks,roster),"one real close and earned title result"):return
+	if not await checkpoint(app,"closed"):return
+	print("STICKY_SCRAMBLE_SEASON_PASS ",JSON.stringify({"finish":v.finish,"credits":v.credits,"cash":v.cash,"scores":v.results.size(),"promote":v.get("scramble_forward_promote",false),"retry":v.get("scramble_forward_retry",false)}))
+	get_tree().quit()
