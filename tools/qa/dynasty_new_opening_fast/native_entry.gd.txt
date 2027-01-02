@@ -119,8 +119,8 @@ func _qa_launch()->void:
 	if resume=="terminal-cold":
 		await _qa_terminal_cold()
 		return
-	if resume in ["terminal-batch-regression","terminal-batch-cold"]:
-		await _qa_terminal_batch(resume=="terminal-batch-cold")
+	if resume in ["terminal-batch-regression","terminal-batch-cold","terminal-batch-preview"]:
+		await _qa_terminal_batch(resume=="terminal-batch-cold",resume=="terminal-batch-preview")
 		return
 	if resume in ["held","paid","controls","negative","later","regular-paid","later-third","third-paid","regular3-regression","later-fourth","fourth-paid","fourth-shop","fourth-shop-cold","fourth-shop-regression","later-fifth","fifth-paid","campaign-sixth-to-ninth","campaign-ninth-cold","terminal-campaign"]:
 		await _qa_resume(resume)
@@ -447,7 +447,7 @@ func _qa_opening_controls(app: Variant,pages: Dictionary,managed: Array) -> void
 # The original five individually saved CPU receipts and paid primary are
 # the baseline. A one-click atomic transaction keeps the earlier managed
 # held slot as backup instead of the last individual CPU save.
-func _qa_terminal_batch(cold:bool)->void:
+func _qa_terminal_batch(cold:bool,preview:bool=false)->void:
 	var stage:String="terminal27_batch_paid" if cold else "terminal27_held"
 	var path:String="user://qa-dynasty-new-opening-"+stage+".json"
 	var pin:=FileAccess.get_sha256(path)
@@ -494,7 +494,30 @@ func _qa_terminal_batch(cold:bool)->void:
 	var hits:int=QAStore.first_common_regular_batch_hits;var captures:int=QAAdapter.Dynasty.capture_calls
 	button.pressed.emit()
 	if not _qa_check(app.round_batch_active(),"actual terminal native batch started"):return
-	while (app.round_batch_active() or app._busy) and Time.get_ticks_msec()-started<900000:await get_tree().process_frame
+	var observed:Array[int]=[]
+	var prior_board:Dictionary={}
+	if preview:
+		var toggle:Button=app.menu.find_child("LeagueEarlierToggle",true,false)
+		if not _qa_check(is_instance_valid(toggle) and toggle.is_visible_in_tree() and is_instance_valid(app.menu.find_child("DynastyCpuStatus",true,false)),"actual visible preview and paid history toggle"):return
+		toggle.pressed.emit();await get_tree().process_frame
+		prior_board=QAStore.common_dynasty_batch_preview(app,app.saved_bytes)
+		if not _qa_check(is_instance_valid(app.menu.find_child("LeagueEarlierScores",true,false)) and bool(app.menu.find_child("LeagueEarlierScores",true,false).visible) and not prior_board.is_empty(),"actual expanded earlier scores while CPU starts"):return
+	while (app.round_batch_active() or app._busy) and Time.get_ticks_msec()-started<900000:
+		await get_tree().process_frame
+		if preview:
+			var progress:Dictionary=QAStore.common_dynasty_batch_preview(app,app.saved_bytes)
+			if progress.is_empty():continue
+			var count:int=int(progress.completed)
+			if count>0 and not observed.has(count):
+				var box:VBoxContainer=app.menu.find_child("LeagueCpuPreviews",true,false)
+				var status:Label=app.menu.find_child("LeagueRoundStatus",true,false)
+				var note:Label=app.menu.find_child("DynastyCpuStatus",true,false)
+				var earlier:VBoxContainer=app.menu.find_child("LeagueEarlierScores",true,false)
+				if not _qa_check(is_instance_valid(box) and box.visible and box.get_child_count()==count and is_instance_valid(status) and "PREVIEWS" in status.text and is_instance_valid(note) and ("%d finished"%count) in note.text and is_instance_valid(earlier) and earlier.visible and _qa_pair()==before and ClubCareer.same(_qa_live().standings(),w.standings),"real provisional scores and retained earlier-history visibility, no payment"):return
+				for label:Label in box.get_children():
+					if not _qa_check("preview" in label.text,"provisional result is clearly identified"):return
+				observed.append(count)
+				print("NEW_DYNASTY_LIVE_PREVIEW_STEP_PASS ",count)
 	app.child_entered_tree.disconnect(observer)
 	live=_qa_live();v=app.installed_dugout_d1_draft
 	var paid:=_qa_pair()
@@ -502,7 +525,14 @@ func _qa_terminal_batch(cold:bool)->void:
 	app.settle_installed_dugout_d1(app.saved_bytes.duplicate());await get_tree().process_frame
 	if not _qa_check(_qa_pair()==paid and pages==_qa_pages(),"terminal batch duplicate payout inert"):return
 	print("NEW_DYNASTY_TERMINAL_BATCH_EXACT_PASS ",JSON.stringify({"ms":Time.get_ticks_msec()-started,"reports":fixture_ids,"report_ms":report_times,"captures":QAAdapter.Dynasty.capture_calls-captures,"cash":v.cash,"pair":paid}))
-	if not await checkpoint(app,"terminal27_batch_paid",w.managed,{"gear":w.gear,"fixture":w.fixture}):return
+	if preview:
+		var ep2:String="user://qa-dynasty-new-opening-terminal27_batch_paid.json"
+		var p2:=FileAccess.get_sha256(ep2)
+		var prior:Variant=JSON.parse_string(FileAccess.get_file_as_string(ep2))
+		if not _qa_check(observed==[1,2,3,4] and prior is Dictionary and p2.length()==64 and FileAccess.get_file_as_string("user://qa-dynasty-new-opening-terminal27_batch_paid.backed").strip_edges()==p2 and prior.pair==paid and prior.pages==pages and ClubCareer.same(prior.scores,e.scores),"actual preview steps and exact already-backed atomic pair"):return
+		print("NEW_DYNASTY_LIVE_PREVIEW_EXACT_PASS ",JSON.stringify({"steps":observed,"earlier_scores_preserved":true,"cash":v.cash,"pair":paid}))
+	else:
+		if not await checkpoint(app,"terminal27_batch_paid",w.managed,{"gear":w.gear,"fixture":w.fixture}):return
 	get_tree().quit()
 
 # Actual final date and whichever postseason the played results earn.

@@ -28,15 +28,23 @@ func take_base_archive_receipt(cookie: RefCounted) -> Dictionary:
 func base_archive_failure_ready(cookie: RefCounted) -> bool:
 	return cookie!=null and cookie==_failed_cookie and _emitting and not _active
 
-func start(source: MatchState,fixture: Dictionary,seed: int,field: FieldDefinition,request: String) -> bool:
+func start(source: MatchState,fixture: Dictionary,seed: int,field: FieldDefinition,request: String,present_between_games:bool=false) -> bool:
 	if not is_inside_tree() or _active or not _event_api().supported(source,fixture,field) or not Events._digest(request): return false
 	_active=true
 	_epoch+=1
-	call_deferred("_simulate",_epoch,source,fixture.duplicate(true),seed,field,request)
+	call_deferred("_simulate",_epoch,source,fixture.duplicate(true),seed,field,request,present_between_games)
 	return true
 
-func _simulate(epoch: int,source: MatchState,fixture: Dictionary,seed: int,field: FieldDefinition,request: String) -> void:
+func _simulate(epoch: int,source: MatchState,fixture: Dictionary,seed: int,field: FieldDefinition,request: String,present_between_games:bool=false) -> void:
 	if not _active or epoch!=_epoch or not is_inside_tree(): return
+	# Yield a rendered frame only for the opt-in installed round desk.
+	# The next CPU game is still deterministic; Cancel can invalidate this
+	# same lease while the presentation is visible. No worker grants a save.
+	if present_between_games:
+		await get_tree().process_frame
+		if not _active or epoch!=_epoch or not is_inside_tree(): return
+		await get_tree().process_frame
+		if not _active or epoch!=_epoch or not is_inside_tree(): return
 	var report: Dictionary=_event_api().create(source,fixture,seed,field,request)
 	if not _active or epoch!=_epoch: return
 	var cookie:=_cookie

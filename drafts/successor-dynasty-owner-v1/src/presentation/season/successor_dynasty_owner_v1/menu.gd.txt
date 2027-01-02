@@ -8,6 +8,10 @@ const Profile=preload("res://src/gameplay/season/successor_dynasty_owner_v1/dyna
 var _round_resume: Button
 var _round_progress: Label
 var _next_round_refresh: int = 0
+var _dynasty_cpu_status: Label
+var _league_round_status: Label
+var _league_cpu_previews: VBoxContainer
+var _dynasty_preview_count:int=-1
 var _league_directory_open: bool = false
 var _workshop_category: String="overview"
 var _action_icons: Dictionary = {}
@@ -177,11 +181,36 @@ static func player_career_copy(text:String)->String:
 	return text
 
 func _process(_delta: float) -> void:
-	if not is_instance_valid(_round_progress) or not is_visible_in_tree(): return
+	if not is_visible_in_tree() or (not is_instance_valid(_round_progress) and not is_instance_valid(_dynasty_cpu_status)): return
 	var now: int=Time.get_ticks_msec()
 	if now<_next_round_refresh: return
 	_next_round_refresh=now+250
-	_refresh_round_progress()
+	if is_instance_valid(_round_progress):_refresh_round_progress()
+	if is_instance_valid(_dynasty_cpu_status):refresh_native_dynasty_batch_preview()
+
+func refresh_native_dynasty_batch_preview()->void:
+	if not is_instance_valid(_dynasty_cpu_status) or not is_instance_valid(_league_round_status) or not is_instance_valid(_league_cpu_previews) or page!="home" or not is_visible_in_tree():return
+	var draft:Dictionary=app.installed_dugout_d1_draft
+	if draft.get("state")!="dynasty_pending":return
+	var summary:Dictionary=Store.common_dynasty_batch_preview(app,draft.bytes)
+	if summary.is_empty():
+		if _dynasty_preview_count>=0:
+			_dynasty_preview_count=-1
+			_league_cpu_previews.hide()
+			for child:Node in _league_cpu_previews.get_children():child.queue_free()
+			_league_round_status.text="SAVED RESULTS · AWAITING ROUND PAYMENT"
+			_dynasty_cpu_status.text="CPU results saved: %d / %d. The round is not yet paid."%[int(draft.reports),int(draft.cpu_total)]
+		return
+	var count:int=int(summary.completed)
+	_dynasty_cpu_status.text="Simulating computer game %d. %d finished. Your game is saved; other scores settle together."%[count+1,count]
+	_league_round_status.text="ROUND IN PROGRESS · COMPUTER SCORES ARE PREVIEWS"
+	if count==_dynasty_preview_count:return
+	_dynasty_preview_count=count
+	for child:Node in _league_cpu_previews.get_children():
+		_league_cpu_previews.remove_child(child);child.queue_free()
+	_league_cpu_previews.visible=count>0
+	for row:Dictionary in summary.rows:
+		_league_card_label(_league_cpu_previews,"%s  %d–%d  %s · preview"%[SeasonState.TEAM_NAMES[row.away],row.away_runs,row.home_runs,SeasonState.TEAM_NAMES[row.home]],18,ClubhouseTheme.MUTED)
 
 func _refresh_round_progress() -> void:
 	# Presentation only: the bound native runner owns its clock, evidence,
@@ -1367,9 +1396,14 @@ func _regular_league_board(board:Dictionary) -> void:
 	card.get_parent().name="LeagueScoreboard"
 	_league_card_label(card,"AROUND THE LEAGUE",20,ClubhouseTheme.GOLD)
 	var games:Array=board.round_scores if not board.round_scores.is_empty() else board.paid_scores
-	_league_card_label(card,"SAVED RESULTS · AWAITING ROUND PAYMENT" if not board.round_scores.is_empty() else "LAST ROUND RESULTS",14,ClubhouseTheme.MUTED)
+	_league_round_status=_league_card_label(card,"SAVED RESULTS · AWAITING ROUND PAYMENT" if not board.round_scores.is_empty() else "LAST ROUND RESULTS",14,ClubhouseTheme.MUTED)
+	_league_round_status.name="LeagueRoundStatus"
 	for game:Dictionary in games:
 		_league_card_label(card,"%s  %d–%d  %s"%[SeasonState.TEAM_NAMES[game.away],game.away_runs,game.home_runs,SeasonState.TEAM_NAMES[game.home]],18,ClubhouseTheme.PAPER)
+	_league_cpu_previews=VBoxContainer.new()
+	_league_cpu_previews.name="LeagueCpuPreviews"
+	_league_cpu_previews.hide()
+	card.add_child(_league_cpu_previews)
 	_league_card_label(card,"STANDINGS · 1 ROUND COMPLETE" if int(board.settled)==1 else "STANDINGS · %d ROUNDS COMPLETE"%int(board.settled),14,ClubhouseTheme.MUTED)
 	var grid:=GridContainer.new()
 	grid.columns=5
@@ -3618,7 +3652,8 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 	elif pending:
 		var match_label: String=postseason.capitalize() if not postseason.is_empty() else ("Opening Day" if round==1 else ("Home opener" if round==2 else "Club game"))
 		_note("%s is saved: %d away – %d home."%[match_label,draft.score[0],draft.score[1]])
-		_note("The final is ready to settle." if draft.cpu_total==0 else "CPU results saved: %d / %d. The round is not yet paid."%[int(draft.reports),int(draft.cpu_total)])
+		_dynasty_cpu_status=_note("The final is ready to settle." if draft.cpu_total==0 else "CPU results saved: %d / %d. The round is not yet paid."%[int(draft.reports),int(draft.cpu_total)])
+		_dynasty_cpu_status.name="DynastyCpuStatus"
 		if app.installed_dugout_d1_cpu_running():
 			_bound_button(_body,"CANCEL CPU GAME",Callable(app,"cancel_installed_dugout_d1_cpu"))
 		elif not draft.settle_available:
@@ -3888,6 +3923,7 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 			_bound_button(_body,player.display_name,Callable(app,"pick_installed_dugout_d1").bind(id,draft.bytes.duplicate()))
 			_player_summary(player)
 	_regular_league_board(board)
+	if is_instance_valid(_dynasty_cpu_status):refresh_native_dynasty_batch_preview()
 	if not app.installed_dugout_d1_cpu_running():
 		_bound_button(_body,"RETURN TO MAIN MENU",Callable(app,"leave_installed_dugout_d1_view"))
 
@@ -4639,6 +4675,10 @@ func _screen(key: String,title: String,subtitle: String) -> void:
 	_render_token=RefCounted.new()
 	_round_resume=null
 	_round_progress=null
+	_dynasty_cpu_status=null
+	_league_round_status=null
+	_league_cpu_previews=null
+	_dynasty_preview_count=-1
 	_next_round_refresh=0
 	super._screen(key,title,player_career_copy(subtitle) if app.starter_player() else subtitle)
 	if app.starter_player():
