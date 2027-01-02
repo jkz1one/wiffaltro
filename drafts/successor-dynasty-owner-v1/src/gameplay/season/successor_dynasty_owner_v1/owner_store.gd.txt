@@ -124,6 +124,7 @@ static var carried_common_exact_recheck_hits: int=0
 static var carried_common_exact_view_hits: int=0
 static var carried_common_parked_checkpoint_hits: int=0
 static var carried_common_warm_revision_hits: int=0
+static var carried_common_intermediate_projection_hits: int=0
 static var carried_common_compact_batch_hits: int=0
 static var first_common_regular_hold_hits: int=0
 static var first_common_regular_view_hits: int=0
@@ -10269,10 +10270,14 @@ static func _earned_dynasty_regular_ready(season: SeasonState) -> bool:
 
 static func _earned_dynasty_regular_plan(season: SeasonState) -> Dictionary:
 	if not _earned_dynasty_regular_ready(season) or not _earned_dynasty_regular_pending(season.physical.pending,season.round_index): return {}
-	var round: int=season.round_index
-	var witness: Dictionary=season.physical.pending
-	var count: int=witness.reports.size()
-	var plan: Dictionary=Adapter.DynastyPending.project(season)
+	return _earned_dynasty_regular_checked_projection(season,Adapter.DynastyPending.project(season))
+
+# A current-only projection produced by the fixed native pending reducer.
+# Keep the same complete fixture / final result checks for both routes.
+static func _earned_dynasty_regular_checked_projection(season:SeasonState,plan:Dictionary)->Dictionary:
+	var round:int=season.round_index
+	var witness:Dictionary=season.physical.pending
+	var count:int=witness.reports.size()
 	if plan.has("error") or not plan.get("candidate") is SeasonState: return {}
 	if plan.has("fixture"):
 		var f: Dictionary=plan.fixture
@@ -29676,7 +29681,10 @@ static func _finish_common_dynasty_opening_batch(lease: Dictionary,report: Dicti
 			or _installed_active_dynasty(source)!=initial or held.physical.pending.reports.size()!=lease.count \
 			or (carried_round and not _common_dynasty_carried_round_scope(source,initial.round_index)):
 		app._installed_dugout_d1_cpu_done(runner,{},problem);return
+	var phase_start:=Time.get_ticks_msec()
 	var admitted: Dictionary=Adapter.DynastyPending.stage_report(held,report)
+	var staged_ms:=Time.get_ticks_msec()-phase_start
+	phase_start=Time.get_ticks_msec()
 	var draft: SeasonState=admitted.get("candidate")
 	if draft==null or admitted.has("error") or draft.physical.pending.reports.size()!=lease.count+1 \
 			or int(draft.physical.pending.reports.back().fixture)!=lease.fixture:
@@ -29688,7 +29696,17 @@ static func _finish_common_dynasty_opening_batch(lease: Dictionary,report: Dicti
 	if canonical==null:
 		app._installed_dugout_d1_cpu_done(runner,{},problem);return
 	var round: int=initial.round_index
-	var plan:=_earned_dynasty_opening_plan(canonical) if round==0 else _earned_dynasty_regular_plan(canonical)
+	var canonical_ms:=Time.get_ticks_msec()-phase_start
+	phase_start=Time.get_ticks_msec()
+	# Only the in-memory next CPU fixture in a carried regular date can use
+	# the exact already independently checked projection. The canonical
+	# image above still proves the whole receipt; final payout below always
+	# projects the canonical numeric image again and checks full parity.
+	var admitted_next:Dictionary=admitted.get("next_projection",{})
+	var reused:bool=carried_round and round>=1 and round<=8 and lease.count==0 and admitted_next.has("fixture") and app.round_batch_active() and _earned_dynasty_regular_ready(canonical) and _earned_dynasty_regular_pending(canonical.physical.pending,round)
+	var plan:=_earned_dynasty_regular_checked_projection(canonical,admitted_next) if reused else (_earned_dynasty_opening_plan(canonical) if round==0 else _earned_dynasty_regular_plan(canonical))
+	if reused and not plan.is_empty():carried_common_intermediate_projection_hits+=1
+	if carried_round:print("CARRIED_BATCH_REDUCER_TIMING ",JSON.stringify({"fixture":lease.fixture,"stage_ms":staged_ms,"canonical_ms":canonical_ms,"projection_ms":Time.get_ticks_msec()-phase_start,"reused":reused}))
 	if plan.is_empty():
 		app._installed_dugout_d1_cpu_done(runner,{},problem);return
 	var max_cpu: int=5 if round==9 else 2
