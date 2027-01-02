@@ -1788,3 +1788,15 @@ accepted, actual Dugout fixture, incorrect catalog and tied score
 refused. Assembly and original compact-night overlay enrollment passed
 (6271 source files, 1251 pins). No actual upper-tier installed payment,
 cold reopen or postseason result asserted.
+
+### Doubleheader statistical workload foundation (WIP)
+A distinct typed paired CPU receipt now records actual statistical pitch
+costs into the same release/recovery/refund ledger used by the real match.
+Independent event replay also validates the workload against the native
+pregame team. The current ordinary/Dynasty event formats are unchanged.
+The first detached native Doubleheader CPU fixture passed actual
+opponent reward and exact paid debt: 9–3, 186 pitches, 1.012s generation,
+6.191s independent replay; 18/12 opponent Cash, duplicate inert, managed
+build unchanged. The genuine paired return check is running; no
+installed runner, history or paid managed-round acceptance is asserted.
+Assembly verified 6272 source files, no saves.

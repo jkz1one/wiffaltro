@@ -220,6 +220,8 @@ static func simulate(source: MatchState,fixture: Dictionary,seed_value: int,fiel
 		state=_capture_public(source,fixture,field,seed_value)
 	elif LeagueRules.dynasty(source.league_rules):
 		state=load("res://src/gameplay/season/successor_dynasty_owner_v1/physical_request.gd").capture(source)
+	elif LeagueRules.doubleheader(source.league_rules) and int(source.league_rules.get("tier",0))>=2:
+		state=load("res://src/gameplay/season/successor_live_play_v1/d2_cpu/physical_request.gd").capture(source)
 	elif source.pitch_catalog.is_empty():
 		state=PhysicalMatchRequest.capture(source)
 	else:
@@ -269,6 +271,14 @@ static func _run(state: MatchState,fixture: Dictionary,seed_value: int,field: Fi
 		var old_stamina: float=pitcher.stamina_remaining
 		var cost: float=MatchLabSupport.stamina_cost(pitch,float(choice.effort))*SeasonGearCatalog.workload(pitcher,float(choice.effort))*SeasonSponsorEffects.workload(pitcher.definition,pitch)
 		pitcher.spend_stamina(cost)
+		# Statistical pitches spend the same actual stamina as native pitches.
+		# Pair debt consumes the existing release/recovery/refund ledger, not
+		# simulated flight or a score-only estimate. No overdrive is requested.
+		if LeagueRules.doubleheader(state.league_rules):
+			state.defensive_team().recovery.workload_input={
+				"effort":float(choice.effort),"overdrive":0.0,"base_cost":pitch.stamina_cost,
+				"gear_scale":SeasonGearCatalog.workload(pitcher,float(choice.effort)),
+				"sponsor_scale":SeasonSponsorEffects.workload(pitcher.definition,pitch)}
 		state.note_pitch_released(pitch.id,old_stamina-pitcher.stamina_remaining)
 		released.append({"pa":pre.pa,"inning":pre.inning,"top":pre.top,"player":pre.pitcher,"recipe":String(pitch.id),"paid":old_stamina-pitcher.stamina_remaining})
 		var control: float=clampf(0.76+0.026*(pitcher.definition.control-5)-0.105*(pitch.control_difficulty-1.0)-0.15*pitcher.fatigue_ratio()+0.016*(pitch.mastery_level-1),0.30,0.95)
@@ -300,7 +310,21 @@ static func _run(state: MatchState,fixture: Dictionary,seed_value: int,field: Fi
 	for side: int in range(2):
 		var club: TeamMatchState=state.away_team if side==0 else state.home_team
 		tactics[str(int(fixture.away if side==0 else fixture.home))]=SeasonOpponentTactics.evidence(state,club)
-	return {"kind":KIND,"fixture":fixture.duplicate(true),"seed":seed_value,"field":String(field.id),"away_runs":state.away_team.runs,"home_runs":state.home_team.runs,"inning":state.inning,"ending":state.last_event,"events":events,"releases":released,"performance":state.performance.snapshot(state),"workload":workload,"ai_tactics":tactics,"choices":state.ai_choice_events.duplicate(true),"park":park,"pitch_catalog":state.pitch_catalog}
+	var result: Dictionary={"kind":KIND,"fixture":fixture.duplicate(true),"seed":seed_value,"field":String(field.id),"away_runs":state.away_team.runs,"home_runs":state.home_team.runs,"inning":state.inning,"ending":state.last_event,"events":events,"releases":released,"performance":state.performance.snapshot(state),"workload":workload,"ai_tactics":tactics,"choices":state.ai_choice_events.duplicate(true),"park":park,"pitch_catalog":state.pitch_catalog}
+	if LeagueRules.doubleheader(state.league_rules):
+		var workload_api: Script=load("res://src/gameplay/season/successor_league_general_v2/physical_workload.gd")
+		var pair: Array=[]
+		for team: TeamMatchState in [state.away_team,state.home_team]:
+			var evidence: Dictionary=workload_api.capture_human(state,team)
+			if evidence.is_empty(): return {}
+			var club: String=str(int(fixture.away if team==state.away_team else fixture.home))
+			var pitch_evidence: Dictionary=state.sure_shot.evidence(team)
+			if not ClubCareer.same(tactics[club].get("pitching"),pitch_evidence.releases) \
+				or not ClubCareer.same(tactics[club].get("recovery",{}).get("strikeouts"),pitch_evidence.strikeouts):
+				return {}
+			pair.append(evidence)
+		result.doubleheader_evidence=pair
+	return result
 
 # A native Standard job binds the exact draft/round/bracket and authored park.
 # This receipt has its own kind and carries no physical/surface/yard record.

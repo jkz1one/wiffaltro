@@ -1,0 +1,91 @@
+extends RefCounted
+## Statistical Doubleheader CPU result, distinct from physical and ordinary proof.
+## The exact native fixture request is independently reconstructed by the
+## paired resolver before consumption. No managed game can use this kind.
+const MODEL=preload("fast_npc_events.gd")
+const KIND: String="common-paired-npc-statistical-v2"
+const MAX_BYTES: int=1024*1024
+const Context=preload("res://src/gameplay/season/successor_league_general_v2/physical_context.gd")
+const Ordinary=preload("ordinary_cpu_events.gd")
+const Workload=preload("res://src/gameplay/season/successor_league_general_v2/physical_workload.gd")
+const Request=preload("res://src/gameplay/season/successor_request_composition_v1/request_key.gd")
+
+static func _rules(rules: Dictionary) -> bool:
+	if not LeagueRules.doubleheader(rules): return false
+	return Context.supports_rules(rules) if int(rules.get("tier",0))<2 else load("res://src/gameplay/season/successor_live_play_v1/d2_cpu/physical_context.gd").supports_rules(rules)
+
+static func _scheduled(fixture: Dictionary) -> bool:
+	if not Ordinary._fixture(fixture): return false
+	if int(fixture.id)>=30: return (int(fixture.id) in [30,31] and fixture.round==10 and not fixture.has("neutral")) or (fixture.id==32 and fixture.round==11 and fixture.get("neutral",false))
+	var phase: Dictionary=Request.authored_phase(int(fixture.round))
+	return not phase.is_empty() and phase.npc.any(func(row:Dictionary)->bool:return ClubCareer.same(row,fixture))
+
+static func supported(source: MatchState,fixture: Dictionary,field: FieldDefinition) -> bool:
+	if source==null or field==null or not _scheduled(fixture) or not source.stadium.is_empty() or not _rules(source.league_rules) \
+		or source.pitch_catalog.is_empty() or field.id not in [PitchBatLab.FIELD_ID,SeasonState.AWAY_FIELD_ID] \
+		or not load("res://src/gameplay/season/successor_league_general_v2/pitch_evidence.gd").context_valid(source.pitch_catalog): return false
+	var context: Script=Context if int(source.league_rules.get("tier",0))<2 else load("res://src/gameplay/season/successor_live_play_v1/d2_cpu/physical_context.gd")
+	if not context.matches(source): return false
+	for team:TeamMatchState in [source.away_team,source.home_team]:
+		if not team.ai_base or team.league_pair.get("game")!=fixture.id or team.pitch_catalog!=source.pitch_catalog: return false
+	return true
+
+static func _binding(source: MatchState,fixture: Dictionary,seed: int,field: FieldDefinition,request: String) -> Dictionary:
+	return {"fixture":fixture.duplicate(true),"seed":seed,"field":String(field.id),"request":request,
+		"pitch_catalog":source.pitch_catalog,"league_rules":source.league_rules.duplicate(true)}
+
+static func create(source: MatchState,fixture: Dictionary,seed: int,field: FieldDefinition,request: String) -> Dictionary:
+	if not supported(source,fixture,field) or not Ordinary._digest(request) or not SeasonOwnership._whole(seed,0,2147483647): return {}
+	var report: Dictionary=MODEL.simulate(source,fixture,seed,field)
+	if report.is_empty(): return {}
+	var receipt: Dictionary={"version":2,"kind":KIND,"binding":_binding(source,fixture,seed,field,request),"statistical":report}
+	var codec: Script=load("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+	if not codec.primitive(receipt): return {}
+	var wire: String=JSON.stringify(receipt,"",true,true)
+	if wire.to_utf8_buffer().size()>MAX_BYTES: return {}
+	return JSON.parse_string(wire)
+
+static func envelope(value: Variant,catalog: String,rules: Variant=null) -> bool:
+	var codec: Script=load("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+	if not codec.keys(value,["fixture","request","report"]) or not Ordinary._digest(value.request) or not SeasonOwnership._whole(value.fixture,0,32): return false
+	var report: Variant=value.report
+	if not codec.keys(report,["version","kind","binding","statistical"]) or report.version!=2 or report.kind!=KIND: return false
+	var bind: Variant=report.binding
+	if not codec.keys(bind,["fixture","seed","field","request","pitch_catalog","league_rules"]) \
+		or not _scheduled(bind.fixture) or bind.fixture.id!=value.fixture or bind.request!=value.request \
+		or not bind.field is String or StringName(bind.field) not in [PitchBatLab.FIELD_ID,SeasonState.AWAY_FIELD_ID] \
+		or not SeasonOwnership._whole(bind.seed,0,2147483647) or catalog.is_empty() or bind.pitch_catalog!=catalog \
+		or not bind.league_rules is Dictionary or not _rules(bind.league_rules) or (rules!=null and not codec.same(bind.league_rules,rules)): return false
+	var body: Variant=report.statistical
+	if not body is Dictionary or body.get("kind")!=MODEL.KIND or not codec.same(body.get("fixture"),bind.fixture) \
+		or body.get("pitch_catalog")!=catalog or body.get("seed")!=bind.seed or body.get("field")!=bind.field \
+		or not SeasonOwnership._whole(body.get("away_runs"),0,100000) or not SeasonOwnership._whole(body.get("home_runs"),0,100000) \
+		or body.away_runs==body.home_runs or not body.get("events") is Array or not body.get("releases") is Array \
+		or body.events.size()<1 or body.events.size()>MODEL.MAX_PITCHES or body.events.size()!=body.releases.size() \
+		or not body.get("performance") is Dictionary or not body.get("ai_tactics") is Dictionary \
+		or not body.get("doubleheader_evidence") is Array or body.doubleheader_evidence.size()!=2: return false
+	for side:Variant in body.doubleheader_evidence:
+		if not codec.keys(side,["version","pair","proof"]) or side.version!=Workload.VERSION or not Workload.pair_valid(side.pair) or side.pair.game!=bind.fixture.id or not side.proof is Dictionary: return false
+	return codec.primitive(value) and JSON.stringify(report,"",true,true).to_utf8_buffer().size()<=MAX_BYTES
+
+static func checked(value: Dictionary,source: MatchState,fixture: Dictionary,seed: int,field: FieldDefinition,request: String) -> Dictionary:
+	if not supported(source,fixture,field) or not envelope(value,source.pitch_catalog,source.league_rules): return {}
+	var codec: Script=load("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+	if not codec.same(value.report.binding,_binding(source,fixture,seed,field,request)): return {}
+	var expected: Dictionary=create(source,fixture,seed,field,request)
+	if expected.is_empty() or not codec.same(value.report,expected): return {}
+	var body: Dictionary=expected.statistical
+	for i:int in range(2):
+		var club: String=str(int(fixture.away if i==0 else fixture.home))
+		var team: TeamMatchState=source.away_team if i==0 else source.home_team
+		var tactics: Dictionary=body.ai_tactics[club]
+		var pitching: Dictionary={"releases":tactics.get("pitching",[]),"strikeouts":tactics.get("recovery",{}).get("strikeouts",[])}
+		if not Workload.human_matches(body.doubleheader_evidence[i],team,body.performance,pitching,tactics.get("consumed",[]),99999,[],source.pitch_catalog):
+			return {}
+	return body
+
+static func body(report: Variant) -> Dictionary:
+	if not report is Dictionary: return {}
+	if report.get("kind")==KIND and report.get("version")==2:
+		return report.statistical if report.get("statistical") is Dictionary else {}
+	return report.physical if report.get("physical") is Dictionary else {}

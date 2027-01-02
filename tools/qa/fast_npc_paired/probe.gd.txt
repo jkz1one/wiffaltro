@@ -1,0 +1,81 @@
+extends Node
+const Runtime=preload("res://src/gameplay/season/successor_live_play_v1/runtime.gd")
+const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const Fixtures=preload("res://src/gameplay/season/successor_live_play_v1/physical_fixtures.gd")
+const Paired=preload("res://src/gameplay/season/successor_live_play_v1/paired_cpu_events.gd")
+const Ordinary=preload("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd")
+const Physical=preload("res://src/gameplay/season/successor_league_general_v2/physical_report.gd")
+const Workload=preload("res://src/gameplay/season/successor_league_general_v2/physical_workload.gd")
+const PairBuild=preload("res://src/gameplay/season/successor_league_general_v2/doubleheader_build.gd")
+const Request=preload("res://src/gameplay/season/successor_request_composition_v1/request_key.gd")
+func _ready()->void:call_deferred("run")
+func refuse(why:String)->void:
+ printerr("PAIRED_EVENT_FAIL ",why)
+ get_tree().quit(1)
+func run()->void:
+ if not OS.get_user_data_dir().contains("wiffaltro-fast-paired.") or OS.get_environment("WIFFALTRO_ISOLATED_TEST")!="1" or FileAccess.file_exists(Store.INSTALLED_PATH):refuse("isolation");return
+ var s:SeasonState=Runtime._create_paired_draft(841736)
+ if s==null:refuse("native paired draft");return
+ for i:int in range(4):
+  var offers:=s.offers()
+  if offers.is_empty() or not s.choose_player(offers[0]):refuse("native picks");return
+ var managed:Dictionary=s.build.to_data()
+ var first_paid:Dictionary={}
+ var summary:Array=[]
+ for id:int in [1,4]:
+  var f:=SeasonVenues.fixture_for_id(s,id)
+  if f.is_empty() or 0 in [f.away,f.home]:refuse("authored CPU pair");return
+  # Exact native team/field construction on a detached development draft.
+  # The probe never claims managed admission or creates a title.
+  var state:=Fixtures._match_materialized(s,f)
+  var field:=SeasonState.field_for_fixture(f,s)
+  if state==null or field==null:refuse("native materialized CPU team "+str(id));return
+  var seed:=Fixtures.seed_for(s,f)
+  var request:=Request.for_live_regular(s,f,state,field)
+  if request.is_empty() or not Paired.supported(state,f,field) or Ordinary.supported(state,f,field):refuse("exact paired scope "+str(id));return
+  if id==4:
+   for team:TeamMatchState in [state.away_team,state.home_team]:
+    if team.league_pair.first!=1 or team.league_pair.debt.is_empty():refuse("real carry debt");return
+    var party:String=str(int(f.away if team==state.away_team else f.home))
+    if not ClubCareer.same(team.league_pair.debt,first_paid[party]):refuse("exact prior paid debt");return
+    for player:PlayerMatchState in team.roster:
+     if not PhysicalRecoveryFlow.near(player.stamina_remaining,maxf(0,player.stamina_max-float(first_paid[party].get(String(player.definition.id),0)))):refuse("individual carry stamina");return
+  var before:Dictionary=s.opponents.to_data()
+  var start:=Time.get_ticks_usec()
+  var receipt:=Paired.create(state,f,seed,field,request)
+  var generated:float=(Time.get_ticks_usec()-start)/1000.0
+  if receipt.is_empty():refuse("generation "+str(id));return
+  var row:Dictionary={"fixture":id,"request":request,"report":receipt}
+  if not Paired.envelope(row,state.pitch_catalog) or Ordinary.envelope(row,state.pitch_catalog) or Physical.valid(receipt,state.pitch_catalog):refuse("distinct evidence");return
+  var wire:Dictionary=JSON.parse_string(JSON.stringify(row,"",true,true))
+  start=Time.get_ticks_usec()
+  var body:=Paired.checked(wire,state,f,seed,field,request)
+  var replay:float=(Time.get_ticks_usec()-start)/1000.0
+  if body.is_empty():refuse("native workload / receipt replay "+str(id));return
+  var tampered:=wire.duplicate(true)
+  tampered.report.statistical.doubleheader_evidence[0].proof.remaining[tampered.report.statistical.doubleheader_evidence[0].proof.remaining.keys()[0]]+=1
+  if not Paired.checked(tampered,state,f,seed,field,request).is_empty():refuse("tampered fatigue receipt");return
+  if not ClubCareer.same(before,s.opponents.to_data()):refuse("event simulation mutated build");return
+  var result:=f.duplicate(true)
+  for key:String in ["away_runs","home_runs","performance","ai_tactics","doubleheader_evidence"]:result[key]=body[key]
+  # Actual budget and reward reducer; no direct debt, currency or score injection.
+  s.opponents.settle([result],[])
+  s.results.append(result)
+  var after:Dictionary=s.opponents.to_data()
+  var paid:Array=[]
+  for side:int in range(2):
+   var club:String=str(int(f.away if side==0 else f.home))
+   var build:SeasonBuild=s.opponents.clubs[club].build
+   if not build._bank.view().rewards.has(str(id)):refuse("native reward "+club+" "+str(id));return
+   paid.append(build.cash())
+   if id==1:
+    var native_pair:=PairBuild.pair_for(build,4)
+    var actual:Dictionary=Workload.net_debt(body.doubleheader_evidence[side].proof,{})
+    if actual.is_empty() or not ClubCareer.same(actual,native_pair.get("debt")):refuse("native journal debt "+club);return
+    first_paid[club]=actual
+  s.opponents.settle([result],[])
+  if not ClubCareer.same(after,s.opponents.to_data()) or not ClubCareer.same(managed,s.build.to_data()):refuse("duplicate or managed write");return
+  summary.append({"fixture":id,"score":[body.away_runs,body.home_runs],"pitches":body.releases.size(),"generation_ms":generated,"replay_ms":replay,"club_cash":paid})
+  print("PAIRED_EVENT_FIXTURE_PASS ",JSON.stringify(summary[-1]))
+ print("PAIRED_EVENT_WORKLOAD_PASS ",JSON.stringify({"games":summary,"pair_debt_clubs":first_paid.size(),"no_managed_result_or_save":true}))
+ get_tree().quit()
