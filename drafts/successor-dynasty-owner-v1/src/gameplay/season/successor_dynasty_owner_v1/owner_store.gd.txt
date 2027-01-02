@@ -123,6 +123,7 @@ static var carried_common_regular_hold_reuse_hits: int=0
 static var carried_common_exact_recheck_hits: int=0
 static var carried_common_exact_view_hits: int=0
 static var carried_common_parked_checkpoint_hits: int=0
+static var carried_common_warm_revision_hits: int=0
 static var carried_common_compact_batch_hits: int=0
 static var first_common_regular_hold_hits: int=0
 static var first_common_regular_view_hits: int=0
@@ -8697,6 +8698,38 @@ static func _installed_dugout_d1_rebind(image: Dictionary, producer: SeasonState
 	return next
 
 
+# Preserve the parsed source of an already admitted Common second season
+# regular date. Reuse is limited to these three native player/CPU actions,
+# never to a cold reader, Shop, playoff, rollover, or unknown dialect.
+static func _carried_regular_revision_shape(source:Dictionary,active:SeasonState)->bool:
+	if active==null or not _dynasty_common_origin_head(source.get("head")) or source.get("dynasty_close",{}).is_empty() \
+			or not source.get("dynasty_third",{}).is_empty() or source.get("dynasty_next",{}).is_empty() \
+			or active.round_index<1 or active.round_index>8:return false
+	var current:Dictionary=source.dynasty_next
+	if current.has("close") or current.has("playoffs") or not current.get("season") is Dictionary:return false
+	var pending:Dictionary=active.physical.pending
+	return _earned_dynasty_regular_ready(active) if pending.is_empty() else _earned_dynasty_regular_pending(pending,active.round_index)
+
+static func _remember_carried_regular_revision(source:Dictionary)->void:
+	var active:SeasonState=_installed_dugout_d1_bound.get("dynasty_next")
+	if not _carried_regular_revision_shape(source,active) or _installed_dugout_d1_bound.get("bytes")!=source.get("bytes") \
+			or _installed_dugout_d1_bound.get("page")!=source.get("pin"):return
+	_installed_dugout_d1_bound.carried_revision={"source":source.duplicate(),"ordinary":_installed_dugout_d1_bound.draft,"first":_installed_dugout_d1_bound.dynasty,"active":active}
+
+static func _warm_carried_regular_revision(expected:PackedByteArray,waiting:bool)->Dictionary:
+	var kept:Dictionary=_installed_dugout_d1_bound.get("carried_revision",{})
+	if kept.is_empty() or expected.is_empty() or kept.get("ordinary")!=_installed_dugout_d1_bound.get("draft") \
+			or kept.get("first")!=_installed_dugout_d1_bound.get("dynasty") or kept.get("active")!=_installed_dugout_d1_bound.get("dynasty_next"):return {}
+	var source:Dictionary=kept.source
+	var active:SeasonState=kept.active
+	if not _carried_regular_revision_shape(source,active) or (not active.physical.pending.is_empty())!=waiting:return {}
+	# All immutable archive pages and the exact active file are rechecked.
+	# Recapture the active season only; unchanged parked predecessors were
+	# independently proved on admission and never enter mutable gameplay.
+	if not _exact_carried_page_recheck(source,expected) or not Codec.same(Adapter.capture("dynasty",active),source.dynasty_next.season):return {}
+	carried_common_warm_revision_hits+=1
+	return source.duplicate()
+
 static func _bound_installed_dugout_d1(expected: PackedByteArray,allow_third_read: bool=false,allow_retry: bool=false) -> Dictionary:
 	if _installed_dugout_d1_bound.is_empty() or expected.is_empty() \
 			or _installed_dugout_d1_bound.bytes!=expected: return {}
@@ -8715,6 +8748,7 @@ static func _bound_installed_dugout_d1(expected: PackedByteArray,allow_third_rea
 		if not source.dynasty_next.is_empty():
 			var newer: SeasonState=_installed_dugout_d1_bound.get("dynasty_next")
 			if newer==null or not Codec.same(Adapter.capture("dynasty",newer),source.dynasty_next.season): return {}
+	_remember_carried_regular_revision(source)
 	return source
 
 static func _installed_dugout_d2_local_draft(image: Dictionary) -> SeasonState:
@@ -10081,6 +10115,7 @@ static func _commit_installed_earned_dynasty_second(source: Dictionary,expected:
 			_installed_dugout_d1_bound.common_checkpoint_source=proven
 	if view.is_empty():view=installed_dugout_d1_view(body)
 	if not view.is_empty() and _dynasty_common_origin_head(source.head):
+		if exact_hold and fast_view:view["common_dynasty_native_saved"]=true
 		if shop_op.is_empty(): view["common_dynasty_refresh_after_menu"]=true
 		else: _refresh_common_dynasty_checkpoint_after_commit(body)
 	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_QA")=="1" and (exact_hold or exact_batch):
@@ -10367,6 +10402,7 @@ static func _installed_dugout_d1_view_with_reader(expected: PackedByteArray,read
 # Caller holds either the original fully checked binding or this same-call
 # authenticated and exactly recaptured checkpoint. Rendering grants no lease.
 static func _installed_dugout_proven_view(expected: PackedByteArray,source: Dictionary,reader: Node=null) -> Dictionary:
+	if source.get("bytes")==expected:_remember_carried_regular_revision(source)
 	if not source.d4_retry.is_empty():
 		if not source.d4_retry_opening.is_empty():
 			if source.d4_retry.has("regular"):
@@ -28455,7 +28491,8 @@ static func open_installed_dugout_d1_match(app: Variant) -> bool:
 		return not next_round.is_empty() and _open_bound_installed_ordinary_match(app,expected,next_round.fresh,false,false,false,false,false,false,true)
 	if app.installed_dugout_d1_draft.get("state") in ["equipment_draft","equipment_paid","earnings_draft","equipment_d1_draft","earnings_paid","equipment_d1_paid","scramble_draft","scramble_paid"]:
 		return _open_installed_equipment_match(app,expected)
-	var source:=_bound_installed_dugout_d1(expected,true)
+	var source:=_warm_carried_regular_revision(expected,false) if app.installed_dugout_d1_draft.get("state")=="dynasty_paid" else {}
+	if source.is_empty():source=_bound_installed_dugout_d1(expected,true)
 	if source.is_empty(): return false
 	if source.tier==4 and not app.installed_dugout_d1_draft.get("d4_club_semifinal",{}).is_empty():
 		return _open_installed_dugout_d4_semifinal(app,source,expected)
@@ -28994,7 +29031,8 @@ static func save_installed_dugout_d1_managed(app: Variant) -> Dictionary:
 	if _installed_dugout_d1_play.get("standard_scramble_semifinal",false): return _save_installed_standard_scramble_semifinal(app,expected)
 	if _installed_dugout_d1_play.get("standard_scramble_final",false): return _save_installed_standard_scramble_final(app,expected)
 	if _installed_dugout_d1_play.get("named_game",false): return _save_installed_equipment_managed(app,expected)
-	var source:=_bound_installed_dugout_d1(expected,true)
+	var source:=_warm_carried_regular_revision(expected,false) if _installed_dugout_d1_play.get("dynasty",false) else {}
+	if source.is_empty():source=_bound_installed_dugout_d1(expected,true)
 	if source.is_empty(): return {}
 	if source.tier==4 and _installed_dugout_d1_play.has("d4_semifinal_start"):
 		return _save_installed_dugout_d4_semifinal(app,source,expected)
@@ -29312,7 +29350,8 @@ static func _installed_dugout_d1_pending(expected: PackedByteArray,use_regular_h
 		job.merge({"source":source_equipment,"round":draft.round_index,
 			"count":draft.physical.pending.reports.size(),"named_game":true})
 		return job
-	var source:=_bound_installed_dugout_d1(expected,true,true)
+	var source:=_warm_carried_regular_revision(expected,true) if use_regular_hold else {}
+	if source.is_empty():source=_bound_installed_dugout_d1(expected,true,true)
 	if source.is_empty(): return {}
 	if not source.d4_retry.is_empty():
 		if source.d4_retry.has("next_draft"):
