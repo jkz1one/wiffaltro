@@ -1,0 +1,139 @@
+extends Node
+
+const Admission=preload("res://src/gameplay/season/successor_dynasty_owner_v1/league_admission.gd")
+const Npc=preload("res://src/gameplay/season/successor_dynasty_owner_v1/starter_fast_npc.gd")
+const EarnedD1=preload("res://src/gameplay/season/successor_dynasty_owner_v1/installed_dugout_d1_reader.gd")
+const DYNASTY_NPC: String="res://src/gameplay/season/successor_dynasty_owner_v1/earned_dynasty_fast_npc.gd"
+const INTEGRATED: String="res://src/presentation/season/successor_dynasty_owner_v1/launcher.tscn"
+
+func _ready() -> void:
+	if scene_file_path==Admission.CAREER_MAIN:
+		if Admission.installed_career_owned():
+			call_deferred("_launch")
+			return
+		if Admission.installed_career_worker():
+			if OS.has_feature(Admission.CAREER_FORWARD_FEATURE):
+				var args: PackedStringArray=OS.get_cmdline_user_args()
+				# Legacy and ordinary career workers do not load the pilot script.
+				if args.size()==1 and args[0].begins_with("--earned-dynasty-npc-v1="):
+					var api: Script=load(DYNASTY_NPC)
+					var dynasty_job: Dictionary=api.parse(args) if api!=null else {}
+					if dynasty_job.is_empty():
+						_refuse()
+						return
+					var fast: Node=api.new()
+					add_child(fast)
+					fast.call_deferred("worker",dynasty_job)
+					return
+				var read_job:=EarnedD1.parse(OS.get_cmdline_user_args())
+				if not read_job.is_empty():
+					var reader: Node=EarnedD1.new()
+					add_child(reader)
+					reader.call_deferred("worker",read_job)
+					return
+			var job:=Npc.parse(OS.get_cmdline_user_args())
+			if not job.is_empty():
+				var worker: Node=Npc.new()
+				add_child(worker)
+				worker.call_deferred("worker",job)
+				return
+	_refuse()
+
+func _refuse() -> void:
+	push_error("Wiffaltro Career Qualification launch refused. Start the Wiffaltro launcher.")
+	get_tree().quit(3)
+
+func _launch() -> void:
+	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_QA")=="1" and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string("user://qa-current-earned-synthetic-only")=="generated disposable current earned QA\n":
+		await _qa_launch()
+		return
+	if get_tree().change_scene_to_file(INTEGRATED)!=OK:
+		push_error("Wiffaltro Career Qualification could not open the career menu.")
+		get_tree().quit(4)
+
+# Temporary QA-only bootstrap tail. This is never included in a delivered build.
+const MatchApp=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")
+const MatchStore=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")
+const MatchAdapter=preload("res://src/gameplay/season/successor_dynasty_owner_v1/session_adapter.gd")
+const OrdinaryRunner=preload("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_event_runner.gd")
+const OrdinaryReceipt=preload("res://src/gameplay/season/successor_live_play_v1/ordinary_cpu_events.gd")
+const MATCH_SEED:=841736
+const MATCH_LEAGUE:="dugout"
+const WITNESS:="user://qa-fast-batch-round-2.json"
+const PRIOR:="user://qa-current-earned-round-1.json"
+const ALLOW:="user://qa-current-earned-synthetic-only"
+
+func _check(ok: bool, label: String) -> bool:
+	if not ok:
+		printerr("LINUX_CURRENT_EARNED_QA_FAIL ",label)
+		get_tree().quit(5)
+	return ok
+
+func _pair() -> Array[String]:
+	return [FileAccess.get_sha256(MatchStore.INSTALLED_PATH),FileAccess.get_sha256(MatchStore.INSTALLED_PATH+".bak")]
+
+func _button(root: Node, caption: String) -> Button:
+	if root is Button and root.text==caption and root.is_visible_in_tree() and not root.disabled:
+		return root
+	for child: Node in root.get_children():
+		var match_button:=_button(child,caption)
+		if match_button!=null: return match_button
+	return null
+
+func _scores(season: SeasonState) -> Array:
+	var rows: Array=[]
+	for row: Dictionary in season.results:
+		rows.append([int(row.id),int(row.away_runs),int(row.home_runs)])
+	return rows
+
+func _wait_idle(app: Variant, limit: int) -> bool:
+	var end:=Time.get_ticks_msec()+limit
+	while app._busy and Time.get_ticks_msec()<end:
+		await get_tree().process_frame
+	return not app._busy
+
+func _qa_launch() -> void:
+	if not _check(OS.get_name()=="Linux" and Admission.installed_career_owned() and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string(ALLOW)=="generated disposable current earned QA\n" and not FileAccess.file_exists(MatchStore.PATH),"isolated read-only qualification"):return
+	var expected:Variant=JSON.parse_string(FileAccess.get_file_as_string(WITNESS))
+	var first:Variant=JSON.parse_string(FileAccess.get_file_as_string(PRIOR))
+	var before:=_pair()
+	if not _check(expected is Dictionary and first is Dictionary and before==expected.pair and before==["1112daf5e4c8a657d02f093841893ad764ff4d6f22617c8fec33bfcb4bd286ab","28595e6363a43429bc63fd0d02b2f8cc129d8dd1866be98d926d5a8e41510178"],"exact prior generated slot pair"):return
+	var app:Variant=MatchApp.new()
+	add_child(app)
+	await get_tree().process_frame
+	var resume:=_button(app,"CONTINUE SAVED CAREER")
+	if not _check(resume!=null,"normal Continue"):return
+	var started:=Time.get_ticks_msec()
+	resume.pressed.emit()
+	while app.career_owner==null and Time.get_ticks_msec()-started<120000:await get_tree().process_frame
+	if not _check(app._owned() and app.season.round_index==2 and app.season.cash()==24 and _pair()==before,"actual paid Continue with identical slots"):return
+	var menu:Variant=app.menu
+	var board:Dictionary=menu._common_league_board(app.season)
+	if not _check(not board.is_empty() and board.season_scores.size()==6 and board.paid_scores.size()==3 and board.round_scores.is_empty() and ClubCareer.same(board.standing_rows,expected.standings),"normal menu exact native league scores and standings"):return
+	var scores:Array=[]
+	for row:Dictionary in board.season_scores:scores.append([row.id,row.away_runs,row.home_runs])
+	if not _check(ClubCareer.same(scores,expected.scores),"all six exact saved scores"):return
+	var panel:Node=menu.find_child("LeagueScoreboard",true,false)
+	var toggle:Button=menu.find_child("LeagueEarlierToggle",true,false)
+	var history:Control=menu.find_child("LeagueEarlierScores",true,false)
+	if not _check(is_instance_valid(panel) and is_instance_valid(toggle) and is_instance_valid(history) and not history.visible,"actual paid board and compact score history"):return
+	toggle.pressed.emit()
+	if not _check(history.visible and toggle.text=="HIDE EARLIER SCORES" and _pair()==before,"earlier scores available without writes"):return
+	var old:Variant=MatchStore.Owner._bytes_value(MatchStore._installed_payload(FileAccess.get_file_as_bytes(MatchStore.INSTALLED_PATH+".bak")))
+	if not _check(old is Dictionary and old.ordinary.physical.pending.human.size()>=12 and old.ordinary.physical.pending.reports.size()==2,"actual exact unpaid predecessor data"):return
+	# Display-only projection of the exact prior held data; never replace,
+	# admit, or write either synthetic installed slot.
+	var copy:SeasonState=SeasonState.new()
+	copy.teams.assign(app.season.teams.duplicate(true))
+	copy.schedule.assign(app.season.schedule.duplicate(true))
+	copy.results.assign(app.season.results.slice(0,3).duplicate(true))
+	copy.round_index=1
+	copy.physical=SeasonPhysicalFixtures.new()
+	copy.physical.pending=old.ordinary.physical.pending.duplicate(true)
+	var held:Dictionary=menu._common_league_board(copy)
+	if not _check(not held.is_empty() and held.round_scores.size()==3 and held.season_scores.size()==3 and ClubCareer.same(held.standing_rows,first.standings),"saved unpaid CPU scores do not alter paid standings"):return
+	var pending:Array=[]
+	for row:Dictionary in held.round_scores:pending.append([row.id,row.away_runs,row.home_runs])
+	if not _check(ClubCareer.same(pending,expected.scores.slice(3)) and _pair()==before and app.season.cash()==24,"exact previous held results, original installed state untouched"):return
+	print("COMMON_LEAGUE_BOARD_NATIVE_PASS ",JSON.stringify({"paid_scores":scores,"pending_scores":pending,"cash":app.season.cash(),"standing_rows":board.standing_rows.size(),"unchanged_pair":true}))
+	get_tree().quit()

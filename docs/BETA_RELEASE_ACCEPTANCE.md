@@ -1899,3 +1899,19 @@ refusal; no title, save, wallet or actual match replay. Menu source
 presentation separately checked saved-but-unpaid and paid states.
 No gameplay or save-format changes. Genuine installed and Mac visual
 qualification remain distinct.
+
+### Common Career league results and earlier-score review
+Normal common Career/Dynasty menu now also shows the same league desk
+using the native paid standings and separate exact saved pending scores,
+including typed ordinary, paired, Dynasty and legacy physical reports
+when their fixture geometry is available. Earlier results use a local
+expandable read-only control. Current installed Forward Linux normal
+Continue of the exact generated backed Dugout Base Round 2 passed all
+six scores, 24 Cash and actual board/history toggle without changing
+either slot. A read-only display projection from the actual exact prior
+held slot showed the three saved-but-unpaid scores (7–1, 6–2, 0–1),
+while last paid standings remained identical to Round 1. No extra
+managed game, title or save write. Current 3135-source QA mount,
+6274-source assembly and 1251-pin opt-in enrollment passed. This is
+actual ordinary menu proof; actual installed Dynasty/other compact lane
+and Mac visual qualification remain separate.

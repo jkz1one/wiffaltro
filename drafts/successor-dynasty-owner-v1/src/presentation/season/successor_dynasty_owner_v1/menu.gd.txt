@@ -418,6 +418,7 @@ func render() -> void:
 				_bound_button(_body,"PREPARE NEXT SEASON",Callable(app,"propose_next"))
 			elif Store.base_archive_lifecycle_available(app.career_owner,app.saved_bytes,"next"):
 				_bound_button(_body,"START NEXT DUGOUT BASE SEASON",Callable(app,"request_lifecycle").bind("next"))
+			_regular_league_board(_common_league_board(app.season))
 			return
 		var regular_count: int=Store._base_archive_regular_report_count(app.career_owner)
 		var semifinal_count: int=Store._base_archive_semifinal_count(app.career_owner)
@@ -475,6 +476,7 @@ func render() -> void:
 			_note("Managed game saved · CPU games %d / 2 · Rewards unpaid."%count)
 			if not is_instance_valid(app.ai_runner):
 				_bound_button(_body,"SETTLE SAVED ROUND" if count==2 else "RESUME SAVED ROUND",Callable(app,"resume_round"))
+		_regular_league_board(_common_league_board(app.season))
 		return
 	if Store.Owner.MixedAppend.marked_state(app.career_owner.ordinary_state):
 		_label(_body,"DUGOUT BASE · SEASON %d"%app.career_owner.current_ordinal(),22)
@@ -580,7 +582,9 @@ func render() -> void:
 	var standard_chain: bool=Store.Owner.Common.StandardChain.marked(app.season)
 	if not fixture.is_empty() and not (standard_chain and app.career_owner.lifecycle_status()=="closed"):
 		_label(_body,"NEXT: "+_matchup(fixture),20)
-	_standings()
+	var board:=_common_league_board(app.season)
+	if board.is_empty(): _standings()
+	else: _regular_league_board(board)
 	var rule: String=app.earnings_income_rule()
 	if not rule.is_empty(): _note(rule)
 	for result: Dictionary in app.season.player_results:
@@ -1300,6 +1304,61 @@ func _academy_d1_home(draft: Dictionary) -> void:
 	elif draft.get("playoffs",{}).get("qualified",true)==false:
 		_note("Club did not qualify for the playoffs.")
 
+# Read only the current admitted live season. Its native result ledger
+# determines standings; pending reports never change those standings.
+static func _common_league_board(season: SeasonState) -> Dictionary:
+	if season==null or season.teams.size()!=6 or season.physical==null: return {}
+	var paid:Array[Dictionary]=[]
+	var latest:Array[Dictionary]=[]
+	var seen:Dictionary={}
+	var last_round:int=-1
+	for result:Dictionary in season.results:
+		var game:=_common_board_score(result,result.get("away_runs"),result.get("home_runs"))
+		if game.is_empty() or seen.has(game.id): return {}
+		seen[game.id]=true
+		paid.append(game)
+		if int(result.get("round",-1))!=last_round:
+			latest.clear()
+			last_round=int(result.get("round",-1))
+		latest.append(game)
+	var pending:Array[Dictionary]=[]
+	var held:Dictionary=season.physical.pending
+	if not held.is_empty():
+		var human:Variant=held.get("human")
+		if human is Array and human.size()>=3 and Store.Codec.whole(human[0],0,32):
+			var fixture:=SeasonVenues.fixture_for_id(season,int(human[0]))
+			var game:=_common_board_score(fixture,human[1],human[2])
+			if not game.is_empty() and not seen.has(game.id):
+				seen[game.id]=true
+				pending.append(game)
+		for row:Variant in held.get("reports",[]):
+			if not row is Dictionary or not Store.Codec.whole(row.get("fixture"),0,32) or not row.get("report") is Dictionary: continue
+			var id:int=int(row.fixture)
+			if seen.has(id): continue
+			var report:Dictionary=row.report
+			var data:Variant=report.get("physical",{})
+			if report.get("kind") in ["common-ordinary-npc-statistical-v2","common-paired-npc-statistical-v2","common-dynasty-npc-statistical-v2"]:
+				data=report.get("statistical",{})
+			if not data is Dictionary: continue
+			var fixture:=SeasonVenues.fixture_for_id(season,id)
+			# A queued neutral final may not exist in the paid schedule yet.
+			if fixture.is_empty() and report.get("binding") is Dictionary and report.binding.get("fixture") is Dictionary and report.binding.fixture.get("id")==id:
+				fixture=report.binding.fixture
+			var game:=_common_board_score(fixture,data.get("away_runs"),data.get("home_runs"))
+			if game.is_empty(): continue
+			seen[game.id]=true
+			pending.append(game)
+	if paid.is_empty() and pending.is_empty():return {}
+	return {"standing_rows":season.standings(),"round_scores":pending,"paid_scores":latest,"season_scores":paid,"settled":clampi(season.round_index,0,10)}
+
+
+static func _common_board_score(fixture: Dictionary,away:Variant,home:Variant) -> Dictionary:
+	if not Store.Codec.whole(fixture.get("id"),0,32) or not Store.Codec.whole(fixture.get("away"),0,5) \
+			or not Store.Codec.whole(fixture.get("home"),0,5) or fixture.away==fixture.home \
+			or not Store.Codec.whole(away,0,100000) or not Store.Codec.whole(home,0,100000) or int(away)==int(home):return {}
+	return {"id":int(fixture.id),"away":int(fixture.away),"home":int(fixture.home),"away_runs":int(away),"home_runs":int(home)}
+
+
 # Read-only league desk; saved-but-unpaid scores are explicitly separate
 # from the last paid standings and never imply new currency or unlocks.
 func _regular_league_board(board:Dictionary) -> void:
@@ -1323,11 +1382,17 @@ func _regular_league_board(board:Dictionary) -> void:
 			var text:=_label(grid,label,16)
 			if row.team==0: text.add_theme_color_override("font_color",ClubhouseTheme.GOLD)
 		rank+=1
-	var earlier:Array=board.season_scores if not board.round_scores.is_empty() else board.season_scores.slice(0,maxi(0,board.season_scores.size()-3))
+	var earlier:Array=board.season_scores if not board.round_scores.is_empty() else board.season_scores.slice(0,maxi(0,board.season_scores.size()-board.paid_scores.size()))
 	if not earlier.is_empty():
-		_league_card_label(card,"EARLIER PAID RESULTS",14,ClubhouseTheme.MUTED)
+		var history:=VBoxContainer.new()
+		history.name="LeagueEarlierScores"
+		history.hide()
+		var toggle:=SeasonMenu._button(card,"VIEW EARLIER SCORES",func()->void: history.visible=not history.visible)
+		toggle.name="LeagueEarlierToggle"
+		toggle.pressed.connect(func()->void: toggle.text="HIDE EARLIER SCORES" if history.visible else "VIEW EARLIER SCORES")
+		card.add_child(history)
 		for game:Dictionary in earlier:
-			_league_card_label(card,"%s  %d–%d  %s"%[SeasonState.TEAM_NAMES[game.away],game.away_runs,game.home_runs,SeasonState.TEAM_NAMES[game.home]],16,ClubhouseTheme.PAPER)
+			_league_card_label(history,"%s  %d–%d  %s"%[SeasonState.TEAM_NAMES[game.away],game.away_runs,game.home_runs,SeasonState.TEAM_NAMES[game.home]],16,ClubhouseTheme.PAPER)
 
 
 func _installed_dugout_d1() -> void:
