@@ -60,6 +60,16 @@ jobs:
           tail = b"\nfunc _launch() -> void:\n"
           assert original.count(tail) == 1
           driver = Path("tools/qa/macos_lineup_cold/driver.gd.txt").read_bytes()
+          # Keep the QA entry's App dependency out of the editor's eager
+          # import graph. It is loaded only after the native owner admits
+          # the disposable profile; every original lineup assertion stays.
+          old_app = b'const App=preload("res://src/presentation/season/successor_dynasty_owner_v1/app.gd")'
+          old_store = b'const Store=preload("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")'
+          old_create = b'\tvar app: Variant=App.new()'
+          assert driver.count(old_app) == driver.count(old_store) == driver.count(old_create) == 1
+          driver = driver.replace(old_app, b'const APP_PATH="res://src/presentation/season/successor_dynasty_owner_v1/app.gd"')
+          driver = driver.replace(old_store, b'var Store:Script')
+          driver = driver.replace(old_create, b'\tStore=load("res://src/gameplay/season/successor_dynasty_owner_v1/owner_store.gd")\n\tvar api:Script=load(APP_PATH)\n\tif not _check(Store!=null and api!=null,"native QA dependencies loaded"):return\n\tvar app: Variant=api.new()')
           boot.write_bytes(original.split(tail)[0] + b"\n" + driver)
           PYTHON
           git add -- "$boot"
@@ -79,6 +89,11 @@ jobs:
           default_app="$app"
           python3 -B tools/build_successor_engineering_macos.py --career-preflight --compact-night-candidate \
             --mac-editor-archive "$w/godot.zip" --templates "$w/templates.tpz" --output "$w/candidate" || {
+              # Only compiler/engine diagnostics from this generated import;
+              # do not attach the full runner log, save, or app.
+              if [[ -s "$w/candidate/candidate-import.log" ]]; then
+                grep -aE '^SCRIPT ERROR:|^ERROR:|^USER ERROR:|Parse Error:|Compile Error:' "$w/candidate/candidate-import.log" | head -20 || true
+              fi
               if [[ -s "$w/candidate/source-probe.log" ]]; then
                 grep -aE 'PACKAGE AUDIT:|SCRIPT ERROR:|REVIEWED_SOURCE_PROFILE_PASS' "$w/candidate/source-probe.log" | head -20 || true
               fi
