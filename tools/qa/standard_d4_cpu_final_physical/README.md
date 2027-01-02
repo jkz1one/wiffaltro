@@ -105,3 +105,34 @@ the actual full final, prints progress every 240 frames, and requires the
 unchanged actual native report plus exact final binding to pass. No installed
 Career slot or entitlement is written. Full controlled result still pending
 at this checkpoint.
+
+## Accepted full native result through separate pregame adjudication
+
+Use the superseding adjudication_probe.gd.txt and adjudication_probe.tscn.txt
+as probe.gd and probe.tscn under d4_grandiii_adjudication/ in the exact source
+project. The earlier headless_full probe is retained as historical evidence:
+it completed five innings with native report validation and non-tied score,
+then incorrectly passed its mutated worker roster to the parent result
+reducer. The real parent prepares a fresh pregame job. The corrected probe
+derives an independent job with exactly the same binding and fixture before
+the match, verifies that its pregame roster remains unchanged, and tests
+native report, choice/tactical and initial-workload predicates before calling
+the actual result reducer. It does not weaken or modify production logic.
+
+January 1, 2027, native Godot 4.6.3 Linux: exit 0.
+The controlled actual neutral Grand III final (fixture 32, Away 4 at Home 3)
+finished 7–3 with 136 pitch releases. The matched native report, tactical and
+choice evidence, initial workload and unchanged pregame roster all passed.
+Physical report capture completed at 371.538s after mount; actual fresh
+result acceptance completed at 375.159s after mount (not click-to-payout).
+No installed Career slot, prior earned title, paid season-close receipt or
+next-season save was created. Prior score headers remain controlled.
+
+Both earlier full baseline and optimized runs also produced matching inning,
+half, plate appearance, release count and interruption status at all 41
+sampled frame checkpoints 0–9600. Their final sampled post-mount times were
+866.709s versus 303.346s; the runs overlapped for part of their execution,
+so compare observed samples rather than asserting physical-machine speed.
+The baseline exceeded the actual 540s parent worker deadline even before
+startup. Current installed parent total time, paid close, fresh reopening
+and same-tier/Dynasty continuation still require an exact earned source.

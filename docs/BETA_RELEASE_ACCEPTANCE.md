@@ -1650,3 +1650,39 @@ These tests are not a real installed paid D4 retry or cold reopen,
 or a current-rules full Standard season. All identified Standard
 D3/D4 continuation paths are now source-connected; actual native
 qualification and package review remain distinct release gates.
+
+### January 1 Standard D4 Grand III physical final (controlled native)
+
+The exact neutral nonplayer final router correction admits Grand III
+fixture 32 (previously refused), and the native Linux full physical
+test using controlled previous headers has now passed on e4a7c24.
+The actual five-inning match finished 7–3 (Away 4, Home 3), 136
+pitch releases; the native report passed. Independent fresh pregame
+adjudication validated initial workload, sponsor choice and tactical
+evidence, preserved the pregame roster, and accepted the exact result
+via the existing settlement reducer. It did not write an installed
+Career save, award a player title, pay a season, or prove rollover.
+
+The two previous native full runs had identical inning/half, PA,
+release count and uninterrupted state at all 41 observed frames
+0–9600. Their final sampled post-mount times were 866.709s and
+303.346s; both had passed the native physical report condition but
+the earlier test reused its played roster for the pregame result
+reducer and therefore refused. The corrected independent-job test
+passed physical report capture at 371.538s and fresh result reduction
+at 375.159s after mount. These are controlled source-process timings,
+not on-device or installed click-to-payout measurements. The actual
+parent Standard CPU worker has a 540s wall deadline; the unoptimized
+test exceeded it after mount alone. Current actual installed worker
+duration, paid D4 close, earned next-season/Dynasty, and cold reopen
+remain separate acceptance gates. Prior save history cannot be
+replaced with these controlled headers.
+
+All four native Mac checks for e4a7c24 passed: stock and separately
+enrolled opt-in package audits and actual extracted owner boot
+(53226672191, 53226672137), actual controlled day/night batted field
+(53226672158), and separate disposable prior-draft native exact cross-
+version reopen with four roster and zero Cash in 668ms (53226672179).
+No new game transfer. Neither native package boot nor that prior
+draft proves an installed earned Standard D4 final or player-Mac
+playtest.
