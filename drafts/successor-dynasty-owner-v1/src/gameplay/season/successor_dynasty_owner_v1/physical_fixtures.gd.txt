@@ -3,6 +3,68 @@ const Report = preload("physical_report.gd")
 ## Same physical report algorithms, explicit materialized owner scope.
 ## No cold reader calls resolve; only new current-round settlement does.
 static var resolve_calls: int = 0
+# Only the current, privately owned native batch may reuse its own
+# independently verified deterministic CPU receipt. No cold replay,
+# historical page, caller-supplied report or unrelated fixture gets a hit.
+static var live_round_receipt_hits: int = 0
+static var live_round_receipt_checks: int = 0
+static var _live_round_receipt_scope: Dictionary = {}
+static var _live_round_receipt_memo: Dictionary = {}
+static var _live_round_receipt_cookie: RefCounted
+static var _live_round_receipt_identity: Dictionary = {}
+
+static func begin_live_round_receipts(held:SeasonState,cookie:RefCounted=null)->RefCounted:
+	if not _live_round_receipt_scope.is_empty() or held==null or held.round_index<0 or held.round_index>9 or held.physical.pending.is_empty():return null
+	var identity:Dictionary={"round":held.round_index,"seed":held.season_seed,"ordinal":held._dynasty_start.get("season_ordinal",-1)}
+	if int(identity.ordinal)<1:return null
+	if cookie==null:
+		_live_round_receipt_cookie=RefCounted.new()
+		_live_round_receipt_memo={}
+		_live_round_receipt_identity=identity
+	elif cookie!=_live_round_receipt_cookie or identity!=_live_round_receipt_identity:return null
+	_live_round_receipt_scope=identity
+	return _live_round_receipt_cookie
+
+static func end_live_round_receipts(cookie:RefCounted,keep:bool=false)->void:
+	if cookie==null or cookie!=_live_round_receipt_cookie:return
+	_live_round_receipt_scope={}
+	if not keep: discard_live_round_receipts(cookie)
+
+static func discard_live_round_receipts(cookie:RefCounted)->void:
+	if cookie==null or cookie!=_live_round_receipt_cookie:return
+	_live_round_receipt_scope={}
+	_live_round_receipt_memo={}
+	_live_round_receipt_identity={}
+	_live_round_receipt_cookie=null
+
+# Receipt identity includes the independently reconstructed complete native
+# request and field geometry, plus the detached match flags not in that
+# request. Cache entries are immutable copies of actual successful checks.
+static func _live_receipt_key(season:SeasonState,fixture:Dictionary,state:MatchState,field:FieldDefinition,request:String)->String:
+	var scope:=_live_round_receipt_scope
+	if scope.is_empty() or state==null or field==null or request.is_empty() or season.season_seed!=scope.seed \
+			or season._dynasty_start.get("season_ordinal",-1)!=scope.ordinal or fixture.get("round")!=scope.round \
+			or int(fixture.get("id",-1)) not in [int(scope.round)*3+1,int(scope.round)*3+2]:return ""
+	return JSON.stringify({"request":request,"field":_resource(field,true),"optics":state.optics_mode,"jumpstart":state.jumpstart_mode,"cornerstone":state.cornerstone_anchored,"equipped":state.gear_usage.equipped,"away_supply":state.away_team.field_supply.receipt,"home_supply":state.home_team.field_supply.receipt},"",true,true).sha256_text()
+
+static func _checked_live_cpu(row:Dictionary,season:SeasonState,fixture:Dictionary,state:MatchState,field:FieldDefinition,request:String)->Dictionary:
+	var events:Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_events.gd")
+	var key:=_live_receipt_key(season,fixture,state,field,request)
+	if key.is_empty():return events.checked(row,state,fixture,seed_for(season,fixture),field,request)
+	var memo:Dictionary=_live_round_receipt_memo
+	var codec:Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/codec.gd")
+	if memo.has(key):
+		var entry:Dictionary=memo[key]
+		if not events.supported(state,fixture,field) or not events.envelope(row,state.pitch_catalog,state.league_rules) \
+				or not codec.same(row.report.binding,events._binding(state,fixture,seed_for(season,fixture),field,request)) \
+				or not codec.same(row.report,entry.report):return {}
+		live_round_receipt_hits+=1
+		return entry.body.duplicate(true)
+	var checked:Dictionary=events.checked(row,state,fixture,seed_for(season,fixture),field,request)
+	if not checked.is_empty() and memo.size()<2:
+		memo[key]={"report":row.report.duplicate(true),"body":checked.duplicate(true)}
+		live_round_receipt_checks+=1
+	return checked
 ## Versioned evidence archive. Historical score-only seasons never instantiate this.
 # gdlint: disable=max-returns
 
@@ -164,8 +226,7 @@ func _resolve(season: SeasonState, fixture: Dictionary, _allow_reuse: bool = tru
 	if row.report.get("kind")=="common-dynasty-npc-statistical-v2":
 		var field: FieldDefinition=SeasonState.field_for_fixture(fixture,season)
 		var state: MatchState=match_for(season,fixture)
-		var checked: Dictionary=load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_events.gd").checked(
-			row,state,fixture,seed_for(season,fixture),field,request_key(season,fixture))
+		var checked: Dictionary=_checked_live_cpu(row,season,fixture,state,field,request_key(season,fixture))
 		if checked.is_empty():
 			error="Saved CPU simulation does not match its scheduled clubs and carried builds."
 			return {}

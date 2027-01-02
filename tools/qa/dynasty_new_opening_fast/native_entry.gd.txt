@@ -116,8 +116,8 @@ func checkpoint(app:Variant,label:String,managed:Array=[],extra:Dictionary={},ex
 func _qa_launch()->void:
 	if not _qa_check(OS.get_name()=="Linux" and Admission.installed_career_owned() and OS.get_user_data_dir().begins_with("/tmp/wiffaltro-current-earned-qa.") and FileAccess.get_file_as_string("user://qa-common-dynasty-synthetic-only")=="generated disposable sponsorship title QA\n", "distinct NEW synthetic title draft, not a player slot"):return
 	var resume: String=OS.get_environment("WIFFALTRO_NEW_DYNASTY_STAGE")
-	if resume in ["carried-home-round","carried-home-round-cold","carried-home-reuse"]:
-		await _qa_carried_home_round(resume=="carried-home-round-cold",resume=="carried-home-reuse")
+	if resume in ["carried-home-round","carried-home-round-cold","carried-home-reuse","carried-home-memo"]:
+		await _qa_carried_home_round(resume=="carried-home-round-cold",resume in ["carried-home-reuse","carried-home-memo"],resume=="carried-home-memo")
 		return
 	if resume in ["carried-batch","carried-batch-cold"]:
 		await _qa_carried_batch(resume=="carried-batch-cold")
@@ -1163,7 +1163,7 @@ func _qa_carried_batch(cold:bool)->void:
 
 # Distinct actual carried Round 2: the first paid home fixture at the
 # purchased park. Verify the regular batch, live desk and cold paid save.
-func _qa_carried_home_round(cold:bool,resume_held:bool=false)->void:
+func _qa_carried_home_round(cold:bool,resume_held:bool=false,qualify_memo:bool=false)->void:
 	var stage:String="carried_home_paid" if cold else ("carried_home_held" if resume_held else "carried_batch_paid")
 	var path:String="user://qa-dynasty-new-opening-"+stage+".json";var pin:=FileAccess.get_sha256(path)
 	var w:Variant=JSON.parse_string(FileAccess.get_file_as_string(path));var before:=_qa_pair();var pages:=_qa_pages()
@@ -1230,12 +1230,18 @@ func _qa_carried_home_round(cold:bool,resume_held:bool=false)->void:
 	var toggle:Button=app.menu.find_child("LeagueEarlierToggle",true,false)
 	if not _qa_check(toggle!=null and toggle.is_visible_in_tree(),"actual earlier paid round available during home settlement"):return
 	var results:Array=[[3,managed[0],managed[1]]]
+	var memo_reports:Array[Dictionary]=[]
+	var memo_fixtures:Script=QAAdapter.DynastyFixtures
+	var held_native:SeasonState=second
+	var check_start:int=memo_fixtures.live_round_receipt_checks
+	var hit_start:int=memo_fixtures.live_round_receipt_hits
 	var ids:Array[int]=[];var started:=Time.get_ticks_msec()
 	var observer:Callable=func(node:Node)->void:
 		if node.get_script()==DynastyRunner:
 			node.finished.connect(func(report:Dictionary)->void:
 				if report.get("kind")==DynastyEvents.KIND:
-					ids.append(int(report.binding.fixture.id));results.append([int(report.binding.fixture.id),int(report.statistical.away_runs),int(report.statistical.home_runs)]))
+					ids.append(int(report.binding.fixture.id));results.append([int(report.binding.fixture.id),int(report.statistical.away_runs),int(report.statistical.home_runs)])
+					if qualify_memo:memo_reports.append(report.duplicate(true)))
 	app.child_entered_tree.connect(observer)
 	var finish:=_qa_button(app,"FINISH ROUND");var hits:int=QAStore.carried_common_regular_batch_hits
 	var reuse_hits:int=QAStore.carried_common_regular_paid_reuse_hits
@@ -1268,6 +1274,27 @@ func _qa_carried_home_round(cold:bool,resume_held:bool=false)->void:
 	if resume_held:
 		if not _qa_check(QAStore.carried_common_regular_paid_reuse_hits==reuse_hits+1 and paid==expected_paid.pair and ClubCareer.same(_qa_score_rows(second),expected_paid.current_scores) and ClubCareer.same(second.standings(),expected_paid.current_standings) and ClubCareer.same(_qa_terminal_rosters(second),expected_paid.rosters),"warm exactly verified append and byte-identical previous proven paid pair"):return
 		print("NEW_DYNASTY_CARRIED_HOME_REUSE_EXACT_PASS ",JSON.stringify({"ms":Time.get_ticks_msec()-started,"reuses":QAStore.carried_common_regular_paid_reuse_hits-reuse_hits,"pair":paid}))
+		if qualify_memo:
+			if not _qa_check(memo_fixtures.live_round_receipt_checks-check_start==2 and memo_fixtures.live_round_receipt_hits-hit_start>0 and memo_reports.size()==2 and memo_fixtures._live_round_receipt_scope.is_empty() and memo_fixtures._live_round_receipt_memo.is_empty(),"two independently verified receipts reused only in owned live batch"):return
+			print("NEW_DYNASTY_CARRIED_HOME_MEMO_PASS ",JSON.stringify({"ms":Time.get_ticks_msec()-started,"checks":memo_fixtures.live_round_receipt_checks-check_start,"hits":memo_fixtures.live_round_receipt_hits-hit_start}))
+			# Separate untimed negative probe using the actual saved held
+			# boundary and real CPU receipt, never issuing another payment.
+			var projection:Dictionary=QAAdapter.DynastyPending.project(held_native)
+			var match_season:SeasonState=projection.get("candidate");var f:Dictionary=projection.get("fixture",{})
+			if not _qa_check(match_season!=null and f.get("id")==4,"exact native first CPU fixture from actual held game"):return
+			var match_state:MatchState=memo_fixtures.match_for(match_season,f)
+			var field:FieldDefinition=SeasonState.field_for_fixture(f,match_season)
+			var request:String=memo_fixtures.request_key(match_season,f)
+			var original:Dictionary={"fixture":int(f.id),"request":request,"report":memo_reports[0]}
+			var cookie:RefCounted=memo_fixtures.begin_live_round_receipts(held_native)
+			if not _qa_check(cookie!=null,"fresh exact native receipt test scope"):return
+			var checked:Dictionary=memo_fixtures._checked_live_cpu(original,match_season,f,match_state,field,request)
+			var changed:Dictionary=original.duplicate(true);changed.report.statistical.away_runs+=1
+			var wrong:Dictionary=original.duplicate(true);wrong.request="0".repeat(64);wrong.report.binding.request=wrong.request
+			var negative:bool=not checked.is_empty() and not memo_fixtures._checked_live_cpu(original,match_season,f,match_state,field,request).is_empty() and memo_fixtures._checked_live_cpu(changed,match_season,f,match_state,field,request).is_empty() and memo_fixtures._checked_live_cpu(wrong,match_season,f,match_state,field,request).is_empty()
+			memo_fixtures.end_live_round_receipts(cookie)
+			if not _qa_check(negative and memo_fixtures.begin_live_round_receipts(held_native,cookie)==null and memo_fixtures._live_round_receipt_memo.is_empty() and _qa_pair()==paid and _qa_pages()==pages,"changed receipt, wrong request and expired cookie rejected with save unchanged"):return
+			print("NEW_DYNASTY_CARRIED_HOME_MEMO_NEGATIVE_PASS")
 	elif not await _qa_carried_board_checkpoint(app,"carried_home_paid",w,managed,[]):return
 	get_tree().quit()
 

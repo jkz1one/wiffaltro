@@ -29457,6 +29457,7 @@ static func common_dynasty_batch_preview(app:Variant,expected:PackedByteArray)->
 static func cancel_installed_dugout_d1_cpu(app: Variant) -> bool:
 	var runner: Node=app.ai_runner if is_instance_valid(app) else null
 	if not _installed_dugout_d1_cpu_matches(app,runner): return false
+	Adapter.DynastyFixtures.discard_live_round_receipts(_installed_dugout_d1_cpu.get("common_opening_batch",{}).get("receipt_cookie"))
 	_installed_dugout_d1_cpu={}
 	runner.cancel()
 	app._installed_dugout_d1_cpu_done(runner,{},"CPU game canceled. Your saved round is unchanged.")
@@ -29464,6 +29465,7 @@ static func cancel_installed_dugout_d1_cpu(app: Variant) -> bool:
 
 static func _fail_installed_dugout_d1_cpu(reason: String,app: Variant,runner: Node) -> void:
 	if not _installed_dugout_d1_cpu_matches(app,runner): return
+	Adapter.DynastyFixtures.discard_live_round_receipts(_installed_dugout_d1_cpu.get("common_opening_batch",{}).get("receipt_cookie"))
 	_installed_dugout_d1_cpu={}
 	app._installed_dugout_d1_cpu_done(runner,{},reason)
 
@@ -29472,7 +29474,16 @@ static func _finish_installed_dugout_d1_cpu(report: Dictionary,app: Variant,runn
 	var lease: Dictionary=_installed_dugout_d1_cpu
 	_installed_dugout_d1_cpu={}
 	if lease.has("common_opening_batch"):
+		# Scope the memo only to this native callback. The private batch
+		# owns at most two independently checked same-date receipts; the
+		# next callback may use them, but ordinary/cold reads never can.
+		var batch:Dictionary=lease.common_opening_batch
+		var cookie:RefCounted=Adapter.DynastyFixtures.begin_live_round_receipts(batch.initial,batch.get("receipt_cookie"))
+		if cookie!=null:batch.receipt_cookie=cookie
 		_finish_common_dynasty_opening_batch(lease,report,app,runner)
+		if cookie!=null:
+			var keep:bool=_installed_dugout_d1_cpu.get("common_opening_batch",{}).get("receipt_cookie")==cookie
+			Adapter.DynastyFixtures.end_live_round_receipts(cookie,keep)
 		return
 	var view:=_stage_installed_dugout_d1_cpu(lease,report)
 	app._installed_dugout_d1_cpu_done(runner,view,"The CPU result could not be saved. Your previous checkpoint is unchanged." if view.is_empty() else "")
