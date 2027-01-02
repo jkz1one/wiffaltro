@@ -114,6 +114,7 @@ static var first_common_regular_append_hits: int=0
 static var first_common_typed_proof_hits: int=0
 static var first_common_opening_report_hits: int=0
 static var first_common_opening_payment_hits: int=0
+static var first_common_opening_batch_hits: int=0
 # Process-private admission. Never serialized; no caller validation flag/payload.
 static var _owner_session: SeasonState
 static var _candidate_session: SeasonState
@@ -29244,6 +29245,14 @@ static func start_installed_dugout_d1_cpu(app: Variant) -> bool:
 	_installed_dugout_d1_cpu={"app":weakref(app),"runner":weakref(runner),"bytes":expected.duplicate(),"fixture":int(fixture.id),
 		"count":round_plan.count,"dynasty":dynasty,"named_game":round_plan.get("named_game",false),"paired_game":paired,
 		"pair_request":pair_job.get("binding",{}).get("request",""),"cpu_playoff":bracket,"club_other":club_other,"club_final":club_final}
+	# One-click Common opening may keep its deterministic CPU results in a
+	# private in-memory round until the final exact atomic payment. Manual
+	# single-game actions, unsupported fixtures and other save lanes retain
+	# the existing per-game writer. The managed result is already durable.
+	if statistical and dynasty and common_first and round_plan.round==0 and round_plan.count==0 \
+			and app.round_batch_active() and round_plan.source.get("dynasty_pending",false) \
+			and round_plan.projection.fixture.id==1:
+		_installed_dugout_d1_cpu.common_opening_batch={"source":round_plan.source,"initial":round_plan.session,"held":round_plan.session}
 	if paired and not accelerated:
 		var retained:=_retain_doubleheader_d1_cpu_input(round_plan,expected)
 		if not retained.is_empty(): _installed_dugout_d1_cpu.paired_input=retained
@@ -29322,8 +29331,79 @@ static func _finish_installed_dugout_d1_cpu(report: Dictionary,app: Variant,runn
 	if not _installed_dugout_d1_cpu_matches(app,runner): return
 	var lease: Dictionary=_installed_dugout_d1_cpu
 	_installed_dugout_d1_cpu={}
+	if lease.has("common_opening_batch"):
+		_finish_common_dynasty_opening_batch(lease,report,app,runner)
+		return
 	var view:=_stage_installed_dugout_d1_cpu(lease,report)
 	app._installed_dugout_d1_cpu_done(runner,view,"The CPU result could not be saved. Your previous checkpoint is unchanged." if view.is_empty() else "")
+
+# This lease is private to the two normal typed native runner completions.
+# The saved managed game remains unchanged until both deterministic reports
+# independently project and a single exact native write commits the round.
+# Cancel discards only unsaved CPU reports. Stop after current game still
+# writes a valid held boundary for subsequent manual Continue.
+static func _finish_common_dynasty_opening_batch(lease: Dictionary,report: Dictionary,app: Variant,runner: Node) -> void:
+	var batch: Dictionary=lease.common_opening_batch
+	var source: Dictionary=batch.source
+	var initial: SeasonState=batch.initial
+	var held: SeasonState=batch.held
+	var problem: String="The CPU round could not be saved. Your managed game is unchanged."
+	if held==null or initial==null or lease.bytes!=app.saved_bytes or not _matches(lease.bytes) \
+			or _installed_dugout_d1_bound.get("dynasty")!=initial or held.physical.pending.reports.size()!=lease.count:
+		app._installed_dugout_d1_cpu_done(runner,{},problem);return
+	var admitted: Dictionary=Adapter.DynastyPending.stage_report(held,report)
+	var draft: SeasonState=admitted.get("candidate")
+	if draft==null or admitted.has("error") or draft.physical.pending.reports.size()!=lease.count+1 \
+			or int(draft.physical.pending.reports.back().fixture)!=lease.fixture:
+		app._installed_dugout_d1_cpu_done(runner,{},problem);return
+	var image:=Adapter.capture("dynasty",draft)
+	if image.is_empty():
+		app._installed_dugout_d1_cpu_done(runner,{},problem);return
+	var canonical:=_common_dynasty_opening_local(source,lease.bytes,initial,image)
+	if canonical==null:
+		app._installed_dugout_d1_cpu_done(runner,{},problem);return
+	var plan:=_earned_dynasty_opening_plan(canonical)
+	if plan.is_empty():
+		app._installed_dugout_d1_cpu_done(runner,{},problem);return
+	if plan.has("fixture") and app.round_batch_active() and lease.count==0:
+		var fixture: Dictionary=plan.fixture
+		var projected: SeasonState=plan.candidate
+		var state: MatchState=Adapter.DynastyFixtures.match_for(projected,fixture)
+		var field: FieldDefinition=SeasonState.field_for_fixture(fixture,projected)
+		var request: String=Adapter.DynastyFixtures.request_key(projected,fixture)
+		var events: Script=load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_events.gd")
+		if fixture.get("id")==2 and fixture.get("away")!=0 and fixture.get("home")!=0 \
+				and events.supported(state,fixture,field) and BaseArchive._digest(request):
+			var next_runner: Node=load("res://src/gameplay/season/successor_dynasty_owner_v1/dynasty_cpu_event_runner.gd").new()
+			batch.held=canonical
+			lease.runner=weakref(next_runner)
+			lease.fixture=2;lease.count=1
+			app.ai_runner=next_runner
+			_installed_dugout_d1_cpu=lease
+			app.add_child(next_runner)
+			next_runner.finished.connect(_finish_installed_dugout_d1_cpu.bind(app,next_runner),CONNECT_ONE_SHOT)
+			next_runner.failed.connect(_fail_installed_dugout_d1_cpu.bind(app,next_runner),CONNECT_ONE_SHOT)
+			if next_runner.start(state,fixture,Adapter.DynastyFixtures.seed_for(projected,fixture),field,request):
+				runner.queue_free();return
+			_installed_dugout_d1_cpu={}
+			next_runner.queue_free();app.ai_runner=runner
+	# Stop after current game (or unavailable second runner): keep the
+	# verified one- or two-report held boundary with the existing writer.
+	if plan.has("fixture") or not app.round_batch_active():
+		var staged:=_write_installed_earned_dynasty_draft(source,lease.bytes,canonical)
+		app._installed_dugout_d1_cpu_done(runner,staged,problem if staged.is_empty() else "");return
+	var warm: SeasonState=admitted.get("settled")
+	if not _earned_dynasty_payment_parity(plan,warm):
+		app._installed_dugout_d1_cpu_done(runner,{},problem);return
+	var paid: SeasonState=plan.candidate
+	var settled_image:=Adapter.capture("dynasty",paid)
+	var witness: Dictionary=image.physical.pending
+	if settled_image.is_empty() or not Codec.same(settled_image,Adapter.capture("dynasty",warm)) \
+			or not _earned_dynasty_opening_settled(paid,witness):
+		app._installed_dugout_d1_cpu_done(runner,{},problem);return
+	var view:=_write_installed_earned_dynasty_draft(source,lease.bytes,paid,witness)
+	if not view.is_empty(): first_common_opening_batch_hits+=1
+	app._installed_dugout_d1_cpu_done(runner,view,problem if view.is_empty() else "")
 
 static func _bound_installed_doubleheader_d2_held(expected: PackedByteArray) -> Dictionary:
 	var bound:=_installed_doubleheader_d2_bound
