@@ -119,6 +119,7 @@ static var first_common_regular_batch_hits: int=0
 static var second_common_opening_batch_hits: int=0
 static var carried_common_regular_batch_hits: int=0
 static var carried_common_regular_paid_reuse_hits: int=0
+static var carried_common_regular_hold_reuse_hits: int=0
 static var carried_common_compact_batch_hits: int=0
 static var first_common_regular_hold_hits: int=0
 static var first_common_regular_view_hits: int=0
@@ -9922,7 +9923,7 @@ static func _write_installed_earned_dynasty_second_round(source: Dictionary,expe
 # Preserve the original birth, opener and first Shop while advancing only
 # the active carried regular history. Every record replays through v18.
 static func _write_installed_earned_dynasty_second_regular(source: Dictionary,expected: PackedByteArray,
-		image: Dictionary,regular: Array,shop_op: Dictionary={},verified_paid: SeasonState=null,batch_witness: Dictionary={}) -> Dictionary:
+		image: Dictionary,regular: Array,shop_op: Dictionary={},verified_paid: SeasonState=null,batch_witness: Dictionary={},held_candidate: SeasonState=null) -> Dictionary:
 	var next: Dictionary=source.dynasty_next
 	if next.is_empty() or next.get("opening",{}).is_empty(): return {}
 	var value: Dictionary=Owner._bytes_value(expected)
@@ -9931,7 +9932,7 @@ static func _write_installed_earned_dynasty_second_regular(source: Dictionary,ex
 	value.current.dynasty_next.season=image
 	value.current.dynasty_next.shop=next.get("shop",[])
 	value.current.dynasty_next.regular=regular
-	return _commit_installed_earned_dynasty_second(source,expected,value,shop_op,verified_paid,batch_witness)
+	return _commit_installed_earned_dynasty_second(source,expected,value,shop_op,verified_paid,batch_witness,held_candidate)
 
 
 # The v19 bracket may extend, but never replace the v18 regular witness.
@@ -9983,7 +9984,8 @@ static func _verify_carried_shop_append(before: Dictionary,after: Dictionary,
 
 
 static func _commit_installed_earned_dynasty_second(source: Dictionary,expected: PackedByteArray,
-		value: Dictionary,shop_op: Dictionary={},verified_paid: SeasonState=null,batch_witness: Dictionary={}) -> Dictionary:
+		value: Dictionary,shop_op: Dictionary={},verified_paid: SeasonState=null,batch_witness: Dictionary={},held_candidate: SeasonState=null) -> Dictionary:
+	var perf_start:int=Time.get_ticks_msec()
 	var encoded:=_native_materialize(value)
 	if encoded.is_empty(): return {}
 	var body: PackedByteArray=encoded.bytes
@@ -9997,31 +9999,42 @@ static func _commit_installed_earned_dynasty_second(source: Dictionary,expected:
 	if value.version==20 and (source.dynasty_next.has("close") \
 			or not Codec.same(checked.dynasty_next.season,source.dynasty_next.season) \
 			or not Codec.same(checked.dynasty_next.get("playoffs"),source.dynasty_next.get("playoffs"))): return {}
+	var phase_material:int=Time.get_ticks_msec()-perf_start
 	var first: SeasonState=_installed_dugout_d1_bound.dynasty
 	var second: SeasonState
 	var exact_batch: bool=false
+	var exact_hold: bool=false
 	if shop_op.is_empty():
 		if value.version==18 and not batch_witness.is_empty():
 			second=_verified_common_carried_regular_batch_append(source,checked.dynasty_next,verified_paid,batch_witness)
 			exact_batch=second!=null
+		elif value.version==18 and held_candidate!=null:
+			second=_verified_common_carried_regular_hold(source,checked.dynasty_next,held_candidate)
+			exact_hold=second!=null
 		if second==null: second=_earned_dynasty_verified_second(checked,first)
 	else: second=_verify_carried_shop_append(source.dynasty_next,checked.dynasty_next,
 		_installed_dugout_d1_bound.dynasty_next,shop_op)
 	if second==null: return {}
+	var phase_proof:int=Time.get_ticks_msec()-perf_start-phase_material
 	var again:=_bound_installed_dugout_d1(expected)
 	if again.is_empty() or again.pages!=source.pages: return {}
+	var phase_source:int=Time.get_ticks_msec()-perf_start-phase_material-phase_proof
 	var ordinary: SeasonState=_installed_dugout_d1_bound.draft
 	saving=true
 	var saved: bool=_write_exact_bytes(body,expected)
 	saving=false
 	if not saved: return {}
+	var phase_write:int=Time.get_ticks_msec()-perf_start-phase_material-phase_proof-phase_source
 	if exact_batch: carried_common_regular_paid_reuse_hits+=1
+	if exact_hold: carried_common_regular_hold_reuse_hits+=1
 	_invalidate()
 	_installed_dugout_d1_bound={"bytes":body,"page":source.pin,"draft":ordinary,"dynasty":first,"dynasty_next":second}
 	var view:=installed_dugout_d1_view(body)
 	if not view.is_empty() and _dynasty_common_origin_head(source.head):
 		if shop_op.is_empty(): view["common_dynasty_refresh_after_menu"]=true
 		else: _refresh_common_dynasty_checkpoint_after_commit(body)
+	if OS.get_environment("WIFFALTRO_CURRENT_EARNED_QA")=="1" and (exact_hold or exact_batch):
+		print("CARRIED_NATIVE_WRITE_TIMING ",JSON.stringify({"held":exact_hold,"paid":exact_batch,"materialize_ms":phase_material,"proof_ms":phase_proof,"recheck_ms":phase_source,"write_ms":phase_write,"view_ms":Time.get_ticks_msec()-perf_start-phase_material-phase_proof-phase_source-phase_write}))
 	return view
 
 
@@ -26212,7 +26225,7 @@ static func _verified_carried_regular_append(source: Dictionary,after: Dictionar
 
 static func _write_installed_earned_dynasty_third_regular(source: Dictionary,expected: PackedByteArray,
 		image: Dictionary, regular: Array, playoffs: Variant=null,
-		verified_paid: SeasonState=null, refresh_inline: bool=true,batch_witness: Dictionary={}) -> Dictionary:
+		verified_paid: SeasonState=null, refresh_inline: bool=true,batch_witness: Dictionary={},held_candidate:SeasonState=null) -> Dictionary:
 	if saving or source.dynasty_third.get("opening",{}).is_empty(): return {}
 	var value:=_earned_dynasty_compact_head(Owner._bytes_value(expected))
 	if value.is_empty(): return {}
@@ -26230,9 +26243,13 @@ static func _write_installed_earned_dynasty_third_regular(source: Dictionary,exp
 	var wire:=_earned_dynasty_compact_wire(staged.value)
 	var current: SeasonState
 	var exact_batch: bool=false
+	var exact_hold: bool=false
 	if not batch_witness.is_empty():
 		current=_verified_common_carried_regular_batch_append(source,wire,verified_paid,batch_witness)
 		exact_batch=current!=null
+	elif held_candidate!=null and playoffs==null:
+		current=_verified_common_carried_regular_hold(source,wire,held_candidate)
+		exact_hold=current!=null
 	else: current=_verified_carried_regular_append(source,wire,verified_paid)
 	if current==null:
 		var plan:=_earned_dynasty_native_active_plan(source,prior.dynasty,prior.dynasty_next)
@@ -26245,6 +26262,7 @@ static func _write_installed_earned_dynasty_third_regular(source: Dictionary,exp
 	saving=false
 	if not saved: return {}
 	if exact_batch: carried_common_regular_paid_reuse_hits+=1
+	if exact_hold: carried_common_regular_hold_reuse_hits+=1
 	var view:=_bind_installed_earned_dynasty_third(staged.bytes,prior,current)
 	# Optional only: the durable save is already committed. The publisher
 	# independently verifies the exact new bound source and all typed state.
@@ -28658,10 +28676,10 @@ static func _save_installed_earned_dynasty(app: Variant,source: Dictionary,expec
 	if not source.dynasty_third.is_empty():
 		if not later: return _write_installed_earned_dynasty_third_opening(source,expected,checked)
 		var bracket: Variant=source.dynasty_third.get("playoffs",[]) if postseason else null
-		return _write_installed_earned_dynasty_third_regular(source,expected,checked,source.dynasty_third.get("regular",[]),bracket,null,false)
+		return _write_installed_earned_dynasty_third_regular(source,expected,checked,source.dynasty_third.get("regular",[]),bracket,null,false,{},candidate if not postseason else null)
 	if carried:
 		if postseason: return _write_installed_earned_dynasty_second_playoffs(source,expected,checked,source.dynasty_next.get("playoffs",[]))
-		return _write_installed_earned_dynasty_second_regular(source,expected,checked,source.dynasty_next.get("regular",[])) if later \
+		return _write_installed_earned_dynasty_second_regular(source,expected,checked,source.dynasty_next.get("regular",[]),{},null,{},candidate) if later \
 			else _write_installed_earned_dynasty_second_round(source,expected,checked,{})
 	if later:
 		var version: int=13 if postseason else (12 if source.dynasty_repeatable else 11)
@@ -30836,6 +30854,40 @@ static func _common_dynasty_carried_round_local(source:Dictionary,expected:Packe
 	if canonical==null:return null
 	canonical.physical.pending=image.physical.pending.duplicate(true)
 	return canonical if Codec.same(Adapter.capture("dynasty",canonical),image) else null
+
+# Same independently reconstructed held boundary as the first Common
+# regular writer, for an authenticated carried state. The only change is
+# the actual managed receipt; earlier seasons and paid rows stay exact.
+static func _verified_common_carried_regular_hold(source:Dictionary,after:Dictionary,candidate:SeasonState)->SeasonState:
+	if candidate==null or not _dynasty_common_origin_head(source.get("head")) or source.get("dynasty_close",{}).is_empty():return null
+	var prior:=_installed_active_dynasty(source)
+	var expected:PackedByteArray=source.get("bytes",PackedByteArray())
+	if prior==null or expected.is_empty() or _installed_dugout_d1_bound.get("bytes")!=expected or _installed_dugout_d1_bound.get("page")!=source.get("pin") \
+			or not _earned_dynasty_regular_ready(prior) or not prior.physical.pending.is_empty() or not _matches(expected):return null
+	var round:int=prior.round_index
+	if round<1 or round>8 or candidate.round_index!=round:return null
+	var before:Dictionary=source.dynasty_third if not source.dynasty_third.is_empty() else source.dynasty_next
+	if before.is_empty() or before.has("close") or before.has("playoffs") or not _earned_dynasty_opening_pending(before.get("opening",{})) \
+			or before.opening.reports.size()!=2 or not before.get("regular",[]) is Array or before.get("regular",[]).size()!=round-1 \
+			or not Codec.same(after.get("regular"),before.get("regular",[])):return null
+	var original:=before.duplicate()
+	# v16 first carried regular date has no empty regular/Shop arrays.
+	# The native v18 writer normalizes precisely these absent journal fields.
+	if not original.has("regular"):original.regular=[]
+	if not original.has("shop") and after.has("shop") and source.dynasty_third.is_empty():original.shop=[]
+	var unchanged:=after.duplicate();unchanged.season=before.season
+	if not Codec.same(unchanged,original):return null
+	var image:Dictionary=after.season
+	var pending:Dictionary=image.physical.pending
+	if not _earned_dynasty_regular_pending(pending,round) or not pending.reports.is_empty():return null
+	var prior_image:=image.duplicate(true);prior_image.physical.pending={}
+	if not Codec.same(prior_image,before.season):return null
+	var canonical:SeasonState=prior.fork_live()
+	if canonical==null:return null
+	canonical.physical.pending=pending.duplicate(true)
+	if not Codec.same(Adapter.capture("dynasty",canonical),image):return null
+	var plan:=_earned_dynasty_regular_plan(canonical)
+	return canonical if not plan.is_empty() and plan.get("fixture",{}).get("id")==round*3+1 else null
 
 # The batch reducer independently projected the exact held receipt and
 # compared every score, player result, all six wallets and the full image.
