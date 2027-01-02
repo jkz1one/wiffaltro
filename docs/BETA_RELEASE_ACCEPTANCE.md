@@ -33,24 +33,26 @@ qualified for release.
 
 ## Current beta checkpoint — January 2
 
-Recovery `18ed273` includes the actual next-game gear qualification;
-production source is `2e95e25`. Main and the last delivered app are
-unchanged. This is not a claim that every tier has been played or that the
-full public beta is release-qualified.
+Recovery `87429fd8` includes the actual installed Dynasty computer-score
+preview. Prior `531db05` records the genuine missed-playoff season and
+second-season birth; production `2a7aabc` batches the terminal date.
+Main and the last delivered app are unchanged. This is not a claim that
+every tier has been played or that the full public beta is release-qualified.
 
 | Player-facing gate | Current evidence | Still open |
 |---|---|---|
-| Ordinary Mac play / round settlement | Native Dugout Base real managed 6–7, two typed CPU games, once-only 12 Cash and all six standings; Save 1.095s, click-to-paid 21.910s, fresh Continue 3.108s. Run 53263701000 at `d6a9df4`. | Latest production `2e95e25` stock package and extracted owner launch passed (53267234533); fresh actual Mac round run 53267234495 was in progress at this checkpoint. |
-| League scoreboard and menus | Current native Mac UI run 53244087512 at `d919d008` passed all 28 expected frames, named paid/unpaid scores, last-paid standings, compact/normal size, scroll/history; original scorebug retained, Shop glyphs/lightbox/hover and focus verified. Real installed compact Dynasty board also passed Linux on opening and through Round 5. | Player review of visual design and physical Mac controls; no claim of premium art polish or native Mac Dynasty progression. |
-| Dynasty current Common-origin actual play | Genuine earned Sponsorship title birth, five managed fixtures and ten actual typed CPU games. Fifteen scores, 62 Cash, 1,677 Club Credits, ten unchanged predecessor pages, exact independent backup and cold reopen at `18ed273`. Actual Slick Ball (10 Cash) purchased once, cancel/duplicate inert; all four on-field players use authored +3% velocity/-8% movement. | Later representative close/rollover/Workshop integration, especially equipment-title origin and higher installed park upgrades, using already compatible earned paths where available. |
-| Dynasty ordinary wait | Same exact Shop open 88.980→51.606s and purchase 84.015→44.478s with identical slots and strict fallback preserved (`2e95e25`). Actual fifth managed save 40.027s, CPU pair and payout 63.184s, ordinary repeat Continue 21.058s. | Still slow. First new-package strict admission 385.348s is separate from ordinary Continue. Reduce blocking waits without removing checks; do not hold all remaining gameplay tests for incremental tuning. |
+| Ordinary Mac play / round settlement | Current parent `2a7aabc` native filesystem preflight (53277883946) and actual Dugout paid-round/cold-reopen (53277883951) both passed. Earlier `2e95e25` measured actual managed save 1.013s, both CPU games and payout 22.647s, fresh Continue 2.803s. | Current `87429fd8` Mac native preflight (53279944754) and actual paid-round (53279944779) underway at this checkpoint. |
+| League scoreboard and menus | Current native Mac UI run 53244087512 at `d919d008` passed all 28 expected frames, named paid/unpaid scores, last-paid standings, compact/normal size, scroll/history; original scorebug retained, Shop glyphs/lightbox/hover and focus verified. Installed Linux `87429fd8` showed actual preview steps 1–4 while earlier scores stayed expanded and paid standings/Cash stayed unchanged. | Player review of visual design and physical Mac controls; true background execution during player actions remains open. No claim of premium art polish or native Mac Dynasty progression. |
+| Dynasty current Common-origin actual play | Genuine earned Sponsorship title birth, ten managed fixtures, 33 scores including the computer-only postseason, 4–6 regular record and missed playoffs. Actual Slick Ball purchase once; all four on-field players use authored +3% velocity/-8% movement. Actual Season Close +41 Credits once (1,718) and Season 2 birth carried all six rosters and 33 prior results with zero new Cash. Fresh Continue 24.741s and exact ten prior pages verified (`531db05`). | Positive qualified/title path from compatible current source, equipment-title origin and higher installed park upgrades; first Workshop view available, but no new purchase in this specific missed-playoff career. |
+| Dynasty ordinary wait | Exact late Shop open 88.980→51.606s and buy 84.015→44.478s (`2e95e25`). Actual terminal five CPU games plus payout 1,184.720→163.057s (−86%, `2a7aabc`); visible preview version settled same five reports in 167.427s, exact paid pair and all previous pages unchanged, cold Continue 27.571s (`87429fd8`). | Still slow; central ordinary player loop and late managed save can stall. First new-package strict admission roughly eight minutes is separate from ordinary Continue. Next game still waits for settlement; don't confuse live score previews with concurrent gameplay. |
 | Remaining league transitions | All nine league routes and five tiers remain in scope; controlled 160-case terminal matrix and earlier genuine native title/loss/retry proof retained separately. | Distinct positive current upper-tier title/close/retry paths listed below; use verified compatible archived boundaries, not rerolls or full duplicate seasons for one gate. |
-| Mac owner build and Studio | Existing privately delivered development builds remain usable review candidates; latest stock package signed ad-hoc, unnotarized, extracted LaunchServices owner boot and Doubleheader feature verified (53267234533). | Separate private transfer authorization for the newer package; physical Mac owner play, relevant higher-tier/Workshop and authoring acceptance, final distributable qualification. |
+| Mac owner build and Studio | Existing privately delivered development builds remain review candidates; `2e95e25` stock package signed ad-hoc, unnotarized, extracted LaunchServices owner boot and Doubleheader feature verified (53267234533). | Separate private transfer authorization for newer package; physical Mac owner play, relevant higher-tier/Workshop and authoring acceptance, final distributable qualification. |
 
-The paid Round 5 test was performed on an exact backed generated career,
-not the owner's original save. The held and paid checkpoints were privately
-verified before proceeding; no app artifact was published or transferred.
-The current Mac package preflight does not establish Mac Dynasty timing.
+Actual play and terminal preview tests used isolated, generated careers.
+The held, paid, closed and new-season checkpoints were privately verified;
+the preview reproduced the already-backed exact pair and ten archive pages.
+No app artifact was published or transferred. Mac Dugout checks do not
+establish native Mac Dynasty timing.
 
 ## Player loops and league progression
 
