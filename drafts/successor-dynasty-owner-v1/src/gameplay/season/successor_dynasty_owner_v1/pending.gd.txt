@@ -20,19 +20,36 @@ static func project(owner: SeasonState) -> Dictionary:
 	# appended reports are resolved. Earlier physical games are not rerun.
 	return _project_candidate(candidate,pending)
 static func stage_report(owner: SeasonState, raw: Dictionary) -> Dictionary:
-	var statistical: bool=raw.get("kind")=="common-dynasty-npc-statistical-v2"
-	if not statistical and not preload("physical_report.gd").valid(raw,Codec.Catalog.game_signature()):
+	if raw.get("kind")=="common-dynasty-npc-statistical-v2":
+		return _stage_bound_statistical(owner,raw)
+	if not preload("physical_report.gd").valid(raw,Codec.Catalog.game_signature()):
 		return {"error":"The physical report is invalid."}
 	var result: Dictionary = project(owner)
 	if result.has("error") or not result.get("fixture") is Dictionary: return {"error":"No matching physical job remains in this round."}
 	var request: String = Fixtures.request_key(result.candidate,result.fixture)
 	if request.is_empty(): return {"error":"The physical job binding is missing."}
-	if statistical and not Fixtures.envelope({"fixture":int(result.fixture.id),"request":request,"report":raw},Codec.Catalog.game_signature()):
-		return {"error":"The CPU simulation receipt is invalid."}
+	return _append_and_project(owner,raw,int(result.fixture.id),request)
 
+# Statistical receipts already carry a typed fixture and request digest.
+# Treat both as untrusted input. The same native current-round projection
+# independently reconstructs the actual next fixture, teams, seed and
+# digest, reruns the deterministic simulation and consumes every receipt.
+# A skipped/duplicate/wrong receipt therefore cannot produce a candidate.
+# Avoid replaying the entire current prefix merely to locate this digest.
+static func _stage_bound_statistical(owner: SeasonState,raw: Dictionary) -> Dictionary:
+	if not shape(owner): return {"error":"The saved current round is inconsistent."}
+	var bind: Variant=raw.get("binding")
+	if not bind is Dictionary or not bind.get("fixture") is Dictionary or not Codec.whole(bind.fixture.get("id"),0,32) or not bind.get("request") is String:
+		return {"error":"The CPU simulation receipt is invalid."}
+	var row: Dictionary={"fixture":int(bind.fixture.id),"request":bind.request,"report":raw}
+	if not Fixtures.envelope(row,Codec.Catalog.game_signature()):
+		return {"error":"The CPU simulation receipt is invalid."}
+	return _append_and_project(owner,raw,row.fixture,row.request)
+
+static func _append_and_project(owner: SeasonState,raw: Dictionary,fixture_id: int,request: String) -> Dictionary:
 	var candidate: SeasonState = owner.fork_live()
 	if candidate == null: return {"error":"The physical checkpoint could not be detached."}
-	candidate.physical.pending.reports.append({"fixture":int(result.fixture.id),"request":request,"report":raw.duplicate(true)})
+	candidate.physical.pending.reports.append({"fixture":fixture_id,"request":request,"report":raw.duplicate(true)})
 	# Actual report acceptance is checked now against the current real fixture,
 	# not deferred to cold load and not accepted as a caller validation token.
 	var validated: Dictionary = project(candidate)
