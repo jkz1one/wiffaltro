@@ -1704,3 +1704,17 @@ timings, not click-to-paid. The full actual installed settlement, all
 relevant venue/league modifiers, calibration and cold reopen remain open;
 never present these generated events as physical evidence. No longer
 timeout change was shipped.
+
+### January 1, CPU-only event receipt foundation (detached)
+A current-catalog Standard D4 actual native fixture-32 job prepared from
+controlled prior headers now completes a statistical match without a
+stadium mount. Versioned event receipt is distinct from physical evidence.
+Godot 4.6.3 Linux: 2–0, 129 pitches, 76 sponsor/tactical choices,
+1.715s generation and 1.149s separate deterministic JSON receipt
+adjudication; eight alterations rejected. Existing native opponent reward
+policy applied +18/+12 once in detached controlled state; duplicate inert,
+player build unchanged. No installed save, title or payout to club zero.
+Fast receipt emission is not yet wired to the installed runner. Mixed
+historical/physical and statistical archive readback, actual managed
+round closure, all-league workload/economy coverage and Mac end-to-end
+must be qualified. Physical player gameplay remains unchanged.

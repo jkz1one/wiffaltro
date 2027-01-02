@@ -1,0 +1,344 @@
+extends RefCounted
+## Versioned statistical CPU-only model. Never a physical report or managed match.
+const KIND: String="wiffaltro-npc-events-v2"
+const REQUEST=preload("res://src/gameplay/season/successor_league_general_v2/physical_request.gd")
+const MAX_PITCHES: int=1500
+
+# The ordinary physical copier rejects a Forward catalog or a public venue.
+# A CPU model may copy an already-authoritative public fixture without mounting
+# it. Keep all freshness, roster/ledger and successor catalog checks.
+static func _capture_public(source: MatchState,fixture: Dictionary,field: FieldDefinition,seed_value: int) -> MatchState:
+	if (
+		source == null
+		or source.stadium.is_empty()
+		or not source.league_rules.is_empty()
+		or load("res://src/gameplay/season/successor_live_play_v1/standard_d1_npc.gd")._venue_family(source.stadium).is_empty()
+		or field.id!=&"field.npc_venue"
+		or not load("res://src/gameplay/season/successor_league_general_v2/pitch_evidence.gd").context_valid(source.pitch_catalog)
+		or source.away_team == null
+		or source.home_team == null
+		or source.phase != MatchState.Phase.PRE_PITCH
+	):
+		return null
+	var binding: Dictionary=source.stadium.binding
+	if binding.get("fixture")!=fixture.id or binding.get("away")!=fixture.away \
+			or binding.get("batting_home")!=fixture.home or binding.get("match_seed")!=seed_value \
+			or binding.get("field")!=String(field.id) or binding.get("neutral")!=fixture.get("neutral",false):
+		return null
+	# The explicit-League report contract requires Base chronology (Report7).
+	# Two manual teams cannot produce it; reject before starting an NPC runner.
+	# Mixed human/NPC remains supported by the original per-team validators.
+	if not source.league_rules.is_empty() and not (source.away_team.ai_base or source.home_team.ai_base):
+		return null
+	if (
+		not is_finite(source.ai_tactical_quality)
+		or source.ai_tactical_quality < 0.0
+		or source.ai_tactical_quality > 1.0
+	):
+		return null
+	if (
+		source.inning != 1
+		or not source.top_half
+		or source.plate_appearance_number != 1
+		or source.balls != 0
+		or source.strikes != 0
+		or source.outs != 0
+		or not source.between_batters
+		or source.elapsed_seconds != 0.0
+		or not source.performance.players.is_empty()
+		or not source.sides.rows.is_empty()
+		or not source.sure_shot.releases.is_empty()
+		or not source.sure_shot.calls.is_empty()
+		or not source.cold.appearances.is_empty()
+		or not source.clean_outs.rows.is_empty()
+		or not source.ai_choice_events.is_empty()
+		or not source._ai_choice_prepared.is_empty()
+		or not source.base_flow.ready.is_empty()
+		or not source.base_flow.results.is_empty()
+		or not source.base_flow.tags.is_empty()
+		or not source.base_flow.advances.is_empty()
+		or not source.frozen_contacts.is_empty()
+		or source.bases.occupied_count() != 0
+		or source.gear_usage.started
+		or not source.gear_usage.first_pitch.is_empty()
+	):
+		return null
+	if not load("res://src/gameplay/season/successor_league_general_v2/pitch_evidence.gd").context_valid(source.pitch_catalog) \
+		or source.away_team.pitch_catalog != source.pitch_catalog \
+		or source.home_team.pitch_catalog != source.pitch_catalog:
+		return null
+	if not source.stadium.is_empty() and not StadiumLayoutSnapshot.valid(source.stadium):
+		return null
+	if source.league_rules.is_empty():
+		if (
+			not source.away_team.league_rules.is_empty()
+			or not source.home_team.league_rules.is_empty()
+		):
+			return null
+	elif (
+		LeagueRules.normalized(source.league_rules).is_empty()
+		or source.away_team.league_rules != source.league_rules
+		or source.home_team.league_rules != source.league_rules
+		or (source.pitch_catalog.is_empty() and not source.stadium.is_empty())
+	):
+		return null
+	if (
+		not source.away_team.dynasty_start.is_empty()
+		and not source.home_team.dynasty_start.is_empty()
+	):
+		return null
+	if LeagueRules.equipment(source.league_rules):
+		var equipped: Array[String] = []
+		for team: TeamMatchState in [source.away_team, source.home_team]:
+			if not team.ai_base:
+				var owned: Dictionary = load("res://src/gameplay/season/successor_league_general_v2/physical_league.gd").wallet(
+					team.league_rules, team.league_ownership
+				)
+				if owned.is_empty():
+					return null
+				equipped.append_array(SeasonReclamation.receipts(owned))
+		equipped.sort()
+		var submitted: Array[String] = source.gear_usage.equipped.duplicate()
+		submitted.sort()
+		if submitted != equipped:
+			return null
+	var away: TeamMatchState = REQUEST._team(source.away_team)
+	var home: TeamMatchState = REQUEST._team(source.home_team)
+	if away == null or home == null:
+		return null
+	var ids: Array = []
+	for team: TeamMatchState in [away, home]:
+		for player: PlayerMatchState in team.roster:
+			if ids.has(player.definition.id):
+				return null
+			ids.append(player.definition.id)
+	var result: MatchState = MatchState.create(away, home)
+	result.league_rules = source.league_rules.duplicate(true)
+	result.pitch_catalog = source.pitch_catalog
+	result.stadium = (
+		source.stadium.duplicate(true)
+	)
+	result.away_team.field_supply.receipt = source.away_team.field_supply.receipt
+	result.home_team.field_supply.receipt = source.home_team.field_supply.receipt
+	result.gear_usage.equipped.assign(source.gear_usage.equipped.duplicate())
+	result.ai_tactical_quality = source.ai_tactical_quality
+	result.optics_mode = source.optics_mode
+	result.jumpstart_mode = source.jumpstart_mode
+	result.cornerstone_anchored = source.cornerstone_anchored
+	return result
+
+
+
+static func _relief(state: MatchState) -> void:
+	if not state.can_change_defense() or state.pitcher().stamina_percent()>0.17: return
+	var team: TeamMatchState=state.defensive_team()
+	var best: int=team.pitcher_index
+	for i: int in range(team.roster.size()):
+		if not team.roster[i].pitching_finished and team.roster[i].stamina_percent()>team.roster[best].stamina_percent():
+			best=i
+	if best!=team.pitcher_index: team.select_pitcher(best)
+
+static func _contact_chance(state: MatchState,pitch: PitchDefinition,swing: SwingProfileDefinition) -> float:
+	var hitter: PlayerDefinition=state.batter().definition
+	var thrower: PlayerDefinition=state.pitcher().definition
+	var contact: float=0.48+0.033*(hitter.contact-5)-0.012*(thrower.velocity+thrower.break_rating-10)
+	contact-=0.07*(pitch.timing_difficulty-1.0)+0.055*(pitch.recognition_difficulty-1.0)+0.007*(pitch.mastery_level-1)
+	contact+=0.14*state.pitcher().fatigue_ratio()
+	contact+=0.025 if state.batter().bats_left()!=(thrower.throws==PlayerDefinition.Handedness.LEFT) else -0.01
+	var basis: SwingProfileDefinition=ContentDB.get_swing(&"swing.contact")
+	contact*=sqrt((swing.contact_radius_x_m*swing.contact_radius_y_m)/(basis.contact_radius_x_m*basis.contact_radius_y_m))*swing.gear_timing_scale
+	if state.defensive_team().tactics.active(state)==SeasonTacticalCatalog.HEAT: contact*=0.95
+	return clampf(contact,0.12,0.86)
+
+# The same pure authored graph used by the retained public property view:
+# weighted terminal wall depth/height are statistical covariates, not a
+# physical-contact simulation. Ordinary (no public venue) uses exact field.
+static func _park(state: MatchState,field: FieldDefinition) -> Dictionary:
+	if state.stadium.is_empty():
+		return {"venue":"","graph":"","depth":field.back_wall_z_m,"height":field.home_run_height_m}
+	var venue: String=state.stadium.manifest.id
+	var graph: StadiumRecipeBoundary
+	match venue:
+		"AY-01","AY-02","AY-03": graph=StadiumNpcYardV1.TemplateView.new()
+		"AE-01","AE-02": graph=StadiumNpcExpandedV1.TemplateView.new()
+		"AC-01": graph=StadiumNpcClubV1.TemplateView.new()
+		"AC-02": graph=StadiumNpcAc02PublicGraph.new()
+		"AM-01": graph=StadiumNpcMogulOneV1.TemplateView.new()
+		"AM-02": graph=StadiumNpcMogulTwoV1.TemplateView.new()
+		"LONG-YARD": graph=StadiumDugoutBoundary.candidate("deeper_center")
+		"GRAND-I","GRAND-II","GRAND-III": graph=StadiumDugoutBoundary.candidate("straight")
+		_: return {}
+	var length: float=0.0
+	var depth: float=0.0
+	var height: float=0.0
+	for segment: Dictionary in graph.segments():
+		if segment.role!="BACK_WALL_TERMINAL": continue
+		var span: float=segment.a.distance_to(segment.b)
+		length+=span
+		depth+=span*(segment.a.y+segment.b.y)*0.5
+		height+=span*float(segment.height)
+	if length<=0 or depth<=0 or height<=0: return {}
+	return {"venue":venue,"graph":graph.identity(),"depth":depth/length,"height":height/length}
+
+static func _in_play(state: MatchState,pitch: PitchDefinition,park: Dictionary,swing: SwingProfileDefinition,rng: RandomNumberGenerator) -> String:
+	var hitter: PlayerDefinition=state.batter().definition
+	var fielder: PlayerDefinition=state.fielder().definition
+	var power: float=(hitter.power-5)*0.018 + 0.20*(swing.gear_fair_exit_scale*swing.tactical_quality_exit_scale-1.0)+0.025*(swing.bat_speed_mps/28.0-1.0)
+	var hr: float=clampf(0.13+power+0.04*(pitch.mistake_punish-1.0),0.02,0.30)
+	# Authored park dimensions affect home-run and extra-base rates independently.
+	var park_factor: float=clampf(24.0/maxf(1.0,park.depth)*3.8/maxf(0.5,park.height),0.45,1.60)
+	hr=clampf(hr*park_factor,0.01,0.38)
+	var out_chance: float=clampf(0.49+0.025*(fielder.fielding-5)-0.018*(hitter.contact-5)-0.02*state.pitcher().fatigue_ratio(),0.24,0.70)
+	# The corner-stone and sponsor handling modify actual defensive ability;
+	# no synthetic ground-contact witness is created for statistical outcomes.
+	if state.cornerstone_anchored: out_chance=clampf(out_chance+0.025,0.24,0.70)
+	out_chance=clampf(out_chance+0.035*(1.0-SeasonSponsorEffects.gather_scale(fielder)),0.24,0.70)
+	var roll: float=rng.randf()
+	if roll<out_chance:
+		state.performance.fielding_play(fielder.id)
+		state.record_ball_in_play_out()
+		return "out"
+	if roll<out_chance+hr:
+		state.record_hit(BallPlayOutcome.Result.HOME_RUN)
+		return "hr"
+	if roll<out_chance+hr+0.025:
+		state.record_hit(BallPlayOutcome.Result.TRIPLE)
+		return "triple"
+	if roll<out_chance+hr+0.115:
+		state.record_hit(BallPlayOutcome.Result.DOUBLE)
+		return "double"
+	state.record_hit(BallPlayOutcome.Result.SINGLE)
+	return "single"
+
+static func simulate(source: MatchState,fixture: Dictionary,seed_value: int,field: FieldDefinition) -> Dictionary:
+	if field==null or seed_value<0 or seed_value>2147483647 or not SeasonOwnership._whole(fixture.get("away"),1,5) or not SeasonOwnership._whole(fixture.get("home"),1,5) \
+			or not SeasonOwnership._whole(fixture.get("id"),0,32) or fixture.away==fixture.home:
+		return {}
+	if source==null: return {}
+	var state: MatchState
+	if not source.stadium.is_empty():
+		state=_capture_public(source,fixture,field,seed_value)
+	elif source.pitch_catalog.is_empty():
+		state=PhysicalMatchRequest.capture(source)
+	else:
+		state=REQUEST.capture(source)
+	if state==null: return {}
+	# A detached policy adapter only: never enters a SceneTree, never calls
+	# _ready, rendering, motion, or the physical match recorder.
+	var policy: PitchBatLab=PitchBatLab.new()
+	policy._match_state=state
+	policy._automation=MatchAutomation.new()
+	var report: Dictionary=_run(state,fixture,seed_value,field,policy)
+	policy.free()
+	return report
+
+static func _run(state: MatchState,fixture: Dictionary,seed_value: int,field: FieldDefinition,policy: PitchBatLab) -> Dictionary:
+	var park: Dictionary=_park(state,field)
+	if park.is_empty(): return {}
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=seed_value
+	var previous: Dictionary={}
+	var initial: Dictionary={}
+	for team: TeamMatchState in [state.away_team,state.home_team]:
+		for player: PlayerMatchState in team.roster:
+			initial[String(player.definition.id)]=player.stamina_remaining
+	var released: Array[Dictionary]=[]
+	var events: Array[Dictionary]=[]
+	for tick: int in range(MAX_PITCHES):
+		if state.phase==MatchState.Phase.GAME_END: break
+		state.continue_after_dead_ball()
+		if state.phase==MatchState.Phase.GAME_END: break
+		if state.phase!=MatchState.Phase.PRE_PITCH: return {}
+		_relief(state)
+		var pitcher: PlayerMatchState=state.pitcher()
+		if state.batter().definition.switch_hitter and state.between_batters:
+			state.batter().batting_hand_override=PlayerDefinition.Handedness.RIGHT if pitcher.definition.throws==PlayerDefinition.Handedness.LEFT else PlayerDefinition.Handedness.LEFT
+		if state.between_batters:
+			policy._fielder_anchor_index=PitchBatLab.DEFAULT_FIELDER_ANCHOR_INDEX
+			SeasonOpponentChoices.prepare(policy)
+			if state.phase==MatchState.Phase.GAME_END: break
+		var options: Array[PitchDefinition]=pitcher.definition.starting_pitches
+		if options.is_empty() or not state.begin_pitch(): return {}
+		var choice: Dictionary=PitchingStrategy.choose(options,pitcher.definition,state.balls,state.strikes,int(previous.get(pitcher.definition.id,-1)),rng.randi(),state.ai_tactical_quality,state.batter().bats_left())
+		var pitch: PitchDefinition=options[int(choice.pitch_index)]
+		if pitch==null: return {}
+		previous[pitcher.definition.id]=int(choice.pitch_index)
+		var pre: Dictionary={"inning":state.inning,"top":state.top_half,"pa":state.plate_appearance_number,"balls":state.balls,"strikes":state.strikes,"outs":state.outs,"batter":String(state.batter().definition.id),"pitcher":String(pitcher.definition.id)}
+		var old_stamina: float=pitcher.stamina_remaining
+		var cost: float=MatchLabSupport.stamina_cost(pitch,float(choice.effort))*SeasonGearCatalog.workload(pitcher,float(choice.effort))*SeasonSponsorEffects.workload(pitcher.definition,pitch)
+		pitcher.spend_stamina(cost)
+		state.note_pitch_released(pitch.id,old_stamina-pitcher.stamina_remaining)
+		released.append({"pa":pre.pa,"inning":pre.inning,"top":pre.top,"player":pre.pitcher,"recipe":String(pitch.id),"paid":old_stamina-pitcher.stamina_remaining})
+		var control: float=clampf(0.76+0.026*(pitcher.definition.control-5)-0.105*(pitch.control_difficulty-1.0)-0.15*pitcher.fatigue_ratio()+0.016*(pitch.mastery_level-1),0.30,0.95)
+		var in_zone: bool=rng.randf()< (control if choice.intent=="ATTACK" else 0.30*(1.0-control))
+		var swing_rate: float=0.70 if in_zone else clampf(0.23+0.045*state.strikes+0.04*(pitch.recognition_difficulty-1.0)-0.014*(state.batter().definition.contact-5),0.08,0.52)
+		var swing_id: StringName=state.batting_team().tactics.locked_swing(state)
+		if swing_id==&"": swing_id=StringName(SeasonOpponentTactics.plan(state.batter().definition))
+		var profile: SwingProfileDefinition=SeasonSponsorEffects.swing(ContentDB.get_swing(swing_id),state)
+		var outcome: String
+		if rng.randf()>=swing_rate:
+			outcome=String(state.record_called_pitch(in_zone))
+		elif rng.randf()>=_contact_chance(state,pitch,profile):
+			outcome=String(state.record_strike())
+		elif rng.randf()<0.22:
+			outcome=String(state.record_foul())
+		else:
+			state.begin_ball_in_play()
+			outcome=_in_play(state,pitch,park,profile,rng)
+		pre.outcome=outcome
+		pre.away_runs=state.away_team.runs
+		pre.home_runs=state.home_team.runs
+		events.append(pre)
+	if state.phase!=MatchState.Phase.GAME_END or state.away_team.runs==state.home_team.runs: return {}
+	var workload: Dictionary={}
+	for team: TeamMatchState in [state.away_team,state.home_team]:
+		for player: PlayerMatchState in team.roster:
+			workload[String(player.definition.id)]={"pitches":player.pitch_count,"remaining":player.stamina_remaining,"max":player.stamina_max,"initial":initial[String(player.definition.id)]}
+	var tactics: Dictionary={}
+	for side: int in range(2):
+		var club: TeamMatchState=state.away_team if side==0 else state.home_team
+		tactics[str(int(fixture.away if side==0 else fixture.home))]=SeasonOpponentTactics.evidence(state,club)
+	return {"kind":KIND,"fixture":fixture.duplicate(true),"seed":seed_value,"field":String(field.id),"away_runs":state.away_team.runs,"home_runs":state.home_team.runs,"inning":state.inning,"ending":state.last_event,"events":events,"releases":released,"performance":state.performance.snapshot(state),"workload":workload,"ai_tactics":tactics,"choices":state.ai_choice_events.duplicate(true),"park":park,"pitch_catalog":state.pitch_catalog}
+
+# A native Standard job binds the exact draft/round/bracket and authored park.
+# This receipt has its own kind and carries no physical/surface/yard record.
+const RECEIPT_KIND: String="common-standard-npc-statistical-v2"
+const MAX_RECEIPT_BYTES: int=1024*1024
+
+static func receipt(job: Dictionary) -> Dictionary:
+	var codec: Script=load("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+	var npc: Script=load("res://src/gameplay/season/successor_live_play_v1/standard_d1_npc.gd")
+	if not job.get("state") is MatchState or not job.get("fixture") is Dictionary or not job.get("binding") is Dictionary: return {}
+	var binding: Dictionary=job.binding
+	var state: MatchState=job.state
+	if not codec.keys(binding,["version","kind","draft_sha256","fixture","seed","field","venue","pitch_catalog"]) \
+			or binding.version!=1 or binding.kind!=npc.REQUEST or not codec.same(binding.fixture,job.fixture) \
+			or not codec.whole(binding.seed,0,2147483647) or binding.pitch_catalog!=state.pitch_catalog \
+			or state.pitch_catalog.is_empty() or binding.venue!=StadiumLayoutSnapshot.key(state.stadium) \
+			or npc._venue_family(state.stadium).is_empty() or not binding.draft_sha256 is String or binding.draft_sha256.length()!=64: return {}
+	for character: String in binding.draft_sha256:
+		if not "0123456789abcdef".contains(character): return {}
+	var field: FieldDefinition=ContentDB.get_field(StringName(binding.field))
+	var events: Dictionary=simulate(state,job.fixture,int(binding.seed),field)
+	if events.is_empty(): return {}
+	var payload: Dictionary={"version":2,"kind":RECEIPT_KIND,"binding":binding.duplicate(true),"statistical":events}
+	if not codec.primitive(payload): return {}
+	var wire: String=npc.canonical(payload)
+	if wire.to_utf8_buffer().size()>MAX_RECEIPT_BYTES: return {}
+	return JSON.parse_string(wire)
+
+static func checked_result(value: Variant,job: Dictionary) -> Dictionary:
+	var codec: Script=load("res://src/gameplay/season/successor_live_play_v1/codec.gd")
+	if not codec.keys(value,["version","kind","binding","statistical"]) or value.version!=2 \
+			or value.kind!=RECEIPT_KIND or not codec.same(value.binding,job.get("binding")) \
+			or not value.statistical is Dictionary or not value.statistical.get("events") is Array \
+			or not value.statistical.get("releases") is Array or value.statistical.events.size()>MAX_PITCHES \
+			or value.statistical.events.size()!=value.statistical.releases.size() or not codec.primitive(value): return {}
+	var expected: Dictionary=receipt(job)
+	if expected.is_empty() or not codec.same(value,expected): return {}
+	var result: Dictionary=job.fixture.duplicate(true)
+	result.away_runs=int(expected.statistical.away_runs)
+	result.home_runs=int(expected.statistical.home_runs)
+	result.performance=expected.statistical.performance.duplicate(true)
+	result.ai_tactics=expected.statistical.ai_tactics.duplicate(true)
+	return result
