@@ -1335,7 +1335,7 @@ func _academy_d1_home(draft: Dictionary) -> void:
 
 # Read only the current admitted live season. Its native result ledger
 # determines standings; pending reports never change those standings.
-static func _common_league_board(season: SeasonState) -> Dictionary:
+static func _common_league_board(season: SeasonState,include_opening:bool=false) -> Dictionary:
 	if season==null or season.teams.size()!=6 or season.physical==null: return {}
 	var paid:Array[Dictionary]=[]
 	var latest:Array[Dictionary]=[]
@@ -1377,7 +1377,7 @@ static func _common_league_board(season: SeasonState) -> Dictionary:
 			if game.is_empty(): continue
 			seen[game.id]=true
 			pending.append(game)
-	if paid.is_empty() and pending.is_empty():return {}
+	if paid.is_empty() and pending.is_empty() and not include_opening:return {}
 	return {"standing_rows":season.standings(),"round_scores":pending,"paid_scores":latest,"season_scores":paid,"settled":clampi(season.round_index,0,10)}
 
 
@@ -1396,7 +1396,7 @@ func _regular_league_board(board:Dictionary) -> void:
 	card.get_parent().name="LeagueScoreboard"
 	_league_card_label(card,"AROUND THE LEAGUE",20,ClubhouseTheme.GOLD)
 	var games:Array=board.round_scores if not board.round_scores.is_empty() else board.paid_scores
-	_league_round_status=_league_card_label(card,"SAVED RESULTS · AWAITING ROUND PAYMENT" if not board.round_scores.is_empty() else "LAST ROUND RESULTS",14,ClubhouseTheme.MUTED)
+	_league_round_status=_league_card_label(card,"SAVED RESULTS · AWAITING ROUND PAYMENT" if not board.round_scores.is_empty() else ("OPENING DAY · NO SCORES YET" if games.is_empty() else "LAST ROUND RESULTS"),14,ClubhouseTheme.MUTED)
 	_league_round_status.name="LeagueRoundStatus"
 	for game:Dictionary in games:
 		_league_card_label(card,"%s  %d–%d  %s"%[SeasonState.TEAM_NAMES[game.away],game.away_runs,game.home_runs,SeasonState.TEAM_NAMES[game.home]],18,ClubhouseTheme.PAPER)
@@ -1406,6 +1406,7 @@ func _regular_league_board(board:Dictionary) -> void:
 	card.add_child(_league_cpu_previews)
 	_league_card_label(card,"STANDINGS · 1 ROUND COMPLETE" if int(board.settled)==1 else "STANDINGS · %d ROUNDS COMPLETE"%int(board.settled),14,ClubhouseTheme.MUTED)
 	var grid:=GridContainer.new()
+	grid.name="LeagueStandingsGrid"
 	grid.columns=5
 	grid.size_flags_horizontal=Control.SIZE_EXPAND_FILL
 	card.add_child(grid)
@@ -3569,7 +3570,21 @@ func _equipment_d2_managed_close_controls(draft: Dictionary) -> void:
 			_bound_button(_body,"DRAFT NEXT EQUIPMENT D2 SEASON",Callable(app,"request_equipment_d2_retry").bind(draft.bytes.duplicate()))
 
 
+# The installed reader binds Season 1 for immutable history even when the
+# club is playing a later season. Never show that historical board as the
+# current league standings, and never derive rows from a stale view.
+static func _installed_dynasty_board_session(bound:Dictionary,draft:Dictionary,expected:PackedByteArray)->SeasonState:
+	if expected.is_empty() or bound.get("bytes")!=expected or draft.get("bytes")!=expected:return null
+	var ordinal: int=int(draft.get("ordinal",1))
+	if ordinal<1:return null
+	var key:String="dynasty" if ordinal==1 else ("dynasty_next" if ordinal==2 else "dynasty_third")
+	var live:Variant=bound.get(key)
+	if not live is SeasonState or int(live._dynasty_start.get("season_ordinal",0))!=ordinal:return null
+	return live
+
 func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
+	var live:=_installed_dynasty_board_session(Store._installed_dugout_d1_bound,draft,app.saved_bytes)
+	var board:=_common_league_board(live,draft.state in ["dynasty_second_ready","dynasty_third_ready"])
 	if draft.state=="dynasty_third_ready":
 		var ordinal: int=int(draft.ordinal)
 		_label(_body,"DYNASTY · SEASON %d"%ordinal,24)
@@ -3579,6 +3594,7 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 			var player: PlayerDefinition=ContentDB.get_player(StringName(id))
 			_label(_body,player.display_name if player!=null else id,20)
 		_bound_button(_body,"PLAY SEASON %d OPENING DAY"%ordinal,Callable(app,"play_installed_dugout_d1").bind(draft.bytes.duplicate()))
+		_regular_league_board(board)
 		_bound_button(_body,"RETURN TO MAIN MENU",Callable(app,"leave_installed_dugout_d1_view"))
 		return
 	if draft.state=="dynasty_second_ready":
@@ -3589,15 +3605,10 @@ func _installed_earned_dynasty_draft(draft: Dictionary) -> void:
 			_label(_body,player.display_name if player!=null else id,20)
 		_note("The same roster carried forward. Season 1 is still saved.")
 		_bound_button(_body,"PLAY SEASON 2 OPENING DAY",Callable(app,"play_installed_dugout_d1").bind(draft.bytes.duplicate()))
+		_regular_league_board(board)
 		_bound_button(_body,"RETURN TO MAIN MENU",Callable(app,"leave_installed_dugout_d1_view"))
 		return
 	var count: int=draft.picks.size()
-	# Compact native Dynasty menus have no app.season while the fixture
-	# is parked. Read the existing exact bound state for display only.
-	var board: Dictionary={}
-	var bound: Dictionary=Store._installed_dugout_d1_bound
-	if bound.get("bytes")==draft.get("bytes") and app.saved_bytes==draft.get("bytes") and bound.get("dynasty") is SeasonState:
-		board=_common_league_board(bound.dynasty)
 	var pending: bool=draft.state=="dynasty_pending"
 	var paid: bool=draft.state=="dynasty_paid"
 	var round: int=int(draft.round)
