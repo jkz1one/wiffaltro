@@ -112,6 +112,8 @@ static var paired_shop_candidate_ms: int = 0
 static var paired_shop_admission_ms: int = 0
 static var first_common_regular_append_hits: int=0
 static var first_common_typed_proof_hits: int=0
+static var first_common_opening_report_hits: int=0
+static var first_common_opening_payment_hits: int=0
 # Process-private admission. Never serialized; no caller validation flag/payload.
 static var _owner_session: SeasonState
 static var _candidate_session: SeasonState
@@ -30477,6 +30479,29 @@ static func _write_installed_equipment_opening(source: Dictionary,expected: Pack
 	_remember_equipment_transition_checkpoint(body,source.pages,prior_pins)
 	return _installed_equipment_view(body,parsed,native)
 
+# Only the existing exact admitted first-season Common opener can reuse
+# its native state. The sole mutation is the serialized pending receipt;
+# the immutable source and every other field still match before writing.
+# Cold reconstruction remains the unchanged fallback, not a new authority.
+static func _common_dynasty_opening_local(source: Dictionary,expected: PackedByteArray,prior: SeasonState,image: Dictionary) -> SeasonState:
+	if prior==null or expected.is_empty() or source.get("bytes")!=expected \
+			or _installed_dugout_d1_bound.get("bytes")!=expected or _installed_dugout_d1_bound.get("dynasty")!=prior \
+			or _installed_dugout_d1_bound.get("page")!=source.get("pin") or not _dynasty_common_origin_head(source.get("head")) \
+			or not source.get("dynasty_pending",false) or not source.get("dynasty_next",{}).is_empty() \
+			or not source.get("dynasty_third",{}).is_empty() or not source.get("dynasty_round_one",{}).is_empty() \
+			or prior.round_index!=0 or not _matches(expected): return null
+	var original: Dictionary=source.dynasty
+	if not Codec.same(Adapter.capture("dynasty",prior),original) or not image.get("physical") is Dictionary: return null
+	var unchanged:=image.duplicate(true)
+	unchanged.physical.pending=original.physical.pending
+	if not Codec.same(unchanged,original) or not _earned_dynasty_opening_pending(image.physical.pending): return null
+	var canonical: SeasonState=prior.fork_live()
+	if canonical==null: return null
+	# The cold reader installs these exact serialized JSON number types on
+	# the native birth. Preserve them instead of using the producer object.
+	canonical.physical.pending=image.physical.pending.duplicate(true)
+	return canonical if Codec.same(Adapter.capture("dynasty",canonical),image) else null
+
 static func _stage_installed_earned_dynasty_cpu(round_plan: Dictionary,expected: PackedByteArray,report: Dictionary) -> Dictionary:
 	var prior: SeasonState=round_plan.session
 	var source: Dictionary=round_plan.source
@@ -30514,7 +30539,11 @@ static func _stage_installed_earned_dynasty_cpu(round_plan: Dictionary,expected:
 	# opening checkpoint. Discarding it in favor of the transient producer
 	# could leave immediate settlement on a different native numeric graph
 	# from the cold reader. Both images must still describe the same report.
-	var canonical: SeasonState=_installed_earned_dynasty_draft(proposed,_installed_dugout_d1_bound.draft)
+	var canonical: SeasonState=_common_dynasty_opening_local(source,expected,prior,proposed.dynasty)
+	if canonical!=null and not _earned_dynasty_opening_plan(canonical).is_empty():
+		first_common_opening_report_hits+=1
+	else:
+		canonical=_installed_earned_dynasty_draft(proposed,_installed_dugout_d1_bound.draft)
 	if canonical==null or not Codec.same(Adapter.capture("dynasty",canonical),after): return {}
 	return _write_installed_earned_dynasty_draft(source,expected,canonical)
 
@@ -30527,6 +30556,21 @@ static func _settle_installed_earned_dynasty(round_plan: Dictionary,expected: Pa
 	var witness: Dictionary=_installed_active_dynasty_image(source).physical.pending
 	if round_plan.count!=2 or not Codec.same(witness,prior.physical.pending) \
 			or not _earned_dynasty_opening_settled(warm,witness): return {}
+	# The held revision already has a strict/native admitted origin. Rebuild
+	# its exact JSON pending receipt on a detached copy, independently run
+	# the complete normal payment reducer, and require full portable state
+	# and six-wallet parity before the existing exact writer can commit it.
+	# Any mismatch falls through to the original strict reconstruction.
+	var canonical:=_common_dynasty_opening_local(source,expected,prior,source.dynasty)
+	if canonical!=null:
+		var direct:=_earned_dynasty_opening_plan(canonical)
+		if _earned_dynasty_payment_parity(direct,warm):
+			var paid: SeasonState=direct.candidate
+			var image:=Adapter.capture("dynasty",paid)
+			if not image.is_empty() and Codec.same(image,Adapter.capture("dynasty",warm)) \
+					and _earned_dynasty_opening_settled(paid,witness):
+				first_common_opening_payment_hits+=1
+				return _write_installed_earned_dynasty_draft(source,expected,paid,witness)
 	# Re-execute the exact saved v8 payload with its serialized numeric types.
 	# The settled writer and the cold verifier must derive the same receipt
 	# journal. A warm report object is not the canonical payment input.
