@@ -1,6 +1,6 @@
 # Wiffaltro beta acceptance: current evidence and remaining gates
 
-Updated 2027-01-01. Latest privately delivered Mac playtest candidate:
+Updated 2027-01-02. Latest privately delivered Mac playtest candidate:
 recovery `d27cbb0` (Jan 1, UI build). The earlier separate Studio
 candidate `d023b97` was privately delivered; the later Studio source
 and package checks are listed below without equating them to a new
@@ -30,6 +30,27 @@ migrate the archive or count it as current. Controlled means no actual
 player entitlement, even when a physical fixture or exact model reducer
 is used. A recovery candidate is wired and checked, not necessarily
 qualified for release.
+
+## Current beta checkpoint — January 2
+
+Recovery `18ed273` includes the actual next-game gear qualification;
+production source is `2e95e25`. Main and the last delivered app are
+unchanged. This is not a claim that every tier has been played or that the
+full public beta is release-qualified.
+
+| Player-facing gate | Current evidence | Still open |
+|---|---|---|
+| Ordinary Mac play / round settlement | Native Dugout Base real managed 6–7, two typed CPU games, once-only 12 Cash and all six standings; Save 1.095s, click-to-paid 21.910s, fresh Continue 3.108s. Run 53263701000 at `d6a9df4`. | Latest production `2e95e25` stock package and extracted owner launch passed (53267234533); fresh actual Mac round run 53267234495 was in progress at this checkpoint. |
+| League scoreboard and menus | Current native Mac UI run 53244087512 at `d919d008` passed all 28 expected frames, named paid/unpaid scores, last-paid standings, compact/normal size, scroll/history; original scorebug retained, Shop glyphs/lightbox/hover and focus verified. Real installed compact Dynasty board also passed Linux on opening and through Round 5. | Player review of visual design and physical Mac controls; no claim of premium art polish or native Mac Dynasty progression. |
+| Dynasty current Common-origin actual play | Genuine earned Sponsorship title birth, five managed fixtures and ten actual typed CPU games. Fifteen scores, 62 Cash, 1,677 Club Credits, ten unchanged predecessor pages, exact independent backup and cold reopen at `18ed273`. Actual Slick Ball (10 Cash) purchased once, cancel/duplicate inert; all four on-field players use authored +3% velocity/-8% movement. | Later representative close/rollover/Workshop integration, especially equipment-title origin and higher installed park upgrades, using already compatible earned paths where available. |
+| Dynasty ordinary wait | Same exact Shop open 88.980→51.606s and purchase 84.015→44.478s with identical slots and strict fallback preserved (`2e95e25`). Actual fifth managed save 40.027s, CPU pair and payout 63.184s, ordinary repeat Continue 21.058s. | Still slow. First new-package strict admission 385.348s is separate from ordinary Continue. Reduce blocking waits without removing checks; do not hold all remaining gameplay tests for incremental tuning. |
+| Remaining league transitions | All nine league routes and five tiers remain in scope; controlled 160-case terminal matrix and earlier genuine native title/loss/retry proof retained separately. | Distinct positive current upper-tier title/close/retry paths listed below; use verified compatible archived boundaries, not rerolls or full duplicate seasons for one gate. |
+| Mac owner build and Studio | Existing privately delivered development builds remain usable review candidates; latest stock package signed ad-hoc, unnotarized, extracted LaunchServices owner boot and Doubleheader feature verified (53267234533). | Separate private transfer authorization for the newer package; physical Mac owner play, relevant higher-tier/Workshop and authoring acceptance, final distributable qualification. |
+
+The paid Round 5 test was performed on an exact backed generated career,
+not the owner's original save. The held and paid checkpoints were privately
+verified before proceeding; no app artifact was published or transferred.
+The current Mac package preflight does not establish Mac Dynasty timing.
 
 ## Player loops and league progression
 
@@ -1927,8 +1948,7 @@ mount (3135), fresh full assembly (6274) and compact-night enrollment
 one-click typed CPU round are running from the independently backed
 exact generated Sponsorship D4 historic-title Dynasty draft, with each
 meaningful synthetic checkpoint gated on a verified private backup.
-Actual installed Dynasty round/menu and Mac visual qualification remain
-open; no paid result claimed here.
+At this original checkpoint, actual installed Dynasty round/menu and Mac visual qualification were still open; the January 2 current checkpoint above records subsequent native evidence.
 
 ### Native Mac league desk visual qualification candidate
 The existing native Career UI qualification now renders the shared league
@@ -1947,5 +1967,4 @@ standing, scroll/history and no-save-change pass. The full UI driver also
 emitted its final pass with all 28 expected frames. The workflow failed
 only because its outer exact frame-count gate still expected the previous
 24 frames. Corrected that count to 28; the separate 12-frame Workshop
-branch and all prior marker requirements are unchanged. A fresh complete
-workflow rerun is required before declaring the job green.
+branch and all prior marker requirements are unchanged. The corrected full rerun 53244087512 (job 164885878573) succeeded, including all 28 expected frames, shared named league score/standing boards and both sizes; the separate actual paid-game proof is recorded above.
